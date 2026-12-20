@@ -7,8 +7,7 @@ This file is part of LeanVHDL and is licensed under the GNU General Public
 License v3.0. See LICENSE in the project root for the full license text.
 -/
 
-import LeanVHDL.CircuitIR.Netlist.Generate
-import LeanVHDL.CircuitIR.Netlist.Circuit
+import LeanVHDL.CircuitIR.Netlist.Evaluate
 
 /-!
 # Combinational netlist extraction
@@ -18,5 +17,6 @@ and a typed circuit. The program can evaluate concrete inputs, while the circuit
 reasoning about signal histories under a chosen delay policy.
 
 `compileFiles` starts with source files. `generate` accepts a hierarchy that has already
-passed concurrent elaboration.
+passed concurrent elaboration. `compilePaths` reads designs from disk and `Program.evalBits`
+evaluates binary vectors in port order.
 -/

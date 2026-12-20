@@ -7,6 +7,8 @@ This file is part of LeanVHDL and is licensed under the GNU General Public
 License v3.0. See LICENSE in the project root for the full license text.
 -/
 
+import LeanVHDLTest.Include
+import LeanVHDLTest.StandardSources
 import LeanVHDL.VHDLFrontEnd.Tests
 import LeanVHDL.ResolvedCore.Tests
 import LeanVHDL.ResolvedCore.Tests.Semantic
@@ -17,12 +19,9 @@ import LeanVHDL.CircuitIR.Netlist.Tests
 /-!
 # LeanVHDL regression suites
 
-The test library brings the frontend, scalar core, semantic, behavioral, concurrent and
-netlist suites together in `LeanVHDLTest.run`. Each suite is also available individually
-through its own module.
-
-`lake test` invokes the combined runner. The optional standard-library source check lives in
-`LeanVHDLTest.StandardSources`.
+The test library runs the frontend, scalar core, semantic, behavioral, concurrent and
+netlist suites together with checks for external files and the bundled VHDL-2008
+sources. `LeanVHDLTest.run` invokes every suite. Each suite also has its own module.
 -/
 
 namespace LeanVHDLTest
@@ -35,5 +34,7 @@ def run : IO Unit := do
   LeanVHDL.ResolvedCore.BehaviorTests.run
   LeanVHDL.ResolvedCore.ConcurrentTests.run
   LeanVHDL.CircuitIR.Netlist.Tests.run
+  Include.run
+  StandardSources.run
 
 end LeanVHDLTest

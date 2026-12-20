@@ -7,7 +7,9 @@ This file is part of LeanVHDL and is licensed under the GNU General Public
 License v3.0. See LICENSE in the project root for the full license text.
 -/
 
+import LeanVHDL.VHDLFrontEnd.File
 import LeanVHDL.VHDLFrontEnd.Syntax
+import LeanVHDL.VHDLFrontEnd.Packed
 
 /-!
 # Elaborating embedded VHDL
@@ -16,18 +18,32 @@ The term and command elaborators turn embedded VHDL into Lean expressions of typ
 `CST.Tree`. Quoted fragments, string literals and source files all pass through
 `elaborateSource`, which parses the text and reports source diagnostics.
 
-Named command blocks produce ordinary Lean definitions. Relative file paths resolve from the
-directory of the enclosing Lean file.
+Named command blocks and `#include_vhdl` produce ordinary Lean definitions. Relative paths
+resolve from the directory of the enclosing Lean file.
 -/
 
 namespace LeanVHDL.VHDLFrontEnd
 open Lean Elab Term
 
-/-- Elaborate to constructor data, so later proofs do not depend on running a parser. -/
-def elaborateSource (fragment : Fragment) (source : String) : TermElabM Expr := do
+/-- Parse once during elaboration. Small fragments use constructors directly. For
+large quotations check the compact representation against the complete parsed tree
+before embedding it, including token spans and trivia. -/
+def elaborateSource (fragment : Fragment) (source : String)
+    (fileName : Option String := none) : TermElabM Expr := do
   match parse fragment source with
-  | .ok tree => return toExpr tree
-  | .error d => throwError "VHDL {d.format source}"
+  | .ok tree =>
+    unless tree.source == source do
+      throwError "VHDL quotation failed to preserve the source text"
+    if source.utf8ByteSize ≤ 4096 then
+      return toExpr tree
+    let data := CST.Packed.encode source tree
+    unless data.decode? == some tree do
+      throwError "VHDL quotation failed to preserve the parsed syntax tree"
+    return mkApp (mkConst ``CST.Packed.toTree) (toExpr data)
+  | .error d =>
+    if let some name := fileName then
+      throwError "{name}:{d.format source}"
+    throwError "VHDL {d.format source}"
 
 private def elaborateQuote (fragment : Fragment) (stx : Syntax) : TermElabM Expr :=
   elaborateSource fragment stx[0][1].getAtomVal
@@ -47,12 +63,30 @@ private def elaborateString (fragment : Fragment) (stx : Syntax) : TermElabM Exp
 @[term_elab sequentialString] def elabSequentialString : TermElab := fun stx _ => elaborateString .sequential stx
 @[term_elab concurrentString] def elabConcurrentString : TermElab := fun stx _ => elaborateString .concurrent stx
 
-@[term_elab designFile] def elabDesignFile : TermElab := fun stx _ => do
-  let path := System.FilePath.mk (stx[1].isStrLit?.getD "")
-  let sourcePath := System.FilePath.mk (← readThe Lean.Core.Context).fileName
+/-- Resolve paths relative to the importing module and report errors at the path literal. -/
+@[term_elab designFile] def elabDesignFile : TermElab := fun stx _ => withRef stx[1] do
+  let some name := stx[1].isStrLit? | throwUnsupportedSyntax
+  let path := System.FilePath.mk name
+  let sourcePath := System.FilePath.mk (← getFileName)
   let path := if path.isAbsolute then path else sourcePath.parent.getD "." / path
-  let source ← IO.FS.readFile path
-  elaborateSource .design source
+  let source ← readSourceText path
+  elaborateSource .design source (some name)
+
+/-- Declare the included design in the current namespace. Expanding to `vhdl_file%`
+keeps path resolution, syntax checks and the resulting tree identical for both forms. -/
+@[command_elab includeVhdl]
+def elabIncludeVhdl : Command.CommandElab := fun stx => do
+  let file := stx[2]
+  let path := file.isStrLit?.getD file.getId.toString
+  let some stem := (System.FilePath.mk path).fileStem
+    | throwErrorAt file "expected a VHDL file name"
+  let name : Ident := if stx[3].isNone then mkIdentFrom file (.mkSimple stem)
+    else ⟨stx[3][1]⟩
+  let doc : Option (TSyntax ``Parser.Command.docComment) :=
+    if stx[0].isNone then none else some ⟨stx[0][0]⟩
+  let literal := Syntax.mkStrLit path (SourceInfo.fromRef file)
+  Command.elabCommand (← `(command|
+    $[$doc:docComment]? def $name : CST.Tree := vhdl_file% $literal:str))
 
 /-- Reuse the checked quotation elaborator and normal Lean definition machinery. -/
 private def elaborateCommandBlock (fragment : Fragment) : Command.CommandElab := fun stx => do

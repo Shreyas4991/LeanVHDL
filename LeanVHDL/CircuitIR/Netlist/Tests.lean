@@ -8,8 +8,7 @@ License v3.0. See LICENSE in the project root for the full license text.
 -/
 
 import LeanVHDL.VHDLFrontEnd
-import LeanVHDL.CircuitIR.Netlist.Generate
-import LeanVHDL.CircuitIR.Netlist.Circuit
+import LeanVHDL.CircuitIR.Netlist.Evaluate
 
 /-!
 # Netlist extraction tests
@@ -18,8 +17,7 @@ These tests check how VHDL hierarchy, port maps, generic constants and condition
 assignments translate into Boolean circuits. They exercise output defaults and signal
 aliases and check the diagnostics for unsupported behavior.
 
-The standalone `netlist_tests` driver also exposes the evaluator used in the GHDL
-comparisons.
+The file tests exercise the same evaluator as the `leanvhdl eval` command.
 -/
 
 namespace LeanVHDL.CircuitIR.Netlist.Tests
@@ -37,12 +35,8 @@ private def must (result : Result α) : IO α :=
 
 /-- Parse, elaborate and extract the selected top for native and differential tests. -/
 def compile (text : String) (top : String := "t") : IO Checked := do
-  let tree ← match VHDLFrontEnd.parse .design text with
-    | .ok tree => pure tree
-    | .error e => throw (IO.userError (e.format text))
-  let checked ← must (Semantic.Concurrent.elaborateFiles
-    [{name := "rtl.vhdl",tree}] {entity := top})
-  must (generate checked)
+  let file ← IO.ofExcept (SourceFile.ofText "rtl.vhdl" text)
+  must (compileFiles [file] {entity := top})
 
 /-- Require successful elaboration and the expected extraction diagnostic. -/
 private def reject (text reason : String) : IO Unit := do
@@ -144,6 +138,21 @@ private def unsupported : IO Unit := do
   reject "entity t is port(a:in bit;q:out bit);end;architecture rtl of t is begin
     process(a) variable remembered:bit;begin q<=a;end process;end;" "stateful object"
 
+/-- Read a split design through the public API and check vector order and validation. -/
+private def fileEvaluation : IO Unit := do
+  IO.FS.withTempFile fun entityFile entityPath => do
+    entityFile.putStrLn "entity pair is port(a,b: in bit; x,y: out bit); end;"
+    entityFile.flush
+    IO.FS.withTempFile fun archFile archPath => do
+      archFile.putStrLn "architecture rtl of pair is begin x <= b; y <= a; end;"
+      archFile.flush
+      let p := (← compilePaths [entityPath, archPath] {entity := "pair"}).program
+      ensure ((← IO.ofExcept (p.evalBits "01")) == "10") "wrong output vector order"
+      ensure ((← IO.ofExcept (p.evalBits "10")) == "01") "wrong input vector order"
+      for invalid in ["", "0", "010", "0X"] do
+        if let .ok _ := p.evalBits invalid then
+          throw (IO.userError s!"accepted invalid input vector '{invalid}'")
+
 /-- Check executable Boolean values as well as structural extraction invariants. -/
 def run : IO Unit := do
   let p := (← compile "entity t is port(a,b:in bit;q:out bit);end;
@@ -154,6 +163,7 @@ def run : IO Unit := do
       let values := p.eval (fun i => if i.val == 0 then a else b)
       ensure ((List.finRange p.outputs.size).all (fun i => values i == !(a && b)))
         "generated reconvergent logic has the wrong value"
+  fileEvaluation
   connections
   portDefaults
   unsupported

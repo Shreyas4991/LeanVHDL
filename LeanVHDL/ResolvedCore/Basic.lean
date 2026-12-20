@@ -81,9 +81,13 @@ structure Diagnostic where
 abbrev Diagnostics := List Diagnostic
 abbrev Result := Except Diagnostics
 
+/-- A parsed design file together with its identity during analysis. -/
 structure SourceFile where
+  /-- Name used for source diagnostics, usually a path or a quotation label. -/
   name : String
+  /-- Concrete syntax of the complete file, including its context clauses. -/
   tree : CST.Tree
+  /-- Logical library into which the file's design units are analyzed. -/
   library : String := "work"
   deriving Repr, Inhabited
 

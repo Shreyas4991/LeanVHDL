@@ -202,12 +202,12 @@ open Lean Elab Command Term Meta PrettyPrinter in
 run_cmd liftTermElabM do
   for (fragment, source) in [
       (Fragment.expression, " A + B * C "),
+      (.design, "-- " ++ String.ofList (List.replicate 4100 'é') ++ "\nentity e is end;"),
       (.declaration, " signal x : bit; "),
       (.sequential, " report \"|]\"; "),
       (.concurrent, " Q <= not A after 20 ps; "),
       (.design, "-- retained\nENTITY e IS END ENTITY e;\n")] do
-    let .ok tree := parse fragment source | throwError "test input did not parse"
-    let e := toExpr tree
+    let e ← elaborateSource fragment source
     let prettySyntax ← PrettyPrinter.delab e
     let rendered := (← PrettyPrinter.ppTerm prettySyntax).pretty
     unless rendered.startsWith "[vhdl" || rendered.startsWith "vhdl" do

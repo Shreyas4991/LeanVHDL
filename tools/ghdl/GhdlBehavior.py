@@ -18,7 +18,7 @@ import shutil
 import subprocess
 import tempfile
 
-ROOT = pathlib.Path(__file__).resolve().parents[3]
+ROOT = pathlib.Path(__file__).resolve().parents[2]
 CASES = [
     ("process wait", True, "", "", "wait;"),
     ("sensitive process", True, "(i)", "", "q <= i;"),
@@ -65,7 +65,7 @@ def main():
         for _, _, sensitivity, declarations, statements in CASES
     ]
     subprocess.run(["lake", "build", "behavior_tests"], cwd=ROOT, check=True)
-    with tempfile.TemporaryDirectory(prefix="circleann-behavior-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="leanvhdl-behavior-") as tmp:
         work = pathlib.Path(tmp)
         paths = []
         for n, text in enumerate(sources):

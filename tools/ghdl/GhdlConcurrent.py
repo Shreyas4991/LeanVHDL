@@ -21,7 +21,7 @@ import shutil
 import subprocess
 import tempfile
 
-ROOT = pathlib.Path(__file__).resolve().parents[3]
+ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 
 def design(declarations="", statements="", ports=""):
@@ -232,7 +232,7 @@ def main():
     cases = [case for case in CASES if args.filter in case[0]]
     mismatches = []
     spec_only = 0
-    with tempfile.TemporaryDirectory(prefix="circleann-concurrent-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="leanvhdl-concurrent-") as tmp:
         with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
             futures = [pool.submit(check_case, n, case, tmp) for n, case in enumerate(cases)]
             for n, future in enumerate(concurrent.futures.as_completed(futures), 1):

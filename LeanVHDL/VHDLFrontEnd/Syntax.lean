@@ -19,6 +19,9 @@ elaborators in `VHDLFrontEnd.Elab`.
 The quotation scanner recognizes closing delimiters outside VHDL strings, comments and
 extended identifiers. String forms can also carry generated source text.
 
+`#include_vhdl counter.vhdl` defines `counter` from the file beside the Lean module.
+Use `#include_vhdl "rtl/counter.vhdl" as dut` for a path and an explicit Lean name.
+
 Named command blocks construct a `CST.Tree` definition without a term quotation.
 
 ```lean
@@ -175,6 +178,11 @@ syntax (name := concurrentString) "vhdl_conc% " str : term
 
 /-- Read and parse a VHDL source file while elaborating the containing Lean module. -/
 syntax (name := designFile) "vhdl_file% " str : term
+
+/-- Include a VHDL design as a named syntax tree. The file stem supplies the
+default Lean name. Quote paths containing directory separators or spaces. -/
+syntax (name := includeVhdl) (docComment)?
+  "#include_vhdl " (str <|> ident) (" as " ident)? : command
 
 /-- A named VHDL design, elaborated as a Lean definition in the current namespace. -/
 syntax (name := commandBlock) (docComment)?

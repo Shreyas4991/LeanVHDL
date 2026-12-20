@@ -13,7 +13,7 @@ samples the outputs after a settling interval. The Lean evaluator processes
 the same inputs in port order. This checks logic values at the sample points.
 Transient behavior and physical timing contracts require separate tests.
 
-Run after `lake build netlist_tests`.
+Run after `lake build leanvhdl`.
 """
 
 import itertools
@@ -23,8 +23,8 @@ import shutil
 import subprocess
 import tempfile
 
-ROOT = pathlib.Path(__file__).resolve().parents[3]
-EXE = ROOT / ".lake/build/bin/netlist_tests"
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+EXE = ROOT / ".lake/build/bin/leanvhdl"
 
 FIXTURES = [
     *[
@@ -138,7 +138,7 @@ begin u:entity work.t port map({ports});process begin
     command(["ghdl", "-e", "--std=08", "tb"], work)
     observed = re.findall(r"RESULT:([01]+)", command(
         ["ghdl", "-r", "--std=08", "tb", "--assert-level=error"], work))
-    generated = [command([str(EXE), "--eval", "t", bits, str(design)], work).strip() for bits in cases]
+    generated = [command([str(EXE), "eval", "t", bits, str(design)], work).strip() for bits in cases]
     if observed != generated:
         raise AssertionError(f"{name}: GHDL {observed}, generated {generated}")
     return len(cases)
@@ -148,7 +148,7 @@ if __name__ == "__main__":
     if not shutil.which("ghdl"):
         raise SystemExit("ghdl is required")
     if not EXE.is_file():
-        raise SystemExit("run lake build netlist_tests first")
-    with tempfile.TemporaryDirectory(prefix="circleann-netlist-") as directory:
+        raise SystemExit("run lake build leanvhdl first")
+    with tempfile.TemporaryDirectory(prefix="leanvhdl-netlist-") as directory:
         total = sum(check(fixture, pathlib.Path(directory)) for fixture in FIXTURES)
     print(f"GHDL agreement: {len(FIXTURES)} circuits, {total} Boolean cases; settled logic only.")

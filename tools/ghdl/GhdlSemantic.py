@@ -19,7 +19,7 @@ import shutil
 import subprocess
 import tempfile
 
-ROOT = pathlib.Path(__file__).resolve().parents[3]
+ROOT = pathlib.Path(__file__).resolve().parents[2]
 CASES = [
     ("real literal", True, "constant x : real := 0.1 + 0.2;"),
     ("integer literal in real context", False, "constant x : real := 1;"),
@@ -61,7 +61,7 @@ private def accepted (source : String) : Bool :=
 '''
     program += "#eval do\n  let cases : List String := [" + ",\n".join(map(json.dumps, sources)) + "]\n"
     program += '  for text in cases do IO.println (if accepted text then "accept" else "reject")\n'
-    with tempfile.TemporaryDirectory(prefix="circleann-semantic-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="leanvhdl-semantic-") as tmp:
         work = pathlib.Path(tmp)
         lean = work / "Checks.lean"
         lean.write_text(program)

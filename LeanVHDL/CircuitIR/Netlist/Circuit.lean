@@ -100,12 +100,12 @@ theorem Checked.receptive (checked : Checked) (policy : Policy checked.program) 
   apply Circuit.denote_receptive Cell.denote Cell.receptive
   exact ⟨trivial, run_feedForward _ _ _ , trivial⟩
 
-/-- Untimed Boolean evaluation for differential tests. Timing proofs use the
-relational interpretation of `Checked.circuit`, not this evaluator. -/
+/-- Evaluate one gate and update its target net, preserving every other net. -/
 def Gate.eval (g : Gate n) (values : Fin n → Bool) : Fin n → Bool :=
   let output := g.expression.eval (fun pin => values (g.expression.net pin))
   fun net => if net = g.target then output else values net
 
+/-- Compute the settled output vector by evaluating the gates in dependency order. -/
 def Program.eval (p : Program) (input : p.inputSignature.Bundle) : p.outputSignature.Bundle :=
   let initial := p.initialize.apply input
   let final := p.gates.foldl (fun values g => g.eval values) initial
@@ -309,8 +309,7 @@ theorem Checked.trace (checked : Checked) (policy : Policy checked.program)
   · intro t o
     exact congrArg (fun history => history t o) project
 
-/-- The executable evaluator used by the GHDL differential test agrees exactly
-with the actual generated arrow circuit when all assumed delays are zero. -/
+/-- The executable evaluator agrees with the generated circuit at zero delay. -/
 theorem Checked.zero_denote_iff (checked : Checked)
     (x : History checked.program.inputSignature.Bundle)
     (y : History checked.program.outputSignature.Bundle) :

@@ -4,43 +4,63 @@ SPDX-License-Identifier: GPL-3.0-only
 Authors: Shreyas Srinivas
 -/
 
-import LeanVHDL.VHDLFrontEnd
+import LeanVHDL.Standard.Sources
+import LeanVHDL.ResolvedCore.Source
 
 /-!
-# Standard library source tests
+# VHDL-2008 standard library regressions
 
-This suite exercises the frontend on VHDL-2008 source files from the STD and IEEE libraries.
-It parses each file and compares the text recovered from its syntax tree with the decoded
-source.
-
-`lake test -- --stdlib` discovers the source tree through GHDL. A caller can also supply a
-directory containing `std/v08` and `ieee2008`.
+The suite checks the contents and logical libraries of the embedded source catalog.
+Every design file must parse and reproduce its decoded text exactly. An optional
+second source tree can exercise the same checks against a different distribution.
 -/
 
 namespace LeanVHDLTest.StandardSources
 
-open System LeanVHDL.VHDLFrontEnd
+open System LeanVHDL.ResolvedCore
 
-/-- Locate GHDL's source tree. Installations with separate source packages can
-supply this path explicitly, without installing a GHDL executable. -/
-def discover : IO FilePath := do
-  let config ← IO.Process.run { cmd := "ghdl", args := #["--disp-config"] }
-  for line in config.splitOn "\n" do
-    if line.startsWith "library directory:" then
-      let directory := (line.drop "library directory:".length).trimAscii.toString
-      return FilePath.mk directory / "src"
-  throw (IO.userError "Cannot locate GHDL sources. Pass --stdlib followed by the source root.")
+/-- A parser input with an optional expected tree from a Lean quotation. -/
+private structure Fixture where
+  /-- Source label used when reporting a failure. -/
+  name : String
+  /-- Decoded text of the entire design file. -/
+  text : String
+  /-- Compiled tree for bundled sources. External sources only require a round trip. -/
+  expected : Option LeanVHDL.VHDLFrontEnd.CST.Tree := none
 
-/-- Some IEEE distributions include Latin-1 characters in comments. Preserve
-their code points when the original file is not valid UTF-8. -/
-private def readSource (path : FilePath) : IO String := do
-  let bytes ← IO.FS.readBinFile path
-  if let some source := String.fromUTF8? bytes then
-    return source
-  return String.ofList (bytes.data.toList.map (fun b => Char.ofNat b.toNat))
+/-- Reparse reconstructed quotations and compare the entire tree. External sources
+are checked against their decoded text without requiring the same package versions. -/
+private def check (entries : List Fixture) : IO Unit := do
+  let mut passed := 0
+  for ⟨name, text, expected⟩ in entries do
+    match LeanVHDL.VHDLFrontEnd.parseDesignFile text with
+    | .error d => IO.eprintln s!"{name}:{d.format text}"
+    | .ok tree =>
+      if text.trimAscii.isEmpty || tree.source != text then
+        IO.eprintln s!"{name}: empty file or source reconstruction mismatch"
+      else if expected.any (· != tree) then
+        IO.eprintln s!"{name}: quotation differs from the parsed syntax tree"
+      else
+        passed := passed + 1
+  IO.println s!"VHDL-2008 library sources parsed and reconstructed: {passed}/{entries.length}"
+  unless passed == entries.length do
+    throw (IO.userError s!"{entries.length - passed} library sources failed")
 
-/-- Discover library files in a stable order and reject missing or empty trees. -/
-private def sources (dir : FilePath) : IO (Array FilePath) := do
+/-- Require distinct names and the expected count in each logical library. -/
+def run : IO Unit := do
+  unless Standard.sources.length == 29 do
+    throw (IO.userError "expected 29 VHDL-2008 library sources")
+  let names := Standard.sources.map (·.name)
+  unless names.eraseDups.length == names.length do
+    throw (IO.userError "duplicate standard library source names")
+  for (library, dir, count) in [("std", "std/v08/", 5), ("ieee", "ieee2008/", 24)] do
+    let entries := Standard.sources.filter (·.library == library)
+    unless entries.length == count && entries.all (·.name.startsWith dir) do
+      throw (IO.userError s!"expected {count} {library} sources under {dir}")
+  check (Standard.sources.map fun file => ⟨file.name, file.tree.source, some file.tree⟩)
+
+/-- Collect an external library in stable path order, rejecting empty directories. -/
+private def readLibrary (dir : FilePath) : IO (List Fixture) := do
   let entries ← dir.readDir
   let files := entries.filterMap fun entry =>
     if ["vhd", "vhdl"].contains (entry.path.extension.getD "").toLower then
@@ -48,24 +68,14 @@ private def sources (dir : FilePath) : IO (Array FilePath) := do
     else none
   if files.isEmpty then
     throw (IO.userError s!"No VHDL sources found in {dir}")
-  return files.qsort (fun a b => a.toString < b.toString)
+  let paths := files.qsort (fun a b => a.toString < b.toString)
+  paths.toList.mapM fun path => do
+    return {name := path.toString, text := ← SourceFile.readText path}
 
-/-- Parse every file and verify that the concrete tree preserves all source text.
-Report all failures before returning a failing exit status to Lake. -/
-def run (root : FilePath) : IO Unit := do
-  let files := (← sources (root / "std" / "v08")) ++ (← sources (root / "ieee2008"))
-  let mut passed := 0
-  for path in files do
-    let source ← readSource path
-    match parseDesignFile source with
-    | .error d => IO.eprintln s!"{path}:{d.format source}"
-    | .ok tree =>
-      if tree.source != source then
-        IO.eprintln s!"{path}: source reconstruction mismatch"
-      else
-        passed := passed + 1
-  IO.println s!"VHDL-2008 library sources parsed and reconstructed: {passed}/{files.size}"
-  unless passed == files.size do
-    throw (IO.userError s!"{files.size - passed} library sources failed")
+/-- Check an additional source tree without consulting a simulator installation. -/
+def runExternal (root : FilePath) : IO Unit := do
+  let std ← readLibrary (root / "std" / "v08")
+  let ieee ← readLibrary (root / "ieee2008")
+  check (std ++ ieee)
 
 end LeanVHDLTest.StandardSources

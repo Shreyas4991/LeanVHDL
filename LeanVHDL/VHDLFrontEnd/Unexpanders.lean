@@ -93,4 +93,19 @@ def unexpandTree : Delab := do
   guard (← isDefEq e (toExpr tree))
   return quotationSyntax fragment source
 
+/-- Display a compact quotation only if reparsing reproduces every packed record.
+A matching source string by itself would miss edits to the syntax tree. -/
+@[delab app.LeanVHDL.VHDLFrontEnd.CST.Packed.toTree]
+def unexpandPacked : Delab := do
+  let e ← getExpr
+  guard (e.isAppOfArity ``CST.Packed.toTree 1 && !e.hasFVar && !e.hasMVar)
+  let data := e.appArg!.consumeMData
+  guard (data.isAppOfArity ``CST.Packed.mk 4)
+  let some source := getStringValue? data.getAppArgs[0]! | failure
+  for fragment in [Fragment.design, .expression, .declaration, .sequential, .concurrent] do
+    if let .ok tree := parse fragment source then
+      if data == toExpr (CST.Packed.encode source tree) then
+        return quotationSyntax fragment source
+  failure
+
 end LeanVHDL.VHDLFrontEnd

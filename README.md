@@ -13,11 +13,13 @@ expressions, sequential behavior and [elaborated hierarchies](LeanVHDL/ResolvedC
 Analysis preserves signal transactions and delays. Event scheduling and waveform
 simulation are outside the current implementation.
 
-The [standard library](LeanVHDL/Standard/README.md) provides the existing
-STANDARD and IEEE logic implementation. The [circuit IR](LeanVHDL/CircuitIR/README.md)
+The [standard library](LeanVHDL/Standard/README.md) includes the VHDL-2008
+[STD](LeanVHDL/Standard/VHDL2008/STD) and [IEEE](LeanVHDL/Standard/VHDL2008/IEEE)
+sources as Lean quotations, together with Lean implementations of the supported
+operations. The [circuit IR](LeanVHDL/CircuitIR/README.md)
 and [netlist generator](LeanVHDL/CircuitIR/Netlist/README.md) convert supported
 designs to typed circuits. The circuit semantics use Mathlib for dense time.
-Parsing and standard library analysis can be imported separately.
+Import `LeanVHDL.Standard.Sources` to access the quoted designs directly.
 
 ## Using the library
 
@@ -43,6 +45,55 @@ def design := ResolvedCore.Semantic.Concurrent.elaborateFiles
   [{name := "inverter.vhd", tree := source}] {entity := "inverter"}
 ```
 
+### Including an existing VHDL file
+
+Use `#include_vhdl counter.vhdl` to define `counter` in the current Lean
+namespace. The file is read relative to the enclosing Lean module. The result
+is a `CST.Tree`, just like a `vhdl counter where` block. The command preserves
+all design units in the file. Selecting a top entity is a separate step.
+
+Quote paths containing directories or spaces. Use `as` to choose a different
+Lean name. For example, in a Lean file at the project root you can evaluate
+the [half adder](examples/half_adder.vhd) with both inputs high.
+
+```lean
+import LeanVHDL
+
+open LeanVHDL.CircuitIR.Netlist
+
+#include_vhdl "examples/half_adder.vhd" as dut
+
+#eval show Except String String from do
+  let design ← (compileFiles [{name := "half_adder.vhd", tree := dut}]
+    {entity := "half_adder"}).mapError reprStr
+  design.program.evalBits "11"
+```
+
+This returns `Except.ok "01"`. The command embeds the design at elaboration
+time. For incremental builds, declare the external file as an `input_file`
+and add it to the importing library’s `needs` in `lakefile.toml`. See
+[the test library configuration](lakefile.toml) for an example.
+
+## Running a VHDL file
+
+LeanVHDL builds, evaluates designs and runs its regression suite without GHDL.
+Try the [half adder](examples/half_adder.vhd) with both inputs high.
+
+```sh
+lake build
+lake exe leanvhdl eval half_adder 11 examples/half_adder.vhd
+```
+
+The result is `01` because the sum is low and the carry is high.
+Use `leanvhdl eval TOP BITS FILE [FILE ...]` with the files in analysis order.
+The command loads them into WORK, elaborates the top and prints the settled
+outputs in flattened port order. Each input bit must be `0` or `1`. Pass
+`''` for a design without inputs.
+
+This command supports the [combinational subset](LeanVHDL/CircuitIR/Netlist/README.md).
+It does not schedule events, execute clocked testbenches or produce waveforms.
+Errors go to standard error and return a nonzero exit status.
+
 ## Building and testing
 
 ```sh
@@ -50,7 +101,8 @@ lake build
 lake test
 ```
 
-`lake test` runs all six native suites, including on cached builds. The
+`lake test` runs all six native suites and parses and reconstructs every bundled
+library source, including on cached builds. The
 [LeanVHDLTest](LeanVHDLTest.lean) library exposes `LeanVHDLTest.run` for Lean
 callers. Run an individual suite with its standalone driver.
 
@@ -63,15 +115,13 @@ lake exe concurrent_tests
 lake exe netlist_tests
 ```
 
-To also parse the installed VHDL-2008 standard library sources and verify exact
-source reconstruction, run `lake test -- --stdlib`. This discovers the source
-root via `ghdl --disp-config`. Alternatively, pass `lake test -- --stdlib PATH`
-where `PATH` contains both `std/v08` and `ieee2008`. The test reads UTF-8 with a
-Latin-1 fallback and compares the reconstructed text after decoding. Type checking
-and execution of these packages remain separate milestones.
+To check an additional source tree, run `lake test -- --stdlib PATH`, where
+`PATH` contains both `std/v08` and `ieee2008`. The original `--stdlib` flag
+without a path runs the default suite.
 
-The [test fixtures](LeanVHDL/ResolvedCore/Tests/Fixtures.lean) are self-contained.
-See the [validation commands](LeanVHDL/ResolvedCore/README.md#validation-and-next-stage)
-for optional differential checks with GHDL. Run `python3 LeanVHDL/CircuitIR/Netlist/Ghdl.py` for settled netlist outputs.
+[Optional comparisons with GHDL](tools/ghdl/README.md) live under `tools/ghdl/`.
+They are separate from the build and native tests.
 
-Extracted from CircleanN. Licensed under [GPL-3.0-only](LICENSE).
+Extracted from CircleanN. LeanVHDL is licensed under [GPL-3.0-only](LICENSE).
+See [source provenance and licenses](LeanVHDL/Standard/README.md#source-provenance-and-licenses)
+for the bundled VHDL files.

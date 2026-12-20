@@ -62,35 +62,14 @@ compiler preserves VHDL execution semantics or that the circuit satisfies timing
 
 ## Tests and conformance boundaries
 
-```sh
-lake exe concurrent_tests
-python3 LeanVHDL/ResolvedCore/Tests/GhdlConcurrent.py
-```
-
-- No parser support for explicit `inertial` port actuals (6.5.7.3).
-- Acceptance of out-of-range generate configurations (3.4.2).
-- Acceptance of a null waveform in a concurrent assignment (11.6).
-- Missing multiple-source errors for undriven or unbound output ports connected
-  to one unresolved actual (6.4.2.3).
-- An LLVM linker failure for a direct instance naming a later architecture in
-  the same source file; the entity has already been analyzed (11.7.1).
-
-These exceptions are narrow and inspect the observed result; unrelated GHDL
-failures remain failures. The tree printer's null-generate placeholder is not
-counted as an elaborated block (14.5.3), and implicit input-expression processes
-are excluded from visible-process comparisons. Native tests check those implicit
-processes explicitly.
-
-The rule references are to [IEEE Std 1076-2008](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf),
-particularly 3.4, 6.5.7, 7.3, 10.2, 11.2–11.8 and 14.3–14.5.
-GHDL itself documents [partial VHDL-2008 support](https://ghdl.github.io/ghdl/using/ImplementationOfVHDL.html).
-Passing these fixtures is evidence for their covered cases, not a language-wide
-conformance certificate.
+Run `lake exe concurrent_tests` for the native suite. See the
+[optional comparison rules](../../../../tools/ghdl/README.md#concurrent-comparison-rules)
+for the differences between language requirements and the external tool’s behavior.
 
 The declaration/expression/sequential analyzer's limitations still apply.
 Notably, this does not implement generic types/subprograms/packages, matching
 selected assignments, aggregate assignment targets, linkage-mode semantics,
-external names, PSL, protected bodies, standard-library source loading, or all
+external names, PSL, protected bodies, analysis of all standard package bodies, or all
 file/access operations. Elaboration-time user-function execution currently
 supports a bounded pure-function subset; impure initialization, arbitrary
 subprogram effects, and all composite function-return bounds are not complete.

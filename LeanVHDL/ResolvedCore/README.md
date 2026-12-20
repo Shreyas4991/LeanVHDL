@@ -20,7 +20,7 @@ It specializes generics and subtype bounds; expands blocks and all three generat
 forms; binds entities/components/configurations; preserves process suspension and
 transaction delays; and checks scalar connections and signal sources at port
 boundaries. See [the concurrent-stage documentation](Semantic/Concurrent/README.md)
-for the data model, supported forms, limitations, and precise GHDL comparison rules.
+for the data model, supported forms and limitations.
 
 ## General declaration and scope foundation
 
@@ -277,9 +277,7 @@ lake exe concurrent_tests
 lake exe resolved_core_tests
 lake exe frontend_tests
 lake build
-# Optional: compare declaration fixtures and scalar truth tables with GHDL
-python3 LeanVHDL/ResolvedCore/Tests/GhdlSemantic.py
-python3 LeanVHDL/ResolvedCore/Tests/GhdlBehavior.py
-python3 LeanVHDL/ResolvedCore/Tests/GhdlConcurrent.py
-python3 LeanVHDL/ResolvedCore/Tests/GhdlScalar.py
 ```
+
+The [optional comparison scripts](../../tools/ghdl/README.md) check the same
+stages against GHDL.

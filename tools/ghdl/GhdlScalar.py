@@ -21,7 +21,7 @@ import shutil
 import subprocess
 import tempfile
 
-ROOT = pathlib.Path(__file__).resolve().parents[3]
+ROOT = pathlib.Path(__file__).resolve().parents[2]
 if not shutil.which("ghdl"):
     raise SystemExit("GHDL must be installed for this optional differential test.")
 
@@ -63,7 +63,7 @@ begin
 end process;
 end;
 '''
-with tempfile.TemporaryDirectory(prefix='circleann-scalar-') as work:
+with tempfile.TemporaryDirectory(prefix='leanvhdl-scalar-') as work:
     path=pathlib.Path(work)/'scalar.vhdl';path.write_text(source)
     subprocess.run(['ghdl','-a','--std=08',str(path)],cwd=work,check=True)
     expected=subprocess.check_output(['ghdl','--elab-run','--std=08','scalar_check'],cwd=work,text=True)
