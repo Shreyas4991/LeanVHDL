@@ -101,6 +101,10 @@ lake build
 lake test
 ```
 
+[Native CI](.github/workflows/ci.yml) runs both commands on pushes and pull
+requests using the version in [lean-toolchain](lean-toolchain). It caches
+Lake build artifacts and uses the committed [dependency manifest](lake-manifest.json).
+
 `lake test` runs all six native suites and parses and reconstructs every bundled
 library source, including on cached builds. The
 [LeanVHDLTest](LeanVHDLTest.lean) library exposes `LeanVHDLTest.run` for Lean
@@ -122,6 +126,8 @@ without a path runs the default suite.
 Run the [optional GHDL comparisons](LeanVHDLTest/Differential/README.md) with
 `lake exe ghdl_tests`. The five suites are written in Lean and require GHDL
 only when invoked. Use `lake exe ghdl_tests behavior` to run a single suite.
+To run all five suites on GitHub, select **Actions → GHDL comparisons → Run workflow**.
+This [manual workflow](.github/workflows/ghdl.yml) installs GHDL 6.0.0 separately.
 
 Extracted from CircleanN. LeanVHDL is licensed under [GPL-3.0-only](LICENSE).
 See [source provenance and licenses](LeanVHDL/Standard/README.md#source-provenance-and-licenses)

@@ -21,15 +21,16 @@ scope = "leanprover-community"
 rev = "v4.37.1"
 
 [[lean_lib]]
+name = "LeanVHDLTest"
+needs = ["halfAdder"]
+
+[[lean_lib]]
 name = "LeanVHDL"
 
 [[input_file]]
 name = "halfAdder"
 path = "examples/half_adder.vhd"
 
-[[lean_lib]]
-name = "LeanVHDLTest"
-needs = ["halfAdder"]
 
 [[lean_exe]]
 name = "leanvhdl"
