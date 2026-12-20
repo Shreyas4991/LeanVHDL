@@ -7,9 +7,9 @@ This file is part of LeanVHDL and is licensed under the GNU General Public
 License v3.0. See LICENSE in the project root for the full license text.
 -/
 
-import LeanVHDL.ResolvedCore
-import LeanVHDL.ResolvedCore.Tests.Names
-import LeanVHDL.ResolvedCore.Tests.Fixtures
+import LeanVHDL.ResolvedCore.API
+import LeanVHDLTest.ResolvedCore.Names
+import LeanVHDLTest.ResolvedCore.Fixtures
 
 /-!
 # Scalar elaboration and validation tests

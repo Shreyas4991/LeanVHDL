@@ -8,7 +8,7 @@ License v3.0. See LICENSE in the project root for the full license text.
 -/
 
 import LeanVHDL.ResolvedCore.Semantic.Analyze
-import LeanVHDL.ResolvedCore.Tests.Fixtures
+import LeanVHDLTest.ResolvedCore.Fixtures
 
 /-!
 # Type and expression analysis tests

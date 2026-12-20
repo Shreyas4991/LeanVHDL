@@ -6,8 +6,8 @@ SPDX-License-Identifier: GPL-3.0-only
 
 # VHDL standard library
 
-Import `LeanVHDL.Standard` for the built-in environment implemented by
-LeanVHDL. The declaration namespaces stay under `LeanVHDL.ResolvedCore` so that
+Import `LeanVHDL` for the built-in environment.
+The declaration namespaces stay under `LeanVHDL.ResolvedCore` so that
 clients use the same type IDs, values and operators as the analyzer.
 
 | Module | Responsibility |

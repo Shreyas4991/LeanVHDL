@@ -4,7 +4,7 @@ SPDX-License-Identifier: GPL-3.0-only
 Authors: LeanVHDL Contributors
 -/
 
-import LeanVHDL.ResolvedCore.Semantic.Concurrent
+import LeanVHDL.ResolvedCore.Semantic.Concurrent.API
 import LeanVHDL.Time
 import Std.Data.TreeMap
 import Std.Data.TreeSet

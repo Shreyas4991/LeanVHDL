@@ -6,7 +6,7 @@ SPDX-License-Identifier: GPL-3.0-only
 
 # Concurrent analysis and hierarchy elaboration
 
-Import `LeanVHDL.ResolvedCore` and use the `Semantic.Concurrent` namespace.
+Import `LeanVHDL` and use the `LeanVHDL.ResolvedCore.Semantic.Concurrent` namespace.
 The existing scalar API remains available separately.
 
 `analyzeFiles` checks every concurrent source region, including inactive generate

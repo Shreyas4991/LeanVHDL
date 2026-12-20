@@ -1,13 +1,10 @@
 /-
-Copyright (c) 2026 LeanVHDL Contributors.
-Authors: LeanVHDL Contributors
+Copyright (c) 2026 LeanVHDL Contributors. All rights reserved.
 SPDX-License-Identifier: GPL-3.0-only
-
-This file is part of LeanVHDL and is licensed under the GNU General Public
-License v3.0. See LICENSE in the project root for the full license text.
+Authors: LeanVHDL Contributors
 -/
 
-import LeanVHDL.VHDLFrontEnd
+import LeanVHDL.VHDLFrontEnd.Elab
 import LeanVHDL.CircuitIR.Netlist.Evaluate
 
 /-!

@@ -1,33 +1,91 @@
-/-
-Copyright (c) 2026 LeanVHDL Contributors.
-Authors: LeanVHDL Contributors
-SPDX-License-Identifier: GPL-3.0-only
-
-This file is part of LeanVHDL and is licensed under the GNU General Public
-License v3.0. See LICENSE in the project root for the full license text.
--/
-
-import LeanVHDL.Time
-import LeanVHDL.VHDLFrontEnd
-import LeanVHDL.Standard
-import LeanVHDL.ResolvedCore
-import LeanVHDL.CircuitIR
+import LeanVHDL.CircuitIR.Basic
+import LeanVHDL.CircuitIR.Connections
+import LeanVHDL.CircuitIR.Netlist.Circuit
+import LeanVHDL.CircuitIR.Netlist.Evaluate
+import LeanVHDL.CircuitIR.Netlist.Generate
+import LeanVHDL.CircuitIR.Netlist.Model
+import LeanVHDL.CircuitIR.Semantics
+import LeanVHDL.CircuitIR.Source
 import LeanVHDL.Evaluate
+import LeanVHDL.ResolvedCore.API
+import LeanVHDL.ResolvedCore.Analyze
+import LeanVHDL.ResolvedCore.Basic
+import LeanVHDL.ResolvedCore.Elaborate
+import LeanVHDL.ResolvedCore.Index
+import LeanVHDL.ResolvedCore.Logic
+import LeanVHDL.ResolvedCore.Names
+import LeanVHDL.ResolvedCore.Prelude
+import LeanVHDL.ResolvedCore.Resolve
+import LeanVHDL.ResolvedCore.Semantic.Analyze
+import LeanVHDL.ResolvedCore.Semantic.Behavior.Analyze
+import LeanVHDL.ResolvedCore.Semantic.Behavior.Model
+import LeanVHDL.ResolvedCore.Semantic.Behavior.Validate
+import LeanVHDL.ResolvedCore.Semantic.Concurrent.API
+import LeanVHDL.ResolvedCore.Semantic.Concurrent.Analyze
+import LeanVHDL.ResolvedCore.Semantic.Concurrent.Drivers
+import LeanVHDL.ResolvedCore.Semantic.Concurrent.Elaborate
+import LeanVHDL.ResolvedCore.Semantic.Concurrent.Evaluate
+import LeanVHDL.ResolvedCore.Semantic.Concurrent.Model
+import LeanVHDL.ResolvedCore.Semantic.Concurrent.Sensitivity
+import LeanVHDL.ResolvedCore.Semantic.Concurrent.Signals
+import LeanVHDL.ResolvedCore.Semantic.Concurrent.Validate
+import LeanVHDL.ResolvedCore.Semantic.Eval
+import LeanVHDL.ResolvedCore.Semantic.Model
+import LeanVHDL.ResolvedCore.Semantic.Validate
+import LeanVHDL.ResolvedCore.Source
+import LeanVHDL.ResolvedCore.SourceView
+import LeanVHDL.ResolvedCore.Units
+import LeanVHDL.ResolvedCore.Validate
 import LeanVHDL.Simulation
+import LeanVHDL.Simulation.Basic
+import LeanVHDL.Simulation.Bindings
+import LeanVHDL.Simulation.Execute
+import LeanVHDL.Simulation.History
+import LeanVHDL.Simulation.Implicit
+import LeanVHDL.Simulation.Network
+import LeanVHDL.Simulation.Process
+import LeanVHDL.Simulation.Projection
+import LeanVHDL.Simulation.Scheduler
+import LeanVHDL.Standard.Bootstrap
+import LeanVHDL.Standard.Builtins
+import LeanVHDL.Standard.Declarations
+import LeanVHDL.Standard.Operations
+import LeanVHDL.Standard.Scalar
+import LeanVHDL.Standard.Sources
+import LeanVHDL.Standard.StdLogic1164
+import LeanVHDL.Standard.Types
+import LeanVHDL.Standard.VHDL2008.IEEE.BitContext
+import LeanVHDL.Standard.VHDL2008.IEEE.FixedFloatTypes
+import LeanVHDL.Standard.VHDL2008.IEEE.FixedGenericPkg
+import LeanVHDL.Standard.VHDL2008.IEEE.FixedPkg
+import LeanVHDL.Standard.VHDL2008.IEEE.FloatGenericPkg
+import LeanVHDL.Standard.VHDL2008.IEEE.FloatPkg
+import LeanVHDL.Standard.VHDL2008.IEEE.MathComplex
+import LeanVHDL.Standard.VHDL2008.IEEE.MathReal
+import LeanVHDL.Standard.VHDL2008.IEEE.NumericBit
+import LeanVHDL.Standard.VHDL2008.IEEE.NumericBitUnsigned
+import LeanVHDL.Standard.VHDL2008.IEEE.NumericStd
+import LeanVHDL.Standard.VHDL2008.IEEE.NumericStdUnsigned
+import LeanVHDL.Standard.VHDL2008.IEEE.StdContext
+import LeanVHDL.Standard.VHDL2008.IEEE.StdLogic1164
+import LeanVHDL.Standard.VHDL2008.IEEE.StdLogicTextIO
+import LeanVHDL.Standard.VHDL2008.STD.Env
+import LeanVHDL.Standard.VHDL2008.STD.Standard
+import LeanVHDL.Standard.VHDL2008.STD.TextIO
+import LeanVHDL.Time
+import LeanVHDL.Timing.Delay
+import LeanVHDL.Timing.Gate
+import LeanVHDL.Timing.History
+import LeanVHDL.Timing.Relation
+import LeanVHDL.VHDLFrontEnd.CST
+import LeanVHDL.VHDLFrontEnd.Elab
+import LeanVHDL.VHDLFrontEnd.File
+import LeanVHDL.VHDLFrontEnd.Lexer
+import LeanVHDL.VHDLFrontEnd.Location
+import LeanVHDL.VHDLFrontEnd.Packed
+import LeanVHDL.VHDLFrontEnd.Parser
+import LeanVHDL.VHDLFrontEnd.Syntax
+import LeanVHDL.VHDLFrontEnd.Unexpanders
+import LeanVHDL.Widgets.Navigation
+import LeanVHDL.Widgets.Viewer
 import LeanVHDL.Widgets.Waveform
-
-/-!
-# VHDL designs in Lean
-
-LeanVHDL brings together the VHDL-2008 frontend, built-in packages, semantic
-analysis, scalar simulation and typed circuits. Designs can come from a Lean
-quotation or a VHDL file.
-
-Use `#eval_vhdl` for combinational evaluation and `#trace_vhdl` to inspect
-signal changes over time in the Infoview. The corresponding Lean functions
-are `LeanVHDL.evaluate` and `LeanVHDL.trace`.
-
-`ResolvedCore.Semantic.Concurrent.elaborateFiles` builds a checked hierarchy.
-`Simulation.run` simulates that hierarchy. `CircuitIR.Netlist.generate` extracts
-a circuit from designs in the supported combinational subset.
--/

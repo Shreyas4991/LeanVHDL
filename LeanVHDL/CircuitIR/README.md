@@ -93,5 +93,5 @@ Nominal VHDL `after` clauses and a successful GHDL simulation do not establish
 the assumed physical timing contracts.
 
 The shared [timing modules](../Timing) define histories, relations, delays and
-gate contracts in `LeanVHDL.Timing`. Import `LeanVHDL.CircuitIR` for the
+gate contracts in `LeanVHDL.Timing`. Import `LeanVHDL` for the
 circuit model and generator. CircleanN adds sampling, encoding and pulse proofs.

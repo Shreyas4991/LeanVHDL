@@ -1,0 +1,811 @@
+<!--
+Copyright (c) 2026 LeanVHDL Contributors.
+Authors: LeanVHDL Contributors
+SPDX-License-Identifier: GPL-3.0-only
+-->
+
+# The LeanVHDL compilation pipeline
+
+LeanVHDL turns VHDL source into a checked hierarchy. A timed simulation
+compiles that hierarchy into resumable processes and a signal network.
+Combinational evaluation extracts an ordered netlist from the same hierarchy.
+The two paths have different acceptance criteria.
+
+**Where does a variable live?** Its name resolves to a declaration. Each
+instance of its enclosing process gets a separate initial object. During
+execution the current value lives in that process's local bindings. A
+procedure can temporarily have a different value for a formal associated
+with that variable. The [worked example](#two-workers-one-process-body)
+lets you inspect all four values while two calls are suspended.
+
+This document describes the code through checkpoint 7c. For installation
+and examples see the [README](README.md). For commands, resource limits
+and test procedures see [Implementation notes](ImplementationNotes.md).
+For decisions where a simulator disagrees with a language rule see
+[VHDL-2008 and GHDL](VHDL2008StandardVsGHDL.md).
+
+- [Entry points and intermediate results](#entry-points-and-intermediate-results)
+- [Two workers, one process body](#two-workers-one-process-body)
+- [Source text and Lean quotations](#source-text-and-lean-quotations)
+- [Visibility and name resolution](#visibility-and-name-resolution)
+- [Typed declarations and statement bodies](#typed-declarations-and-statement-bodies)
+- [Instance construction and drivers](#instance-construction-and-drivers)
+- [Process compilation and storage](#process-compilation-and-storage)
+- [Execution and suspension](#execution-and-suspension)
+- [Signal updates and scheduling](#signal-updates-and-scheduling)
+- [Traces and the Infoview](#traces-and-the-infoview)
+- [Combinational evaluation](#combinational-evaluation)
+- [What the checks establish](#what-the-checks-establish)
+
+## Entry points and intermediate results
+
+```text
+vhdl … where      [vhdl| … ]      #include_vhdl      SourceFile.read
+      └──────────────────┬──────────────────┘                │
+                      CST.Tree                               │
+                         └─────────────┬─────────────────────┘
+                                List SourceFile
+                                       │
+                    indexFiles → Units.Index
+                                       │
+                 Semantic.analyzeIndex → Semantic.Library
+                                       │
+                Behavior.analyzeLibrary → Behavior.CheckedProgram
+                                       │
+              Concurrent.analyzeBehavior → Concurrent.Program
+                                       │
+      Top + limits → Concurrent.elaborateProgram → Concurrent.CheckedDesign
+                                                    │
+                              ┌─────────────────────┴────────────────────┐
+                         Simulation.run                         Netlist.generate
+                              │                                         │
+                    Simulation.start + step                       Netlist.Checked
+                              │                                  ┌──────┴──────┐
+                       Simulation.Trace                      evalBits     circuit policy
+                         ┌────┴────┐
+                    histories   ProofWidgets / terminal
+```
+
+Here `Behavior` and `Concurrent` are under `LeanVHDL.ResolvedCore.Semantic`.
+`Netlist` is under `LeanVHDL.CircuitIR`. The general hierarchy path above is
+distinct from the older scalar API in [ResolvedCore](LeanVHDL/ResolvedCore/README.md).
+
+| Starting point | Calls made | Successful result |
+| --- | --- | --- |
+| [`#trace_vhdl`](LeanVHDL/Widgets/Waveform.lean) | `Widgets.showDesign` → `LeanVHDL.trace` → `Simulation.runFiles` | A trace rendered in the Infoview and as a terminal table |
+| [`#eval_vhdl`](LeanVHDL/Evaluate.lean) | `LeanVHDL.evaluate` → `Netlist.compileSources` → `Program.evalBits` | The output bits for one binary input vector |
+| [`leanvhdl eval`](Main.lean) | `Netlist.compilePaths` reads files, then uses the same netlist operations | Settled output bits on standard output |
+| [`Concurrent.elaborateFiles`](LeanVHDL/ResolvedCore/Semantic/Concurrent/API.lean) | `analyzeFiles` → `elaborateProgram` | A checked hierarchy for inspection, simulation or extraction |
+
+The public [Lean functions](LeanVHDL/Evaluate.lean) infer the top only when
+the main tree contains exactly one entity. `trace` prepends the trees passed
+in `imports` to the main tree **after** choosing that top. A Lean `import`
+makes a definition available to Lean. Passing its tree in `imports` supplies
+the VHDL design units to the analyzer. A VHDL `use` clause then controls name
+visibility within a design unit. The [ALU bench](LeanVHDLTest/Examples/LeanFiles/Sequential/ALU/Bench.lean)
+uses all three mechanisms.
+
+## Two workers, one process body
+
+Put the following blocks in order in one Lean file. The two instances have
+different clock histories. Both enter `increment` at 5 ns, after only instance
+`a` has completed an earlier call. The wait inside the procedure makes the
+difference between an input copy, a caller variable and a scheduled output
+observable.
+
+```lean
+import LeanVHDL
+
+open LeanVHDL LeanVHDL.ResolvedCore
+
+set_option linter.style.emptyLine false in
+/-- Two instances of one process body suspend inside the same procedure. -/
+vhdl source where
+  entity cell is
+    port (
+      clk : in bit;
+      q : out integer := 0
+    );
+  end entity;
+
+  architecture rtl of cell is
+  begin
+    worker : process
+      variable n : integer := 0;
+
+      procedure increment(variable x : inout integer) is
+      begin
+        x := x + 1;
+        wait for 1 ns;
+      end procedure;
+    begin
+      wait until rising_edge(clk);
+      increment(n);
+      q <= n;
+    end process;
+  end architecture;
+
+  entity bench is
+  end entity;
+
+  architecture sim of bench is
+    signal clk_a, clk_b : bit;
+    signal qa, qb : integer := 0;
+  begin
+    clk_a <= '1' after 1 ns, '0' after 2 ns, '1' after 5 ns;
+    clk_b <= '1' after 5 ns;
+    a : entity work.cell port map (clk_a, qa);
+    b : entity work.cell port map (clk_b, qb);
+  end architecture;
+end vhdl
+
+#trace_vhdl source (top := "bench") (deltas := true)
+```
+
+### Predict the trace
+
+Each row describes the state **after** the processes have run in that
+cycle. A dash means that the procedure has no active call. The output
+columns are the effective values of the parent signals.
+
+| Time | What just happened | a.n | a.x | b.n | b.x | qa | qb |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 ns Δ0 | Both workers reach their first clock wait | 0 | – | 0 | – | 0 | 0 |
+| 1 ns Δ0 | A copies 0 into x, increments x and suspends | 0 | 1 | 0 | – | 0 | 0 |
+| 2 ns Δ0 | A returns, copies x into n and schedules q | 1 | – | 0 | – | 0 | 0 |
+| 2 ns Δ1 | The scheduled value propagates through the output port | 1 | – | 0 | – | 1 | 0 |
+| 5 ns Δ0 | A and B both increment their own x and suspend | 1 | 2 | 0 | 1 | 1 | 0 |
+| 6 ns Δ0 | Both procedures return and both workers schedule q | 2 | – | 1 | – | 1 | 0 |
+| 6 ns Δ1 | Both outputs become visible in the same update | 2 | – | 1 | – | 2 | 1 |
+
+At 2 ns the falling edge of `clk_a` coincides with the procedure timeout.
+The active wait at that instant is `wait for 1 ns`. After returning, the
+worker reaches the end of its process and restarts at the clock wait. It
+does not consume the same clock event again.
+
+### Inspect the suspended values
+
+The trace contains signals. Use the intermediate simulation state to see
+locals. The ten-step bound keeps this inspection finite if the example
+changes. It counts calls to `step`, independently of the 5 ns target.
+
+```lean
+/-- Inspect the two suspended frames at the end of the 5 ns update. -/
+def inspectWorkers : Result (List String) := do
+  let files : List SourceFile := [{name := "example", tree := source}]
+  let checked ← Semantic.Concurrent.elaborateFiles files {entity := "bench"}
+  let design := checked.design
+  let env := design.program.behavior.library.names
+  let mut state ← Simulation.start checked
+  let target := (Duration.of 5 .ns).timeFs
+  for _ in [:10] do
+    if state.trace.timeFs == target then break
+    state ← Simulation.step state
+  unless state.trace.timeFs == target do
+    errorAt {} .executionLimit "the example did not reach 5 ns"
+  let mut rows := []
+  for frame in state.processes, process in design.processes do
+    let .body _ := process.code | continue
+    let owner := design.instances[process.owner.index]!
+    for (id, value) in frame.locals do
+      let name := (← env.getDeclaration id).name.spelling
+      let .number n := value | continue
+      rows := s!"{owner.path}  {name} = {n}  (declaration {id.index})" :: rows
+  return rows.reverse
+
+#eval show IO Unit from do
+  let rows ← IO.ofExcept (inspectWorkers.mapError (fun errors => reprStr errors))
+  for row in rows do IO.println row
+```
+
+Expect rows with this relationship. The numeric IDs depend on the indexed
+source set, so compare them for equality within this run.
+
+```text
+bench.a.worker  x = 2  (declaration X)
+bench.a.worker  n = 1  (declaration N)
+bench.b.worker  x = 1  (declaration X)
+bench.b.worker  n = 0  (declaration N)
+```
+
+The two occurrences of X identify the same formal declaration. The two
+occurrences of N identify the same process variable declaration. X and N
+differ. The two processes have separate local lists. Looking up X in one
+list cannot fetch X from the other. The process and state arrays line up
+because `prepareProcesses` traverses the design in process ID order.
+
+### Which identity answers which question?
+
+| Question | Identity or location | Example |
+| --- | --- | --- |
+| Where did this syntax originate? | `Origin.source` and optional `CST.Span` | Both workers point to the same declaration of `n` |
+| Which declarations were visible? | `Names.Point` with `ScopeId` and an ordinal cutoff | The procedure body can see earlier process declarations |
+| What does this name denote? | `DeclId` in the analyzed library | The argument of `increment(n)` refers to N |
+| Which elaboration of the region is this? | `InstanceId` | `bench.a.worker` and `bench.b.worker` are distinct |
+| Which object was initialized? | `ObjectId` in `Design.objects` | Two variable objects refer to N and have different owners |
+| Which execution is suspended? | `ProcessId` indexing `State.processes` | Each has its own continuation and timeout |
+| What is the current variable value? | `ProcessState.locals` during suspension, interpreter locals while running | At 5 ns the two bindings for N hold 1 and 0 |
+| What is the current signal value? | A history slot for a scalar leaf, or several slots for a vector | The two `q` ports have separate effective values |
+| Whose future assignment is this? | Driver table position for a process and a `SignalLeaf` | The assignment to A's `q` updates A's queue |
+
+[Typed IDs](LeanVHDL/ResolvedCore/Basic.lean) distinguish index kinds in
+Lean. They are relative to the tables in one analysis or elaboration. The
+type of a `DeclId` alone cannot stop a caller from supplying an ID from a
+different library. Keep the corresponding environment with its IDs.
+
+## Source text and Lean quotations
+
+Two operations are called elaboration in this project. **Lean elaboration**
+turns a quotation into a Lean definition or term containing a concrete
+syntax tree. **VHDL elaboration** later specializes a typed design for a top
+entity, creates instances and allocates objects. Successfully defining
+`source` tells us that the quotation parsed. A call to `trace` or
+`evaluate` can still report a name, type, binding or execution error.
+
+1. [Syntax](LeanVHDL/VHDLFrontEnd/Syntax.lean) and
+   [Elab](LeanVHDL/VHDLFrontEnd/Elab.lean) handle the Lean surface forms.
+   A named design block creates a definition of type `CST.Tree`.
+   `#include_vhdl` emits a definition using `vhdl_file%`. Relative paths are
+   resolved from the enclosing Lean file. The [file reader](LeanVHDL/VHDLFrontEnd/File.lean)
+   tries UTF-8 first and falls back to Latin-1.
+2. The [lexer](LeanVHDL/VHDLFrontEnd/Lexer.lean) preserves spelling, comments
+   and whitespace. The [parser](LeanVHDL/VHDLFrontEnd/Parser.lean) groups tokens
+   into grammar productions. A name with parentheses can still need semantic
+   analysis to distinguish an indexed object from a function call.
+3. [`CST.Span`](LeanVHDL/VHDLFrontEnd/CST.lean) is a half-open interval of
+   zero-based UTF-8 byte offsets in the decoded source. Leading trivia belongs
+   to the token but falls outside its span. EOF owns trailing trivia.
+   `Origin.source` selects a source file by its position in the analysis
+   input. Preserve that order when formatting diagnostics.
+4. `elaborateSource` checks that reconstructing the tree gives the original
+   text. Up to 4,096 UTF-8 bytes it emits constructors. Larger quotations use
+   [`CST.Packed`](LeanVHDL/VHDLFrontEnd/Packed.lean) and must decode to the
+   original tree, including tokens and spans, before embedding.
+5. The CLI uses [`SourceFile.read`](LeanVHDL/ResolvedCore/Source.lean) to
+   decode and parse designs at run time. Both paths now have a tree, a source
+   name and a logical library, which defaults to `work`.
+
+For named blocks and includes, Lean records the source location after the
+definition is accepted. Source metadata is used for navigation. Simulation
+can still run on a computed tree with no editor location.
+
+## Visibility and name resolution
+
+### Build the index before allocating instances
+
+[`indexFiles`](LeanVHDL/ResolvedCore/Index.lean) builds a
+[`Units.Index`](LeanVHDL/ResolvedCore/Units.lean). It registers logical
+libraries and collects primary headers before secondary headers. It then
+visits unit dependencies, recording prerequisites before dependents and
+reporting a cycle if a unit is revisited on the active dependency stack.
+The index keeps the source trees for later passes.
+
+A secondary unit's context is nested under the primary unit's scope.
+This is how an architecture can refer to its entity's ports and a package
+body can refer to the public declarations. Each unit also has its own
+context for library bindings, imports and the implicit standard environment.
+A dependency-ordered index still retains source order for rules that depend
+on prior analysis. The index represents one batch of files.
+
+Ordinary analysis installs the [built-in package interfaces](LeanVHDL/Standard/README.md).
+The separate `indexStandardFiles` path indexes quoted standard units and
+expects the quoted STANDARD declaration in STD. The standard-source tests
+exercise this second path. Successful indexing of all 29 sources says
+nothing about executing every package body.
+
+### Decide which declaration a reference sees
+
+The [name environment](LeanVHDL/ResolvedCore/Names.lean) stores declarations
+and scopes in separate arrays. `Declaration.scope` is the declaring scope.
+`memberScope`, when present, is a region exposed by that declaration. A
+package name is declared in one region and exports members from another.
+
+1. Form a `Designator`. Basic identifiers compare case-insensitively.
+   Extended identifiers retain their spelling, including embedded dots.
+   Operator symbols and character literals have their own designators.
+2. Start at a `Point` containing the scope and the exclusive ordinal
+   cutoff `before`. A declaration site retains its `visibleAt` point.
+   All names in a grouped declaration share an initializer visibility point.
+   The earlier name in a group cannot change what the later initializer sees.
+3. Collect declarations and direct bindings visible before the cutoff.
+   Collect use-visible candidates separately. When walking to a parent, use
+   `min point.before (scope.parentLimit.getD scope.parentBefore)`. This
+   prevents a nested region from acquiring declarations added to its parent
+   after it opened. A later analysis overlay can supply an earlier limit.
+4. Apply hiding to homographs. A closer object can hide an outer object.
+   Distinct overload profiles can remain candidates. Directly visible
+   homographs take precedence over use-visible ones. Selected-name lookup
+   consults the exported region. A package's own imports do not become
+   exported package members merely because they are visible inside it.
+5. When hiding depends on an unresolved overload profile, the analyzer
+   can collect potential candidates and resolve their profiles before final
+   lookup. [`applyCandidates`](LeanVHDL/ResolvedCore/Semantic/Analyze.lean)
+   tries candidates from a common analysis state, taking the expected
+   result type and actual parameters into account. Ambiguity is a diagnostic.
+
+**Worked example.** The occurrence of `x` on each side of `x := x + 1`
+resolves to the procedure formal. The actual `n` in `increment(n)` resolves
+in the worker. Changing that formal's spelling to `n` would create a local
+homograph. The two declarations would still have distinct IDs. Runtime
+access uses the resolved IDs, so it never has to repeat a text lookup to
+choose between the two variables.
+
+## Typed declarations and statement bodies
+
+### Declarations and expressions
+
+[`Semantic.analyzeIndex`](LeanVHDL/ResolvedCore/Semantic/Analyze.lean)
+validates the index, bootstraps the library, resolves declarations and
+runs [`validateLibrary`](LeanVHDL/ResolvedCore/Semantic/Validate.lean).
+The [semantic model](LeanVHDL/ResolvedCore/Semantic/Model.lean) separates
+the following information.
+
+| Field or type | Decision it records |
+| --- | --- |
+| `TypeId` | Which nominal type an expression has |
+| `SubtypeId` | Which constraints and resolution information apply |
+| `Expr.term` | The resolved operation, reference, selection, call or other computation |
+| `Expr.staticness` | Whether evaluation can depend on elaboration or live values |
+| `Object.class_`, `parameterClass`, `mode` | Whether an object is a variable, signal or value parameter and where writes are permitted |
+| `Callable.parameters` and `result` | Formal order, modes, defaults, parameter declarations and optional result subtype |
+
+`resolveActuals` associates positional and named arguments, fills defaults
+and checks required object classes. `expectType` rejects incompatible
+nominal types and statically detectable constraint violations. It can wrap a
+value in `checkSubtype` for a later check. The wrapper has a consequence
+for `inout` calls. Reading a constrained actual must check its value.
+Writing back must still locate the underlying variable and enforce the
+caller's constraint. The [counter](LeanVHDLTest/Examples/LeanFiles/Sequential/Counter.lean)
+passes a variable constrained to 0 through 3 to an `integer` formal.
+
+### Sequential bodies
+
+[`Behavior.analyzeLibrary`](LeanVHDL/ResolvedCore/Semantic/Behavior/Analyze.lean)
+visits regions with sequential statements. A body has a scope, an owner,
+an origin and a list of typed statements. Its owner records the process's
+sensitivity and postponed flag or the subprogram declaration. A loop is
+part of its enclosing body and has its own scope ID for control transfers.
+
+The [statement representation](LeanVHDL/ResolvedCore/Semantic/Behavior/Model.lean)
+keeps `assignVariable` separate from `assignSignal`. The latter retains
+its delay mode and waveform. A wait keeps the on-list, condition and
+timeout separately. The analyzer resolves labelled `next` and `exit` to an
+enclosing loop scope before execution.
+
+[`Behavior.validateProgram`](LeanVHDL/ResolvedCore/Semantic/Behavior/Validate.lean)
+checks body coverage and ownership, targets and modes, statement typing,
+case choices and return types. It follows calls to check suspension in
+contexts that prohibit waiting. A sensitized process cannot hide a wait in
+a called procedure. A pure function cannot capture an external mutable
+object through a referenced subprogram. The explicit wait in the example's
+procedure is legal because the worker has no sensitivity list.
+
+A package specification and its completing body can use different
+declaration IDs. `Behavior.Program.bodyFor?` follows `completionOf` to find
+the body. Purity and suspension checks, elaboration-time function calls,
+driver discovery and simulation share this lookup. At a call site the
+body's own formal IDs bind the parameters used by its statements. See the
+[ALU package](LeanVHDLTest/Examples/LeanFiles/Sequential/ALU/Operations.lean)
+for a public function that calls a private helper.
+
+### Concurrent templates
+
+[`Concurrent.analyzeBehavior`](LeanVHDL/ResolvedCore/Semantic/Concurrent/Analyze.lean)
+builds typed regions, instance templates, binding rules and configurations
+from the pending concurrent regions. Analysis visits generate alternatives
+before selection. Elaboration later chooses which alternatives to instantiate.
+An invalid statement in an inactive branch can therefore fail analysis.
+
+The result of `Concurrent.analyzeFiles` is a reusable `Concurrent.Program`.
+[`elaborateProgram`](LeanVHDL/ResolvedCore/Semantic/Concurrent/API.lean)
+validates it before creating the hierarchy. This is the point at which a
+caller can reuse the same analysis with another `Top` or generic map.
+
+## Instance construction and drivers
+
+### Structural parents and lexical parents
+
+[`elaborateHierarchy`](LeanVHDL/ResolvedCore/Semantic/Concurrent/Elaborate.lean)
+selects an entity or configuration, chooses its architecture, specializes
+generic and port bindings, allocates declared objects and expands the
+active concurrent regions. Array bounds and generate iterations are now
+concrete for this instance. The [design model](LeanVHDL/ResolvedCore/Semantic/Concurrent/Model.lean)
+uses two parent fields because two different traversals are needed.
+
+| Link | Used for | In the worked example |
+| --- | --- | --- |
+| `Instance.parent` | Hierarchy, children and instance paths | A is a child of the bench |
+| `Instance.lexicalParent` | Finding an enclosing elaboration of a declaration | The worker can find A's ports. A fresh entity has no lexical parent |
+| `BoundExpr.owner` | Evaluating an actual expression in its original environment | The actual `clk_a` belongs to the bench |
+
+[`findObject`](LeanVHDL/ResolvedCore/Semantic/Concurrent/Evaluate.lean)
+starts at the given owner and follows lexical parents, comparing declaration
+IDs. The hierarchy parent of an entity cannot leak its private variables
+into the child. `typeIdentity` similarly qualifies a locally declared type
+with its defining instance where applicable. Instances of a generated
+region can have distinct nominal types while references to a package type
+can share an identity.
+
+Every explicit process becomes an instance with its own scope and objects.
+The elaborator initializes its declarations once. `Object.initial` is the
+starting value. The mutable binding lives in the individual process. Default
+values, generic specialization and static expressions use the bounded
+elaboration evaluator. A live signal read during simulation instead reads
+the current activation snapshot.
+
+### Three ways to obtain a process
+
+| `ProcessCode` | Origin | Owner and sensitivity |
+| --- | --- | --- |
+| `body` | An explicit process statement | A process instance with its own scope, sensitivity and postponed flag |
+| `equivalent` | A concurrent statement represented as sequential behavior | The enclosing instance with sensitivity derived from the statement |
+| `association` | A port expression requiring an implicit assignment | The target environment and a separately bound caller expression |
+
+Direct port associations connect leaves. A dynamic input expression or
+an explicit `inertial` input can introduce an implicit assignment process.
+For that process the right-hand side and its sensitivity use the actual's
+owner, while the destination is selected in the target environment.
+This distinction affects both where values come from and when they arrive.
+
+### Allocate drivers before running any code
+
+[`discoverDrivers`](LeanVHDL/ResolvedCore/Semantic/Concurrent/Drivers.lean)
+walks potential signal targets through branches, alternatives, loops and
+procedure calls. Procedure aliases are followed back to the caller. A
+`SignalLeaf` combines an object with a path of element or field positions.
+[Selection](LeanVHDL/ResolvedCore/Semantic/Concurrent/Signals.lean) converts
+declared indices to positions, so position zero denotes the leftmost
+element in either array direction.
+
+- Multiple assignments by the same process to the same scalar leaf share
+  one driver. Taking a different branch changes the transactions on it.
+- Different processes assigning the same leaf contribute different drivers.
+  Variables create no drivers. Calling a procedure does not create a process.
+- A port can itself contribute a source to an actual. Count sources at
+  each boundary, including ports whose bodies make no assignment.
+  A resolved output can combine several drivers before contributing one
+  source to its actual. Unresolved signals reject multiple sources.
+- Driver discovery can use the longest static prefix for a dynamic target.
+  The current simulator requires static signal selections. Successful
+  driver analysis alone does not establish that the target can be simulated.
+
+[`checkDesign`](LeanVHDL/ResolvedCore/Semantic/Concurrent/Validate.lean)
+checks the assembled hierarchy before either execution path receives it.
+Among other checks it verifies parent and member relationships, owner
+scopes, instance-qualified types, initial values, connection validity,
+process origins and sensitivity. It recomputes the driver set and checks
+source conflicts. Recomputing with the same discovery algorithm can catch
+a corrupted table. A systematic bug in that algorithm could survive both
+passes, which is why the independent behavioral tests matter.
+
+## Process compilation and storage
+
+[`Simulation.start`](LeanVHDL/Simulation/Scheduler.lean) takes the checked
+design through two preparation passes. The first assigns signal slots and
+routes. The second can then turn signal references in any process into
+reads of those slots. Both passes can reject constructs outside the
+executable subset.
+
+### Storage layout
+
+[`prepareNetwork`](LeanVHDL/Simulation/Network.lean) visits objects in design
+order. A signal occupies one history slot per scalar leaf. For a supported
+vector, `Kernel.slot` adds its element position to the object's base offset.
+A range of `7 downto 0` puts element 7 at offset zero. Treating the VHDL
+index as a position would reverse the vector.
+
+The [simulation structures](LeanVHDL/Simulation/Basic.lean) keep distinct
+tables because one signal may have several drivers, and each driver may
+have many future transactions.
+
+| Where to look | Index | What lives there |
+| --- | --- | --- |
+| `kernel.design.objects` | Object ID | Instance, declaration, subtype and initial value |
+| `state.values` | Object ID | Effective signal value, including a reconstructed vector. Other entries retain their initial values |
+| `state.history` | Signal slot | Current and previous values, last event and last activity. Implicit signals follow the explicit leaves |
+| `state.drivers` | Driver index | Current contribution of one source to one leaf |
+| `state.pending` | Driver index | Ordered future transactions for that contribution |
+| `state.timers` | Implicit signal index | Pending attribute updates |
+| `state.processes` | Process ID | Instructions, remaining work, locals, wait condition, sensitivity, deadline and postponed status |
+| `process.locals` | Declaration ID within this process | Current value of a process variable, loop parameter, subprogram parameter or local |
+
+`processLocals` seeds the process variables from the owning instance once.
+`Locals` is a list of declaration and value pairs with newer bindings first.
+A read uses the declaration selected during analysis. Spelling plays no
+part in this lookup. Searching `state.values` for the example's `n` would
+report its initial value even after a successful increment.
+
+### From typed statements to instructions
+
+[`prepareProcesses`](LeanVHDL/Simulation/Process.lean) compiles each process
+in ID order. The [compiler context](LeanVHDL/Simulation/Bindings.lean)
+keeps the process ID for driver lookup and the current instance for object
+lookup. It also tracks object subtypes, loop parameters, signal formal
+bindings and the active chain of subprogram bodies.
+
+A compiled `ReadValue` takes a signal snapshot and the current locals.
+This defers reading `n` until the instruction executes. A variable target
+computes a `WriteValue`, which takes a value and returns updated locals
+after checking the target constraints. A signal assignment identifies
+the process's driver indices and produces a queue update. Compiling a
+statement fixes how to find the data while leaving the values free to
+change between executions.
+
+### How a process wakes up
+
+| Source form | Compiled behavior |
+| --- | --- |
+| `process(a, b)` | Append a suspension on the selected slots of `a` and `b` |
+| `process(all)` | Append a suspension on the deduplicated set of slots read by the body |
+| `process` without a list | Execute explicit waits, including waits inside called procedures |
+| `wait on a until b for t` | Listen to `a`, test `b` on an event, and save an absolute deadline |
+| `wait until b` | Derive sensitivity from signal reads in `b` |
+| `wait for t` | Resume at the deadline, advancing one delta for zero duration |
+| `wait` alone | Suspend indefinitely |
+
+For `process(all)`, `readSet` examines alternatives even if they did not
+run during the last activation. It includes selectors, bounds, loop tests,
+conditional transfers, variable assignments, and delay and rejection
+expressions. It also descends into called procedures, including local
+initializers, with signal formals bound to the caller's signals. Otherwise
+a change visible only inside a procedure could leave the process asleep.
+
+[Equivalent concurrent statements](LeanVHDL/ResolvedCore/Semantic/Concurrent/Sensitivity.lean)
+have their own sensitivity rules. For example, a concurrent assignment
+does not wake solely because a signal in an `after` expression changed.
+An implicit signal such as `a'stable(5 ns)` can change on expiry even
+when `a` is idle. Its reader listens to the implicit signal's slot.
+
+## Execution and suspension
+
+[`ProcessState.resume`](LeanVHDL/Simulation/Execute.lean) runs one activation.
+The immutable `body` is the restart point. The list `rest` holds the work
+still to do. Each instruction consumes budget, removes itself from the
+front and can prepend more instructions. A branch prepends its selected
+arm. A `case` evaluates its selector once and prepends the matching arm.
+Reaching the end of a process restarts its body with the current locals.
+
+A variable assignment evaluates the expression and updates the binding
+during this activation. A subsequent statement sees that change. For an
+overlapping slice assignment the right-hand side is available before the
+destination is replaced. A signal read continues to see the activation's
+snapshot, even if a previous instruction has scheduled a transaction.
+
+### Scope entry and exit
+
+A loop or call saves the length of the outer bindings. New bindings go
+at the front. On exit, `leave` drops the excess prefix of the **current**
+list. Restoring a saved copy of the old list would undo assignments made
+to an outer variable inside the loop or procedure.
+
+- A `for` loop computes its bounds on entry. A null range skips the body.
+  Each iteration binds the parameter in the declared direction and leaves
+  an `endLoop` instruction carrying the loop scope and remaining iterations.
+  A `while` loop schedules its test again at the end of the body.
+- A taken `next` or `exit` searches the continuation for the `endLoop`
+  with the resolved scope ID. Both drop bindings through that scope.
+  `next` schedules the continuation of the selected loop. `exit` continues
+  after it. An inner loop with another label cannot intercept the transfer.
+- Entering a procedure prepends its instructions and an `endCall` marker
+  before the caller's remaining statements. A bare `return` skips to that
+  marker. This gives early return and ordinary completion the same
+  cleanup and copy-back behavior.
+
+### Values and signal identities across a call
+
+[`subprogram`](LeanVHDL/Simulation/Bindings.lean) resolves the body and
+uses its formal declarations. A package specification and body can give
+the same parameter different declaration IDs. Binding the specification's
+ID would leave the body's reference unbound.
+
+1. Evaluate constant inputs and variable inputs in the caller's environment.
+   An `inout` variable starts with its actual value. An `out` variable
+   starts with its subtype default. Check each value against the formal.
+2. For each writable variable actual, prepare a destination in the caller.
+   For `p(v(i))`, the selected position is fixed on entry. A change to `i`
+   during the call cannot redirect the result. Supported targets include
+   a whole variable, an indexed element and a static slice.
+3. Bind signal inputs to observations and writable signal parameters to
+   the selected signal leaves. This preserves signal identity, including
+   activity and events. A write uses the calling process's drivers.
+4. Initialize local constants and variables in declaration order on every
+   call. An initializer can use a previously initialized binding.
+5. On suspension, save the locals and the remaining instructions, including
+   `endCall`. On return, recover the caller bindings, read each output from
+   the callee bindings and apply its saved writer to the caller. The actual's
+   constraints are checked when writing back.
+
+At 5 ns, A's continuation still contains the end of `increment`, its call
+marker and `q <= n`. The active `x` is 2. At 6 ns, `endCall` writes 2 to
+`n` before the assignment reads it. Restarting at the process entry on
+timeout would lose both the copy-back and the assignment.
+
+`runFunction` uses the same interpreter synchronously with a fresh frame
+and the caller's remaining instruction budget. Returning a value completes
+the expression. Reaching the end without a value gives `missingReturn`.
+A function cannot suspend or schedule a signal assignment here. The
+simulator rejects recursive calls and impure functions in this subset.
+
+## Signal updates and scheduling
+
+### Build the projected waveform
+
+At a signal assignment the process evaluates the waveform values, delays
+and rejection limit using its current locals and snapshot. It converts
+delays to absolute femtoseconds and separates a vector into transactions
+for the selected drivers. A later change to a variable cannot change a
+transaction already evaluated.
+
+[`Transaction.project`](LeanVHDL/Simulation/Projection.lean) updates one
+driver's future queue at a time. Let `T` be the time of the first new
+transaction.
+
+1. Discard old pending transactions at or after `T`.
+2. Transport retains all earlier ones. For inertial delay the default
+   rejection interval is the first delay. An explicit limit must fit that
+   delay. Keep old transactions strictly before `T - reject`, plus the
+   uninterrupted suffix of earlier transactions whose values match the
+   first new value.
+3. Append the entire new waveform. The marking rule applies to old pending
+   transactions. A short pulse written within one new waveform survives.
+
+A committed driver value lives outside this queue. A new assignment cannot
+cancel a transaction that has already taken effect. Two different drivers
+of a resolved signal also cannot cancel each other's future transactions.
+
+### One simulation cycle
+
+[Initialization](LeanVHDL/Simulation/Scheduler.lean) sets the driver values,
+propagates the network, creates histories and implicit signals, and runs all
+ordinary processes followed by all postponed processes. Every process gets
+this first activation, including processes with sensitivity lists. Writes
+scheduled for time zero become visible on a later delta.
+
+Each call to `step` then performs the following operations in order.
+
+1. **Choose the instant.** `State.nextTime?` takes the minimum across driver
+   queues, attribute timers and process deadlines. An empty set leaves the
+   state unchanged. At the same physical time increment the delta. At a
+   later time start at delta zero.
+2. **Commit the batch.** Consume all driver transactions due at that time
+   before computing any new effective values. Track which drivers were
+   active even if they drove their previous values.
+3. **Propagate through ports.** Direct connections require the actual
+   before the formal in the network. A reverse pass combines driving
+   contributions toward the parent. A forward pass distributes effective
+   values to input and bidirectional ports. A direct connection therefore
+   adds no delta. In the example both parent outputs change at 6 ns Δ1.
+4. **Record activity and events.** [History](LeanVHDL/Simulation/History.lean)
+   records activity for a driven leaf and an event only for a change of
+   effective value. A write of the existing value matters for `'active`
+   and `'quiet` even when no waveform transition is visible.
+5. **Update implicit signals.** [Attribute handling](LeanVHDL/Simulation/Implicit.lean)
+   shares slots for equivalent observations and processes dependencies in
+   order. `'stable` reacts to events and `'quiet` to activity. A fresh trigger
+   at an expiry takes precedence over restoration. A zero interval restores
+   on a later delta. `'delayed` queues delayed changes and `'transaction`
+   toggles once per active cycle.
+6. **Resume eligible processes.** Construct one snapshot of the instant,
+   histories and current drivers. A due timeout resumes the process.
+   Otherwise a sensitivity event is required and the wait condition, if
+   present, must hold. A false condition leaves the original deadline in
+   place. Several causes in one cycle produce one activation. Processes
+   see the same signal values while their assignments update future queues.
+7. **Finish postponed work.** A triggered postponed process becomes ready
+   and loses its old timeout. Its readiness survives intervening deltas,
+   even if the condition later becomes false. Run it once when ordinary
+   work at this time settles. After initialization, a postponed process
+   that would force another immediate delta gives `postponedDelta`.
+
+[`Simulation.run`](LeanVHDL/Simulation.lean) repeats this cycle until the
+design is quiescent or the next event would exceed `untilFs`. It completes
+all deltas at the requested time. If the bound falls between updates,
+the trace includes an observation at the bound. Quiescence can finish a
+run earlier.
+
+`maxStatements` bounds execution within an activation, `maxDeltas` bounds
+successive updates at one physical time and `maxSteps` bounds the whole
+run. These distinguish a loop that never waits, a circuit oscillating at
+zero delay and a continuously running clock. Exhaustion is a diagnostic.
+A deliberate time limit is a successful observation window.
+
+## Traces and the Infoview
+
+A [`Trace`](LeanVHDL/Simulation/Basic.lean) stores each signal's initial
+value, a sparse array of effective changes, and the instants reached by
+the scheduler. At 6 ns Δ0 the example has an instant but no output change.
+Looking only at changes would hide the activation that scheduled the outputs.
+
+Use `Trace.history` for timed changes including the initial value.
+`Trace.samples` is the zero-time delta view. `Trace.signal?` accepts an
+unambiguous short name or a full path. Here `q` is ambiguous. Use
+`bench.a.q` or `bench.b.q` to select a particular port.
+
+[`#trace_vhdl`](LeanVHDL/Widgets/Waveform.lean) obtains the trace once.
+The [viewer](LeanVHDL/Widgets/Viewer.lean) uses instants and sparse changes
+to construct rows. The display can collapse deltas to settled physical
+times or expose intermediate changes. Zooming, moving a measurement
+cursor or changing units does not execute VHDL again. Femtosecond counts
+cross the JavaScript boundary as strings to preserve integer precision.
+
+[Navigation](LeanVHDL/Widgets/Navigation.lean) matches each signal's origin
+to the corresponding input design and translates source offsets to editor
+UTF-16 positions. A named design can come from another Lean module.
+Without source location information the signal can still be displayed.
+
+## Combinational evaluation
+
+[`Netlist.compileSources`](LeanVHDL/CircuitIR/Netlist/Evaluate.lean)
+elaborates the inputs and passes the checked hierarchy to
+[`generate`](LeanVHDL/CircuitIR/Netlist/Generate.lean). The extractor
+catalogues nets, follows connections, identifies top inputs and known
+initial values, and lowers supported processes to gates. It orders the
+gates by dependency and checks that every requested output is available.
+Unbound components, unsupported state, conflicting drivers or a dependency
+cycle can prevent extraction. The waiting workers require simulation.
+
+[`Netlist.Checked`](LeanVHDL/CircuitIR/Netlist/Model.lean) carries a
+successful validation result and evidence about links, gate ordering,
+input lookup and read-only inputs. `Program.evalBits` applies a flattened
+binary input vector and returns the output bits. A separate
+[`Checked.circuit`](LeanVHDL/CircuitIR/Netlist/Circuit.lean) operation
+uses a delay policy to construct a typed circuit. Neither operation
+implements the scheduler's waits or delta cycles.
+
+## What the checks establish
+
+There are three different kinds of evidence in this pipeline.
+
+1. **Lean types and proofs.** Distinct ID types prevent passing an object
+   ID where a process ID is required. `CheckedLibrary.wellTyped`,
+   `CheckedProgram.wellTyped` and `CheckedDesign.wellFormed` record success
+   of their respective validators. The netlist also carries the structural
+   properties above. A successful validator establishes the conditions that
+   validator checks. It cannot establish that a missing rule was enforced.
+2. **Executable checks.** Resolution must find a compatible declaration.
+   Elaboration must find the right instance and legal sources. Simulation
+   checks value constraints, selected positions, copy-back destinations,
+   wait legality and execution limits as those operations occur. A test
+   that never enters a branch may never exercise its runtime checks.
+3. **Regression evidence.** The suites compare observable values, ordered
+   events, diagnostics and internal structures. Some tests also mutate
+   accepted structures and require the validators to reject them. There
+   is no end-to-end proof that every accepted VHDL-2008 design has the
+   language-defined behavior at every simulation instant.
+
+### Where to look when a result is wrong
+
+| Symptom or risk | First check | Regression suite |
+| --- | --- | --- |
+| A later declaration hides an earlier use | Scope, visibility point, imports and overload candidates | [Names](LeanVHDLTest/ResolvedCore/Names.lean) |
+| The right name has the wrong type or bounds | Nominal type IDs, subtypes and corrupted library entries | [Semantic](LeanVHDLTest/ResolvedCore/Semantic.lean) |
+| A function reads a forbidden outer object or a wait slips through a call | Body owner, purity and suspension analysis | [Behavior](LeanVHDLTest/ResolvedCore/Behavior.lean) |
+| Two instances share a value or a generate selects the wrong constant | Lexical parent, process owner, object IDs and per-instance subtypes | [Concurrent](LeanVHDLTest/ResolvedCore/Concurrent.lean) |
+| A variable resets on wake-up or an early return drops a write | `locals`, `rest`, the nearest `endCall` and saved destinations | [Sequential](LeanVHDLTest/Simulation/Sequential.lean), especially `suspendedCall`, `loops`, `vectors`, `lexicalScope` and `diagnostics` |
+| A parent output lags by a delta or reads the wrong vector element | Port routes, source counts and left-to-right leaf positions | [Clocked](LeanVHDLTest/Simulation/Clocked.lean) |
+| A pulse disappears or an assignment cancels another source's transaction | Driver index, projection cutoff and already committed values | [Delay](LeanVHDLTest/Simulation/Delay.lean) |
+| A process wakes twice or misses an attribute expiry | Event versus activity, deadlines and postponed readiness | [Scheduling](LeanVHDLTest/Simulation/Scheduling.lean) |
+| A correct trace looks wrong in the Infoview | Sparse events, visible instants, units and source mapping | [Viewer](LeanVHDLTest/Simulation/Viewer.lean) |
+| Combinational evaluation accepts an unsupported circuit | Dependency order, drivers, aliases and available outputs | [Netlist](LeanVHDLTest/CircuitIR/Netlist.lean) |
+
+For a change to scope or suspension, start with the smallest design that
+distinguishes the possible outcomes. Give two instances different input
+histories. Observe both just before a wait, while suspended and after
+resumption. Check the caller and formal separately, then check the time
+**and delta** of the resulting signal change. Equal final values alone
+can hide an incorrect wake-up or an extra cycle.
+
+Run [the native suites](ImplementationNotes.md#building-and-testing) with
+`lake test`. The two Lean blocks in this guide are a separate inspection
+example. From the repository root, after `lake build`, check them together
+with the following command.
+
+```sh
+sed -n '/^```lean$/,/^```$/p' CompilationPipeline.md | sed '/^```/d' | lake env lean --stdin
+```
+
+Compare the printed signal table and four local bindings to the
+[predicted trace](#predict-the-trace) and [suspended values](#inspect-the-suspended-values).
+For questions about reference simulator behavior, keep the expected language
+rule, observed output and project decision together in the
+[comparison record](VHDL2008StandardVsGHDL.md).

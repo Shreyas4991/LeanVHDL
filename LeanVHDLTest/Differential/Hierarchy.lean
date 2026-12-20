@@ -5,7 +5,7 @@ Authors: LeanVHDL Contributors
 -/
 
 import LeanVHDLTest.Differential.HierarchyCases
-import LeanVHDL.ResolvedCore.Semantic.Concurrent
+import LeanVHDL.ResolvedCore.Semantic.Concurrent.API
 
 /-!
 # Comparing elaborated VHDL hierarchies

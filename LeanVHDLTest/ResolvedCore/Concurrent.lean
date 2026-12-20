@@ -7,9 +7,9 @@ This file is part of LeanVHDL and is licensed under the GNU General Public
 License v3.0. See LICENSE in the project root for the full license text.
 -/
 
-import LeanVHDL.VHDLFrontEnd
-import LeanVHDL.ResolvedCore.Semantic.Concurrent
-import LeanVHDL.ResolvedCore.Tests.Fixtures
+import LeanVHDL.VHDLFrontEnd.Elab
+import LeanVHDL.ResolvedCore.Semantic.Concurrent.API
+import LeanVHDLTest.ResolvedCore.Fixtures
 
 /-!
 # Hierarchy elaboration tests

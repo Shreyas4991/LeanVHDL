@@ -4,7 +4,7 @@ SPDX-License-Identifier: GPL-3.0-only
 Authors: LeanVHDL Contributors
 -/
 
-import LeanVHDL.ResolvedCore.Semantic.Behavior
+import LeanVHDL.ResolvedCore.Semantic.Behavior.Analyze
 import LeanVHDL.Standard.Sources
 
 /-!

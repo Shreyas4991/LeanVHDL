@@ -33,3 +33,6 @@ jobs:
           use-github-cache: "true"
           build: "true"
           test: "true"
+
+      - name: Check generated library imports
+        run: lake exe mk_all --check

@@ -4,7 +4,7 @@ SPDX-License-Identifier: GPL-3.0-only
 Authors: LeanVHDL Contributors
 -/
 
-import LeanVHDL.VHDLFrontEnd
+import LeanVHDL.VHDLFrontEnd.Elab
 import LeanVHDL.Simulation.Basic
 
 /-!

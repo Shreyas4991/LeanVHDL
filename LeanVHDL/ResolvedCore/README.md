@@ -9,7 +9,7 @@ SPDX-License-Identifier: GPL-3.0-only
 The target is full VHDL-2008, including testbenches. This folder separates source
 library/declaration analysis from hierarchy elaboration and from the concrete
 parser in `LeanVHDL/VHDLFrontEnd`. Full language support is not complete. Import
-`LeanVHDL.ResolvedCore` for the public API:
+`LeanVHDL` for the public API.
 
 ## General concurrent analysis and elaboration
 
@@ -64,7 +64,8 @@ semantic analyzer. [`indexStandardFiles`](../Standard/README.md#indexing-the-quo
 builds a separate declaration index from the quoted STD.STANDARD package and
 other supplied units. It keeps type-dependent work pending.
 
-The [test fixtures](Tests/Fixtures.lean) include a package body, nested scopes and a waiting process.
+The [test fixtures](../../LeanVHDLTest/ResolvedCore/Fixtures.lean) include a package body,
+nested scopes and a waiting process.
 
 The existing scalar pipeline now carries this index in `Analysis.unitIndex` and
 also exposes separate entry points:
@@ -85,7 +86,7 @@ has not yet been replaced by general behavioral analysis.
 declarations without selecting a top or instantiating hardware.
 `Semantic.analyzeIndex` reuses an existing index. `Semantic.analyzeCheckedFiles`
 returns a `CheckedLibrary` carrying evidence that the independent validator
-accepted the result. Import `LeanVHDL.ResolvedCore` for these APIs.
+accepted the result. Import `LeanVHDL` for these APIs.
 
 ```lean
 open LeanVHDL.ResolvedCore
@@ -220,7 +221,7 @@ The behavioral and concurrent tests share a testbench with a suspending procedur
 | `Semantic/Behavior/Model.lean` | Typed statements, loops, suspension, transactions, and source bodies |
 | `Semantic/Behavior/Analyze.lean` | Process/subprogram body analysis and procedure calls |
 | `Semantic/Behavior/Validate.lean` | Body invariants, case coverage, purity/suspension effects, and `CheckedProgram` |
-| `Tests/Semantic.lean` | General semantic acceptance/rejection and corruption regressions |
+| [Semantic tests](../../LeanVHDLTest/ResolvedCore/Semantic.lean) | General semantic acceptance/rejection and corruption regressions |
 | `Basic.lean` | Typed reference IDs, type/subtype and overload tables, typed expressions, objects, processes, drivers, instances, bindings, source locations |
 | `Logic.lean` | Nine-valued scalar IEEE 1164 logic, resolution, and edge predicates |
 | `Prelude.lean` | Scalar STANDARD/1164 signatures, pure primitive evaluation, exact TIME units |
@@ -229,7 +230,7 @@ The behavioral and concurrent tests share a testbench with a suspending procedur
 | `Elaborate.lean` | Component/direct-entity binding, port maps, hierarchy expansion, statement resolution, driver allocation |
 | `Validate.lean` | Independent executable invariant checker and `CheckedDesign` |
 | `API.lean` | Checked elaboration entry points and diagnostic rendering |
-| `Tests.lean` | Whole-design, accepted/rejected fixture, standard-logic, and corruption tests |
+| [Scalar tests](../../LeanVHDLTest/ResolvedCore/Scalar.lean) | Whole-design, accepted/rejected fixture, standard-logic, and corruption tests |
 
 A `Design` owns tables of types, subtypes, subprograms, objects, instances,
 processes, and drivers. Every core expression carries a base type and source
