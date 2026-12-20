@@ -20,14 +20,14 @@ namespace LeanVHDLTest.Include
 open LeanVHDL.CircuitIR.Netlist
 
 /-- The file stem becomes the Lean declaration name in this namespace. -/
-#include_vhdl "Examples/VHDLfiles/half_adder.vhdl"
+#include_vhdl "../Examples/VHDLfiles/half_adder.vhdl"
 
 /-- A second inclusion can choose a different name for the same design. -/
-#include_vhdl "Examples/VHDLfiles/half_adder.vhdl" as dut
+#include_vhdl "../Examples/VHDLfiles/half_adder.vhdl" as dut
 
 example : half_adder = dut := rfl
 
-example : dut = (vhdl_file% "Examples/VHDLfiles/half_adder.vhdl") := rfl
+example : dut = (vhdl_file% "../Examples/VHDLfiles/half_adder.vhdl") := rfl
 
 /-- info: 01 -/
 #guard_msgs in

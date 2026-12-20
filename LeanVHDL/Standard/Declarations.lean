@@ -98,8 +98,8 @@ def Standard.install (index : Units.Index) : Result Units.Index := do
       names := env
   let some (_, standardScope) := packages.find? (fun (name, _) => name == "std.standard")
     | errorAt {} .invalidCore "missing STANDARD package"
-  for unit in ["fs", "ps", "ns", "us", "ms", "sec", "min", "hr"] do
-    let (_, env) ← names.declare standardScope (.identifier (.basic unit)) .physicalUnit
+  for unit in TimeUnit.all do
+    let (_, env) ← names.declare standardScope (.identifier (.basic unit.symbol)) .physicalUnit
     names := env
   for code in [:256] do
     let (_, env) ← names.declare standardScope (.characterLiteral (Char.ofNat code)) .enumerationLiteral {}

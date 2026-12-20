@@ -4,10 +4,12 @@ SPDX-License-Identifier: GPL-3.0-only
 Authors: Shreyas Srinivas
 -/
 
+import LeanVHDL.ResolvedCore.Tests.Fixtures
+import LeanVHDLTest.Examples.LeanFiles.Clock
 import LeanVHDLTest.Examples.LeanFiles.DeltaChain
 
 /-!
-# Delta-cycle simulation tests
+# Timed and delta-cycle simulation tests
 
 The examples start from VHDL quotations and exercise initialization, process
 suspension, driver updates, port propagation and bounded execution. Separate
@@ -50,6 +52,28 @@ bench.c   0   0   0   1
 -/
 #guard_msgs in
 #trace_vhdl Examples.DeltaChain.source "c" (top := "bench")
+
+/--
+info: Time       0 ns  5 ns  10 ns
+bench.clk     0     1      0
+-/
+#guard_msgs in
+#trace_vhdl Examples.Clock.source "clk" (top := "bench") (until := 10 ns)
+
+/--
+info: Time       0 ns  5 ns  10 ns  12.5 ns
+bench.clk     0     1      0        0
+-/
+#guard_msgs in
+#trace_vhdl Examples.Clock.source "clk" (unit := NS) (until := 0.0125 us)
+
+/-- error: stop time must be a whole number of femtoseconds -/
+#guard_msgs in
+#trace_vhdl Examples.Clock.source (until := 0.1 fs)
+
+/-- error: expected fs, ps, ns, us, ms, sec, min or hr -/
+#guard_msgs in
+#trace_vhdl Examples.Clock.source (unit := ticks)
 
 /-- The terminal and Infoview use the same labels and effective values.
 A process ending in a wait on a signal resumes when that signal changes. -/
@@ -174,7 +198,123 @@ private def hierarchy : IO Unit := do
   checkBits trace "bench.b" [(0, 0), (2, 1)]
   checkBits trace "bench.c" [(0, 0), (2, 1), (3, 0)]
 
-/-- Check bounded feedback, unsupported timing and run-time subtype constraints. -/
+/-- The shared bench suspends inside a procedure twice per loop iteration.
+Its last wake-up advances time one nanosecond past the final signal event. -/
+private def timedBench : IO Unit := do
+  let trace ← must (Simulation.runFiles Fixtures.bench {entity := "bench"})
+  ensure (trace.completion == .quiescent && trace.timeFs == 12000000)
+    "procedure did not return to the final indefinite wait at 12 ns"
+  let expected := [(0, 0), (1, 1), (3, 0), (5, 1), (7, 0), (9, 1), (11, 0)]
+  let samples := expected.map fun (ns, b) =>
+    (Simulation.Instant.mk (ns * 1000000) 0, Semantic.Value.enumeration b)
+  ensure (trace.history "trigger" == some samples && trace.events.size == 6)
+    "transport waveform lost a call or iteration"
+  ensure (trace.samples "trigger" == none) "discarded physical time from a timed trace"
+  let limits := Simulation.Limits.untilTime (.of 4500 .ps)
+  let early ← IO.ofExcept (LeanVHDL.trace Fixtures.benchDesign (limits := limits))
+  ensure (early.completion == .timeLimit && early.timeFs == 4500000 &&
+    early.events == trace.events.extract 0 2) "incorrect stop between scheduled instants"
+
+/-- A physical time limit includes all deltas of the last clock edge. -/
+private def clock : IO Unit := do
+  let checked ← elaborate Examples.Clock.source
+  let trace ← must (Simulation.run checked {untilFs := some 100000000, maxDeltas := 1})
+  ensure (trace.completion == .timeLimit && trace.timeFs == 100000000 && trace.lastDelta == 1)
+    "clock stopped before the final delta"
+  let samples := (List.range 21).map fun i =>
+    (Simulation.Instant.mk (i * 5000000) 0, Semantic.Value.enumeration (i % 2))
+  ensure (trace.history "clk" == some samples) "unexpected clock period"
+  let mirror := samples.map fun (t, v) => ({t with delta := if t.timeFs == 0 then 0 else 1}, v)
+  ensure (trace.history "mirror" == some mirror) "clock copy lost its propagation delta"
+  let settled ← IO.ofExcept (Widgets.Waveform.ofTrace trace)
+  let expanded ← IO.ofExcept (Widgets.Waveform.ofTrace trace none (some true))
+  ensure (settled.ticks.size == 21 && settled.ticks.back!.label == "100 ns" &&
+    expanded.ticks.size == 42 && expanded.ticks.back!.label == "100 ns Δ1")
+    "physical time and delta views disagree"
+  let scaled ← IO.ofExcept (Widgets.Waveform.ofTrace trace (unit := some .us))
+  ensure (settled.ticks[0]!.label == "0 ns" && expanded.ticks[0]!.label == "0 ns Δ0" &&
+    scaled.ticks[0]!.label == "0 us" && scaled.ticks[1]!.label == "0.005 us" &&
+    scaled.ticks.map (·.timeFs) == settled.ticks.map (·.timeFs))
+    "display unit changed the time axis or lost precision"
+  ensure (trace.elapsed.inUnit .us == 1 / 10 && trace.events[0]!.time.inUnit .ps == 5000)
+    "incorrect conversion of trace times"
+  let zero ← must (Simulation.run checked (.untilTime 0))
+  ensure (zero.completion == .timeLimit && zero.timeFs == 0 && zero.lastDelta == 1)
+    "stop at zero skipped initialization deltas"
+  discard (rejects .executionLimit (Simulation.run checked {maxSteps := 8}))
+
+/-- Transport assignments retain earlier updates and replace the projected
+suffix. A process resuming at the same time observes the updated signal. -/
+private def transactions : IO Unit := do
+  let checked ← elaborate ([vhdl|
+    entity bench is end;
+    architecture sim of bench is signal x, y : bit; begin
+      process begin
+        x <= transport '1' after 5 ps, '0' after 9 ps, '1' after 11 ps;
+        x <= transport '0' after 8 ps;
+        wait for 5 ps;
+        y <= x;
+        wait;
+      end process;
+    end;
+  |])
+  let trace ← must (Simulation.run checked)
+  ensure (trace.events.map (fun e => (e.timeFs, e.delta)) == #[(5000, 0), (5000, 1), (8000, 0)])
+    "transaction replacement or simultaneous timeout ordering failed"
+  ensure (trace.timeFs == 8000 && trace.completion == .quiescent)
+    "cancelled transaction advanced time"
+
+/-- An early event cancels the previous timeout. A transport assignment
+propagates a short pulse while default inertial delay rejects it. -/
+private def pulse : IO Unit := do
+  let checked ← elaborate ([vhdl|
+    entity bench is end;
+    architecture sim of bench is signal x, passed, filtered, seen : bit; begin
+      x <= transport '1' after 1 ns, '0' after 2 ns;
+      passed <= transport x after 3 ns;
+      filtered <= x after 3 ns;
+      process begin
+        wait on x for 10 ns;
+        seen <= x;
+        wait;
+      end process;
+    end;
+  |])
+  let trace ← must (Simulation.run checked)
+  ensure (trace.timeFs == 5000000 && trace.completion == .quiescent)
+    "stale timeout advanced physical time"
+  let times (name : String) := (trace.history name).map fun samples =>
+    samples.map (fun (t, _) => (t.timeFs, t.delta))
+  ensure (times "passed" == some [(0, 0), (4000000, 0), (5000000, 0)] &&
+    times "filtered" == some [(0, 0)] && times "seen" == some [(0, 0), (1000000, 1)])
+    "unexpected pulse propagation or wait sensitivity"
+
+/-- Loop parameters and value arguments survive a wait. The signal argument
+remains a reference to its caller's driver. -/
+private def frames : IO Unit := do
+  let checked ← elaborate ([vhdl|
+    entity bench is end;
+    architecture sim of bench is
+      signal x : integer range 0 to 4 := 0;
+      procedure emit(signal output : out integer; n : integer) is
+      begin
+        wait for 1 fs;
+        output <= n;
+      end procedure;
+    begin
+      process begin
+        for i in 3 downto 1 loop
+          emit(x, i);
+        end loop;
+        wait;
+      end process;
+    end;
+  |])
+  let trace ← must (Simulation.run checked)
+  ensure (trace.events.map (·.value) == #[.number 3, .number 2, .number 1] &&
+    trace.events.map (·.timeFs) == #[1, 2, 3]) "lost loop or call frame across a wait"
+
+/-- Bound feedback, repeated timeouts, execution without suspension and subtype errors. -/
 private def diagnostics : IO Unit := do
   let oscillator ← elaborate ([vhdl|
     entity bench is end;
@@ -182,16 +322,23 @@ private def diagnostics : IO Unit := do
   |])
   let error ← rejects .deltaLimit (Simulation.run oscillator {maxDeltas := 7})
   ensure (error.path == "bench.x" && error.message.contains "7") "missing oscillation context"
-  let delayed ← elaborate ([vhdl|
-    entity bench is end;
-    architecture sim of bench is signal x : bit; begin x <= '1' after 1 ns; end;
-  |])
-  discard (rejects .unsupported (Simulation.run delayed))
   let waiting ← elaborate ([vhdl|
     entity bench is end;
-    architecture sim of bench is begin process begin wait for 1 ns; end process; end;
+    architecture sim of bench is begin process begin wait for 0 ns; end process; end;
   |])
-  discard (rejects .unsupported (Simulation.run waiting))
+  discard (rejects .deltaLimit (Simulation.run waiting {maxDeltas := 4}))
+  let spin ← elaborate ([vhdl|
+    entity bench is end;
+    architecture sim of bench is begin process begin loop null; end loop; end process; end;
+  |])
+  discard (rejects .executionLimit (Simulation.run spin {maxStatements := 12}))
+  let conditional ← elaborate ([vhdl|
+    entity bench is end;
+    architecture sim of bench is signal x : bit; begin
+      process begin wait until x = '1'; end process;
+    end;
+  |])
+  discard (rejects .unsupported (Simulation.run conditional))
   let overflow ← elaborate ([vhdl|
     entity bench is end;
     architecture sim of bench is
@@ -209,7 +356,12 @@ def run : IO Unit := do
   simultaneous
   sequential
   hierarchy
+  timedBench
+  clock
+  transactions
+  pulse
+  frames
   diagnostics
-  IO.println "Simulation tests passed for zero-delay signals, processes, ports and delta limits."
+  IO.println "Simulation tests passed for timed signals, delta cycles, waits, loops and procedures."
 
 end LeanVHDLTest.SimulationTests

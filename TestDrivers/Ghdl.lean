@@ -4,7 +4,7 @@ SPDX-License-Identifier: GPL-3.0-only
 Authors: Shreyas Srinivas
 -/
 
-import LeanVHDLTest.Differential
+import LeanVHDLTest.Differential.All
 
 /-!
 # Optional GHDL test driver

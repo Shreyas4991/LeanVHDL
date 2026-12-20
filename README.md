@@ -10,7 +10,7 @@ LeanVHDL embeds a subset of VHDL-2008 in Lean.
 The [frontend](LeanVHDL/VHDLFrontEnd) parses source text and supports VHDL quotations.
 The [resolved IR](LeanVHDL/ResolvedCore/README.md) represents declarations, typed
 expressions, sequential behavior and [elaborated hierarchies](LeanVHDL/ResolvedCore/Semantic/Concurrent/README.md).
-The [simulator](LeanVHDL/Simulation.lean) runs zero-delay scalar designs and
+The [simulator](LeanVHDL/Simulation.lean) runs timed scalar designs and
 displays signal changes in the Lean Infoview using ProofWidgets.
 
 The [standard library](LeanVHDL/Standard/README.md) includes the VHDL-2008
@@ -50,7 +50,28 @@ for a design with multiple inputs and outputs.
 
 ### Inspecting waveforms in the Infoview
 
-Open [DeltaChain.lean](LeanVHDLTest/Examples/LeanFiles/DeltaChain.lean) and
+Open [Clock.lean](LeanVHDLTest/Examples/LeanFiles/Clock.lean) and place the
+cursor on either command to inspect a 10 ns clock and its zero-delay copy.
+
+```lean
+#trace_vhdl source (until := 20 ns)
+#trace_vhdl source (until := 5 ns) (deltas := true) (unit := ps)
+```
+
+The first command shows the settled values at each physical time. The second
+shows the individual updates at the first edge. At 5 ns the clock rises in Δ0
+and its copy follows in Δ1. The time bound includes all updates at that instant.
+Use the slider, arrow buttons or signal plot to move the cursor.
+
+The **Time unit** menu changes the entire axis without rerunning the simulation.
+Auto selects the largest unit that gives every timestamp an integer label,
+including zero. For the clock the labels begin at `0 ns`, `5 ns`, `10 ns`.
+Use `(unit := ps)` to set the initial display and the terminal table to
+picoseconds. The stop time can use a different unit. Fractional stop times
+such as `(until := 12.5 ns)` must represent whole femtoseconds.
+
+For a design that settles without advancing physical time, LeanVHDL displays
+delta cycles by default. Open [DeltaChain.lean](LeanVHDLTest/Examples/LeanFiles/DeltaChain.lean) and
 place the cursor on `#trace_vhdl source`. The three signals start low. Select
 Δ1, Δ2 and Δ3 to watch the change propagate from `a` to `b` to `c`. Each
 delta is a separate update cycle at the same physical time. In a terminal,
@@ -67,17 +88,40 @@ Use `#trace_vhdl source "c"` to show one signal, or supply a full path such
 as `"bench.c"`. Both commands accept `(top := "bench")` after their arguments
 when the source contains multiple entities.
 
-`LeanVHDL.trace source` returns the complete trace as an
-`Except String LeanVHDL.Simulation.Trace`. Use `result.samples "c"` for its
-initial value and changes. For an elaborated design, `Simulation.start` and
-`Simulation.step` expose each cycle individually.
+`LeanVHDL.trace source` returns an `Except String LeanVHDL.Simulation.Trace`.
+Use `result.history "clk"` for initial values and changes with exact times and
+delta indices. The convenience method `result.samples "c"` applies only to
+zero-time traces. For an elaborated design, `Simulation.start` and
+`Simulation.step` expose each update individually.
 
-The simulator currently supports unresolved, single-driver scalar signals,
-direct port connections, concurrent assignments and processes with a fixed
-sensitivity set or a final unconditional wait. It reports an error for
-unsupported features such as nonzero delays, timed waits and resolved signals.
-The default limit is 1,000 delta cycles. Override it with
-`LeanVHDL.trace source (limits := {maxDeltas := 2000})`.
+### Working with physical time in Lean
+
+[TimeUnit and Duration](LeanVHDL/Time.lean) are available through `import LeanVHDL`.
+The eight standard units are `fs`, `ps`, `ns`, `us`, `ms`, `sec`, `min` and `hr`.
+Conversions use exact rational numbers. Simulation durations are nonnegative
+whole femtoseconds. For example, in the clock example's namespace you can write
+
+```lean
+open LeanVHDL
+
+#eval TimeUnit.convert 1 .ns .ps             -- 1000
+#eval (Duration.of 5 .ns).format .us         -- "0.005 us"
+#eval Duration.ofRat? (1 / 10) .fs           -- none
+
+def clockTrace := LeanVHDL.trace source (limits := .untilTime (.of 100 .ns))
+```
+
+Use `result.elapsed.inUnit .ns` for the trace duration and
+`event.time.inUnit .ps` for an event timestamp. The trace's `completion`
+distinguishes quiescence from reaching the inclusive time limit.
+
+The simulator supports single-driver unresolved scalar signals, directed ports,
+delayed assignments, waits on signals or timeouts, loops and nonrecursive
+procedures with scalar signal and constant input parameters. Conditional waits,
+process variables, resolved signals and edge detection remain unsupported.
+Default safety bounds are 1,000 deltas per physical time, 10,000 total updates
+and 10,000 instructions per process activation. Exceeding a safety bound reports
+an error. Configure them with `maxDeltas`, `maxSteps` and `maxStatements`.
 
 ### Including an existing VHDL file
 

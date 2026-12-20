@@ -8,6 +8,7 @@ License v3.0. See LICENSE in the project root for the full license text.
 -/
 
 import LeanVHDL.ResolvedCore.Basic
+import LeanVHDL.Time
 
 /-!
 # Standard types and operators for the scalar core
@@ -92,11 +93,8 @@ def packages : Array PackageDecl := #[
   ⟨"std.standard", true⟩, ⟨"ieee.std_logic_1164", true⟩, ⟨"ieee.numeric_std", false⟩]
 
 /-- Physical units normalize to exact integer femtoseconds. -/
-def timeUnit? : String → Option Int
-  | "fs" => some 1 | "ps" => some 1000 | "ns" => some 1000000
-  | "us" => some 1000000000 | "ms" => some 1000000000000
-  | "sec" => some 1000000000000000 | "min" => some 60000000000000000
-  | "hr" => some 3600000000000000000 | _ => none
+def timeUnit? (name : String) : Option Int :=
+  (TimeUnit.parse? name).map fun unit => Int.ofNat unit.scaleFs
 
 end Standard
 

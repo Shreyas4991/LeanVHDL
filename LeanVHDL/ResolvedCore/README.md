@@ -201,7 +201,7 @@ silently marked checked by the sequential pass. General component/entity binding
 generic/generate elaboration, aggregate assignment targets, matching case/select,
 protected/shared state, external names, file opening/I/O, and standard-library
 bodies remain unfinished. The [simulator](../Simulation.lean) executes a
-zero-delay scalar subset of the checked hierarchy and produces signal traces.
+timed scalar subset of the checked hierarchy and produces signal traces.
 
 The behavioral and concurrent tests share a testbench with a suspending procedure and delayed signal assignments.
 

@@ -71,6 +71,8 @@ inductive ErrorCode where
   | ambiguous | recursiveHierarchy | cyclicDependency | invalidDriver | invalidCore
   /-- Simulation still had scheduled transactions after the configured delta bound. -/
   | deltaLimit
+  /-- A simulation exhausted the update or instruction budget. -/
+  | executionLimit
   deriving Repr, BEq, Inhabited
 
 structure Diagnostic where

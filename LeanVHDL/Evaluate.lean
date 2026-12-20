@@ -12,7 +12,7 @@ import LeanVHDL.CircuitIR.Netlist.Evaluate
 # Evaluating and tracing embedded VHDL designs
 
 `evaluate` applies a binary input vector to a combinational design. `trace` runs
-a testbench and returns the changes at each delta cycle. Both accept the same
+a testbench and records physical times and delta cycles. Both accept the same
 quoted or included VHDL source.
 
 Use `#eval_vhdl dut "11"` to print the settled output vector of a quoted or
@@ -43,8 +43,10 @@ def evaluate (source : CST.Tree) (input : String) (top : Option String := none) 
   let checked ← CircuitIR.Netlist.compileSources [{name := entity, tree := source}] {entity}
   checked.program.evalBits input
 
-/-- Simulate an embedded testbench through quiescence. Omit the top for
-a single entity. Use `result.samples "a"` to read one signal or inspect
+/-- Simulate an embedded testbench until quiescence or a physical time limit.
+Omit the top for a single entity. For a clock, use
+`trace source (limits := .untilTime (.of 100 .ns))` to include all updates
+through 100 ns. Read one signal with `result.history "clk"` or inspect
 `result.events` for all changes in simulation order. -/
 def trace (source : CST.Tree) (top : Option String := none) (limits : Simulation.Limits := {}) :
     Except String Simulation.Trace := do

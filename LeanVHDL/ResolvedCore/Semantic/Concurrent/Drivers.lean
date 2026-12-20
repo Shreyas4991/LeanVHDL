@@ -22,7 +22,9 @@ several internal drivers while contributing a single source to its actual signal
 
 namespace LeanVHDL.ResolvedCore.Semantic.Concurrent
 
-private def procedureBody (program : Program) (id : DeclId) : Result Behavior.Body := do
+/-- Resolve a procedure declaration or completion to its analyzed body.
+Driver discovery and simulation must use the same formal parameter identities. -/
+def procedureBody (program : Program) (id : DeclId) : Result Behavior.Body := do
   let library := program.behavior.library
   let declaration ← library.names.getDeclaration id
   let original := declaration.completionOf.getD id

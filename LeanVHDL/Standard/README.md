@@ -92,7 +92,7 @@ contexts. The two overloads of `STD.TEXTIO.BREAD` have distinct declaration IDs.
 `FIXED_PKG`, `FLOAT_PKG` and the formal package of `FLOAT_GENERIC_PKG` retain
 their generic maps and template links for later specialization.
 
-[The regression suite](../../LeanVHDLTest/StandardIndex.lean) checks the entire
+[The regression suite](../../LeanVHDLTest/Standard/Index.lean) checks the entire
 catalog in reverse order. A separate test checks calls to `BREAD` and `BWRITE`
 against the quoted TEXTIO declarations using the built-in type environment.
 That test omits the two file-opening declarations. File opening and TEXTIO
@@ -119,4 +119,4 @@ decoded VHDL text. The original `standard.vhdl`, `numeric_bit.vhdl` and
 
 When refreshing a quotation, preserve its original notices and the IEEE
 license. Changes to the set of packages also require updating [the catalog](Sources.lean)
-and the [source tests](../../LeanVHDLTest/StandardSources.lean).
+and the [source tests](../../LeanVHDLTest/Standard/Sources.lean).

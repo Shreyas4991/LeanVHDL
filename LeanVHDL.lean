@@ -7,6 +7,7 @@ This file is part of LeanVHDL and is licensed under the GNU General Public
 License v3.0. See LICENSE in the project root for the full license text.
 -/
 
+import LeanVHDL.Time
 import LeanVHDL.VHDLFrontEnd
 import LeanVHDL.Standard
 import LeanVHDL.ResolvedCore
@@ -23,7 +24,7 @@ analysis, scalar simulation and typed circuits. Designs can come from a Lean
 quotation or a VHDL file.
 
 Use `#eval_vhdl` for combinational evaluation and `#trace_vhdl` to inspect
-zero-delay signal changes in the Infoview. The corresponding Lean functions
+signal changes over time in the Infoview. The corresponding Lean functions
 are `LeanVHDL.evaluate` and `LeanVHDL.trace`.
 
 `ResolvedCore.Semantic.Concurrent.elaborateFiles` builds a checked hierarchy.

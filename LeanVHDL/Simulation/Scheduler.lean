@@ -4,14 +4,15 @@ SPDX-License-Identifier: GPL-3.0-only
 Authors: Shreyas Srinivas
 -/
 
-import LeanVHDL.Simulation.Process
+import LeanVHDL.Simulation.Execute
 
 /-!
-# Initialization and delta cycles
+# Scheduling signal updates and process timeouts
 
 The scheduler runs every process once at initialization. Each later cycle commits
-the pending transactions together, records changes and resumes the processes
-sensitive to those changes. An activation can only affect the next cycle.
+the transactions due at the earliest scheduled time together, records changes
+and resumes each process awakened by a timeout or event once. A zero delay
+keeps physical time fixed and advances the delta index.
 
 Direct scalar port connections propagate in the same update phase. An expression
 connected to an input port has its own implicit assignment process.
@@ -101,22 +102,15 @@ private def network (design : Concurrent.Design) : Result Network := do
     fanout := fanout.modify root.index (oid :: ·)
   return {signals, values, fanout := fanout.map List.reverse}
 
-/-- Compile all active processes before running any of them. Each listener
-is registered once for each signal that can resume it. -/
-private def prepare (design : Concurrent.Design) (net : Network) : Result Kernel := do
+/-- Validate static routing before the first process runs. -/
+private def prepare (design : Concurrent.Design) (net : Network) (maxStatements : Nat) :
+    Result Kernel := do
   let library := design.program.behavior.library
   for inst in design.instances do
     if let .unbound id := inst.kind then
       errorAt (← library.names.getDeclaration id).origin .unsupported "unbound component in simulation"
     if let some (_, guard) := inst.guard then
       errorAt guard.origin .unsupported "block guards require implicit guard signal updates"
-  let mut processes := #[]
-  let mut listeners := Array.replicate design.objects.size []
-  for i in [:design.processes.size] do
-    let (action, inputs) ← prepareProcess design ⟨i⟩
-    processes := processes.push action
-    for oid in inputs do
-      listeners := listeners.modify oid.index (i :: ·)
   let mut targets := #[]
   let mut driven : Std.TreeSet Nat := {}
   for driver in design.drivers do
@@ -126,60 +120,85 @@ private def prepare (design : Concurrent.Design) (net : Network) : Result Kernel
       errorAt (← library.names.getDeclaration id).origin .invalidDriver "multiple scalar sources"
     driven := driven.insert i
     targets := targets.push net.fanout[i]!
-  return {design, processes, listeners, targets}
+  return {design, targets, maxStatements}
 
-/-- Activate each runnable process once in elaboration order, with a common snapshot. -/
-private def activate (kernel : Kernel) (values : Values) (ready : Std.TreeSet Nat) :
-    Result Pending := do
-  let mut pending : Pending := {}
-  for i in ready do
-    let some action := kernel.processes[i]? | errorAt {} .invalidCore "missing simulation process"
-    pending ← action values pending
-  return pending
+/-- The earliest transaction or timeout. Equal times form a single batch. -/
+def State.nextTime? (state : State) : Option Nat := Id.run do
+  let mut next : Option Nat := none
+  for (_, queue) in state.pending do
+    if let some tx := queue.head? then
+      next := some (min tx.timeFs (next.getD tx.timeFs))
+  for process in state.processes do
+    if let some time := process.wakeAt then
+      next := some (min time (next.getD time))
+  return next
 
-/-- Initialize scalar signals and drivers and execute all processes once. No
-scheduled transaction has taken effect when this function returns. -/
-def start (checked : Concurrent.CheckedDesign) : Result State := do
+/-- True when no driver transaction or process timeout can advance the simulation. -/
+def State.quiescent (state : State) : Bool :=
+  state.nextTime?.isNone
+
+/-- Activate each runnable process once against the same effective signal values.
+A process awakened by a signal discards any timeout from its previous wait. -/
+private def activate (state : State) (changed : Std.TreeSet Nat) (initial := false) :
+    Result State := do
+  let now := state.trace.timeFs
+  let mut pending := state.pending
+  let mut processes := state.processes
+  for process in state.processes, i in [:state.processes.size] do
+    unless initial || process.wakeAt == some now ||
+        process.sensitivity.any (fun oid => changed.contains oid.index) do continue
+    let (suspended, updates) ← process.resume now state.values pending state.kernel.maxStatements
+    processes := processes.set! i suspended
+    pending := updates
+  let result := {state with processes, pending}
+  let completion := if result.quiescent then Completion.quiescent else .active
+  return {result with trace := {result.trace with completion}}
+
+/-- Initialize drivers and execute all processes once. Scheduled transactions
+take effect only in subsequent updates, including those due at time zero. -/
+def start (checked : Concurrent.CheckedDesign) (limits : Limits := {}) : Result State := do
   let design := checked.design
   let net ← network design
-  let kernel ← prepare design net
+  let kernel ← prepare design net limits.maxStatements
+  let processes ← (Array.range design.processes.size).mapM fun i => prepareProcess design ⟨i⟩
   let drivers ← design.drivers.mapM fun driver => do
     let some initial := net.values[driver.target.object.index]!
       | errorAt {} .invalidDriver "uninitialized driver"
     return initial
-  let ready := Std.TreeSet.ofList (List.range kernel.processes.size)
-  let pending ← activate kernel net.values ready
-  return {kernel, drivers, pending, values := net.values, trace := {signals := net.signals}}
+  let trace : Trace := {signals := net.signals}
+  activate {kernel, drivers, processes, pending := {}, values := net.values, trace} {} true
 
-/-- True when no driver has a transaction left and all processes are suspended. -/
-def State.quiescent (state : State) : Bool :=
-  state.pending.isEmpty
-
-/-- Commit one batch and run every process awakened by its effective changes.
-Stepping a quiescent state leaves it unchanged. -/
+/-- Commit one batch and run every process awakened by changes or timeouts.
+A new physical time starts at delta zero. A quiescent state stays unchanged. -/
 def step (state : State) : Result State := do
-  if state.quiescent then return state
-  let delta := state.trace.lastDelta + 1
+  let some timeFs := state.nextTime? | return state
+  let delta := if timeFs == state.trace.timeFs then state.trace.lastDelta + 1 else 0
   let design := state.kernel.design
   let library := design.program.behavior.library
   let mut values := state.values
   let mut drivers := state.drivers
   let mut events := state.trace.events
-  let mut ready : Std.TreeSet Nat := {}
-  for (index, value) in state.pending do
+  let mut pending := state.pending
+  let mut changed : Std.TreeSet Nat := {}
+  for (index, queue) in state.pending do
+    let tx :: later := queue | errorAt {} .invalidCore "empty driver queue"
+    if tx.timeFs != timeFs then continue
+    pending := if later.isEmpty then pending.erase index else pending.insert index later
     let some targets := state.kernel.targets[index]?
       | errorAt {} .invalidDriver "transaction for an unknown driver"
-    drivers := drivers.set! index value
+    drivers := drivers.set! index tx.value
     for oid in targets do
-      if values[oid.index]! == some value then continue
+      if values[oid.index]! == some tx.value then continue
       let obj := design.objects[oid.index]!
-      unless Concurrent.valueInSubtype library 1024 obj.subtype value do
+      unless Concurrent.valueInSubtype library 1024 obj.subtype tx.value do
         let decl ← library.names.getDeclaration obj.declaration
-        errorAt decl.origin .typeMismatch s!"connected value violates its subtype at delta {delta}"
-      values := values.set! oid.index (some value)
-      events := events.push {timeFs := 0, delta, object := oid, value}
-      for pid in state.kernel.listeners[oid.index]! do ready := ready.insert pid
-  let pending ← activate state.kernel values ready
-  return {state with values, drivers, pending, trace := {state.trace with events, lastDelta := delta}}
+        errorAt decl.origin .typeMismatch
+          s!"connected value violates its subtype at {timeFs} fs, delta {delta}"
+      values := values.set! oid.index (some tx.value)
+      events := events.push {timeFs, delta, object := oid, value := tx.value}
+      changed := changed.insert oid.index
+  let instants := state.trace.instants.push {timeFs, delta}
+  let trace := {state.trace with events, instants}
+  activate {state with values, drivers, pending, trace} changed
 
 end LeanVHDL.Simulation

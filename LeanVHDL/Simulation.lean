@@ -7,35 +7,53 @@ Authors: Shreyas Srinivas
 import LeanVHDL.Simulation.Scheduler
 
 /-!
-# Zero-delay VHDL simulation
+# Timed VHDL simulation
 
 Simulate a checked hierarchy with `run`, or elaborate a list of quoted or external
-sources with `runFiles`. A successful run returns a sparse trace at quiescence.
-Use `start` and `step` to inspect individual delta cycles.
-
-This scheduler supports scalar, single-driver nets and processes that suspend on
-a fixed set of signals. Physical delays and timed waits require a timed scheduler.
+sources with `runFiles`. The scheduler advances to the earliest transaction or
+timeout, preserving delta cycles within each physical time. Use `start` and
+`step` to inspect individual updates or set `Limits.untilFs` for a bounded run.
 -/
 
 namespace LeanVHDL.Simulation
 
 open ResolvedCore ResolvedCore.Semantic
 
-/-- Run through quiescence or report the first uncommitted driver when the
-delta limit is exhausted. A design settling exactly at the bound succeeds. -/
+/-- Identify a driver or timeout responsible for continued execution. -/
+private def exhausted (state : State) (next : Nat) (code : ErrorCode) (message : String) :
+    Result Trace := do
+  for (index, queue) in state.pending do
+    if queue.head?.any (·.timeFs == next) then
+      let target := state.kernel.design.drivers[index]!.target.object
+      if let some signal := state.trace.signals.find? (·.object == target) then
+        throw [{
+          code, origin := signal.origin, path := signal.path,
+          message := s!"{message}, pending signal {signal.path}"}]
+  let some process := state.processes.find? (·.wakeAt == some next)
+    | errorAt {} .invalidCore "scheduled work has no driver or process"
+  errorAt process.origin code message
+
+/-- Run until quiescence or the inclusive physical time limit. Complete all
+deltas at the requested time before returning. Exceeding the total step or
+per-time delta budget produces a diagnostic instead of a partial trace. -/
 def run (checked : Concurrent.CheckedDesign) (limits : Limits := {}) : Result Trace := do
-  let mut state ← start checked
-  for _ in [:limits.maxDeltas] do
-    if state.quiescent then return state.trace
+  let mut state ← start checked limits
+  for i in [:limits.maxSteps + 1] do
+    let some next := state.nextTime? | return state.trace
+    let now := state.trace.timeFs
+    if let some stop := limits.untilFs then
+      if next > stop then
+        let instants := if now == stop then state.trace.instants
+          else state.trace.instants.push {timeFs := stop}
+        return {state.trace with instants, completion := .timeLimit}
+    if next == now && state.trace.lastDelta ≥ limits.maxDeltas then
+      return ← exhausted state next .deltaLimit
+        s!"delta limit {limits.maxDeltas} reached at {now} fs"
+    if i == limits.maxSteps then
+      return ← exhausted state next .executionLimit
+        s!"step limit {limits.maxSteps} reached at {now} fs, specify a stop time for a clock"
     state ← step state
-  if state.quiescent then return state.trace
-  let some (index, _) := state.pending.minEntry?
-    | errorAt {} .invalidCore "active simulation has no pending transaction"
-  let target := checked.design.drivers[index]!.target.object
-  let some signal := state.trace.signals.find? (·.object == target)
-    | errorAt {} .invalidDriver "missing signal for pending transaction"
-  let message := s!"delta limit {limits.maxDeltas} reached at 0 fs, pending signal {signal.path}"
-  throw [{code := .deltaLimit, origin := signal.origin, path := signal.path, message}]
+  errorAt {} .invalidCore "unexpected end of simulation loop"
 
 /-- Elaborate the selected top and simulate it with the same driver identities
 and source locations as the checked hierarchy. -/

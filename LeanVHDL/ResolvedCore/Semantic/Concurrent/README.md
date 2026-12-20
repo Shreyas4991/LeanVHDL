@@ -78,6 +78,6 @@ summaries, not invented VHDL bodies. Unsupported constructs produce diagnostics.
 general elaborator, **not complete VHDL-2008 concurrent support**.
 
 The [simulator](../../../Simulation.lean) consumes the checked hierarchy and
-schedules zero-delay scalar signal updates. Elaboration preserves delays,
+schedules scalar signal updates and process timeouts. Elaboration preserves delays,
 guarded assignments, waits and process bodies even when simulation of a
 particular construct is still pending.
