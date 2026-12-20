@@ -5,8 +5,11 @@ import LeanVHDLTest.Differential.Declarations
 import LeanVHDLTest.Differential.Ghdl
 import LeanVHDLTest.Differential.Hierarchy
 import LeanVHDLTest.Differential.HierarchyCases
+import LeanVHDLTest.Differential.Histories
 import LeanVHDLTest.Differential.Netlist
 import LeanVHDLTest.Differential.Scalar
+import LeanVHDLTest.Differential.Timed
+import LeanVHDLTest.Differential.Vcd
 import LeanVHDLTest.Examples.LeanFiles.Clock
 import LeanVHDLTest.Examples.LeanFiles.Contention
 import LeanVHDLTest.Examples.LeanFiles.Delay.Cancellation
@@ -19,6 +22,7 @@ import LeanVHDLTest.Examples.LeanFiles.Handoff
 import LeanVHDLTest.Examples.LeanFiles.Hierarchy
 import LeanVHDLTest.Examples.LeanFiles.Register
 import LeanVHDLTest.Examples.LeanFiles.Scheduling.Attributes
+import LeanVHDLTest.Examples.LeanFiles.Scheduling.Glitch
 import LeanVHDLTest.Examples.LeanFiles.Scheduling.Postponed
 import LeanVHDLTest.Examples.LeanFiles.Sequential.ALU.Bench
 import LeanVHDLTest.Examples.LeanFiles.Sequential.ALU.Operations
@@ -35,6 +39,7 @@ import LeanVHDLTest.ResolvedCore.Names
 import LeanVHDLTest.ResolvedCore.Scalar
 import LeanVHDLTest.ResolvedCore.Semantic
 import LeanVHDLTest.Simulation.Clocked
+import LeanVHDLTest.Simulation.Comparison
 import LeanVHDLTest.Simulation.Delay
 import LeanVHDLTest.Simulation.Scalar
 import LeanVHDLTest.Simulation.Scheduling

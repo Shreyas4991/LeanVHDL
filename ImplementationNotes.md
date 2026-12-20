@@ -444,6 +444,7 @@ use the corresponding function.
 | [Clocked](LeanVHDLTest/Simulation/Clocked.lean) | `LeanVHDLTest.ClockedTests.run` | Clock edges, signal history and resolution |
 | [Delay](LeanVHDLTest/Simulation/Delay.lean) | `LeanVHDLTest.DelayTests.run` | Pulse rejection, cancellation and driver queues |
 | [Scheduling](LeanVHDLTest/Simulation/Scheduling.lean) | `LeanVHDLTest.SchedulingTests.run` | Attribute timers, postponed execution and diagnostics |
+| [Comparison](LeanVHDLTest/Simulation/Comparison.lean) | `LeanVHDLTest.ComparisonTests.run` | Delta-only pulses, synthetic VCD data and timed comparison rules |
 | [Sequential](LeanVHDLTest/Simulation/Sequential.lean) | `LeanVHDLTest.SequentialTests.run` | Local state, case choices, functions, procedures, loops and copy-back |
 | [Viewer](LeanVHDLTest/Simulation/Viewer.lean) | `LeanVHDLTest.ViewerTests.run` | Cursors, hidden deltas, hierarchy and source locations |
 
@@ -489,8 +490,8 @@ applies to the external files. Omitting the path runs only the default suite.
 
 ### Optional GHDL comparisons
 
-With `ghdl` on PATH, run the five comparison suites together or select one.
-The [comparison driver](TestDrivers/Ghdl.lean) prints the GHDL version and
+With `ghdl` on PATH, run the six comparison suites together or select one.
+The [comparison driver](TestDrivers/Ghdl.lean) prints the GHDL version and backend and
 returns a nonzero status for a missing tool, invalid arguments or a failed
 comparison.
 
@@ -505,6 +506,7 @@ lake exe ghdl_tests
 | [`lake exe ghdl_tests behavior`](LeanVHDLTest/Differential/Behavior.lean) | Acceptance of processes and subprograms |
 | [`lake exe ghdl_tests concurrent`](LeanVHDLTest/Differential/Hierarchy.lean) | Acceptance and hierarchy counts |
 | [`lake exe ghdl_tests netlist`](LeanVHDLTest/Differential/Netlist.lean) | Settled output vectors from the CLI and a GHDL testbench |
+| [`lake exe ghdl_tests timed`](LeanVHDLTest/Differential/Timed.lean) | Settled initial values and physical transitions on every signal in 15 testbenches |
 
 To narrow the [hierarchy fixtures](LeanVHDLTest/Differential/HierarchyCases.lean),
 pass a case-sensitive substring of a fixture label. The default is four
@@ -514,11 +516,22 @@ parallel jobs. A filter that matches no cases fails the run.
 lake exe ghdl_tests concurrent --filter "configuration" --jobs 2
 ```
 
-See the [comparison rules](LeanVHDLTest/Differential/README.md) and
-[documented differences](VHDL2008StandardVsGHDL.md) when interpreting
-results. The netlist suite checks settled vectors. Use the native simulation
-suites for exact time and delta assertions.
+The timed suite accepts the same substring filter. For example, compare
+the two postponed observers and then the shared bus with its child ports.
 
-To run all five suites on GitHub, select **Actions → GHDL comparisons → Run workflow**.
+```sh
+lake exe ghdl_tests timed --filter postponed
+lake exe ghdl_tests timed --filter "shared bus"
+```
+
+The [timed comparison rules](LeanVHDLTest/Differential/README.md#timed-comparison-rules)
+explain how the runner matches signals and handles
+[documented differences](VHDL2008StandardVsGHDL.md#timed-simulation).
+The VCD file shows the last value at a physical time. At 17 fs the
+[glitch fixture](LeanVHDLTest/Examples/LeanFiles/Scheduling/Glitch.lean)
+raises `pulse` in Δ1 and lowers it in Δ2. The settled history stays low.
+The native suite checks both changes independently of GHDL.
+
+To run all six suites on GitHub, select **Actions → GHDL comparisons → Run workflow**.
 The [manual workflow](.github/workflows/ghdl.yml) installs GHDL 6.0.0
 with the mcode backend.

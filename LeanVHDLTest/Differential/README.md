@@ -18,12 +18,51 @@ for commands, fixture filters and the GitHub workflow. Lake builds the
 
 Each design gets an isolated temporary WORK library. The [process runner](Ghdl.lean)
 limits each invocation to 30 seconds for analysis and hierarchy checks, or
-60 seconds for the scalar and netlist suites. The Lean analyzer must reach the
+60 seconds for the scalar, netlist and timed suites. The Lean analyzer must reach the
 expected stage. Only explicitly marked syntax errors can pass by failing to parse.
 
 The netlist suite checks all 38 binary input cases across 15 designs. A VHDL
 testbench samples each output ten nanoseconds after applying a vector.
 The test compares settled values only.
+
+## Timed comparison rules
+
+The [timed suite](Timed.lean) uses the same Lean quotations as the native
+tests and Infoview examples. It passes imported designs to `LeanVHDL.trace`
+and writes the corresponding VHDL units in dependency order to a temporary
+file. GHDL analyzes that file with `--std=08` and runs `bench` with VCD
+output. Free-running clocks have the same inclusive stop time in both runs.
+Other fixtures run to quiescence. Each invocation has a wall-clock timeout.
+
+| Fixture labels for `timed --filter` | What the comparison exercises |
+| --- | --- |
+| `delta chain`, `delta glitch` | Settlement at initialization and within one femtosecond timestamp |
+| `transport`, `inertial`, `rejection`, `cancellation` | Pulse boundaries, rejection intervals and replacement of future transactions |
+| `contention`, `register`, `shared bus` | Resolution, edge sampling, vectors and repeated child instances |
+| `attributes`, `postponed`, `postponed edge` | Event versus activity, timers and postponed resumption |
+| `counter`, `controller`, `alu` | Persistent variables, branches, procedure calls and imported package bodies |
+
+The [VCD reader](Vcd.lean) handles the line-oriented records emitted by
+GHDL for these fixtures. It uses the declared timescale to obtain integer
+femtoseconds. It reconstructs full paths from the scope stack and removes
+the VCD range suffix from a vector name. It preserves the order of the
+elements and all nine logic states. The supported numeric fixtures use
+nonnegative integers. Missing initial samples, invalid widths, unknown
+codes and timestamps that move backwards fail the run.
+
+[History comparison](Histories.lean) checks both sets of paths. For each
+signal, it keeps the final value at each timestamp, then removes consecutive
+repeats. A mismatch reports the fixture, path and both histories in
+femtoseconds. A missing transition fails even if the final values agree.
+The runner reports an inverted transaction indicator separately. It also
+identifies the exact GHDL 6.0.0 postponed wait outcome described in the
+[decision table](../../VHDL2008StandardVsGHDL.md#timed-simulation).
+Other mismatches fail the suite.
+
+The [native checks](../Simulation/Comparison.lean) use synthetic VCD records
+and native traces. They check that a delta-only pulse survives in the
+simulator, that settlement removes it, and that changing a transition time
+or just one postponed output cannot pass under either special rule.
 
 ## Concurrent comparison rules
 

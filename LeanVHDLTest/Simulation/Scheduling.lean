@@ -135,29 +135,11 @@ private def postponed : IO Unit := do
   check trace "early" [(0, 0, 0)]
   check trace "settled" [(0, 0, 0), (3, 0, 1)]
 
-set_option linter.style.emptyLine false in
-/-- VHDL-2008 §10.2, note 2. A successful wait stays resumed even if its
-condition is false when the postponed process executes. Read the edge
-predicate again in the body to distinguish the two instants. -/
+/-- The wait succeeds in delta zero and the postponed body reads delta one. -/
 private def postponedEdge : IO Unit := do
-  let trace ← IO.ofExcept (LeanVHDL.trace ([vhdl|
-    entity bench is
-    end entity;
-
-    architecture sim of bench is
-      signal clk, stage, captured : bit;
-      signal edge_now : boolean := true;
-    begin
-      clk <= '1' after 2 ns;
-      stage <= clk;
-      postponed process begin
-        wait until rising_edge(clk);
-        captured <= stage after 1 ns;
-        edge_now <= clk'event after 1 ns;
-        wait;
-      end postponed process;
-    end architecture;
-  |]))
+  let trace ← IO.ofExcept (LeanVHDL.trace Examples.Scheduling.Postponed.edge)
+  check trace "clk" [(0, 0, 0), (2, 0, 1)]
+  check trace "stage" [(0, 0, 0), (2, 1, 1)]
   check trace "captured" [(0, 0, 0), (3, 0, 1)]
   check trace "edge_now" [(0, 0, 1), (3, 0, 0)]
 

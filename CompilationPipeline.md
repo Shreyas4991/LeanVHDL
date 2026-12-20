@@ -18,7 +18,7 @@ procedure can temporarily have a different value for a formal associated
 with that variable. The [worked example](#two-workers-one-process-body)
 lets you inspect all four values while two calls are suspended.
 
-This document describes the code through checkpoint 7c. For installation
+This document describes the code through checkpoint 7d. For installation
 and examples see the [README](README.md). For commands, resource limits
 and test procedures see [Implementation notes](ImplementationNotes.md).
 For decisions where a simulator disagrees with a language rule see
@@ -732,6 +732,22 @@ cross the JavaScript boundary as strings to preserve integer precision.
 to the corresponding input design and translates source offsets to editor
 UTF-16 positions. A named design can come from another Lean module.
 Without source location information the signal can still be displayed.
+
+### What a settled comparison can see
+
+The [optional timed suite](LeanVHDLTest/Differential/Timed.lean) consumes
+the native trace directly. It runs the same source through GHDL and reads
+its VCD output. For each full path, [settlement](LeanVHDLTest/Differential/Vcd.lean)
+first keeps the last value at each physical time, including time zero.
+It then drops consecutive repetitions. Applying these steps in this order
+removes a change that returns to the preceding value within the same time.
+
+The [glitch example](LeanVHDLTest/Examples/LeanFiles/Scheduling/Glitch.lean)
+shows why the delta checks are separate. At 17 fs the driver wakes in Δ0,
+raises `pulse` in Δ1 and lowers it in Δ2. The settled history is identical
+to a signal that never changed. The [native regression](LeanVHDLTest/Simulation/Comparison.lean)
+requires both edges and their exact delta indices before checking the
+settled result. A live match alone cannot establish that the driver woke.
 
 ## Combinational evaluation
 

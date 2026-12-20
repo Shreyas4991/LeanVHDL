@@ -9,8 +9,8 @@ import LeanVHDLTest.Differential.All
 /-!
 # Optional GHDL test driver
 
-The driver runs all differential checks or a single suite. The concurrent suite
-accepts a case-name filter and a bound on parallel GHDL invocations. The executable
+The driver runs all differential checks or a single suite. The timed and concurrent
+suites accept a case-name filter. Concurrent checks also accept a job limit. The executable
 reports the reference compiler version so a comparison can be reproduced.
 -/
 
@@ -18,8 +18,8 @@ open LeanVHDLTest.Differential
 
 /-- Command syntax printed for help and invalid invocations. -/
 private def usage : String :=
-  "usage: lake exe ghdl_tests [scalar|semantic|behavior|netlist|concurrent " ++
-  "[--filter TEXT] [--jobs N]]"
+  "usage: lake exe ghdl_tests [scalar|semantic|behavior|netlist|timed [--filter TEXT]|" ++
+  "concurrent [--filter TEXT] [--jobs N]]"
 
 /-- Parse hierarchy options before starting any external tools. -/
 private def concurrentArgs : List String → String → Nat → Except String (IO Unit)
@@ -32,13 +32,17 @@ private def concurrentArgs : List String → String → Nat → Except String (I
   | _, _, _ => .error usage
 
 /-- Resolve the requested suite without loading the external simulator. -/
-private def selectSuite : List String → Except String (IO Unit)
+private def selectSuite : List String → Except String (String → IO Unit)
   | [] => .ok LeanVHDLTest.Differential.run
-  | ["scalar"] => .ok Scalar.run
-  | ["semantic"] => .ok Declarations.run
-  | ["behavior"] => .ok Behavior.run
-  | ["netlist"] => .ok Netlist.run
-  | "concurrent" :: options => concurrentArgs options "" 4
+  | ["scalar"] => .ok (fun _ => Scalar.run)
+  | ["semantic"] => .ok (fun _ => Declarations.run)
+  | ["behavior"] => .ok (fun _ => Behavior.run)
+  | ["netlist"] => .ok (fun _ => Netlist.run)
+  | ["timed"] => .ok (fun v => Timed.run v)
+  | ["timed", "--filter", pattern] => .ok (fun v => Timed.run v pattern)
+  | "concurrent" :: options => do
+    let run ← concurrentArgs options "" 4
+    return fun _ => run
   | _ => .error usage
 
 /-- Probe GHDL once so a missing executable gives a single actionable error. -/
@@ -48,7 +52,7 @@ private def version : IO String := do
   catch e =>
     throw (IO.userError s!"Optional comparisons require ghdl on PATH. {e}")
   unless output.exitCode == 0 do throw (IO.userError (describe output))
-  return (output.stdout.splitOn "\n").headD "GHDL"
+  return String.intercalate "\n" ((output.stdout.splitOn "\n").take 3)
 
 /-- Return a failing status for missing tools, mismatches and invalid arguments. -/
 def main (args : List String) : IO UInt32 := do
@@ -61,8 +65,9 @@ def main (args : List String) : IO UInt32 := do
     return 2
   | .ok suite =>
     try
-      IO.println (← version)
-      suite
+      let compiler ← version
+      IO.println compiler
+      suite compiler
       return 0
     catch error =>
       IO.eprintln error

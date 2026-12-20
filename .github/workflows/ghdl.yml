@@ -42,5 +42,5 @@ jobs:
           "$binary" --version
           dirname "$binary" >> "$GITHUB_PATH"
 
-      - name: Run all five comparison suites
+      - name: Run all comparison suites including timed simulation
         run: lake exe ghdl_tests

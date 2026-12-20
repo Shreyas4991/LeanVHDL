@@ -23,7 +23,7 @@ It does not establish a language restriction.
 
 ### Why the postponed wait matters
 
-In [`postponedEdge`](LeanVHDLTest/Simulation/Scheduling.lean#L142), the clock
+In the [postponed edge fixture](LeanVHDLTest/Examples/LeanFiles/Scheduling/Postponed.lean#L51), the clock
 rises at 2 ns. The wait succeeds in Δ0. The assignment `stage <= clk` takes
 effect in Δ1 at the same physical time. The postponed process now reads
 `stage = '1'` and `clk'event = false`. It schedules both observations for 3 ns.
@@ -76,23 +76,34 @@ objects. These adjustments affect reporting only.
 ## Rechecking a decision
 
 Run the native regressions with `lake test`. With GHDL installed, run the
-[optional hierarchy suite](LeanVHDLTest/Differential/README.md) or select a
+[optional comparisons](LeanVHDLTest/Differential/README.md) or select a
 specific fixture.
 
 ```sh
 lake exe ghdl_tests concurrent
 lake exe ghdl_tests concurrent --filter "inertial input name"
+lake exe ghdl_tests timed
+lake exe ghdl_tests timed --filter "postponed edge"
+lake exe ghdl_tests timed --filter attributes
 ```
 
-The recorded run gave 91 direct comparisons and eight independent language
+The recorded hierarchy run gave 91 direct comparisons and eight independent language
 checks. The runner always checks the Lean result. It recognizes only the
 listed fixture and observed GHDL outcome together. When that outcome changes,
 the ordinary comparison applies again.
 
-The timing observations above came from separate runs of the embedded
-testbenches. The optional hierarchy command does not compare timed traces.
-Use native histories to check individual deltas. A settled VCD trace can
-verify the two writes at 3 ns but cannot show the order of the deltas at 2 ns.
+The [timed suite](LeanVHDLTest/Differential/Timed.lean) reproduced both
+observations on the LLVM build identified above. Thirteen of 15 fixtures
+matched exactly. The transaction indicator had opposite polarity at every
+sample and identical transition times. The remaining fixture showed the
+two missing postponed writes.
+
+The [comparison rules](LeanVHDLTest/Differential/Histories.lean) recognize
+those two absent writes together only on GHDL 6.0.0 with the expected clock,
+stage and Lean outputs. If the simulator produces both expected writes, the
+fixture passes as an ordinary match. A partial write or the same discrepancy
+on another release requires review. The [native test](LeanVHDLTest/Simulation/Scheduling.lean)
+checks the order of the deltas at 2 ns, which the settled VCD cannot show.
 
 When adding a difference, record the smallest reproducer, GHDL version and
 backend, the relevant clause, the observed result and a checked LeanVHDL
