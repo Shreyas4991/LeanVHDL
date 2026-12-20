@@ -5,12 +5,14 @@
 # This file is part of LeanVHDL and is licensed under the GNU General Public
 # License v3.0. See LICENSE in the project root for the full license text.
 
-"""Optional declaration/type analysis differential checks against GHDL.
+"""These tests compare declaration and type analysis in LeanVHDL and GHDL.
 
-Run after `lake build`. All compiler products stay in temporary directories.
-The same fixtures go through the Lean CST parser/analyzer and GHDL --std=08.
-This compares declaration acceptance, not statement execution semantics.
+Each example places a declaration in a small VHDL-2008 design. The Lean
+analyzer and GHDL check the same source against its expected acceptance
+or rejection. Run after `lake build`. Compiler outputs stay in temporary
+directories.
 """
+
 import json
 import pathlib
 import shutil

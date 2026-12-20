@@ -9,6 +9,17 @@ License v3.0. See LICENSE in the project root for the full license text.
 
 import LeanVHDL.ResolvedCore.Semantic.Concurrent.Model
 
+/-!
+# Sensitivity of implicit processes
+
+This module determines which signal changes can wake the processes that represent concurrent
+statements and port expressions. It collects the relevant signal reads from typed
+expressions and removes duplicate entries.
+
+For example, the index in an assignment target contributes to sensitivity, while a signal
+read only in a transaction delay does not.
+-/
+
 namespace LeanVHDL.ResolvedCore.Semantic.Concurrent
 
 private def signalObject (library : Library) (expression : Expr) : Bool :=

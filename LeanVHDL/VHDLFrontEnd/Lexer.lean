@@ -9,6 +9,16 @@ License v3.0. See LICENSE in the project root for the full license text.
 
 import LeanVHDL.VHDLFrontEnd.CST
 
+/-!
+# VHDL tokens and source positions
+
+The lexer splits VHDL source into identifiers, keywords, literals and delimiters. It
+attaches whitespace and comments to the following token and records each token's UTF-8 byte
+range.
+
+`Diagnostic.format` converts an error offset into a line and column for the reader.
+-/
+
 namespace LeanVHDL.VHDLFrontEnd
 open CST
 
@@ -124,18 +134,24 @@ private def number : L String := do
     | _ => pure ()
   return result ++ (← exponent)
 
-private def nextToken (leading : String) : L Token := do
+/-- A type mark before the apostrophe in `bit'('1')` distinguishes qualification
+from the standalone character literal for an opening parenthesis. -/
+private def nextToken (previous : Option Token) (leading : String) : L Token := do
   let start := (← get).offset
   let (kind, text) ← match (← get).rest with
     | [] => pure (.eof, "")
     | '\\' :: _ => do pure (.extendedIdentifier, ← quoted '\\')
     | '"' :: _ => do pure (.string, ← quoted '"')
     | '\'' :: c :: '\'' :: _ => do
-      if c == '\n' || c == '\r' then failLex "invalid character literal"
-      let a ← pop
-      let b ← pop
-      let d ← pop
-      pure (.character, String.ofList [a, b, d])
+      if c == '(' && previous.any (fun t =>
+          t.kind == .identifier || t.kind == .extendedIdentifier || t.text == ")") then
+        pure (.delimiter, String.singleton (← pop))
+      else
+        if c == '\n' || c == '\r' then failLex "invalid character literal"
+        let a ← pop
+        let b ← pop
+        let d ← pop
+        pure (.character, String.ofList [a, b, d])
     | c :: _ => do
       if letter c then
         let word ← takeWhile wordChar
@@ -173,7 +189,7 @@ def lex (source : String) : Except Diagnostic (Array Token) := do
   let action : L (Array Token) := do
     let mut tokens := #[]
     repeat
-      let t ← nextToken (← trivia)
+      let t ← nextToken tokens.back? (← trivia)
       tokens := tokens.push t
       if t.kind == .eof then return tokens
     unreachable!

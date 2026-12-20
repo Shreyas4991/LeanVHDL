@@ -9,6 +9,17 @@ License v3.0. See LICENSE in the project root for the full license text.
 
 import LeanVHDL.ResolvedCore.Semantic.Concurrent.Model
 
+/-!
+# Evaluation during hierarchy elaboration
+
+The elaborator evaluates expressions in the context of a particular instance. This
+determines generic values, object defaults, subtype bounds and the choices that select
+generate branches or configuration rules.
+
+The evaluator follows lexical scopes to find objects and supports bounded execution of a
+subset of pure functions.
+-/
+
 namespace LeanVHDL.ResolvedCore.Semantic.Concurrent
 
 /-- Lexical lookup never follows the hierarchy parent of a bound entity. -/

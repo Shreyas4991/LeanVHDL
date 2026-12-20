@@ -8,3 +8,10 @@ License v3.0. See LICENSE in the project root for the full license text.
 -/
 
 import LeanVHDL.Standard.StdLogic1164
+
+/-!
+# Scalar logic compatibility import
+
+This module re-exports the nine-valued logic operations from
+`LeanVHDL.Standard.StdLogic1164` for clients that import them through the resolved core.
+-/

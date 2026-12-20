@@ -9,6 +9,17 @@ License v3.0. See LICENSE in the project root for the full license text.
 
 import LeanVHDL.Standard.Operations
 
+/-!
+# Static expression evaluation
+
+The static evaluator computes values and bounds that are known during source analysis. It
+handles predefined operations, composite selections and supported attributes, and checks
+values against subtype constraints.
+
+`staticValue` returns an optional value so callers can retain an expression when evaluation
+depends on a later stage.
+-/
+
 namespace LeanVHDL.ResolvedCore.Semantic
 
 /-- Root object of a name/view. Explicit qualification and conversion are values,

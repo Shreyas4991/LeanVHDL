@@ -10,6 +10,14 @@ License v3.0. See LICENSE in the project root for the full license text.
 import LeanVHDL.ResolvedCore.Semantic.Concurrent.Elaborate
 import LeanVHDL.ResolvedCore.Semantic.Concurrent.Validate
 
+/-!
+# Checked hierarchy construction
+
+The public elaboration functions turn named source files or a previously analyzed program
+into a `CheckedDesign`. They validate the concurrent program, instantiate the selected
+hierarchy, discover signal drivers and check the resulting design.
+-/
+
 namespace LeanVHDL.ResolvedCore.Semantic.Concurrent
 
 def elaborateProgram (program : Program) (top : Top) (limits : Limits := {}) : Result CheckedDesign := do

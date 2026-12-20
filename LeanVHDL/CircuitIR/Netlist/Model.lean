@@ -10,9 +10,17 @@ License v3.0. See LICENSE in the project root for the full license text.
 import LeanVHDL.CircuitIR.Source
 import LeanVHDL.Timing.Gate
 
-/-! Finite, source-named Boolean dataflow extracted from the resolved hierarchy.
-Boolean values are a two-state abstraction; source delay modes remain metadata.
-The physical interpretation is supplied separately by a timing policy. -/
+/-!
+# Nets, gates and evaluation order
+
+A netlist program represents combinational logic as Boolean gates connected by named nets.
+Each net records its source and the views through which the hierarchy refers to it. Each
+gate retains the VHDL assignments that produced it.
+
+`Checked` records the checks on routing and evaluation order. The schedule must make each
+input available before its gate runs and preserve values needed by earlier stages.
+-/
+
 namespace LeanVHDL.CircuitIR.Netlist
 open ResolvedCore Timing
 
@@ -21,7 +29,10 @@ structure View where
   info : PortInfo
   deriving Repr, BEq, Inhabited
 
+/-- A single-source Boolean net and the hierarchical names through which it can be read. -/
 structure Net where
+  /-- The leaf supplying this net's value, before port aliases are collapsed. -/
+  source : View
   views : Array View
   deriving Repr, BEq, Inhabited
 

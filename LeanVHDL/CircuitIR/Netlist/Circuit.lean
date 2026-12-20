@@ -10,16 +10,25 @@ License v3.0. See LICENSE in the project root for the full license text.
 import LeanVHDL.CircuitIR.Connections
 import LeanVHDL.CircuitIR.Netlist.Model
 
-/-! Generate arrow syntax from a scheduled netlist. A stage gathers its input
-wires, runs one primitive beside the identity, and structurally writes one net.
-Temporary slots are unobservable until produced; the scheduling checker ensures
-that no gate or output reads an unproduced slot. -/
+/-!
+# From scheduled gates to typed circuits
+
+This module builds a typed circuit from a checked netlist and relates its behavior to the
+executable Boolean evaluator. Each stage gathers the inputs of one gate, evaluates its
+primitive and updates the destination wire while passing other wires through.
+
+`Checked.trace` recovers internal wire histories from a circuit execution.
+`Checked.zero_denote_iff` relates the circuit under a zero-delay policy to pointwise
+evaluation of the same netlist.
+-/
+
 namespace LeanVHDL.CircuitIR.Netlist
 open ResolvedCore Timing
 
+/-- Give each internal wire the metadata of its driving leaf. -/
 abbrev Program.environment (p : Program) : Interface := {
   Port := Fin p.nets.size, Value := fun _ => Bool,
-  info := fun pin => (p.nets[pin].views[0]?).map (·.info) |>.getD default }
+  info := fun pin => p.nets[pin].source.info }
 
 abbrev Program.inputSignature (p : Program) : Interface := {
   Port := Fin p.inputs.size, Value := fun _ => Bool, info := fun pin => p.inputs[pin].info }

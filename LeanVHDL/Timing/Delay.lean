@@ -12,7 +12,17 @@ module
 public import LeanVHDL.Timing.Relation
 public import Mathlib.Tactic.Linarith
 
-/-! Nonnegative delay windows and an explicitly initialized feedback guard. -/
+/-!
+# Delay windows and initialized feedback
+
+A `DelayWindow` describes the earliest and latest delay along a signal path. It determines
+which past samples may affect the current output and supports adding delays along
+consecutive paths.
+
+`guardedDelay` models feedback with a strictly positive delay. It reads the supplied initial
+history whenever the delayed sample precedes time zero.
+-/
+
 @[expose] public section
 
 namespace LeanVHDL.Timing

@@ -9,6 +9,14 @@ License v3.0. See LICENSE in the project root for the full license text.
 
 import LeanVHDL.ResolvedCore.Basic
 
+/-!
+# Predefined type identifiers
+
+The semantic analyzer uses these `TypeId` constants to refer to predefined VHDL types,
+including the universal numeric types used for literals. Their indices correspond to the
+initial type table built by `bootstrapStandard`.
+-/
+
 namespace LeanVHDL.ResolvedCore.Semantic
 
 namespace Builtin

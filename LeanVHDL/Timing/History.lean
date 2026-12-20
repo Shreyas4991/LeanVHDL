@@ -11,8 +11,16 @@ module
 
 public import Mathlib.Basic.Real.Basic
 
-/-! Dense-time histories. Negative times describe prehistory; the time unit is
-chosen consistently by the model (the examples use picoseconds). -/
+/-!
+# Signal histories over real time
+
+A `History` gives a signal's value at each real-valued time. Negative times describe the
+signal before time zero. The model chooses a common unit for all times and delays.
+
+The history operations combine signals and express stability on intervals, agreement up to a
+deadline and bounds on real-valued signals.
+-/
+
 @[expose] public section
 
 namespace LeanVHDL.Timing

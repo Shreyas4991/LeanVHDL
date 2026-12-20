@@ -73,5 +73,5 @@ The tests exercise actual generated arrow syntax, hierarchy, aliases, arrays,
 generic constants, muxes, and rejection cases.
 The Python differential test compares settled Boolean outputs with GHDL, using
 the executable evaluator proved equivalent to the generated circuit at zero
-assumed delay. These comparisons cover ten circuits and all 33 Boolean input
+assumed delay. These comparisons cover 15 circuits and all 38 Boolean input
 cases across them; they do not compare waveform timing.

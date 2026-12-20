@@ -41,6 +41,14 @@ def design := ResolvedCore.Semantic.Concurrent.elaborateFiles
 
 ```sh
 lake build
+lake test
+```
+
+`lake test` runs all six native suites, including on cached builds. The
+[LeanVHDLTest](LeanVHDLTest.lean) library exposes `LeanVHDLTest.run` for Lean
+callers. Run an individual suite with its standalone driver.
+
+```sh
 lake exe frontend_tests
 lake exe resolved_core_tests
 lake exe semantic_tests
@@ -48,6 +56,13 @@ lake exe behavior_tests
 lake exe concurrent_tests
 lake exe netlist_tests
 ```
+
+To also parse the installed VHDL-2008 standard library sources and verify exact
+source reconstruction, run `lake test -- --stdlib`. This discovers the source
+root via `ghdl --disp-config`. Alternatively, pass `lake test -- --stdlib PATH`
+where `PATH` contains both `std/v08` and `ieee2008`. The test reads UTF-8 with a
+Latin-1 fallback and compares the reconstructed text after decoding. Type checking
+and execution of these packages remain separate milestones.
 
 The [test fixtures](LeanVHDL/ResolvedCore/Tests/Fixtures.lean) are self-contained.
 See the [validation commands](LeanVHDL/ResolvedCore/README.md#validation-and-next-stage)

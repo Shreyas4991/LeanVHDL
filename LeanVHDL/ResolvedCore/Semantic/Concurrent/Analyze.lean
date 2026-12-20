@@ -9,6 +9,17 @@ License v3.0. See LICENSE in the project root for the full license text.
 
 import LeanVHDL.ResolvedCore.Semantic.Concurrent.Model
 
+/-!
+# Analyzing concurrent regions
+
+The concurrent analyzer builds reusable templates for processes, assignments, blocks,
+instantiations and generate statements. It resolves interface associations and configuration
+rules using the declarations visible at each site.
+
+The analyzer checks the alternatives of a generate statement before elaboration chooses
+which ones to instantiate.
+-/
+
 namespace LeanVHDL.ResolvedCore.Semantic.Concurrent
 open VHDLFrontEnd
 

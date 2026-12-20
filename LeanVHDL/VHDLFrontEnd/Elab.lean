@@ -9,6 +9,17 @@ License v3.0. See LICENSE in the project root for the full license text.
 
 import LeanVHDL.VHDLFrontEnd.Syntax
 
+/-!
+# Elaborating embedded VHDL
+
+The term and command elaborators turn embedded VHDL into Lean expressions of type
+`CST.Tree`. Quoted fragments, string literals and source files all pass through
+`elaborateSource`, which parses the text and reports source diagnostics.
+
+Named command blocks produce ordinary Lean definitions. Relative file paths resolve from the
+directory of the enclosing Lean file.
+-/
+
 namespace LeanVHDL.VHDLFrontEnd
 open Lean Elab Term
 

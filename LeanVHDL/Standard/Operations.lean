@@ -9,6 +9,17 @@ License v3.0. See LICENSE in the project root for the full license text.
 
 import LeanVHDL.ResolvedCore.Semantic.Model
 
+/-!
+# Predefined operations on typed VHDL values
+
+The semantic analyzer uses this module to classify types, check primitive signatures and
+evaluate operations on numeric, enumeration and array values. `evalOperation` handles pure
+operations whose results follow from their arguments.
+
+`environmentProcedure` identifies the built-in `STD.ENV` termination procedures by their
+declaring scope.
+-/
+
 namespace LeanVHDL.ResolvedCore.Semantic
 
 /-- Numeric category; nominal identity is still checked separately. -/

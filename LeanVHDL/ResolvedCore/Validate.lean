@@ -10,12 +10,16 @@ License v3.0. See LICENSE in the project root for the full license text.
 import LeanVHDL.ResolvedCore.Resolve
 
 /-!
-Independent validation of the scalar core. It checks references, expression and
-statement types, scope ownership, hierarchy, port aliases, and driver ownership.
-Validation is executable and total; recursive checks have an explicit depth bound.
-A `CheckedDesign` carries evidence that this validator accepted its data. This is
-not yet a theorem of correspondence with the VHDL language standard.
+# Checking scalar designs
+
+The scalar validator checks the tables and cross-references of an elaborated design. Its
+checks cover expression and statement types, object scope, port aliases, hierarchy and
+ownership of drivers.
+
+The recursive checks have an explicit depth bound. A `CheckedDesign` pairs the scalar design
+with evidence that the validator accepted it.
 -/
+
 namespace LeanVHDL.ResolvedCore
 
 private def require (condition : Bool) (message : String) (origin : Origin := {}) : Result Unit :=

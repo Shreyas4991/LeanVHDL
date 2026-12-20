@@ -9,7 +9,18 @@ License v3.0. See LICENSE in the project root for the full license text.
 
 import LeanVHDL.CircuitIR.Basic
 
-/-! Separate sampled and settling contracts for gates with per-port delays. -/
+/-!
+# Timing contracts for combinational gates
+
+A combinational gate combines a logic function with a delay window for each input and output
+pair. Two contracts describe how these windows constrain the output history.
+
+The sampled contract allows each output to use input samples from its delay windows. The
+settling contract specifies the output once the inputs have been stable long enough. The
+module proves that sampling implies settling and that both contracts admit outputs for every
+input history.
+-/
+
 namespace LeanVHDL.Timing
 open CircuitIR
 

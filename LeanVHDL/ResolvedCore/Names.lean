@@ -10,11 +10,16 @@ License v3.0. See LICENSE in the project root for the full license text.
 import LeanVHDL.ResolvedCore.Basic
 
 /-!
-General declaration identity and lexical visibility, independent of instances,
-objects, and the RTL subset. Declaration order and the point at which a nested
-scope opens are explicit. A declaration index may contain pending overload
-profiles; semantic lookup refuses to guess when such a profile matters.
+# Name lookup and lexical visibility
+
+The name environment records VHDL declarations, their scopes and the points where they
+become visible. Lookup handles hiding, imports, selected names and overloaded declarations,
+including operators and character literals.
+
+A lookup point includes declaration order. A nested scope can therefore see only the
+declarations that were visible when it opened.
 -/
+
 namespace LeanVHDL.ResolvedCore.Names
 
 inductive Designator where

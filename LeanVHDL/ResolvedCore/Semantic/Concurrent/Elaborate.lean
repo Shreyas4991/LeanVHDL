@@ -11,18 +11,42 @@ import LeanVHDL.ResolvedCore.Semantic.Concurrent.Analyze
 import LeanVHDL.ResolvedCore.Semantic.Concurrent.Signals
 import LeanVHDL.ResolvedCore.Semantic.Concurrent.Sensitivity
 
+/-!
+# Elaborating the instance hierarchy
+
+The hierarchy elaborator expands a concurrent program from a selected entity or
+configuration. It specializes generic values and subtype bounds, selects architectures and
+generate alternatives, and creates the objects and processes of each instance.
+
+Port associations retain the caller's context for actual expressions and the new instance's
+context for formal defaults. The resulting hierarchy is the input to driver discovery.
+-/
+
 namespace LeanVHDL.ResolvedCore.Semantic.Concurrent
 
+/-- Thread the growing hierarchy through elaboration, stopping on diagnostics. -/
 private abbrev Build := StateT Design (Except Diagnostics)
+
+/-- Report a diagnostic at the original VHDL source position. -/
 private def fail (origin : Origin) (code : ErrorCode) (message : String) : Build α := liftM (errorAt origin code message)
+
+/-- Read the typed source library shared by all instances. -/
 private def library : Build Library := return (← get).program.behavior.library
+
+/-- Look up a source declaration by its stable identifier. -/
 private def declaration (id : DeclId) : Build Names.Declaration := do (← library).names.getDeclaration id
+
+/-- Require an object binding before allocating an instance-local value. -/
 private def getObject (id : DeclId) : Build Semantic.Object := do
   let .object object ← Behavior.binding (← library) id | fail {} .invalidCore "declaration is not an object"
   return object
+
+/-- Find the indexed unit that supplies an entity or architecture scope. -/
 private def unit (id : DeclId) : Build Units.IndexedUnit := do
   let some unit := (← library).index.units.find? (·.declaration == id) | fail {} .invalidBinding "design unit is not indexed"
   return unit
+
+/-- Register an instance and its parent link, inheriting any enclosing configuration. -/
 private def newInstance (value : Instance) : Build InstanceId := do
   let design ← get
   if design.instances.size ≥ design.limits.maxInstances then fail {} .recursiveHierarchy "elaboration instance resource bound exceeded"
@@ -33,6 +57,8 @@ private def newInstance (value : Instance) : Build InstanceId := do
   if let some parent := value.parent then
     modify fun design => {design with instances := design.instances.modify parent.index (fun p => {p with children := p.children ++ [id]})}
   return id
+
+/-- Check the specialized subtype before installing the object in its owning instance. -/
 private def addObject (owner : InstanceId) (id : DeclId) (subtype : SubtypeInstance) (initial : Option Value)
     (actual : Option BoundExpr := none) : Build ObjectId := do
   let source ← getObject id
@@ -44,12 +70,17 @@ private def addObject (owner : InstanceId) (id : DeclId) (subtype : SubtypeInsta
     instances := design.instances.modify owner.index (fun node => {node with objects := node.objects ++ [index]})}
   return index
 
+/-- Resolve a signal selection in the current instance environment. -/
 private def selected (owner : InstanceId) (expression : Expr) : Build Selected := do selectSignal (← get) owner expression
+
+/-- Allocate the process identifier used later for driver discovery. -/
 private def addProcess (value : Process) : Build ProcessId := do
   let id : ProcessId := ⟨(← get).processes.size⟩
   modify fun design => {design with processes := design.processes.push value}
   return id
 
+/-- Assemble individual associations by scalar leaf, preserving each output default.
+Reject overlapping selections and gaps in coverage. -/
 private def partialInterface (owner scopeCaller : InstanceId) (id : DeclId) (kind : Names.DeclKind)
     (entries : List Association) : Build Unit := do
   let source ← getObject id
@@ -78,7 +109,10 @@ private def partialInterface (owner scopeCaller : InstanceId) (id : DeclId) (kin
       let bounds : Bounds := {left := if direction == .to then low.2 else high.2,right := if direction == .to then high.2 else low.2,direction}
       inferred := some {template := source.subtype,type := typeIdentity (← get) owner sourceSubtype.base,indices := [bounds],components := [← specialize (← get) owner element]}
   let subtype ← specialize (← get) owner source.subtype inferred
-  let initial ← initialDefault (← get) owner subtype
+  let initial ← if kind == .port && source.mode != .in_ then
+      source.initial.mapM (fun e => do evaluate (← get) owner e)
+    else pure none
+  let initial ← if initial.isSome then pure initial else initialDefault (← get) owner subtype
   let oid ← addObject owner id subtype initial
   let mut covered : List SignalLeaf := []
   for entry in entries do
@@ -87,9 +121,8 @@ private def partialInterface (owner scopeCaller : InstanceId) (id : DeclId) (kin
       if covered.contains leaf then fail entry.origin .invalidPortMap "overlapping individual formal associations"
       covered := leaf :: covered
     let .expression expression := entry.actual | fail entry.origin .invalidPortMap "individual formal cannot be open or defaulted"
-    let evaluated := evaluate (← get) scopeCaller expression
     if kind == .generic_ then
-      let value ← evaluated
+      let value ← evaluate (← get) scopeCaller expression
       if !valueInSubtype library 1024 formal.subtype value then fail entry.origin .typeMismatch "individual generic value violates formal subtype"
       let updated ← updateSelection (← get) oid formal value
       modify fun d => {d with objects := d.objects.modify oid.index (fun o => {o with initial := updated})}
@@ -105,7 +138,8 @@ private def partialInterface (owner scopeCaller : InstanceId) (id : DeclId) (kin
         if entry.inertial || expression.staticness == .dynamic then
           let _ ← addProcess {owner,code := .association oid entry.selection {owner := scopeCaller,expression},postponed := false,sensitivity := associationSensitivity library expression}
           pure ()
-      if let .ok value := evaluated then
+      if source.mode != .in_ then continue
+      if let .ok value := evaluate design scopeCaller expression then
         if !valueInSubtype library 1024 formal.subtype value then fail entry.origin .typeMismatch "individual actual violates formal subtype"
         let updated ← updateSelection (← get) oid formal value
         modify fun d => {d with objects := d.objects.modify oid.index (fun o => {o with initial := updated})}
@@ -113,6 +147,8 @@ private def partialInterface (owner scopeCaller : InstanceId) (id : DeclId) (kin
   if !leaves.all covered.contains then fail (← declaration id).origin .invalidPortMap "individual associations do not cover the complete formal"
   if kind == .generic_ && ((← get).objects[oid.index]!).initial.isNone then fail {} .unsupported "generic aggregate value could not be assembled"
 
+/-- Specialize formals in declaration order. Evaluate actuals in the caller and
+formal defaults in the new instance, where earlier generic bindings are visible. -/
 private def newInterface (owner : InstanceId) (scope : ScopeId) (caller : InstanceId)
     (kind : Names.DeclKind) (associations : List Association) (root : Bool := false) : Build Unit := do
   let formals := interface (← library) scope kind
@@ -127,8 +163,11 @@ private def newInterface (owner : InstanceId) (scope : ScopeId) (caller : Instan
       | some (.expression expression) =>
         let inferred := (inferExpressionSubtype (← get) caller expression).toOption
         let design ← get
+        -- The actual supplies bounds for every mode. A driving port retains its
+        -- own default, even when connected to an initialized signal (14.7.3.2).
         let value ← if kind == .generic_ then do pure (some (← evaluate design caller expression))
-          else pure (evaluate design caller expression).toOption
+          else if source.mode == .in_ then pure (evaluate design caller expression).toOption
+          else source.initial.mapM (fun e => do evaluate design owner e)
         pure (value,inferred,some {owner := caller,expression})
       | some (.default_ expression) =>
         pure (some (← evaluate (← get) owner expression), (inferExpressionSubtype (← get) owner expression).toOption, none)
@@ -160,6 +199,7 @@ private def newInterface (owner : InstanceId) (scope : ScopeId) (caller : Instan
             let _ ← addProcess {owner,code := .association oid entries.head!.selection bound,postponed := false,sensitivity := associationSensitivity design.program.behavior.library bound.expression}
             pure ()
 
+/-- Allocate non-interface objects from the declarations in one lexical scope. -/
 private def locals (owner : InstanceId) (scope : ScopeId) : Build Unit := do
   let ids := (((← library).names.scopes[scope.index]?).map (·.declarations)).getD []
   let lib ← library
@@ -176,6 +216,7 @@ private def locals (owner : InstanceId) (scope : ScopeId) : Build Unit := do
       let _ ← addObject owner id subtype initial
       pure ()
 
+/-- Check an explicit architecture or find the most recently analyzed one. -/
 private def latestArchitecture (entity : DeclId) (explicit : Option DeclId) : Build DeclId := do
   if let some id := explicit then
     let architecture ← unit id
@@ -189,6 +230,7 @@ private def latestArchitecture (entity : DeclId) (explicit : Option DeclId) : Bu
     | fail (← declaration entity).origin .invalidBinding "bound entity has no architecture"
   return newest.declaration
 
+/-- Look up the default entity for a component declaration. -/
 private def defaultEntity (component : DeclId) : Build (Option DeclId) := do
   let source ← declaration component
   let library ← library
@@ -204,6 +246,7 @@ private def defaultEntity (component : DeclId) : Build (Option DeclId) := do
     scope := (library.names.scopes[current.index]?).bind (·.parent)
   return none
 
+/-- Match component and entity interfaces, filling omitted formals where allowed. -/
 private def defaultMap (component entity : DeclId) (kind : Names.DeclKind) : Build (List Association) := do
   let library ← library
   let some localScope := (library.names.declarations[component.index]!).memberScope | fail {} .invalidCore "component has no interface"
@@ -234,13 +277,16 @@ private def defaultMap (component entity : DeclId) (kind : Names.DeclKind) : Bui
       result := result ++ [{formal,selection := {type := (library.subtypes[source.subtype.index]!).base,subtype := some source.subtype,term := .reference formal},actual,origin := (← declaration formal).origin}]
   return result
 
+/-- Choose a stable hierarchy path segment for a concurrent statement. -/
 private def segment (statement : Statement) (position : Nat) : Build String := do
   if let some label := statement.label then return (← declaration label).name.spelling
   return s!"$concurrent{position}"
 
+/-- Test the instance label before resolving precedence among binding rules. -/
 private def selectionMatches (selection : InstantiationSelection) (label : Option DeclId) : Bool :=
   match selection with | .all | .others => true | .labels labels => label.any labels.contains
 
+/-- Resolve applicable binding rules, giving explicit matches precedence over others. -/
 private def ruleFor (owner : InstanceId) (scope : ScopeId) (component : DeclId) (label : Option DeclId)
     (rules : List BindingRule) : Build (Option BindingRule) := do
   let design ← get
@@ -255,6 +301,7 @@ private def ruleFor (owner : InstanceId) (scope : ScopeId) (component : DeclId) 
   if applicable.length > 1 then fail {} .invalidBinding "component instance has multiple others bindings"
   return applicable.head?
 
+/-- Apply incremental associations while preserving already connected ports. -/
 private def mergeMap (primary additional : List Association) (ports : Bool) (origin : Origin) : Build (List Association) := do
   let mut result := primary
   for formal in (additional.map (·.formal)).eraseDups do
@@ -263,6 +310,7 @@ private def mergeMap (primary additional : List Association) (ports : Bool) (ori
     result := result.filter (·.formal != formal) ++ additional.filter (·.formal == formal)
   return result
 
+/-- Combine local and configuration bindings for a single component instance. -/
 private def componentBinding (owner : InstanceId) (reference : SourceRef) (component : DeclId) (label : Option DeclId) : Build (Option BindingRule) := do
   let design ← get
   let localRule ← ruleFor owner reference.scope component label design.program.bindingRules
@@ -294,6 +342,8 @@ private def componentBinding (owner : InstanceId) (reference : SourceRef) (compo
   return some {configured with target := some target,generics,ports,explicitOpen := false}
 
 mutual
+
+/-- Start a fresh entity scope and elaborate its selected architecture. -/
 private partial def entityInstance (parent : Option InstanceId) (caller : Option InstanceId) (path : String)
     (entity : DeclId) (explicit : Option DeclId) (generics ports : List Association) (source : Option SourceRef)
     (depth : Nat) (configuration : Option DeclId := none) : Build InstanceId := do
@@ -311,6 +361,7 @@ private partial def entityInstance (parent : Option InstanceId) (caller : Option
   expandRegion id architectureUnit.scope depth
   return id
 
+/-- Instantiate concurrent statements in source order within a bounded hierarchy. -/
 private partial def expandRegion (owner : InstanceId) (scope : ScopeId) (depth : Nat) : Build Unit := do
   let some region := (← get).program.regions.find? (·.scope == scope) | return
   for (statement,position) in region.statements.zipIdx do
@@ -398,11 +449,13 @@ private partial def expandRegion (owner : InstanceId) (scope : ScopeId) (depth :
       let some scope := chosen.orElse (fun _ => otherwise) | fail statement.origin .invalidLiteral "case generate has no matching alternative"
       generateRegion owner scope path reference depth
 
+/-- Elaborate the declarations and statements of an active generate alternative. -/
 private partial def generateRegion (owner : InstanceId) (scope : ScopeId) (path : String) (source : SourceRef) (depth : Nat) : Build Unit := do
   let id ← newInstance {kind := .generate,parent := some owner,lexicalParent := some owner,scopes := [scope],path,source := some source}
   locals id scope
   expandRegion id scope (depth-1)
 
+/-- Test a case-generate choice using the elaborated direction of discrete ranges. -/
 private partial def choiceMatches (owner : InstanceId) (value : Value) (choice : Choice) : Build Bool := do
   match choice with
   | .others => return true

@@ -10,6 +10,17 @@ License v3.0. See LICENSE in the project root for the full license text.
 import LeanVHDL.ResolvedCore.Semantic.Behavior.Model
 import LeanVHDL.ResolvedCore.Semantic.Validate
 
+/-!
+# Sequential statement and effect checks
+
+The behavior validator checks typed statements in the context of their process or
+subprogram. It checks writable targets, waveform delays, case coverage, loop control and
+return values.
+
+Some restrictions depend on the call chain. For example, a process with a sensitivity list
+can violate the suspension rules by calling a procedure that waits.
+-/
+
 namespace LeanVHDL.ResolvedCore.Semantic.Behavior
 
 private def require (ok : Bool) (message : String) (origin : Origin := {}) : Result Unit :=

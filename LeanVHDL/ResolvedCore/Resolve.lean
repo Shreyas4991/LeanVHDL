@@ -9,6 +9,17 @@ License v3.0. See LICENSE in the project root for the full license text.
 
 import LeanVHDL.ResolvedCore.Analyze
 
+/-!
+# Scalar expressions and object references
+
+The scalar expression resolver interprets a syntax tree in the scope of an elaborated
+instance. It looks up objects, selects operators using operand and result types, and checks
+whether a signal is writable.
+
+`staticValue?` evaluates the supported constant expressions, including quantities used in
+signal delays.
+-/
+
 namespace LeanVHDL.ResolvedCore
 open VHDLFrontEnd
 

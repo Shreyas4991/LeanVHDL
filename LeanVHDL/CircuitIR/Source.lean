@@ -10,8 +10,17 @@ License v3.0. See LICENSE in the project root for the full license text.
 import LeanVHDL.CircuitIR.Basic
 import LeanVHDL.ResolvedCore.Semantic.Concurrent.Validate
 
-/-! Metadata views keep the complete checked source context. They do not lower
-process behavior or establish a VHDL-to-circuit semantic equivalence. -/
+/-!
+# Linking circuit components to VHDL instances
+
+A `Snapshot` collects the source information for one instance in a checked hierarchy.
+`capture` gathers the component's declarations, objects, generics and ports while keeping
+the design that gives their identifiers meaning.
+
+Circuit extraction uses this information to preserve names, origins and subtype bounds on
+the generated interfaces.
+-/
+
 namespace LeanVHDL.CircuitIR
 open ResolvedCore
 namespace Source

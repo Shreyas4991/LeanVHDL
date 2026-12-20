@@ -10,7 +10,14 @@ License v3.0. See LICENSE in the project root for the full license text.
 import LeanVHDL.VHDLFrontEnd
 import LeanVHDL.ResolvedCore
 
-/-! Small designs shared by the indexing, semantic and hierarchy tests. -/
+/-!
+# Shared VHDL examples
+
+The shared fixtures are small VHDL designs embedded in Lean. They illustrate declaration
+scopes, a generic record type, a testbench with a suspending procedure and a bank of
+generated components with a configuration override.
+-/
+
 namespace LeanVHDL.ResolvedCore.Fixtures
 open VHDLFrontEnd
 

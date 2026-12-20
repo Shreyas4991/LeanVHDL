@@ -9,3 +9,15 @@ License v3.0. See LICENSE in the project root for the full license text.
 
 import LeanVHDL.ResolvedCore.API
 import LeanVHDL.ResolvedCore.Semantic
+
+/-!
+# VHDL analysis and elaboration
+
+The resolved core connects parsed design files to checked hierarchies. It exposes a scalar
+elaborator and a general semantic analyzer that handles source libraries, sequential
+statements and concurrent designs.
+
+`indexFiles` collects declarations without selecting a top.
+`Semantic.Concurrent.elaborateFiles` builds the hierarchy used by circuit extraction. The
+shorter `elaborateFiles` name selects the scalar path.
+-/

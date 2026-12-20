@@ -6,11 +6,16 @@
 # This file is part of LeanVHDL and is licensed under the GNU General Public
 # License v3.0. See LICENSE in the project root for the full license text.
 
-"""Compare generated Boolean logic with settled GHDL outputs, not timing models.
+"""These tests compare generated Boolean netlists with settled VHDL outputs.
 
-Run `lake build netlist_tests`, then this script. Physical sampled-delay
-contracts intentionally are not asserted equivalent to VHDL inertial simulation.
+For each design the testbench applies every Boolean input combination and
+samples the outputs after a settling interval. The Lean evaluator processes
+the same inputs in port order. This checks logic values at the sample points.
+Transient behavior and physical timing contracts require separate tests.
+
+Run after `lake build netlist_tests`.
 """
+
 import itertools
 import pathlib
 import re
@@ -22,6 +27,23 @@ ROOT = pathlib.Path(__file__).resolve().parents[3]
 EXE = ROOT / ".lake/build/bin/netlist_tests"
 
 FIXTURES = [
+    *[
+        (f"output_default_{child}_{parent}",
+         f"entity leaf is port(o:out bit:='{child}');end;"
+         "architecture rtl of leaf is begin end;"
+         "entity t is port(q:out bit);end;"
+         f"architecture rtl of t is signal x:bit:='{parent}';begin "
+         "u:entity work.leaf port map(o=>x);q<=x;end;",
+         [], [("q", "bit")], "digit(q)")
+        for child, parent in itertools.product("01", repeat=2)
+    ],
+    ("individual_output_defaults",
+     "entity leaf is port(o:out bit_vector(1 downto 0):=\"10\");end;"
+     "architecture rtl of leaf is begin end;"
+     "entity t is port(q,r:out bit);end;"
+     "architecture rtl of t is signal x:bit:='0';signal y:bit:='1';begin "
+     "u:entity work.leaf port map(o(0)=>y,o(1)=>x);q<=x;r<=y;end;",
+     [], [("q", "bit"), ("r", "bit")], "digit(q) & digit(r)"),
     ("and_not", "entity t is port(a,b:in bit;q:out bit);end;"
      "architecture rtl of t is signal x:bit;begin x<=a and b;q<=not x;end;",
      [("a", "bit", 1), ("b", "bit", 1)], [("q", "bit")], "digit(q)"),

@@ -11,29 +11,49 @@ import LeanVHDL.VHDLFrontEnd
 import LeanVHDL.ResolvedCore
 import LeanVHDL.ResolvedCore.Tests.Fixtures
 
+/-!
+# Sequential behavior tests
+
+This suite checks the typed bodies of processes and subprograms. Its examples cover calls,
+loops, waits and delayed assignments, including cases where a procedure call indirectly
+suspends a process.
+-/
+
 namespace LeanVHDL.ResolvedCore.BehaviorTests
 open VHDLFrontEnd Semantic Semantic.Behavior
 
+/-- Report the failed invariant as a test failure. -/
 private def ensure (ok : Bool) (message : String) : IO Unit :=
   unless ok do throw (IO.userError message)
+
+/-- Unwrap a successful analysis or include its diagnostics in the test failure. -/
 private def must (value : Result α) : IO α :=
   match value with | .ok value => pure value | .error errors => throw (IO.userError (reprStr errors))
+
+/-- Parse a fixture separately so syntax errors cannot satisfy semantic rejection tests. -/
 private def file (source : String) : IO SourceFile := do
   match parse .design source with
   | .ok tree => return {name := "behavior.vhdl", tree}
   | .error error => throw (IO.userError (error.format source))
+
+/-- Place the fixture in an architecture with a known declaration context. -/
 private def design (declarations body : String) (sensitivity : String := "") : String :=
   "entity t is port(i : in bit; q : out bit); end; architecture a of t is signal clock : bit := '0'; " ++
   s!"begin stimulus : process {sensitivity} {declarations} begin {body} end process; end;"
+
+/-- Require a checked program for a process with the supplied declarations and body. -/
 private def accept (declarations body : String) (sensitivity : String := "") : IO Program := do
   let checked ← must (Behavior.analyzeFiles [← file (design declarations body sensitivity)])
   return checked.program
+
+/-- Require the behavioral analyzer to reject a parsed process. -/
 private def reject (declarations body : String) (sensitivity : String := "") : IO Unit := do
   let source ← file (design declarations body sensitivity)
   match Behavior.analyzeFiles [source] with
   | .ok _ => throw (IO.userError s!"unexpected acceptance: {source.tree.source}")
   | .error _ => pure ()
 
+/-- Declarations shared by the sequential statement examples. -/
 private def declarations := "
   type phase is (idle, sample, correct);
   variable state : phase := idle;
@@ -44,6 +64,7 @@ private def declarations := "
   function twice(x : integer) return integer is begin return 2*x; end;
 "
 
+/-- Check suspension and transaction metadata in analyzed statement bodies. -/
 private def sequential : IO Program := do
   let result ← accept declarations "
     increment(count);
@@ -87,6 +108,7 @@ private def sequential : IO Program := do
   ensure (!result.pendingConcurrent.isEmpty) "concurrent regions were silently marked analyzed"
   return result
 
+/-- Reject illegal fixtures during the intended stage of analysis. -/
 private def rejections : IO Unit := do
   reject "" "i := '1';"
   reject "" "i <= '1';"
@@ -123,6 +145,7 @@ private def rejections : IO Unit := do
   reject declarations "case state is when idle => null; when sample => null; end case;"
   reject declarations "case state is when others => null; when idle => null; end case;"
 
+/-- Check sequential statements, suspension rules and malformed bodies. -/
 def run : IO Unit := do
   let _ ← must (Behavior.analyzeFiles Fixtures.bench)
   let postponed ← file "entity t is end; architecture a of t is begin p : postponed process begin wait; end postponed process p; end;"
@@ -152,18 +175,3 @@ def run : IO Unit := do
   IO.println "Behavior tests passed: processes, subprograms, loops, cases, calls, waits, transactions, assertions, diagnostics, and coverage validation."
 
 end LeanVHDL.ResolvedCore.BehaviorTests
-
-/-- The differential driver checks several independent files using compiled Lean
-code, avoiding repeated bytecode evaluation of the analyzer. -/
-def main (args : List String) : IO Unit := do
-  if args.isEmpty then LeanVHDL.ResolvedCore.BehaviorTests.run
-  else if args.head? == some "--check" then
-    for path in args.tail do
-      let source ← IO.FS.readFile path
-      let accepted := match LeanVHDL.VHDLFrontEnd.parse .design source with
-        | .error _ => false
-        | .ok tree => match LeanVHDL.ResolvedCore.Semantic.Behavior.analyzeFiles [{name := path, tree}] with
-          | .ok _ => true
-          | .error _ => false
-      IO.println (if accepted then "accept" else "reject")
-  else throw (IO.userError "usage: behavior_tests [--check FILE ...]")

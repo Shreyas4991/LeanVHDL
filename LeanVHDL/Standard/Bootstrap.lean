@@ -9,6 +9,16 @@ License v3.0. See LICENSE in the project root for the full license text.
 
 import LeanVHDL.ResolvedCore.Semantic.Model
 
+/-!
+# Initial semantic environment
+
+`bootstrapStandard` builds the analyzer's initial typed library from the declaration index.
+It assigns the predefined types their shapes and bounds, connects logic subtypes to their
+resolver, and installs bindings for built-in declarations.
+
+The resulting library retains the source units whose bodies still need analysis.
+-/
+
 namespace LeanVHDL.ResolvedCore.Semantic
 
 def numberExpr (type : TypeId) (number : Rat) (origin : Origin := {}) : Expr :=

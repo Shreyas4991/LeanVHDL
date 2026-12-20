@@ -10,6 +10,17 @@ License v3.0. See LICENSE in the project root for the full license text.
 import LeanVHDL.ResolvedCore.Semantic.Analyze
 import LeanVHDL.ResolvedCore.Semantic.Behavior.Validate
 
+/-!
+# Analyzing process and subprogram bodies
+
+The sequential analyzer translates parsed VHDL statements into typed bodies. It resolves
+assignment targets and calls, checks expressions in their lexical scopes and associates loop
+control statements with their enclosing loops.
+
+`analyzeLibrary` processes an existing typed library. `analyzeConcurrentStatement` lets
+concurrent analysis reuse the same statement rules.
+-/
+
 namespace LeanVHDL.ResolvedCore.Semantic.Behavior
 open VHDLFrontEnd
 

@@ -10,6 +10,17 @@ License v3.0. See LICENSE in the project root for the full license text.
 import LeanVHDL.Standard.Scalar
 import LeanVHDL.ResolvedCore.Index
 
+/-!
+# Scalar design units and port interfaces
+
+The scalar analyzer collects entities and architectures from parsed design files. It
+resolves the context and visible standard types of each entity's ports, producing an
+`Analysis` that can serve several top-level selections.
+
+Instance-specific names and statements are resolved when the elaborator visits each
+architecture.
+-/
+
 namespace LeanVHDL.ResolvedCore
 open VHDLFrontEnd
 
@@ -55,7 +66,10 @@ def resolveContext (source : Nat) (tree : CST.Tree) (base : Visibility := {}) : 
     else return ← errorAt (View.origin source clause) .unsupported "context references are not implemented in the resolved core"
   return context
 
+/-- Resolve a scalar subtype only when it has no explicit resolution indication. -/
 def resolveSubtype (source : Nat) (context : Visibility) (tree : CST.Tree) : Result SubtypeDecl := do
+  if (View.child? .elementResolution tree).isSome then
+    return ← errorAt (View.origin source tree) .unsupported "element resolution requires composite analysis"
   let names := View.children .name tree
   let [name] := names
     | errorAt (View.origin source tree) .unsupported "explicit resolution indications are not implemented"

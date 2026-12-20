@@ -9,6 +9,17 @@ License v3.0. See LICENSE in the project root for the full license text.
 
 import LeanVHDL.ResolvedCore.Semantic.Concurrent.Evaluate
 
+/-!
+# Selecting and connecting signal elements
+
+The signal helpers map whole objects, indexed names, slices and record fields to scalar
+leaves in an elaborated design. These selections let the elaborator check port compatibility
+and assemble values from individual associations.
+
+Leaf paths use ordinal positions. Arrays with opposite index directions can therefore
+connect corresponding positions while retaining their declared bounds.
+-/
+
 namespace LeanVHDL.ResolvedCore.Semantic.Concurrent
 
 private def invalid (message : String) : Result α := errorAt {} .invalidBinding message

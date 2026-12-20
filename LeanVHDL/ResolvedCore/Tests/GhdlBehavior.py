@@ -5,11 +5,14 @@
 # This file is part of LeanVHDL and is licensed under the GNU General Public
 # License v3.0. See LICENSE in the project root for the full license text.
 
-"""Optional VHDL-2008 behavior-analysis acceptance checks against GHDL.
+"""These tests compare how LeanVHDL and GHDL analyze VHDL-2008 process bodies.
 
-Run after `lake build`. This checks source analysis, not Lean simulation.
-All generated sources and compiler products are confined to temporary folders.
+Each fixture supplies declarations, statements and an optional sensitivity
+list. Both analyzers check the same source against its expected outcome.
+The script builds the Lean driver and keeps generated designs in temporary
+directories.
 """
+
 import pathlib
 import shutil
 import subprocess

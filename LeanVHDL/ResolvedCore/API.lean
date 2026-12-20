@@ -10,6 +10,17 @@ License v3.0. See LICENSE in the project root for the full license text.
 import LeanVHDL.ResolvedCore.Elaborate
 import LeanVHDL.ResolvedCore.Validate
 
+/-!
+# Scalar elaboration entry points
+
+The scalar API takes embedded syntax trees or named source files and produces a checked
+design for a selected top. `elaborateAnalyzed` lets callers reuse one analysis for several
+top-level selections.
+
+`Diagnostic.format` combines the file name, source range and instance path when reporting an
+error.
+-/
+
 namespace LeanVHDL.ResolvedCore
 
 /-- Instantiate a previously analyzed scalar library and check the resulting core. -/

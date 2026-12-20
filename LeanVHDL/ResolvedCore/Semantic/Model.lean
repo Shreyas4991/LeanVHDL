@@ -10,9 +10,17 @@ License v3.0. See LICENSE in the project root for the full license text.
 import LeanVHDL.ResolvedCore.Index
 import LeanVHDL.Standard.Types
 
-/-! Source-level types and expressions. No instance or signal-object IDs appear
-here: generics and other source objects refer to declarations. Nominal identity,
-subtype constraints, symbolic bounds, and selected overloads survive analysis. -/
+/-!
+# Typed declarations and expressions
+
+The source library describes nominal types, constrained subtypes, objects and callable
+profiles. Typed expressions retain source locations, staticness, selected overloads and any
+subtype checks that remain to be performed.
+
+An expression refers to a declaration by its source identifier. Elaboration can therefore
+use the same expression in instances with different generic values and bounds.
+-/
+
 namespace LeanVHDL.ResolvedCore.Semantic
 
 inductive Staticness where

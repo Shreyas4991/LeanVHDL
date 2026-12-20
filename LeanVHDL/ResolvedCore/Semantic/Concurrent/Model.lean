@@ -9,6 +9,17 @@ License v3.0. See LICENSE in the project root for the full license text.
 
 import LeanVHDL.ResolvedCore.Semantic.Behavior
 
+/-!
+# Concurrent templates and elaborated instances
+
+The concurrent model represents a design at two stages. `Program` contains reusable source
+regions, instance templates and configuration rules. `Design` records the hierarchy produced
+for one top, including specialized types and objects.
+
+A `SignalLeaf` identifies a scalar part of an object. Connections and drivers use these
+identities to distinguish individual elements of arrays and fields of records.
+-/
+
 namespace LeanVHDL.ResolvedCore.Semantic.Concurrent
 
 inductive Actual where

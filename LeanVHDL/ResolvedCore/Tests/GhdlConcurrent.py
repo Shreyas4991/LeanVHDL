@@ -5,13 +5,14 @@
 # This file is part of LeanVHDL and is licensed under the GNU General Public
 # License v3.0. See LICENSE in the project root for the full license text.
 
-"""Concurrent analysis AND elaboration differential checks (GHDL --std=08).
+"""These tests compare the hierarchies that LeanVHDL and GHDL elaborate.
 
-Acceptance is compared after elaboration. Accepted fixtures additionally compare
-entity, generate-block, and process cardinalities with GHDL's elaborated tree.
-Compiler products and VHDL sources stay in temporary directories. Neither the
-reference folder nor a user's GHDL work library is modified.
+For accepted designs, the comparison includes counts of entities, generate
+blocks and visible processes. Cases involving documented GHDL differences
+use a separate check against the relevant VHDL-2008 rule. Temporary work
+directories isolate each design from the user's GHDL libraries.
 """
+
 import argparse
 import concurrent.futures
 import pathlib

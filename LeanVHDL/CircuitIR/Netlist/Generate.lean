@@ -10,10 +10,17 @@ License v3.0. See LICENSE in the project root for the full license text.
 import LeanVHDL.CircuitIR.Netlist.Model
 import LeanVHDL.ResolvedCore.Semantic.Concurrent
 
-/-! Extract a finite feed-forward Boolean netlist from checked resolved VHDL.
-No entity names or pulse-shaper topology occur in the generator. It rejects
-unsupported behavior and preserves the original process and timing annotations.
-This is a two-state RTL extraction, not a VHDL event-scheduler implementation. -/
+/-!
+# Extracting a Boolean netlist from VHDL
+
+The extractor turns a checked hierarchy into a feed-forward network of two-state Boolean
+gates. It groups connected signal leaves into nets, finds each net's source and translates
+supported process bodies into formulas.
+
+The extractor orders gates by their dependencies and reports constructs outside this subset,
+including state and multiple drivers. It preserves source delay annotations for inspection.
+-/
+
 namespace LeanVHDL.CircuitIR.Netlist
 open ResolvedCore
 
@@ -76,11 +83,18 @@ private def catalog (checked : Semantic.Concurrent.CheckedDesign) : Result (Arra
     for leaf in ← Semantic.Concurrent.objectLeaves design ⟨index⟩ do
       views := views.push (← view checked leaf)
   let mut labels := (Array.range views.size)
+  -- Mark the receiving end before collapsing ports. An input receives its
+  -- actual's value, whereas an output or buffer drives the actual.
+  let mut receives := Array.replicate views.size false
   for connection in design.connections do
     let some a := (List.range views.size).find? (fun i => views[i]!.leaf == connection.formal)
       | fail "formal connection leaf is absent"
     let some b := (List.range views.size).find? (fun i => views[i]!.leaf == connection.actual)
       | fail "actual connection leaf is absent"
+    let sink := if views[a]!.info.mode == .in_ then a else b
+    if receives[sink]! || design.drivers.any (·.target == views[sink]!.leaf) then
+      fail "multiple drivers need a resolution model" views[sink]!.info.origin
+    receives := receives.set! sink true
     let x := labels[a]!
     let y := labels[b]!
     labels := labels.map (fun label => if label == x || label == y then min x y else label)
@@ -88,7 +102,9 @@ private def catalog (checked : Semantic.Concurrent.CheckedDesign) : Result (Arra
   for index in [:views.size] do
     if labels[index]! != index then continue
     let group := (List.range views.size).filter (fun j => labels[j]! == index)
-    nets := nets.push {views := group.toArray.map (fun j => views[j]!)}
+    let [source] := group.filter (fun j => !receives[j]!)
+      | fail "net has no unique source"
+    nets := nets.push {source := views[source]!, views := group.toArray.map (fun j => views[j]!)}
   return nets
 
 private def netOf (nets : Array Net) (leaf : Semantic.Concurrent.SignalLeaf) :
@@ -288,8 +304,9 @@ private def scalarValues : Nat → Semantic.Value → Option (List Semantic.Valu
     (values.mapM (scalarValues fuel)).map List.flatten
   | _+1, value => some [value]
 
+/-- Read the source leaf of an undriven net in flattened subtype order. -/
 private def seedValue (checked : Semantic.Concurrent.CheckedDesign) (net : Net) : Option Bool := do
-  let v ← net.views[0]?
+  let v := net.source
   let object ← checked.design.objects[v.leaf.object.index]?
   let initial ← object.initial
   let leaves ← (Semantic.Concurrent.objectLeaves checked.design v.leaf.object).toOption

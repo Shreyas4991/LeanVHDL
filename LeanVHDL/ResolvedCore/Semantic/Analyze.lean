@@ -11,6 +11,17 @@ import LeanVHDL.ResolvedCore.Semantic.Validate
 import LeanVHDL.Standard.Bootstrap
 import LeanVHDL.ResolvedCore.Resolve
 
+/-!
+# Resolving declarations, types and expressions
+
+The declaration analyzer turns an indexed set of VHDL units into a typed library. It
+resolves type marks, object declarations and subprogram profiles, then uses contextual types
+to interpret literals, calls, selections and aggregates.
+
+`analyzeExpression` and `analyzeSubtype` also support queries at a chosen point in a scope.
+They return the updated library because a query can introduce new constrained subtypes.
+-/
+
 namespace LeanVHDL.ResolvedCore.Semantic
 open VHDLFrontEnd
 
@@ -210,6 +221,8 @@ private partial def resolveDecl (id : DeclId) (allowIncomplete : Bool := false) 
       else resolveCallable id
     | .alias_ =>
       let source ← site id
+      if (View.child? .signature source.tree).isSome then
+        fail d.origin .unsupported "alias signatures require overload selection"
       if (View.child? .subtypeIndication source.tree).isSome then fail d.origin .unsupported "subtype-bearing aliases require alias-view analysis"
       let [target] ← resolvedNames source.visibleAt (← View.required d.origin.source .name source.tree)
         | fail d.origin .ambiguous "alias target is not unique"
@@ -323,8 +336,11 @@ private partial def resolveType (id : DeclId) : AnalyzeM Binding := do
   else fail d.origin .unsupported "incomplete or unsupported type definition"
   return .subtype sid
 
+/-- Resolve a subtype in its lexical context, retaining constraints and resolution. -/
 private partial def resolveSubtype (point : Names.Point) (tree : CST.Tree) (allowIncomplete : Bool := false) : AnalyzeM SubtypeId := do
   let origin ← originAt point tree
+  if (View.child? .elementResolution tree).isSome then
+    fail origin .unsupported "array element resolution requires a per-element resolver"
   let marks := View.children .name tree
   let mark ← match marks with
     | [mark] => pure mark
@@ -623,9 +639,16 @@ private partial def resolveExpr (point : Names.Point) (tree : CST.Tree) (expecte
   | some .allocator =>
     let some context := expected | fail origin .ambiguous "allocator requires an expected access type"
     let .access designated ← shape (← subtype context).base | fail origin .typeMismatch "allocator expected type is not access"
-    let allocated ← resolveSubtype point (.node .subtypeIndication (View.nodes tree))
+    let (allocated, initial) ← match View.child? .qualifiedExpr tree with
+      | some qualified => do
+        let value ← resolveExpr point qualified
+        let some sid := value.subtype | fail origin .invalidCore "qualified allocator lost its subtype"
+        pure (sid, some value)
+      | none => do
+        let sid ← resolveSubtype point (.node .subtypeIndication (View.nodes tree))
+        pure (sid, none)
     if (← subtype allocated).base != (← subtype designated).base then fail origin .typeMismatch "allocator designated type mismatch"
-    pure {type := (← subtype context).base, subtype := expected, term := .allocate allocated none, origin}
+    pure {type := (← subtype context).base, subtype := expected, term := .allocate allocated initial, origin}
   | _ => fail origin .unsupported s!"unsupported source expression {repr tree.kind?}"
   expectType point tree expected expression
 

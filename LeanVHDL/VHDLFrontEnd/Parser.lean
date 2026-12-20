@@ -10,13 +10,13 @@ License v3.0. See LICENSE in the project root for the full license text.
 import LeanVHDL.VHDLFrontEnd.Lexer
 
 /-!
-# Source parser
+# Parsing VHDL source and fragments
 
-The same lossless parser serves file input and Lean quotations. It implements
-the structural/behavioral VHDL-2008 grammar used by the reference circuits, plus
-packages, types, subprograms, blocks, and sequential control flow. Unsupported
-productions fail explicitly; there is no catch-all opaque declaration node.
-Successful parsing is not a claim of VHDL semantic legality.
+The parser builds concrete syntax trees for design files, expressions, declarations and
+statements. Lean quotations and file input share the same grammar and source locations.
+
+`parse` selects a grammar entry point from `Fragment` and requires it to consume the entire
+input. Name resolution, type checking and elaboration take place in `ResolvedCore`.
 -/
 
 namespace LeanVHDL.VHDLFrontEnd
@@ -178,17 +178,28 @@ private partial def term : P Unit := do
   while ["*", "/", "mod", "rem"].contains (← current).canonical do
     take; factor; wrap start .binaryExpr
 
+/-- VHDL-2008 reduction operators occupy the same unary position as `not`. -/
 private partial def factor : P Unit := do
   let start := (← get).output.size
-  if (← isAt "not") || (← isAt "abs") then
+  if ["not", "abs", "and", "nand", "or", "nor", "xor", "xnor"].contains (← current).canonical then
     take; primary; wrap start .unaryExpr
   else
     primary
     if ← accept "**" then primary; wrap start .binaryExpr
 
+/-- Keep the type mark and operand together inside a qualified allocator. -/
+private partial def nameOrQualification : P Unit := do
+  let start := (← get).output.size
+  name
+  if ← accept "'" then
+    if !(← isAt "(") then fail "expected qualified expression"
+    primary
+    wrap start .qualifiedExpr
+
+/-- Parse a primary, distinguishing aggregates from parenthesized expressions. -/
 private partial def primary : P Unit := do
   let t ← current
-  if ← accept "new" then node .allocator name
+  if ← accept "new" then node .allocator nameOrQualification
   else if ← isAt "(" then
     let start := (← get).output.size
     expect "("
@@ -209,35 +220,60 @@ private partial def primary : P Unit := do
       wrap start .physicalLiteral
   else if t.kind == .character || t.kind == .string || t.kind == .bitString || t.canonical == "null" then
     node .literal take
-  else
-    let start := (← get).output.size
-    name
-    if ← accept "'" then
-      if !(← isAt "(") then fail "expected qualified expression"
-      primary
-      wrap start .qualifiedExpr
+  else nameOrQualification
 
+/-- Parentheses distinguish array element resolution from whole-object resolution. -/
+private partial def elementResolution : P Unit := node .elementResolution do
+  expect "("
+  if ← isAt "(" then elementResolution else name
+  expect ")"
+
+/-- Parse a subtype mark with optional resolution and range constraint. -/
 private partial def subtype : P Unit := node .subtypeIndication do
+  let element ← isAt "("
+  if element then elementResolution
   name
   -- A leading resolution function followed by the type mark.
-  if (← current).kind == .identifier || (← current).kind == .extendedIdentifier then name
+  if !element && ((← current).kind == .identifier || (← current).kind == .extendedIdentifier) then name
   if ← accept "range" then discreteOrChoice
 
+/-- Parse the generic or port header and its terminating semicolon. -/
 private partial def interfaceClause (isGeneric : Bool) : P Unit :=
   node (if isGeneric then .genericClause else .portClause) do
     expect (if isGeneric then "generic" else "port")
-    interfaceList
+    interfaceList isGeneric
     expect ";"
 
-private partial def interfaceList : P Unit := node .parameterList do
+/-- A generic list may also introduce a formal package. -/
+private partial def interfaceList (isGeneric : Bool := false) : P Unit := node .parameterList do
   expect "("
-  interface
+  interface isGeneric
   while ← accept ";" do
     if ← isAt ")" then fail "trailing ';' is not permitted in an interface list"
-    interface
+    interface isGeneric
   expect ")"
 
-private partial def interface : P Unit := node .interfaceDecl do
+/-- The box and default forms are specific to interface package generic maps. -/
+private partial def interfacePackage : P Unit := node .interfacePackage do
+  expect "package"
+  identifier
+  expect "is"
+  expect "new"
+  name
+  node .genericMap do
+    expect "generic"
+    expect "map"
+    if (← isAt "(") && ["<>", "default"].contains (← look 1) then
+      take
+      take
+      expect ")"
+    else associations
+
+/-- Parse one interface declaration, retaining its object class and mode. -/
+private partial def interface (isGeneric : Bool) : P Unit := node .interfaceDecl do
+  if isGeneric && (← isAt "package") then
+    interfacePackage
+    return
   if ["signal", "constant", "variable", "file"].contains (← current).canonical then take
   identifiers
   expect ":"
@@ -254,6 +290,16 @@ private partial def mapClause (generic : Bool) : P Unit := node (if generic then
 private partial def declarations : P Unit := do
   while !(← isAt "begin") && !(← isAt "end") do declaration
 
+/-- Parse the parameter and result marks that disambiguate an overloaded alias. -/
+private partial def signature : P Unit := node .signature do
+  expect "["
+  if !(← isAt "return") && !(← isAt "]") then
+    name
+    while ← accept "," do name
+  if ← accept "return" then name
+  expect "]"
+
+/-- Dispatch a declarative item using its opening keyword. -/
 private partial def declaration : P Unit := do
   match (← current).canonical with
   | "signal" => objectDeclaration .signalDecl
@@ -287,6 +333,7 @@ private partial def declaration : P Unit := do
     if ← accept ":" then subtype
     expect "is"
     name
+    if ← isAt "[" then signature
     expect ";"
   | "attribute" => node .attributeDecl do
     take
@@ -370,12 +417,14 @@ private partial def typeDeclaration : P Unit := node .typeDecl do
 private partial def enumLiteral : P Unit := do
   if (← current).kind == .character then take else identifier
 
+/-- Parse a subprogram, checking any repeated closing designator against the opening one. -/
 private partial def subprogram : P Unit := do
   let outer := (← get).output.size
   if (← isAt "pure") || (← isAt "impure") then take
   let function ← accept "function"
   if !function then expect "procedure"
-  if (← current).kind == .string then take else identifier
+  let designator ← current
+  if function && designator.kind == .string then take else identifier
   if ← isAt "(" then interfaceList
   if function then expect "return"; subtype
   if ← accept ";" then wrap outer .subprogramDecl; return
@@ -391,7 +440,13 @@ private partial def subprogram : P Unit := do
   sequentialStatements
   expect "end"
   discard (accept (if function then "function" else "procedure"))
-  optionalEndName
+  if !(← isAt ";") then
+    let closing ← current
+    let matchesName := if designator.kind == .string then
+        closing.kind == .string && closing.text.toLower == designator.text.toLower
+      else closing.canonical == designator.canonical
+    if !matchesName then fail "closing subprogram designator does not match"
+    take
   expect ";"
   wrap outer .subprogramBody
 

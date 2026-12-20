@@ -10,8 +10,17 @@ License v3.0. See LICENSE in the project root for the full license text.
 import LeanVHDL.Timing.Delay
 import LeanVHDL.ResolvedCore.Semantic.Concurrent.Model
 
-/-! Named, typed interfaces and structural circuit syntax. Names are metadata;
-ports themselves remain typed identities, so equal spellings never alias wires. -/
+/-!
+# Circuit syntax and typed ports
+
+The circuit language describes how primitives, wires and delayed feedback connect typed
+input and output interfaces. Circuits can be composed in series or placed in parallel, and a
+named component can retain its original VHDL declarations.
+
+Each port has its own value type. Wiring uses port identities, so identical names in
+different instances do not create a connection.
+-/
+
 namespace LeanVHDL.CircuitIR
 open ResolvedCore
 

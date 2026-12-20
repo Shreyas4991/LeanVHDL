@@ -5,11 +5,16 @@
 # This file is part of LeanVHDL and is licensed under the GNU General Public
 # License v3.0. See LICENSE in the project root for the full license text.
 
-"""Optional differential check against an installed GHDL IEEE library.
+"""These tests compare scalar IEEE 1164 operations in LeanVHDL and GHDL.
 
-Run from any directory after `lake build LeanVHDL.Standard.StdLogic1164`.
-Uses temporary files only; does not read or modify DroopsExample.
+The comparison covers every pair of the nine logic values for the tested
+binary operators and driver resolution. It also checks negation and resolution
+with zero or one driver.
+
+Run after building LeanVHDL.Standard.StdLogic1164. The generated examples
+and compiler outputs stay in temporary directories.
 """
+
 import difflib
 import pathlib
 import shutil

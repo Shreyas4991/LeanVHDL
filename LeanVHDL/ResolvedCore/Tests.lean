@@ -11,48 +11,65 @@ import LeanVHDL.ResolvedCore
 import LeanVHDL.ResolvedCore.Tests.Names
 import LeanVHDL.ResolvedCore.Tests.Fixtures
 
-/-! Run with `lake exe resolved_core_tests`. Fixtures go through the real CST
-parser and the public checked elaborator; mutation tests exercise the validator
-without relying on the elaborator to manufacture malformed cores. -/
+/-!
+# Scalar elaboration and validation tests
+
+These tests exercise name lookup, scalar logic and hierarchy construction through the public
+elaboration API. They also modify valid designs and check that the independent validator
+detects the resulting inconsistencies.
+
+`lake exe resolved_core_tests` runs this suite together with the declaration and visibility
+tests.
+-/
+
 namespace LeanVHDL.ResolvedCore.Tests
 open VHDLFrontEnd
 
+/-- Report the failed invariant as a test failure. -/
 private def ensure (condition : Bool) (message : String) : IO Unit :=
   unless condition do throw (IO.userError message)
 
+/-- Parse VHDL before checking scalar elaboration diagnostics. -/
 private def parsed (source : String) : IO SourceFile := do
   match parse .design source with
   | .ok tree => return { name := "fixture.vhdl", tree }
   | .error error => throw (IO.userError (error.format source))
 
+/-- Require a checked scalar hierarchy for the selected top. -/
 private def accept (source : String) (top : TopLevel := {entity := "t"}) : IO Design := do
   let file ← parsed source
   match elaborateFiles [file] top with
   | .ok checked => return checked.design
   | .error errors => throw (IO.userError (String.intercalate "\n" (errors.map (·.format #[file]))))
 
+/-- Require the expected diagnostic for this parsed design. -/
 private def reject (source : String) (code : ErrorCode) (top : TopLevel := {entity := "t"}) : IO Unit := do
   let file ← parsed source
   match elaborateFiles [file] top with
   | .error errors => ensure (errors.any (·.code == code)) s!"expected {repr code}, got {repr errors}"
   | .ok _ => throw (IO.userError s!"unexpectedly accepted fixture expecting {repr code}:\n{source}")
 
+/-- Construct a small entity with configurable declarations, statements and ports. -/
 private def unit (declarations body : String) (ports : String := "a : in bit; q : out bit") : String :=
   "library ieee; use ieee.std_logic_1164.all; use ieee.numeric_std.all;\n" ++
   s!"entity t is port ({ports}); end entity t;\narchitecture rtl of t is\n{declarations}\nbegin\n{body}\nend architecture rtl;"
 
+/-- Reusable leaf entity for hierarchy and association tests. -/
 private def cell :=
   "entity cell is port(a : in bit := '1'; q : out bit); end; architecture rtl of cell is begin q <= a; end;\n"
 
+/-- Instantiate the leaf with the supplied association list. -/
 private def hierarchical (mapping : String) : String :=
   cell ++ unit "" s!"u : entity work.cell(rtl) port map ({mapping});"
 
+/-- Collect driver transactions from the branches of a bounded statement traversal. -/
 private def schedules : Nat → Stmt → List (DriverId × List WaveformElement)
   | 0, _ => []
   | n+1, .branch _ yes no => (yes ++ no).flatMap (schedules n)
   | _, .schedule driver waveform _ => [(driver, waveform)]
   | _, _ => []
 
+/-- Inspect elaborated structures for supported source designs. -/
 private def positiveFixtures : IO Unit := do
   let simple ← accept (unit "" "Q <= not A after 2#1.1# ns;")
   let [(_, [wave])] := simple.processes.toList.flatMap (fun p => p.body.flatMap (schedules 8))
@@ -76,6 +93,7 @@ private def positiveFixtures : IO Unit := do
   discard (accept multiple {entity := "t", architecture := some "alternative"})
   discard (accept (unit "" "q <= ieee.std_logic_1164.\"not\"(a);" "a : in std_logic; q : out std_logic"))
 
+/-- Verify distinct diagnostic categories for invalid scalar designs. -/
 private def negativeFixtures : IO Unit := do
   reject (unit "" "q <= missing;") .unresolvedName
   reject (unit "signal X, x : bit;" "q <= a;") .duplicate
@@ -116,6 +134,7 @@ private def negativeFixtures : IO Unit := do
   reject (unit "" "q <= a;" ++ "\narchitecture alternative of t is begin q <= not a; end;") .ambiguous
   reject ((unit "" "q <= a;").replace "entity t is port" "entity t is generic(n : integer := 1); port") .unsupported
 
+/-- Verify that structural validation detects corrupted designs. -/
 private def mutationTests (d : Design) : IO Unit := do
   let expectInvalid (d : Design) : IO Unit :=
     ensure (match validate d with | .error _ => true | .ok _ => false) "validator accepted a corrupted core"
@@ -130,6 +149,7 @@ private def mutationTests (d : Design) : IO Unit := do
   expectInvalid {d with processes := d.processes.modify 0 (fun p => {p with sensitivity := [⟨9999⟩]})}
   expectInvalid {d with instances := d.instances.modify 1 (fun inst => {inst with bindings := []})}
 
+/-- Check resolution, edge detection and truth-table invariants for scalar logic. -/
 private def logicTests : IO Unit := do
   ensure (Logic.resolve [.dc] == .dc && Logic.resolve [] == .z) "resolution singleton/empty rule is wrong"
   ensure (Logic.resolve [.one, .zero] == .x && Logic.resolve [.high, .low] == .w) "resolution strengths are wrong"
@@ -143,6 +163,7 @@ private def logicTests : IO Unit := do
   ensure (Logic.and .zero .u == .zero && Logic.or .one .u == .one && Logic.xor .u .z == .u)
     "unknown propagation rules are wrong"
 
+/-- Check declaration indexing, scalar elaboration and independent validation. -/
 def run : IO Unit := do
   NamesTests.run
   match indexFiles Fixtures.scopes with
@@ -157,5 +178,3 @@ def run : IO Unit := do
   IO.println "Resolved-core tests passed: generic hierarchy, scalar semantics, binding diagnostics, and validator corruption checks."
 
 end LeanVHDL.ResolvedCore.Tests
-
-def main : IO Unit := LeanVHDL.ResolvedCore.Tests.run

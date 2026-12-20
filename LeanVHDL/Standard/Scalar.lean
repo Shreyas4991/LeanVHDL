@@ -10,11 +10,14 @@ License v3.0. See LICENSE in the project root for the full license text.
 import LeanVHDL.ResolvedCore.Basic
 
 /-!
-# Initial standard library environment
+# Standard types and operators for the scalar core
 
-Scalar STANDARD and IEEE 1164 operations have explicit signatures and executable
-meanings. Numeric_std is recorded as an interface-only package: its import can
-be preserved, but referencing its unsupported exports is a diagnostic.
+The scalar elaborator uses these tables of predefined types, subtypes, packages and
+overloaded operators. They also provide time-unit scales and executable definitions for
+scalar operations.
+
+The package table recognizes `ieee.numeric_std` imports. Its arithmetic exports are still
+unavailable in the scalar core.
 -/
 
 namespace LeanVHDL.ResolvedCore

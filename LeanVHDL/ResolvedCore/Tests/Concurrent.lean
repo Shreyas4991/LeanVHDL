@@ -11,27 +11,46 @@ import LeanVHDL.VHDLFrontEnd
 import LeanVHDL.ResolvedCore.Semantic.Concurrent
 import LeanVHDL.ResolvedCore.Tests.Fixtures
 
+/-!
+# Hierarchy elaboration tests
+
+These tests check how generic values, generate statements, configuration rules and port
+associations affect the elaborated hierarchy. They also check process sensitivities and
+driver counts and verify that the validator rejects damaged hierarchies.
+-/
+
 namespace LeanVHDL.ResolvedCore.ConcurrentTests
 open VHDLFrontEnd Semantic
 
+/-- Report the failed invariant as a test failure. -/
 private def ensure (ok : Bool) (message : String) : IO Unit := unless ok do throw (IO.userError message)
+
+/-- Unwrap a successful analysis or include its diagnostics in the test failure. -/
 private def must (value : Result α) : IO α :=
   match value with | .ok value => pure value | .error errors => throw (IO.userError (reprStr errors))
+
+/-- Parse a fixture separately so syntax errors cannot satisfy semantic rejection tests. -/
 private def file (source : String) (library : String := "work") : IO SourceFile := do
   match parse .design source with
   | .ok tree => return {name := "concurrent.vhdl",tree,library}
   | .error error => throw (IO.userError (error.format source))
+
+/-- Select a top and require a checked hierarchy for the supplied design. -/
 private def elaborate (source : String) (top : Semantic.Concurrent.Top := {entity := "t"}) : IO Semantic.Concurrent.Design := do
   return (← must (Semantic.Concurrent.elaborateFiles [← file source] top)).design
+
+/-- Require elaboration to reject a parsed hierarchy. -/
 private def reject (source : String) (top : Semantic.Concurrent.Top := {entity := "t"}) : IO Unit := do
   match Semantic.Concurrent.elaborateFiles [← file source] top with
   | .error _ => pure ()
   | .ok _ => throw (IO.userError s!"unexpectedly accepted: {source}")
 
+/-- Check that a delayed assignment allocates a process and a driver. -/
 private def scalar : IO Unit := do
   let design ← elaborate "entity t is port(a:in bit; q:out bit); end; architecture rtl of t is begin q <= a after 1 ns; end;"
   ensure (design.processes.size == 1 && design.drivers.size == 1) "concurrent assignment was not elaborated"
 
+/-- Check instance-local generic values, iteration direction and branch selection. -/
 private def genericsAndGenerates : IO Semantic.Concurrent.Design := do
   let design ← elaborate "
     entity leaf is generic(n : positive := 2); port(a : in bit_vector(n-1 downto 0); q : out bit_vector(n-1 downto 0)); end;
@@ -70,6 +89,7 @@ private def genericsAndGenerates : IO Semantic.Concurrent.Design := do
   ensure (parameters.map (·.initial) == [some (.number 2),some (.number 1),some (.number 0)]) "generate parameter values are not instance-local"
   return design
 
+/-- Check block expansion and default architecture selection. -/
 private def blocksAndArchitecture : IO Unit := do
   let design ← elaborate "entity t is end; architecture old of t is begin end; architecture newest of t is begin
     b : block is generic(n : positive := 2); generic map(3); port(x : in bit; y : out bit); port map('1',open);
@@ -80,6 +100,7 @@ private def blocksAndArchitecture : IO Unit := do
   let .entity _ architecture := design.instances[0]!.kind | throw (IO.userError "missing root entity")
   ensure ((design.program.behavior.library.names.declarations[architecture.index]!).name.spelling == "newest") "default architecture is not most recently analyzed"
 
+/-- Exercise scalar leaf routing for arrays, records and individual associations. -/
 private def compositeMaps : IO Unit := do
   let _ ← elaborate "entity leaf is port(p : in bit_vector); end; architecture a of leaf is begin end;
     entity t is end; architecture a of t is signal x,y : bit; begin u:entity work.leaf port map(p(0)=>x,p(1)=>y); end;"
@@ -99,6 +120,7 @@ private def compositeMaps : IO Unit := do
   let identities := localTypes.objects.toList.filterMap (fun o => if o.class_ == .signal then some o.subtype.type else none)
   ensure (identities.length == 2 && identities.eraseDups.length == 2) "local type identity was shared across generate instances"
 
+/-- Check component bindings and explicit configuration selection. -/
 private def configurations : IO Unit := do
   let cells := "entity c is port(a:in bit;q:out bit);end;
     architecture first of c is begin q<=a;end;
@@ -119,6 +141,7 @@ private def configurations : IO Unit := do
     begin u:other port map(x,y);end;"
   let _ ← elaborate (cells ++ root ++ "for all:c use open;begin u:c port map(x,y);end;")
 
+/-- Keep language-rule regressions independent of GHDL support. -/
 private def lrmRegressions : IO Unit := do
   for actual in ["inertial x", "p=>inertial '1'"] do
     let design ← elaborate ("entity c is port(p:in bit);end;architecture a of c is begin end;entity t is end;architecture a of t is signal x:bit;begin u:entity work.c port map(" ++ actual ++ ");end;")
@@ -130,6 +153,7 @@ private def lrmRegressions : IO Unit := do
   let testbench ← must (Concurrent.elaborateFiles Fixtures.bench {entity := "bench"})
   ensure (testbench.design.processes.size == 1 && testbench.design.drivers.size == 1) "testbench hierarchy was not fully elaborated"
 
+/-- Check equivalent-process sensitivity against the signals read by the assignment. -/
 private def sensitivity : IO Unit := do
   let design ← elaborate "entity t is port(a:in bit;q:out bit_vector(0 to 1));end;architecture a of t is
     signal index_value:integer range 0 to 1 := 0;signal delay_value:time:=1 ns;signal message_value:string(1 to 1):=\"X\";
@@ -140,6 +164,7 @@ private def sensitivity : IO Unit := do
     | _ => []
   ensure (names == [["index_value","a"],["a"]]) "equivalent-process sensitivity includes a target, delay, or assertion message"
 
+/-- Reject illegal fixtures during the intended stage of analysis. -/
 private def rejections : IO Unit := do
   reject "entity t is end; architecture a of t is signal x : bit; begin x <= '1'; x <= '0'; end;"
   reject "entity t is port(i : in bit); end; architecture a of t is begin i <= '1'; end;"
@@ -148,12 +173,14 @@ private def rejections : IO Unit := do
   reject "entity leaf is generic(n:positive); end; architecture a of leaf is begin end; entity t is end; architecture a of t is begin u:entity work.leaf; end;"
   reject "entity t is end; architecture a of t is begin u: entity work.t; end;" {entity := "t"}
 
+/-- Require validation to reject corrupted instance, process and driver tables. -/
 private def mutations (design : Semantic.Concurrent.Design) : IO Unit := do
   for broken in [{design with objects := #[]},{design with drivers := #[]},{design with instances := #[]},{design with processes := #[],drivers := #[]}] do
     match Semantic.Concurrent.validateDesign broken with
     | .error _ => pure ()
     | .ok _ => throw (IO.userError "validator accepted corrupted hierarchy")
 
+/-- Test hierarchy elaboration and invariant checking across connected instances. -/
 def run : IO Unit := do
   scalar
   let design ← genericsAndGenerates
@@ -167,24 +194,3 @@ def run : IO Unit := do
   IO.println "Concurrent tests passed: generic hierarchy, generic specialization, generates, blocks, default architectures, connections, drivers and invariant checks."
 
 end LeanVHDL.ResolvedCore.ConcurrentTests
-
-def main (args : List String) : IO Unit := do
-  if args.isEmpty then LeanVHDL.ResolvedCore.ConcurrentTests.run
-  else if args.head? == some "--check" then
-    let top := args[1]?.getD "t"
-    let mut files := []
-    let mut parsed := true
-    for path in args.drop 2 do
-      match LeanVHDL.VHDLFrontEnd.parse .design (← IO.FS.readFile path) with
-      | .ok tree => files := files ++ [{name := path,tree : LeanVHDL.ResolvedCore.SourceFile}]
-      | .error _ => parsed := false
-    let result := if parsed then LeanVHDL.ResolvedCore.Semantic.Concurrent.elaborateFiles files {entity := top} else .error []
-    match result with
-    | .ok result =>
-      IO.println "accept"
-      let entities := result.design.instances.toList.filter (fun i => match i.kind with | .entity .. => true | _ => false)
-      let generates := result.design.instances.toList.filter (fun i => i.kind == .generate)
-      let visibleProcesses := result.design.processes.toList.filter (fun p => match p.code with | .association .. => false | _ => true)
-      IO.println s!"entities={entities.length} generates={generates.length} processes={visibleProcesses.length}"
-    | .error errors => IO.println "reject"; IO.eprintln (reprStr errors)
-  else throw (IO.userError "usage: concurrent_tests [--check TOP FILE ...]")

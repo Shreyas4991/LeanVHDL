@@ -10,19 +10,18 @@ License v3.0. See LICENSE in the project root for the full license text.
 import LeanVHDL.VHDLFrontEnd.Parser
 
 /-!
-# Lean surface syntax
+# VHDL quotations and command blocks
 
-The bodies below use the VHDL lexer, not Lean's identifier, number, or string
-grammar. In particular, VHDL is case-insensitive, apostrophes introduce both
-attributes and character literals, and strings escape quotes by doubling them.
-The quotation terminator is recognized only outside strings and comments.
+LeanVHDL provides term quotations, string and file forms, and named command blocks for
+embedding VHDL in Lean. Each form passes the source text to the VHDL parser through the
+elaborators in `VHDLFrontEnd.Elab`.
 
-String forms are also provided for generated code and sources containing `|]`.
-These are frontend quotations, not a Lean encoding of the VHDL execution model.
+The quotation scanner recognizes closing delimiters outside VHDL strings, comments and
+extended identifiers. String forms can also carry generated source text.
 
-Named command blocks construct a `CST.Tree` definition without a term quotation:
+Named command blocks construct a `CST.Tree` definition without a term quotation.
 
-```
+```lean
 vhdl design where
   entity example is end entity example;
 end vhdl

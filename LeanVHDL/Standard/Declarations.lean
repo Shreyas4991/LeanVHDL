@@ -11,6 +11,14 @@ import LeanVHDL.ResolvedCore.Units
 import LeanVHDL.ResolvedCore.SourceView
 import LeanVHDL.Standard.Scalar
 
+/-!
+# Standard package declarations
+
+The declaration index gets its predefined names from `Standard.install`. This step makes
+types, literals, physical units and callable profiles visible in their package scopes so
+that ordinary name lookup can find them.
+-/
+
 namespace LeanVHDL.ResolvedCore
 
 open Names

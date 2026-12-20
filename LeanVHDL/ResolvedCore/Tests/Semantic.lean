@@ -10,37 +10,64 @@ License v3.0. See LICENSE in the project root for the full license text.
 import LeanVHDL.ResolvedCore.Semantic.Analyze
 import LeanVHDL.ResolvedCore.Tests.Fixtures
 
+/-!
+# Type and expression analysis tests
+
+The semantic examples exercise nominal type identity, subtype bounds, overloaded calls and
+evaluation of static expressions. Tests query declarations in a known scope and check both
+successful results and the diagnostics for invalid expressions.
+-/
+
 namespace LeanVHDL.ResolvedCore.SemanticTests
 open VHDLFrontEnd
 
+/-- Report the failed invariant as a test failure. -/
 private def ensure (value : Bool) (message : String) : IO Unit :=
   unless value do throw (IO.userError message)
+
+/-- Unwrap a successful analysis or include its diagnostics in the test failure. -/
 private def must (result : Result α) : IO α :=
   match result with | .ok value => pure value | .error errors => throw (IO.userError (reprStr errors))
+
+/-- Require the expected diagnostic even when several errors are reported. -/
 private def expectError (code : ErrorCode) (result : Result α) : IO Unit :=
   match result with
   | .ok _ => throw (IO.userError s!"expected failure {repr code}")
   | .error errors => ensure (errors.any (·.code == code)) s!"expected {repr code}, got {repr errors}"
+
+/-- Parse a fixture separately so syntax errors cannot satisfy semantic rejection tests. -/
 private def file (text : String) (library : String := "work") : IO SourceFile := do
   match parse .design text with
   | .ok tree => return {name := "semantic-fixture.vhdl", tree, library}
   | .error error => throw (IO.userError (error.format text))
+
+/-- Place the fixture in an architecture with a known declaration context. -/
 private def design (declarations : String) : String :=
   "library ieee; use ieee.std_logic_1164.all; entity t is generic(n : positive := 4); end;\n" ++
   s!"architecture a of t is {declarations}\nbegin end;"
+
+/-- Analyze declarations in the shared test architecture. -/
 private def analyze (declarations : String) : IO Semantic.Library := do
   must (Semantic.analyzeFiles [← file (design declarations)])
+
+/-- Find the architecture scope for expression queries. -/
 private def arch (library : Semantic.Library) : IO ScopeId :=
   match library.index.units.find? (·.kind == .architecture) with
   | some unit => pure unit.scope | none => throw (IO.userError "missing architecture")
+
+/-- Look up a fixture declaration at the end of the architecture scope. -/
 private def find (library : Semantic.Library) (name : String) : IO DeclId := do
   let scope ← arch library
   must (library.names.lookupOne (library.names.point scope) (.identifier (.basic name)))
+
+/-- Read the declared subtype of either a type name or an object. -/
 private def subtypeOf (library : Semantic.Library) (name : String) : IO SubtypeId := do
   let id ← find library name
   match library.bindings[id.index]! with
   | some (.subtype sid) => pure sid | some (.object object) => pure object.subtype
   | _ => throw (IO.userError s!"{name} has no subtype")
+
+/-- Resolve an expression and keep any inferred subtype declarations. -/
 private def expression (library : Semantic.Library) (text : String) (expected : Option SubtypeId := none) : IO (Semantic.Expr × Semantic.Library) := do
   let scope ← arch library
   match parse .expression text with
@@ -48,16 +75,21 @@ private def expression (library : Semantic.Library) (text : String) (expected : 
     | .ok result => pure result
     | .error errors => throw (IO.userError s!"expression {text}: {repr errors}")
   | .error error => throw (IO.userError (error.format text))
+
+/-- Check that a syntactically valid expression fails with the specified diagnostic. -/
 private def badExpression (library : Semantic.Library) (text : String) (code : ErrorCode)
     (expected : Option SubtypeId := none) : IO Unit := do
   let scope ← arch library
   let .ok tree := parse .expression text | throw (IO.userError s!"invalid test expression {text}")
   expectError code (Semantic.analyzeExpression library (library.names.point scope) tree expected)
+
+/-- Retrieve the static value of a declaration initializer when available. -/
 private def constant (library : Semantic.Library) (name : String) : IO (Option Semantic.Value) := do
   let id ← find library name
   let some (.object object) := library.bindings[id.index]! | throw (IO.userError "constant binding missing")
   return object.initial.bind (Semantic.staticValue library)
 
+/-- Exercise nominal user types, composite selection, attributes and overloads. -/
 private def userTypes : IO Semantic.Library := do
   let library ← analyze "
     type color is (red, green, blue);
@@ -139,6 +171,7 @@ private def userTypes : IO Semantic.Library := do
   badExpression library "(others => '1')" .typeMismatch (some (← subtypeOf library "bits"))
   return library
 
+/-- Check exact arithmetic, subtype bounds and rejected conversions. -/
 private def numericAndConstraints : IO Unit := do
   let library ← analyze "
     subtype narrow is integer range 1 to 3;
@@ -203,6 +236,7 @@ private def numericAndConstraints : IO Unit := do
   let duplicate ← file (design "type x is (a,a);")
   expectError .duplicate (Semantic.analyzeFiles [duplicate])
 
+/-- Check cross-library visibility, declaration completion and recursive access types. -/
 private def completionsAndPackages : IO Unit := do
   let package ← file "package p is type t is (a,b); function f(x : t) return t; end;
     package body p is function f(x : t) return t is begin return x; end; end;" "devices"
@@ -219,6 +253,22 @@ private def completionsAndPackages : IO Unit := do
     function f(x : integer) return integer is begin return x+1; end; constant c : integer := f(2);"
   ensure (body.names.declarations.any (·.completionOf.isSome)) "same-region subprogram completion not linked"
 
+/-- Retain allocator initializers and diagnose parsed forms that still need analysis. -/
+private def librarySyntax : IO Unit := do
+  let library ← analyze "type ptr is access integer;"
+  let sid ← subtypeOf library "ptr"
+  let (value, updated) ← expression library "new integer'(42)" (some sid)
+  let .allocate _ (some initial) := value.term
+    | throw (IO.userError "missing qualified allocator initializer")
+  ensure (Semantic.staticValue updated initial == some (.number 42)) "allocator value changed"
+  badExpression library "new bit'('1')" .typeMismatch (some sid)
+  for decl in ["subtype wire is (resolve_bit) bit_vector;",
+               "function f return bit; alias g is f [return bit];"] do
+    expectError .unsupported (Semantic.analyzeFiles [← file (design decl)])
+  let pkg ← file "package p is generic (package i is new work.template generic map (<>)); end;"
+  expectError .unsupported (indexFiles [pkg])
+
+/-- Corrupt otherwise valid tables and expressions to exercise the independent checker. -/
 private def mutations (library : Semantic.Library) : IO Unit := do
   expectError .invalidCore (Semantic.validateLibrary {library with types := #[]})
   expectError .invalidCore (Semantic.validateLibrary {library with subtypes := #[]})
@@ -230,6 +280,7 @@ private def mutations (library : Semantic.Library) : IO Unit := do
   let (value, updated) ← expression library "p.state"
   expectError .invalidCore (Semantic.validateExpression updated 1024 {value with type := Semantic.Builtin.integer})
 
+/-- Exercise nominal types, overload resolution and expression validation. -/
 def run : IO Unit := do
   let _ ← must (Semantic.analyzeCheckedFiles Fixtures.types)
   let _ ← must (Semantic.analyzeCheckedFiles Fixtures.scopes)
@@ -238,8 +289,8 @@ def run : IO Unit := do
   let library ← userTypes
   numericAndConstraints
   completionsAndPackages
+  librarySyntax
   mutations library
   IO.println "Semantic tests passed: nominal types, subtypes, symbolic bounds, packages, overloads, composites, physical units, exact arithmetic, and validator checks."
-end LeanVHDL.ResolvedCore.SemanticTests
 
-def main : IO Unit := LeanVHDL.ResolvedCore.SemanticTests.run
+end LeanVHDL.ResolvedCore.SemanticTests

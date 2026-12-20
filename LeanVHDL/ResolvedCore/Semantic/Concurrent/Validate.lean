@@ -11,6 +11,17 @@ import LeanVHDL.ResolvedCore.Semantic.Concurrent.Analyze
 import LeanVHDL.ResolvedCore.Semantic.Concurrent.Drivers
 import LeanVHDL.ResolvedCore.Semantic.Concurrent.Sensitivity
 
+/-!
+# Concurrent program and hierarchy validation
+
+The concurrent validator checks both source templates and elaborated hierarchies. It checks
+region coverage, instance ownership, specialized types, port connections and process
+sensitivities, and compares the stored drivers with those implied by the process bodies.
+
+`checkDesign` returns a `CheckedDesign` carrying evidence that the structural checks
+succeeded.
+-/
+
 namespace LeanVHDL.ResolvedCore.Semantic.Concurrent
 
 private def require (ok : Bool) (message : String) (origin : Origin := {}) : Result Unit :=

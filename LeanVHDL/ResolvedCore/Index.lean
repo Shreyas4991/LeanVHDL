@@ -11,6 +11,18 @@ import LeanVHDL.ResolvedCore.Units
 import LeanVHDL.Standard.Declarations
 import LeanVHDL.ResolvedCore.SourceView
 
+/-!
+# Indexing VHDL libraries
+
+The indexer collects design units and their nested declarations across logical libraries. It
+records where names become visible, links secondary units to their primaries and follows
+package and context dependencies.
+
+`indexFiles` produces a `Units.Index` that subsequent passes can reuse across top-level
+selections. The index retains source syntax for declarations and bodies that still need type
+checking.
+-/
+
 namespace LeanVHDL.ResolvedCore
 open VHDLFrontEnd
 
@@ -144,9 +156,12 @@ private def addHeader (library : Units.Library) (context body : CST.Tree) (sourc
   modify fun state => {state with headers := state.headers.push {
       kind, library := library.declaration, declaration, primary, tree := body, context, origin}}
 
+/-- Index object interfaces with a shared visibility point for each group of names. -/
 private def addInterface (scope : ScopeId) (source : Nat) (tree : CST.Tree) (kind : DeclKind) : Build Unit := do
   for parameterList in View.children .parameterList tree do
     for item in View.children .interfaceDecl parameterList do
+      if (View.child? .interfacePackage item).isSome then
+        raise (View.origin source item) .unsupported "generic package interfaces require package instantiation"
       let identifiers ← View.required source .identifierList item
       let beforeDecl := (← names).point scope
       for token in identifiers.tokens do

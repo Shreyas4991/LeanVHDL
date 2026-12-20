@@ -12,12 +12,14 @@ import LeanVHDL.Standard.StdLogic1164
 import LeanVHDL.Standard.Builtins
 
 /-!
-# Resolved VHDL core
+# Shared source references and scalar designs
 
-This representation retains processes, signal drivers, exact source delays, and
-hierarchical port bindings. References are typed IDs into explicit tables. It is
-the input to the future categorical RTL extraction, not a cycle-based simulator.
-`Validate` checks the extrinsic typing and reference invariants independently.
+The core data types identify VHDL declarations, objects and instances and record where they
+came from. Each kind of reference has its own identifier type, so an object index and a
+driver index remain distinct in Lean.
+
+The scalar `Design` groups objects, processes, drivers and port bindings into tables. Signal
+assignments retain their waveform elements and delay expressions for later analysis.
 -/
 
 namespace LeanVHDL.ResolvedCore

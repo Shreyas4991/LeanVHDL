@@ -10,14 +10,14 @@ License v3.0. See LICENSE in the project root for the full license text.
 import LeanVHDL.ResolvedCore.Resolve
 
 /-!
-# Static elaboration
+# Elaborating a scalar hierarchy
 
-The initial executable subset covers scalar ports, signals/constants, named and
-positional port maps, explicit/default architecture selection, ordinary processes,
-if/elsif/else, signal waveforms, and scalar standard operations. Every reachable
-instance body is resolved. Generics, generates, arrays, configurations, user
-subprograms, and unsupported statements produce diagnostics rather than empty
-or opaque core nodes.
+The scalar elaborator builds the instances reachable from a selected entity and
+architecture. It binds ports to actual signals, resolves local declarations and statements,
+and allocates drivers for process assignments.
+
+The general elaborator in `Semantic.Concurrent` handles designs that need generic
+specialization, generate statements or composite objects.
 -/
 
 namespace LeanVHDL.ResolvedCore

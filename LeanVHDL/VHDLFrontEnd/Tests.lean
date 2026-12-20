@@ -10,15 +10,24 @@ License v3.0. See LICENSE in the project root for the full license text.
 import LeanVHDL.VHDLFrontEnd
 
 /-!
-Run with `lake exe frontend_tests` from the LeanVHDL root.
+# Frontend regression tests
+
+The frontend tests cover lexical boundaries, grammar, source reconstruction and the Lean
+syntax for embedded VHDL. They check that valid fragments survive a round trip and that
+malformed fragments produce diagnostics.
+
+Compile-time examples also test command blocks and pretty printing. `lake exe
+frontend_tests` builds the examples and runs the remaining checks.
 -/
 
 namespace LeanVHDL.VHDLFrontEnd.Tests
 open CST
 
+/-- Fail the suite with a description of the violated frontend invariant. -/
 private def check (condition : Bool) (message : String) : IO Unit :=
   unless condition do throw (IO.userError message)
 
+/-- Require lossless source reconstruction and a stable parse after reconstruction. -/
 private def accepted (fragment : Fragment) (source : String) : IO Tree := do
   match parse fragment source with
   | .error d => throw (IO.userError s!"{d.format source}\n{source}")
@@ -28,11 +37,56 @@ private def accepted (fragment : Fragment) (source : String) : IO Tree := do
     check (tree == again) "reparse changed the concrete tree"
     return tree
 
+/-- Require a syntax diagnostic for the supplied fragment. -/
 private def rejected (fragment : Fragment) (source : String) : IO Unit :=
   check (match parse fragment source with | .error _ => true | .ok _ => false)
     s!"unexpectedly accepted: {source}"
 
+/-- Exercise the syntax used in IEEE and STD package declarations and bodies. -/
+private def librarySyntax : IO Unit := do
+  for op in ["and", "nand", "or", "nor", "xor", "xnor"] do
+    let tree ← accepted .expression s!"{op} (x)"
+    check ((tree.find .unaryExpr).length == 1) "missing reduction operator"
+  let allocator ← accepted .expression "new string'(\"data\")"
+  check ((allocator.find .qualifiedExpr).length == 1) "lost allocator initializer"
+  let qualified ← accepted .expression "bit'('1')"
+  check ((qualified.find .qualifiedExpr).length == 1) "misread qualification as a character"
+  discard (accepted .sequential "return '(';")
+  for source in [
+      "function \"AND\"(a : bit) return bit is begin return a; end function \"and\";",
+      "alias read_bit is read [line, bit];",
+      "alias f is g [return boolean];",
+      "alias sum is \"+\" [work.p.word, work.p.word return work.p.word];",
+      "subtype bus_type is (resolve_bit) bit_vector;",
+      "subtype matrix_type is ((resolve_bit)) matrix;"] do
+    discard (accepted .declaration source)
+  for actual in ["<>", "default", "n => 4"] do
+    let tree ← accepted .design s!"package p is generic (
+      package instance is new work.template generic map ({actual})); end;"
+    check ((tree.find .interfacePackage).length == 1) "missing package interface"
+  for source in [
+      "function \"+\" return bit is begin return '1'; end function \"-\";",
+      "alias f is g [bit,];", "alias f is g [return ];",
+      "subtype t is () bit_vector;"] do
+    rejected .declaration source
+  rejected .expression "new string'("
+  rejected .expression "and"
+  rejected .design "entity t is port(package p is new work.template generic map (<>)); end;"
+
+/-- Multibyte characters count by byte both before and inside the selected text. -/
+private def sourceSpans : IO Unit := do
+  let tree ← accepted .expression "-- λ\n \"é\" -- end"
+  let [literal, eof] := tree.tokens | throw (IO.userError "expected one literal and EOF")
+  check (literal.span == ⟨7, 11⟩) "literal span must exclude the leading comment"
+  check (tree.span? == some literal.span) "expression span must exclude trailing comments"
+  check (eof.span == ⟨18, 18⟩) "EOF must occupy an empty span after trailing text"
+  let empty ← accepted .design "-- comment only"
+  check empty.span?.isNone "a tree containing only EOF has no span"
+
+/-- Check parsing, lossless reconstruction and malformed input diagnostics. -/
 def unitTests : IO Unit := do
+  sourceSpans
+  librarySyntax
   for source in [
       "a + b * c", "(a + b) * c", "A'event and A = '1'",
       "rising_edge(CLK)", "vector(7 downto 0)", "work.pkg.value",
@@ -164,8 +218,9 @@ run_cmd liftTermElabM do
     unless ← isDefEq e e' do
       throwError "unexpansion changed the CST: {rendered}"
 
-end LeanVHDL.VHDLFrontEnd.Tests
-
-def main : IO Unit := do
-  LeanVHDL.VHDLFrontEnd.Tests.unitTests
+/-- Run the frontend suite and report success to the invoking driver. -/
+def run : IO Unit := do
+  unitTests
   IO.println "Frontend, quotations, and unexpansion tests passed."
+
+end LeanVHDL.VHDLFrontEnd.Tests

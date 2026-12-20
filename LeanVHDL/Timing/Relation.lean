@@ -11,7 +11,17 @@ module
 
 public import LeanVHDL.Timing.History
 
-/-! Relational signal semantics, compositional laws and feasible contracts. -/
+/-!
+# Timing behavior and contracts
+
+A `Behavior` relates input histories to the output histories a component permits. The module
+defines serial and parallel composition and proves how refinement, causality and the
+existence of outputs interact with composition.
+
+`Implements` requires an output for every input satisfying the assumptions, and requires
+every such execution to meet the guarantee.
+-/
+
 @[expose] public section
 
 namespace LeanVHDL.Timing

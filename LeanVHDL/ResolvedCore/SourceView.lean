@@ -9,6 +9,14 @@ License v3.0. See LICENSE in the project root for the full license text.
 
 import LeanVHDL.ResolvedCore.Basic
 
+/-!
+# Source access for VHDL analysis
+
+The analysis passes use these helpers to read names, tokens and child productions from a
+concrete syntax tree. `View.origin` pairs a tree's span with its source file index so that
+diagnostics can refer back to the original VHDL.
+-/
+
 namespace LeanVHDL.ResolvedCore
 open VHDLFrontEnd
 

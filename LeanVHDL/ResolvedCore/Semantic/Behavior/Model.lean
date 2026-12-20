@@ -9,8 +9,17 @@ License v3.0. See LICENSE in the project root for the full license text.
 
 import LeanVHDL.ResolvedCore.Semantic.Model
 
-/-! Typed source-level sequential behavior, before hierarchy instantiation.
-Delays, suspension, loops and calls remain explicit; these are not RTL nodes. -/
+/-!
+# Sequential statements and process bodies
+
+`Behavior.Program` extends a typed library with the bodies of processes and subprograms. Its
+statement trees represent branches, loops, assignments, calls, waits and assertions.
+
+A signal assignment records its delay mode and the transactions in its waveform. Each
+transaction keeps its value and delay expressions for evaluation in the appropriate
+instance.
+-/
+
 namespace LeanVHDL.ResolvedCore.Semantic.Behavior
 
 inductive Sensitivity where

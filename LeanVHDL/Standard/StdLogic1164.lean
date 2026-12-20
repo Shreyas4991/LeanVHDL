@@ -10,12 +10,13 @@ License v3.0. See LICENSE in the project root for the full license text.
 import Lean
 
 /-!
-# Scalar IEEE 1164 logic
+# Nine-valued IEEE logic
 
-Executable scalar operations used by the initial resolved core. The enumeration
-order and resolution table follow `ieee.std_logic_1164` (VHDL-2008). In particular,
-a single `'-'` driver resolves to `'-'`, not to `'X'`. These are digital package
-semantics; they are not a model of analog metastability.
+`Logic` represents the nine values of `ieee.std_logic_1164` and implements scalar logical
+operations, edge detection and driver resolution. Character conversions use the package's
+enumeration order.
+
+Resolution handles a single driver separately so that a lone `'-'` retains its value.
 -/
 
 namespace LeanVHDL.ResolvedCore

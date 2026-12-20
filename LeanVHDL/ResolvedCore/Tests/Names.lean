@@ -10,6 +10,14 @@ License v3.0. See LICENSE in the project root for the full license text.
 import LeanVHDL.ResolvedCore.API
 import LeanVHDL.VHDLFrontEnd.Parser
 
+/-!
+# Name resolution and library tests
+
+This suite checks which declarations are visible at different points in a VHDL design. It
+exercises scope nesting, hiding, overloaded names, library imports and context references,
+both in constructed environments and in parsed source files.
+-/
+
 namespace LeanVHDL.ResolvedCore.NamesTests
 open Names VHDLFrontEnd
 

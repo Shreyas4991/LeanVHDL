@@ -9,8 +9,17 @@ License v3.0. See LICENSE in the project root for the full license text.
 
 import LeanVHDL.CircuitIR.Semantics
 
-/-! Structural wiring and connection lemmas. No logical computation is hidden in
-wiring; source substitution only selects another port or a constant. -/
+/-!
+# Reasoning about circuit wiring
+
+This module describes how wires route values between interfaces and proves that composing
+two wirings gives the same result as applying them in sequence. A wire can select a source
+port or supply a constant.
+
+The connection lemmas let proofs follow a value through duplication, swapping, composition
+and named components.
+-/
+
 namespace LeanVHDL.CircuitIR
 open Timing
 

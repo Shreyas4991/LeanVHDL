@@ -10,11 +10,16 @@ License v3.0. See LICENSE in the project root for the full license text.
 import LeanVHDL.ResolvedCore.Names
 
 /-!
-Source-level library units, independent of an instantiated `Design`. This is the
-input to semantic analysis, not a claim that preserved CST bodies are already
-fully resolved. Names, regions, imports and dependencies are indexed now; type
-profiles and expression/statement bodies have explicit remaining analysis work.
+# Source libraries and declaration regions
+
+`Units.Index` organizes the units, scopes, declaration sites and dependencies collected from
+VHDL source files. A region records the lexical context in which its declarations and
+statements will be analyzed.
+
+`Index.validate` checks the links between these records. `Index.pending` identifies overload
+profiles and bodies that still need analysis.
 -/
+
 namespace LeanVHDL.ResolvedCore.Units
 open VHDLFrontEnd
 

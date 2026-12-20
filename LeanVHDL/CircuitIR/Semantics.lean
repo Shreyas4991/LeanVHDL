@@ -9,7 +9,17 @@ License v3.0. See LICENSE in the project root for the full license text.
 
 import LeanVHDL.CircuitIR.Basic
 
-/-! A compositional interpretation with existential intermediate histories. -/
+/-!
+# Circuit behavior over time
+
+`Circuit.denote` interprets a typed circuit as a relation between its input and output
+histories. A primitive model supplies the behavior of each cell. Series composition shares
+an intermediate history, and parallel composition combines independent interfaces.
+
+The proofs establish composition laws, conditions for feed-forward circuits to admit
+outputs, and the behavior of a register with initialized feedback.
+-/
+
 namespace LeanVHDL.CircuitIR
 open Timing
 

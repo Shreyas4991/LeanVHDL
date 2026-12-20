@@ -10,15 +10,14 @@ License v3.0. See LICENSE in the project root for the full license text.
 import LeanVHDL.VHDLFrontEnd.Elab
 
 /-!
-# CST unexpansion
+# Displaying concrete syntax as VHDL
 
-Closed constructor trees are displayed as VHDL quotations. Reconstructed text is
-reparsed and compared with the entire tree before displaying it: comments, spans,
-or edited children must never be silently discarded by pretty printing. Open or
-noncanonical trees fall back to Lean's ordinary constructor display.
+The delaborators render closed syntax trees as VHDL quotations in Lean's pretty printer.
+They reconstruct and reparse the text, then compare the entire tree, including token spans
+and comments, before choosing quotation syntax.
 
-We use expression-aware delaborators here, rather than `app_unexpander`, because
-checking the concrete token spans requires inspecting constructor data.
+Open terms and trees that fail this round trip retain their ordinary Lean constructor
+display.
 -/
 
 namespace LeanVHDL.VHDLFrontEnd

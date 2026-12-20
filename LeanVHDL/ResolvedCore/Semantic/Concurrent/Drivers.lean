@@ -9,6 +9,17 @@ License v3.0. See LICENSE in the project root for the full license text.
 
 import LeanVHDL.ResolvedCore.Semantic.Concurrent.Signals
 
+/-!
+# Signal drivers and source conflicts
+
+Driver discovery identifies the scalar signals each process can drive, including assignments
+through procedure parameters. Assignments from different branches of one process share a
+driver for each target leaf.
+
+Conflict checking follows sources across port boundaries. A resolved output can combine
+several internal drivers while contributing a single source to its actual signal.
+-/
+
 namespace LeanVHDL.ResolvedCore.Semantic.Concurrent
 
 private def procedureBody (program : Program) (id : DeclId) : Result Behavior.Body := do

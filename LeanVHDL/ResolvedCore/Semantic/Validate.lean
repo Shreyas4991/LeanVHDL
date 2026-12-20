@@ -9,6 +9,17 @@ License v3.0. See LICENSE in the project root for the full license text.
 
 import LeanVHDL.ResolvedCore.Semantic.Eval
 
+/-!
+# Validation of typed libraries
+
+The semantic validator checks that declarations, type and subtype tables, and typed
+expressions agree. It verifies references, callable signatures, composite shapes and
+statically known constraints.
+
+`checkLibrary` packages a library with evidence that it passed these checks. Sequential and
+concurrent statements have their own validators.
+-/
+
 namespace LeanVHDL.ResolvedCore.Semantic
 
 private def require (condition : Bool) (message : String) (origin : Origin := {}) : Result Unit :=
