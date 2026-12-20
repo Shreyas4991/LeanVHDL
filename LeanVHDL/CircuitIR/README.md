@@ -1,3 +1,9 @@
+<!--
+Copyright (c) 2026 LeanVHDL Contributors.
+Authors: Shreyas Srinivas
+SPDX-License-Identifier: GPL-3.0-only
+-->
+
 # Circuit syntax and timing semantics
 
 `Circuit Primitive I O` is a deep embedding with typed input/output interfaces.

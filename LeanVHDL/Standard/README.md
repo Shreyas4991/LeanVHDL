@@ -1,3 +1,9 @@
+<!--
+Copyright (c) 2026 LeanVHDL Contributors.
+Authors: Shreyas Srinivas
+SPDX-License-Identifier: GPL-3.0-only
+-->
+
 # VHDL standard library
 
 Import `LeanVHDL.Standard` for the built-in environment implemented by

@@ -1,3 +1,9 @@
+<!--
+Copyright (c) 2026 LeanVHDL Contributors.
+Authors: Shreyas Srinivas
+SPDX-License-Identifier: GPL-3.0-only
+-->
+
 # Resolved VHDL to `Circuit`
 
 The returned `Netlist.Checked` contains the original checked design, every named

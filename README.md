@@ -1,3 +1,9 @@
+<!--
+Copyright (c) 2026 LeanVHDL Contributors.
+Authors: Shreyas Srinivas
+SPDX-License-Identifier: GPL-3.0-only
+-->
+
 # LeanVHDL
 
 LeanVHDL embeds a subset of VHDL-2008 in Lean.

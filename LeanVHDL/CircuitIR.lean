@@ -1,7 +1,7 @@
 /-
-Copyright (c) 2026 CircleanN Authors. All rights reserved.
+Copyright (c) 2026 LeanVHDL Contributors. All rights reserved.
 SPDX-License-Identifier: GPL-3.0-only
-Authors: CircleanN Authors
+Authors: Shreyas Srinivas
 -/
 
 /-

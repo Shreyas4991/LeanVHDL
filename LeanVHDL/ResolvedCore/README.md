@@ -1,3 +1,9 @@
+<!--
+Copyright (c) 2026 LeanVHDL Contributors.
+Authors: Shreyas Srinivas
+SPDX-License-Identifier: GPL-3.0-only
+-->
+
 # Resolved core
 
 The target is full VHDL-2008, including testbenches. This folder separates source

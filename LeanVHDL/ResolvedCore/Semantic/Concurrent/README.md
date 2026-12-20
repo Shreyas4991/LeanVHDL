@@ -1,3 +1,9 @@
+<!--
+Copyright (c) 2026 LeanVHDL Contributors.
+Authors: Shreyas Srinivas
+SPDX-License-Identifier: GPL-3.0-only
+-->
+
 # Concurrent analysis and hierarchy elaboration
 
 Import `LeanVHDL.ResolvedCore` and use the `Semantic.Concurrent` namespace.
