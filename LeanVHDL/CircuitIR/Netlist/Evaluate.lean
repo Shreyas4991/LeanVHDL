@@ -33,19 +33,16 @@ def Program.evalBits (p : Program) (input : String) : Except String String := do
   else
     throw s!"expected {p.inputs.size} input bits, received {bits.size}"
 
+/-- Compile parsed sources with the same location-aware errors for embedded designs
+and files read by the CLI. -/
+def compileSources (files : List SourceFile) (top : Semantic.Concurrent.Top) :
+    Except String Checked :=
+  (compileFiles files top).mapError (SourceFile.formatDiagnostics files top.entity)
+
 /-- Read design files into WORK in the given order and extract the selected top.
 Report unsupported constructs and elaboration errors before evaluating any inputs. -/
 def compilePaths (paths : List System.FilePath) (top : Semantic.Concurrent.Top) : IO Checked := do
   let files ← paths.mapM fun path => SourceFile.read path
-  match compileFiles files top with
-  | .ok checked => return checked
-  | .error errors =>
-    let messages := errors.map fun d =>
-      match files[d.origin.source]?, d.origin.span with
-      | some file, some span =>
-        let detail : VHDLFrontEnd.Diagnostic := {offset := span.start, message := d.message}
-        s!"{file.name}:{detail.format file.tree.source}"
-      | _, _ => s!"{top.entity}: {d.message}"
-    throw (IO.userError (String.intercalate "\n" messages))
+  IO.ofExcept (compileSources files top)
 
 end LeanVHDL.CircuitIR.Netlist

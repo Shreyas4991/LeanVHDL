@@ -10,8 +10,8 @@ LeanVHDL embeds a subset of VHDL-2008 in Lean.
 The [frontend](LeanVHDL/VHDLFrontEnd) parses source text and supports VHDL quotations.
 The [resolved IR](LeanVHDL/ResolvedCore/README.md) represents declarations, typed
 expressions, sequential behavior and [elaborated hierarchies](LeanVHDL/ResolvedCore/Semantic/Concurrent/README.md).
-Analysis preserves signal transactions and delays. Event scheduling and waveform
-simulation are outside the current implementation.
+The [simulator](LeanVHDL/Simulation.lean) runs zero-delay scalar designs and
+displays signal changes in the Lean Infoview using ProofWidgets.
 
 The [standard library](LeanVHDL/Standard/README.md) includes the VHDL-2008
 [STD](LeanVHDL/Standard/VHDL2008/STD) and [IEEE](LeanVHDL/Standard/VHDL2008/IEEE)
@@ -41,9 +41,43 @@ entity inverter is port (x : in bit; y : out bit); end;
 architecture rtl of inverter is begin y <= not x; end;
 end vhdl
 
-def design := ResolvedCore.Semantic.Concurrent.elaborateFiles
-  [{name := "inverter.vhd", tree := source}] {entity := "inverter"}
+#eval_vhdl source "1"  -- prints 0
 ```
+
+For programmatic use, `LeanVHDL.evaluate source "1"` returns an
+`Except String String`. See the [embedded half adder](LeanVHDLTest/Examples/LeanFiles/HalfAdder.lean)
+for a design with multiple inputs and outputs.
+
+### Inspecting waveforms in the Infoview
+
+Open [DeltaChain.lean](LeanVHDLTest/Examples/LeanFiles/DeltaChain.lean) and
+place the cursor on `#trace_vhdl source`. The three signals start low. Select
+Δ1, Δ2 and Δ3 to watch the change propagate from `a` to `b` to `c`. Each
+delta is a separate update cycle at the same physical time. In a terminal,
+Lean prints the corresponding table.
+
+```text
+0 fs     Δ0  Δ1  Δ2  Δ3
+bench.a   0   1   1   1
+bench.b   0   0   1   1
+bench.c   0   0   0   1
+```
+
+Use `#trace_vhdl source "c"` to show one signal, or supply a full path such
+as `"bench.c"`. Both commands accept `(top := "bench")` after their arguments
+when the source contains multiple entities.
+
+`LeanVHDL.trace source` returns the complete trace as an
+`Except String LeanVHDL.Simulation.Trace`. Use `result.samples "c"` for its
+initial value and changes. For an elaborated design, `Simulation.start` and
+`Simulation.step` expose each cycle individually.
+
+The simulator currently supports unresolved, single-driver scalar signals,
+direct port connections, concurrent assignments and processes with a fixed
+sensitivity set or a final unconditional wait. It reports an error for
+unsupported features such as nonzero delays, timed waits and resolved signals.
+The default limit is 1,000 delta cycles. Override it with
+`LeanVHDL.trace source (limits := {maxDeltas := 2000})`.
 
 ### Including an existing VHDL file
 
@@ -54,22 +88,16 @@ all design units in the file. Selecting a top entity is a separate step.
 
 Quote paths containing directories or spaces. Use `as` to choose a different
 Lean name. For example, in a Lean file at the project root you can evaluate
-the [half adder](examples/half_adder.vhd) with both inputs high.
+the [half adder](LeanVHDLTest/Examples/VHDLfiles/half_adder.vhdl) with both inputs high.
 
 ```lean
 import LeanVHDL
 
-open LeanVHDL.CircuitIR.Netlist
-
-#include_vhdl "examples/half_adder.vhd" as dut
-
-#eval show Except String String from do
-  let design ← (compileFiles [{name := "half_adder.vhd", tree := dut}]
-    {entity := "half_adder"}).mapError reprStr
-  design.program.evalBits "11"
+#include_vhdl "LeanVHDLTest/Examples/VHDLfiles/half_adder.vhdl" as dut
+#eval_vhdl dut "11"
 ```
 
-This returns `Except.ok "01"`. The command embeds the design at elaboration
+This prints `01`. The include command embeds the design at elaboration
 time. For incremental builds, declare the external file as an `input_file`
 and add it to the importing library’s `needs` in `lakefile.toml`. See
 [the test library configuration](lakefile.toml) for an example.
@@ -77,11 +105,11 @@ and add it to the importing library’s `needs` in `lakefile.toml`. See
 ## Running a VHDL file
 
 LeanVHDL builds, evaluates designs and runs its regression suite without GHDL.
-Try the [half adder](examples/half_adder.vhd) with both inputs high.
+Try the [half adder](LeanVHDLTest/Examples/VHDLfiles/half_adder.vhdl) with both inputs high.
 
 ```sh
 lake build
-lake exe leanvhdl eval half_adder 11 examples/half_adder.vhd
+lake exe leanvhdl eval half_adder 11 LeanVHDLTest/Examples/VHDLfiles/half_adder.vhdl
 ```
 
 The result is `01` because the sum is low and the carry is high.
@@ -105,10 +133,11 @@ lake test
 requests using the version in [lean-toolchain](lean-toolchain). It caches
 Lake build artifacts and uses the committed [dependency manifest](lake-manifest.json).
 
-`lake test` runs all six native suites and parses and reconstructs every bundled
+`lake test` runs the native suites, including the simulator, embedded examples
+and file inclusion tests. It also parses, reconstructs and indexes every bundled
 library source, including on cached builds. The
 [LeanVHDLTest](LeanVHDLTest.lean) library exposes `LeanVHDLTest.run` for Lean
-callers. Run an individual suite with its standalone driver.
+callers. The following suites also have standalone drivers.
 
 ```sh
 lake exe frontend_tests

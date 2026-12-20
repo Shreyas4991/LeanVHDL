@@ -32,4 +32,15 @@ def ofText (name text : String) (library : String := "work") : Except String Sou
 def read (path : System.FilePath) (library : String := "work") : IO SourceFile := do
   IO.ofExcept (ofText path.toString (← readText path) library)
 
+/-- Format diagnostics against the original source text, using the top entity
+as context when a diagnostic has no source location. -/
+def formatDiagnostics (files : List SourceFile) (top : String) (errors : Diagnostics) : String :=
+  let messages := errors.map fun d =>
+    match files[d.origin.source]?, d.origin.span with
+    | some file, some span =>
+      let detail : VHDLFrontEnd.Diagnostic := {offset := span.start, message := d.message}
+      s!"{file.name}:{detail.format file.tree.source}"
+    | _, _ => s!"{top}: {d.message}"
+  String.intercalate "\n" messages
+
 end LeanVHDL.ResolvedCore.SourceFile

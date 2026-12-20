@@ -8,6 +8,7 @@ License v3.0. See LICENSE in the project root for the full license text.
 -/
 
 import LeanVHDLTest.Include
+import LeanVHDLTest.Simulation
 import LeanVHDLTest.StandardIndex
 import LeanVHDLTest.StandardSources
 import LeanVHDL.VHDLFrontEnd.Tests
@@ -20,8 +21,8 @@ import LeanVHDL.CircuitIR.Netlist.Tests
 /-!
 # LeanVHDL regression suites
 
-The test library runs the frontend, scalar core, semantic, behavioral, concurrent and
-netlist suites together with checks for external files and the bundled VHDL-2008
+The test library runs the frontend, scalar core, semantic, behavioral, concurrent,
+simulation and netlist suites together with checks for external files and the bundled VHDL-2008
 sources. `LeanVHDLTest.run` invokes every suite. Each suite also has its own module.
 -/
 
@@ -35,6 +36,7 @@ def run : IO Unit := do
   LeanVHDL.ResolvedCore.BehaviorTests.run
   LeanVHDL.ResolvedCore.ConcurrentTests.run
   LeanVHDL.CircuitIR.Netlist.Tests.run
+  SimulationTests.run
   Include.run
   StandardSources.run
   StandardIndex.run

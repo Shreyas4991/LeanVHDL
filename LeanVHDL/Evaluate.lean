@@ -1,0 +1,79 @@
+/-
+Copyright (c) 2026 LeanVHDL Contributors. All rights reserved.
+SPDX-License-Identifier: GPL-3.0-only
+Authors: Shreyas Srinivas
+-/
+
+import LeanVHDL.VHDLFrontEnd
+import LeanVHDL.Simulation
+import LeanVHDL.CircuitIR.Netlist.Evaluate
+
+/-!
+# Evaluating and tracing embedded VHDL designs
+
+`evaluate` applies a binary input vector to a combinational design. `trace` runs
+a testbench and returns the changes at each delta cycle. Both accept the same
+quoted or included VHDL source.
+
+Use `#eval_vhdl dut "11"` to print the settled output vector of a quoted or
+included design. For multiple entities, select the top with
+`#eval_vhdl dut "11" (top := "adder")`. Lean programs can call `LeanVHDL.evaluate`
+directly and handle errors as values.
+-/
+
+namespace LeanVHDL
+
+open ResolvedCore VHDLFrontEnd
+
+/-- Infer a top only if the design declares exactly one entity. -/
+private def resolveTop (source : CST.Tree) (top : Option String) : Except String String := do
+  if let some name := top then return name
+  match source.find .entityDecl with
+  | [] => throw "the design contains no entity declaration"
+  | [entity] =>
+    let some name := (View.identifiers entity).head? | throw "missing entity name"
+    return name.spelling
+  | _ => throw "multiple entities in the design, specify (top := \"name\")"
+
+/-- Evaluate a binary input vector in flattened port order. An omitted top selects
+the only declared entity. For many vectors, reuse a compiled `Netlist.Program`. -/
+def evaluate (source : CST.Tree) (input : String) (top : Option String := none) :
+    Except String String := do
+  let entity ← resolveTop source top
+  let checked ← CircuitIR.Netlist.compileSources [{name := entity, tree := source}] {entity}
+  checked.program.evalBits input
+
+/-- Simulate an embedded testbench through quiescence. Omit the top for
+a single entity. Use `result.samples "a"` to read one signal or inspect
+`result.events` for all changes in simulation order. -/
+def trace (source : CST.Tree) (top : Option String := none) (limits : Simulation.Limits := {}) :
+    Except String Simulation.Trace := do
+  let entity ← resolveTop source top
+  let files : List SourceFile := [{name := entity, tree := source}]
+  (Simulation.runFiles files {entity} limits).mapError (SourceFile.formatDiagnostics files entity)
+
+/--
+`#eval_vhdl design "11"` evaluates a combinational VHDL design and prints its
+settled output bits in the Lean Infoview. The design may come from a
+`vhdl … where` block, a quotation or `#include_vhdl`.
+
+Supply one `0` or `1` per input bit in flattened port order, or `""` for no
+inputs. Outputs follow the same ordering convention. For example, a half
+adder with sum before carry prints `01` for input `11`.
+
+If the design declares several entities, select one explicitly with
+`#eval_vhdl design "11" (top := "half_adder")`. Invalid vectors, ambiguous
+tops and unsupported designs produce a Lean error. Use `LeanVHDL.evaluate`
+to handle the result in a Lean program.
+-/
+syntax (name := evalVhdl) "#eval_vhdl " term:max term:max (" (" &"top" " := " str ")")? : command
+
+macro_rules
+  | `(#eval_vhdl $source:term $input:term $[(top := $top:str)]?) => do
+    let selected ← match top with
+      | some name => `(some $name)
+      | none => `(none)
+    `(#eval show IO Unit from do
+        IO.println (← IO.ofExcept (LeanVHDL.evaluate $source $input $selected)))
+
+end LeanVHDL

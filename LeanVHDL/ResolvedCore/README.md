@@ -200,8 +200,8 @@ consult the `Program` for analyzed sequential regions. No concurrent region is
 silently marked checked by the sequential pass. General component/entity binding,
 generic/generate elaboration, aggregate assignment targets, matching case/select,
 protected/shared state, external names, file opening/I/O, and standard-library
-bodies remain unfinished. There is no Lean event scheduler or waveform generation
-yet. The existing scalar hierarchy path remains available independently.
+bodies remain unfinished. The [simulator](../Simulation.lean) executes a
+zero-delay scalar subset of the checked hierarchy and produces signal traces.
 
 The behavioral and concurrent tests share a testbench with a suspending procedure and delayed signal assignments.
 

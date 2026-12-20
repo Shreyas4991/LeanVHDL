@@ -69,6 +69,8 @@ inductive ErrorCode where
   | unsupported | duplicate | unresolvedName | unknownLibrary | unknownPackage
   | typeMismatch | invalidLiteral | invalidBinding | invalidPortMap
   | ambiguous | recursiveHierarchy | cyclicDependency | invalidDriver | invalidCore
+  /-- Simulation still had scheduled transactions after the configured delta bound. -/
+  | deltaLimit
   deriving Repr, BEq, Inhabited
 
 structure Diagnostic where

@@ -11,15 +11,22 @@ import LeanVHDL.VHDLFrontEnd
 import LeanVHDL.Standard
 import LeanVHDL.ResolvedCore
 import LeanVHDL.CircuitIR
+import LeanVHDL.Evaluate
+import LeanVHDL.Simulation
+import LeanVHDL.Widgets.Waveform
 
 /-!
 # VHDL designs in Lean
 
-LeanVHDL brings together the VHDL-2008 frontend, built-in packages, semantic analysis and
-typed circuits. A design starts as a concrete syntax tree obtained from a file or a Lean
-quotation.
+LeanVHDL brings together the VHDL-2008 frontend, built-in packages, semantic
+analysis, scalar simulation and typed circuits. Designs can come from a Lean
+quotation or a VHDL file.
 
-`ResolvedCore.Semantic.Concurrent.elaborateFiles` selects a top and builds a checked
-hierarchy. `CircuitIR.Netlist.generate` can then extract a circuit from designs in the
-supported combinational subset.
+Use `#eval_vhdl` for combinational evaluation and `#trace_vhdl` to inspect
+zero-delay signal changes in the Infoview. The corresponding Lean functions
+are `LeanVHDL.evaluate` and `LeanVHDL.trace`.
+
+`ResolvedCore.Semantic.Concurrent.elaborateFiles` builds a checked hierarchy.
+`Simulation.run` simulates that hierarchy. `CircuitIR.Netlist.generate` extracts
+a circuit from designs in the supported combinational subset.
 -/

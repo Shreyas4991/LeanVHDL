@@ -77,6 +77,7 @@ subprogram effects, and all composite function-return bounds are not complete.
 summaries, not invented VHDL bodies. Unsupported constructs produce diagnostics. This is therefore a substantial
 general elaborator, **not complete VHDL-2008 concurrent support**.
 
-No Lean event scheduler, VCD writer, categorical RTL lowering, or mixed-signal timing
-proof is introduced here. Delays, guarded assignments, waits, and process bodies
-remain explicit for those subsequent semantic stages.
+The [simulator](../../../Simulation.lean) consumes the checked hierarchy and
+schedules zero-delay scalar signal updates. Elaboration preserves delays,
+guarded assignments, waits and process bodies even when simulation of a
+particular construct is still pending.

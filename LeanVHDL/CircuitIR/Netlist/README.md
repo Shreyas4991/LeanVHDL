@@ -71,7 +71,7 @@ Use `compilePaths` to read VHDL files in analysis order and `Program.evalBits` t
 apply a binary vector. For example, from the project root run
 
 ```sh
-lake exe leanvhdl eval half_adder 11 examples/half_adder.vhd
+lake exe leanvhdl eval half_adder 11 LeanVHDLTest/Examples/VHDLfiles/half_adder.vhdl
 lake exe netlist_tests
 ```
 

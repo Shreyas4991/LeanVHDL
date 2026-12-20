@@ -29,7 +29,7 @@ name = "LeanVHDL"
 
 [[input_file]]
 name = "halfAdder"
-path = "examples/half_adder.vhd"
+path = "LeanVHDLTest/Examples/VHDLfiles/half_adder.vhdl"
 
 
 [[lean_exe]]
