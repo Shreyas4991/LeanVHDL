@@ -1,6 +1,6 @@
 <!--
 Copyright (c) 2026 LeanVHDL Contributors.
-Authors: Shreyas Srinivas
+Authors: LeanVHDL Contributors
 SPDX-License-Identifier: GPL-3.0-only
 -->
 

@@ -1,6 +1,6 @@
 <!--
 Copyright (c) 2026 LeanVHDL Contributors.
-Authors: Shreyas Srinivas
+Authors: LeanVHDL Contributors
 SPDX-License-Identifier: GPL-3.0-only
 -->
 
@@ -14,6 +14,8 @@ bundled with LeanVHDL. Building, simulating and testing require no GHDL installa
 LeanVHDL supports a growing subset of VHDL-2008, including combinational
 circuits, clocked processes, hierarchical designs, shared `std_logic` buses,
 transport and inertial delays, signal attributes and postponed processes.
+Testbenches can use persistent process variables, `case` statements,
+procedures and nonrecursive pure functions.
 See the [implementation notes](ImplementationNotes.md#timed-simulation)
 for current limits.
 
@@ -129,6 +131,9 @@ Browse the [Lean examples](LeanVHDLTest/Examples/LeanFiles) and
 | --- | --- |
 | [Delta chain](LeanVHDLTest/Examples/LeanFiles/DeltaChain.lean) | Follow a change through three signals without advancing physical time. |
 | [Register](LeanVHDLTest/Examples/LeanFiles/Register.lean) | See which input values the register captures on rising clock edges. |
+| [Counter](LeanVHDLTest/Examples/LeanFiles/Sequential/Counter.lean) | Watch a procedure increment a process variable and the count wrap at 35 ns. |
+| [Request controller](LeanVHDLTest/Examples/LeanFiles/Sequential/Controller.lean) | Follow the state transitions in a function and measure the acknowledgement pulse. |
+| [Four-bit ALU](LeanVHDLTest/Examples/LeanFiles/Sequential/ALU/Bench.lean) | Try addition, XOR, AND and inversion from an [imported VHDL package](LeanVHDLTest/Examples/LeanFiles/Sequential/ALU/Operations.lean). |
 | [Hierarchy](LeanVHDLTest/Examples/LeanFiles/Hierarchy.lean) | Open **Signals** to compare two instances of one entity. |
 | [Contention](LeanVHDLTest/Examples/LeanFiles/Contention.lean) and [handoff](LeanVHDLTest/Examples/LeanFiles/Handoff.lean) | Compare conflicting drivers with a transfer that keeps the wire low. |
 | [Shared bus](LeanVHDLTest/Examples/LeanFiles/SharedBus/Bench.lean) | Instantiate an [imported transceiver](LeanVHDLTest/Examples/LeanFiles/SharedBus/Transceiver.lean) twice and inspect the bus at 20 ns. |

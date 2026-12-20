@@ -1,6 +1,6 @@
 /-
 Copyright (c) 2026 LeanVHDL Contributors.
-Authors: Shreyas Srinivas
+Authors: LeanVHDL Contributors
 SPDX-License-Identifier: GPL-3.0-only
 
 This file is part of LeanVHDL and is licensed under the GNU General Public
@@ -69,6 +69,8 @@ inductive ErrorCode where
   | unsupported | duplicate | unresolvedName | unknownLibrary | unknownPackage
   | typeMismatch | invalidLiteral | invalidBinding | invalidPortMap
   | ambiguous | recursiveHierarchy | cyclicDependency | invalidDriver | invalidCore
+  /-- Execution reached the end of a function without producing a result. -/
+  | missingReturn
   /-- A postponed process tried to start another delta after the time step settled. -/
   | postponedDelta
   /-- Simulation still had scheduled transactions after the configured delta bound. -/

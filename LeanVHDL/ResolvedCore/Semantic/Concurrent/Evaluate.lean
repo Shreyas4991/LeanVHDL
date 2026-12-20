@@ -1,6 +1,6 @@
 /-
 Copyright (c) 2026 LeanVHDL Contributors.
-Authors: Shreyas Srinivas
+Authors: LeanVHDL Contributors
 SPDX-License-Identifier: GPL-3.0-only
 
 This file is part of LeanVHDL and is licensed under the GNU General Public
@@ -118,10 +118,8 @@ private partial def eval (context : EvaluationContext) (expression : Expr) : Eva
           | fail expression.origin "history-dependent or invalid operation in elaboration expression"
         return result
       if !callable.pure_ then fail expression.origin "impure elaboration function evaluation is not implemented"
-      let original := (library.names.declarations[id.index]!).completionOf.getD id
-      let some body := context.design.program.behavior.bodies.find? (fun body => match body.owner with
-        | .subprogram owner => owner == original || (library.names.declarations[owner.index]?).any (·.completionOf == some original)
-        | _ => false) | fail expression.origin "function body is unavailable during elaboration"
+      let some body := context.design.program.behavior.bodyFor? id
+        | fail expression.origin "function body is unavailable during elaboration"
       let .subprogram bodyId := body.owner | fail expression.origin "invalid function body owner"
       let .callable signature ← Behavior.binding library bodyId | fail expression.origin "function body has no profile"
       let mut calleeContext := {context with locals := []}

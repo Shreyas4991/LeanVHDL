@@ -1,5 +1,5 @@
 -- Copyright (c) 2026 LeanVHDL Contributors.
--- Authors: Shreyas Srinivas
+-- Authors: LeanVHDL Contributors
 -- SPDX-License-Identifier: GPL-3.0-only
 
 -- A half adder produces the low bit and carry of a two-input sum.

@@ -1,6 +1,6 @@
 /-
 Copyright (c) 2026 LeanVHDL Contributors.
-Authors: Shreyas Srinivas
+Authors: LeanVHDL Contributors
 SPDX-License-Identifier: GPL-3.0-only
 
 This file is part of LeanVHDL and is licensed under the GNU General Public
@@ -282,17 +282,11 @@ private def effects : Nat → List Statement → Bool × List DeclId
       | _ => (false, [])
     (waiting || child.1, calls ++ child.2)) (false, [])
 
-private def bodyFor (program : Program) (id : DeclId) : Option Body :=
-  let original := (program.library.names.declarations[id.index]?).bind (·.completionOf) |>.getD id
-  program.bodies.find? fun body => match body.owner with
-    | .subprogram owner => owner == original || (program.library.names.declarations[owner.index]?).any (·.completionOf == some original)
-    | _ => false
-
 private def suspends (program : Program) : Nat → List DeclId → DeclId → Bool
   | 0, _, _ => true
   | fuel+1, visited, id =>
     if visited.contains id || environmentProcedure program.library id then false else
-    match bodyFor program id with
+    match program.bodyFor? id with
     | none => true -- External/absent procedure bodies do not establish absence of waits.
     | some body => let effect := effects 1024 body.statements
                    effect.1 || effect.2.any (suspends program fuel (id :: visited))
@@ -364,7 +358,7 @@ private def validatePureReferences (program : Program) : Nat → List DeclId →
       | .callable signature =>
         if signature.result.isSome || environmentProcedure program.library id then require signature.pure_ "pure function calls an impure function"
         if !visited.contains id && signature.primitive.isNone then
-          match bodyFor program id with
+          match program.bodyFor? id with
           | some body => validatePureReferences program fuel (id::visited) (body.scope::allowed) (bodyReferences program.library body)
           | none => require signature.result.isSome "pure function calls a procedure without an analyzed effect summary"
       | _ => pure ()

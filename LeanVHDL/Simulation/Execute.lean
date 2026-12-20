@@ -1,17 +1,19 @@
 /-
 Copyright (c) 2026 LeanVHDL Contributors. All rights reserved.
 SPDX-License-Identifier: GPL-3.0-only
-Authors: Shreyas Srinivas
+Authors: LeanVHDL Contributors
 -/
 
-import LeanVHDL.Simulation.Process
+import LeanVHDL.Simulation.Basic
 
 /-!
-# Resuming VHDL processes
+# Sequential execution of processes and subprograms
 
 A process runs until it reaches a wait. Its remaining instructions hold the
 continuation of each enclosing branch, loop and procedure. Resumption uses
 the latest signal snapshot and the local values saved at the wait.
+Functions execute the same instructions synchronously and return a value
+without consuming simulation time.
 -/
 
 namespace LeanVHDL.Simulation
@@ -27,46 +29,111 @@ private def advance (v : Value) (direction : Direction) : Value :=
   | .number n => .number (if direction == .to then n + 1 else n - 1)
   | _ => v
 
-/-- Execute one activation. A zero timeout suspends until the next delta.
-The budget also bounds loops and implicit process restarts without waits. -/
-def ProcessState.resume (process : ProcessState) (snapshot : Snapshot)
-    (scheduled : Pending) (budget : Nat) : Result (ProcessState × Pending) := do
+/-- Remove only bindings introduced by the scope being left. Earlier assignments
+to outer variables remain visible even after an early return or labelled exit. -/
+private def leave (locals : Locals) (outerSize : Nat) : Locals :=
+  locals.drop (locals.length - outerSize)
+
+/-- A wait saves an entire process continuation. A function ends with a value. -/
+private inductive Outcome where
+  /-- The next activation resumes after the wait. -/
+  | suspended (process : ProcessState) (pending : Pending)
+  /-- The caller continues evaluating its expression in the same delta. -/
+  | returned (value : Value)
+
+/-- Run a process or function until it suspends, returns or exceeds its budget.
+A function has no enclosing process loop, so falling off its end is an error. -/
+private def execute (process : ProcessState) (snapshot : Snapshot) (scheduled : Pending)
+    (isFunction : Bool) : Runtime Outcome := do
   let now := snapshot.now.timeFs
   let mut rest := process.rest
   let mut locals := process.locals
   let mut pending := scheduled
-  for _ in [:budget] do
-    if rest.isEmpty then rest := process.body
+  for _ in [: (← get) + 1] do
+    if rest.isEmpty then
+      if isFunction then
+        errorAt process.origin .missingReturn "function completed without returning a value"
+      rest := process.body
     let inst :: tail := rest | break
+    let remaining ← get
+    if remaining == 0 then break
+    set (remaining - 1)
     rest := tail
     match inst with
-    | .assign schedule => pending ← schedule snapshot locals pending
+    | .assign schedule =>
+      if isFunction then errorAt process.origin .unsupported "signal assignment in a function"
+      pending ← schedule snapshot locals pending
+    | .store update => locals ← update snapshot locals
     | .branch test yes no =>
       let chosen := if (← test snapshot locals) == boolValue true then yes else no
       rest := chosen ++ rest
+    | .caseOf selector arms origin =>
+      let value ← selector snapshot locals
+      let some (_, chosen) := arms.find? (fun arm => arm.1 value)
+        | errorAt origin .invalidCore "case selector has no matching alternative"
+      rest := chosen ++ rest
     | .suspend sensitivity condition duration =>
+      if isFunction then errorAt process.origin .invalidCore "function attempted to suspend"
       let wakeAt ← duration.mapM fun read => do return now + (← read snapshot locals)
-      return ({process with rest, locals, sensitivity, condition, wakeAt}, pending)
-    | .forLoop id bounds body =>
+      return .suspended {process with rest, locals, sensitivity, condition, wakeAt} pending
+    | .forLoop scope id bounds body =>
       let range ← bounds snapshot locals
       let some count := range.length
         | errorAt process.origin .typeMismatch "expected discrete loop bounds"
       if count > 0 then
-        rest := .iteration id range.left range.direction count body :: rest
-    | .iteration id value dir count body =>
-      if count > 1 then
-        rest := .iteration id (advance value dir) dir (count - 1) body :: rest
-      rest := body ++ (.restore locals :: rest)
+        rest := .iteration scope id range.left range.direction count body :: rest
+    | .iteration scope id value dir count body =>
+      let again := if count > 1 then
+          [Instruction.iteration scope id (advance value dir) dir (count - 1) body]
+        else []
+      rest := body ++ (.endLoop scope locals.length again :: rest)
       locals := (id, value) :: locals
-    | .repeatLoop test body =>
+    | .repeatLoop scope test body =>
       if (← test.mapM (· snapshot locals)).getD (boolValue true) == boolValue true then
-        rest := body ++ (inst :: rest)
-    | .call inputs body =>
-      let args ← inputs.mapM fun (id, read) => do return (id, ← read snapshot locals)
-      rest := body ++ (.restore locals :: rest)
-      locals := args ++ locals
-    | .restore saved => locals := saved
-  errorAt process.origin .executionLimit
-    s!"process did not suspend within {budget} instructions at {now} fs"
+        rest := body ++ (.endLoop scope locals.length [inst] :: rest)
+    | .endLoop _ size again =>
+      locals := leave locals size
+      rest := again ++ rest
+    | .transfer scope again condition =>
+      if (← condition.mapM (· snapshot locals)).getD (boolValue true) == boolValue true then
+        let .endLoop _ size next :: after := rest.dropWhile (fun
+          | .endLoop id .. => id != scope
+          | _ => true)
+          | errorAt process.origin .invalidCore "missing loop continuation"
+        locals := leave locals size
+        rest := if again then next ++ after else after
+    | .call enter body =>
+      let (frame, outputs) ← enter snapshot locals
+      rest := body ++ (.endCall locals.length outputs :: rest)
+      locals := frame
+    | .endCall size outputs =>
+      let mut caller := leave locals size
+      for (id, write) in outputs do
+        let some value := locals.lookup id
+          | errorAt process.origin .invalidCore "unbound output parameter"
+        caller ← write value caller
+      locals := caller
+    | .return_ none =>
+      rest := rest.dropWhile fun
+        | .endCall .. => false
+        | _ => true
+      if rest.isEmpty then errorAt process.origin .invalidCore "missing procedure continuation"
+    | .return_ (some read) => return .returned (← read snapshot locals)
+  errorAt process.origin .executionLimit s!"instruction limit reached at {now} fs"
+
+/-- Execute a pure function in its own local frame with the caller's remaining budget. -/
+def runFunction (enter : EnterFrame) (body : List Instruction) (origin : Origin) : ReadValue :=
+  fun snapshot caller => do
+    let (locals, _) ← enter snapshot caller
+    let .returned value ← execute {origin, body, rest := body, locals} snapshot {} true
+      | errorAt origin .invalidCore "function suspended without returning"
+    return value
+
+/-- Run one process activation. A zero timeout suspends until the next delta. -/
+def ProcessState.resume (process : ProcessState) (snapshot : Snapshot)
+    (scheduled : Pending) (budget : Nat) : Result (ProcessState × Pending) := do
+  let .suspended next pending ← (execute process snapshot scheduled false).run' budget
+    | errorAt process.origin .invalidCore "process returned a function value"
+  return (next, pending)
 
 end LeanVHDL.Simulation

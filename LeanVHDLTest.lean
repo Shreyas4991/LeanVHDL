@@ -1,6 +1,6 @@
 /-
 Copyright (c) 2026 LeanVHDL Contributors.
-Authors: Shreyas Srinivas
+Authors: LeanVHDL Contributors
 SPDX-License-Identifier: GPL-3.0-only
 
 This file is part of LeanVHDL and is licensed under the GNU General Public
@@ -12,6 +12,7 @@ import LeanVHDLTest.Simulation.Clocked
 import LeanVHDLTest.Simulation.Delay
 import LeanVHDLTest.Simulation.Scalar
 import LeanVHDLTest.Simulation.Scheduling
+import LeanVHDLTest.Simulation.Sequential
 import LeanVHDLTest.Simulation.Time
 import LeanVHDLTest.Simulation.Viewer
 import LeanVHDLTest.Standard.Index
@@ -46,6 +47,7 @@ def run : IO Unit := do
   ClockedTests.run
   DelayTests.run
   SchedulingTests.run
+  SequentialTests.run
   ViewerTests.run
   Include.run
   StandardSources.run

@@ -1,7 +1,7 @@
 /-
 Copyright (c) 2026 LeanVHDL Contributors. All rights reserved.
 SPDX-License-Identifier: GPL-3.0-only
-Authors: Shreyas Srinivas
+Authors: LeanVHDL Contributors
 -/
 
 import LeanVHDL.ResolvedCore.Semantic.Concurrent
@@ -157,7 +157,8 @@ structure Transaction where
 /-- Nonempty projected waveforms by driver index, in increasing due-time order. -/
 abbrev Pending := Std.TreeMap Nat (List Transaction)
 
-/-- Loop parameters and constant procedure arguments in the current lexical scope. -/
+/-- Lexically scoped values, newest first. Process variables form the persistent
+suffix. Each iteration and subprogram call pushes only its own declarations. -/
 abbrev Locals := List (DeclId × Value)
 
 /-- History of one scalar signal or vector element. Activity includes transactions
@@ -214,31 +215,54 @@ structure Snapshot where
   /-- Current values of individual process drivers for the driving_value attribute. -/
   drivers : Array Value
 
+/-- Instructions and nested function calls share the remaining activation budget. -/
+abbrev Runtime := StateT Nat Result
+
 /-- An expression bound to its elaborated instance and lexical scope. -/
-abbrev ReadValue := Snapshot → Locals → Result Value
+abbrev ReadValue := Snapshot → Locals → Runtime Value
+
+/-- A variable target whose indices have already been evaluated. -/
+abbrev WriteValue := Value → Locals → Result Locals
+
+/-- An output formal and its caller-side destination, retained across waits. -/
+abbrev CopyBack := DeclId × WriteValue
+
+/-- Evaluate actuals in the caller, then initialize the callee in declaration order. -/
+abbrev EnterFrame := Snapshot → Locals → Runtime (Locals × List CopyBack)
 
 /-- Process instructions retain the rest of each loop and call across waits.
 An assignment evaluates against a shared signal snapshot and the current frame. -/
 inductive Instruction where
   /-- Schedule transactions on the bound driver at the current time. -/
-  | assign (schedule : Snapshot → Locals → Pending → Result Pending)
+  | assign (schedule : Snapshot → Locals → Pending → Runtime Pending)
+  /-- Update a variable immediately so the following statement sees the new value. -/
+  | store (update : Snapshot → Locals → Runtime Locals)
   /-- Choose a statement sequence at execution time. -/
   | branch (test : ReadValue) (yes no : List Instruction)
+  /-- Evaluate the selector once and dispatch to the matching alternative. -/
+  | caseOf (selector : ReadValue) (arms : List ((Value → Bool) × List Instruction))
+      (origin : Origin)
   /-- Suspend until a qualifying event or an independent timeout. -/
   | suspend (signals : List Nat) (condition : Option ReadValue)
-      (delay : Option (Snapshot → Locals → Result Nat))
+      (delay : Option (Snapshot → Locals → Runtime Nat))
   /-- Evaluate the discrete bounds once on entry to a for loop. -/
-  | forLoop (parameter : DeclId) (bounds : Snapshot → Locals → Result Concurrent.Bounds)
+  | forLoop (scope : ScopeId) (parameter : DeclId) (bounds : Snapshot → Locals → Runtime Concurrent.Bounds)
       (body : List Instruction)
   /-- Resume a for loop at the next discrete value without expanding its range. -/
-  | iteration (parameter : DeclId) (value : Value) (direction : Direction)
+  | iteration (scope : ScopeId) (parameter : DeclId) (value : Value) (direction : Direction)
       (remaining : Nat) (body : List Instruction)
   /-- Recheck a while condition or repeat an unconditional loop. -/
-  | repeatLoop (test : Option ReadValue) (body : List Instruction)
-  /-- Evaluate input actuals once on entry to a procedure. -/
-  | call (inputs : List (DeclId × ReadValue)) (body : List Instruction)
-  /-- Restore the caller's lexical bindings on return. -/
-  | restore (locals : Locals)
+  | repeatLoop (scope : ScopeId) (test : Option ReadValue) (body : List Instruction)
+  /-- The next iteration and the size of the environment outside this loop. -/
+  | endLoop (scope : ScopeId) (outerSize : Nat) (again : List Instruction)
+  /-- Unwind to a named loop, optionally starting its next iteration. -/
+  | transfer (scope : ScopeId) (again : Bool) (condition : Option ReadValue)
+  /-- Enter a procedure whose body may suspend. -/
+  | call (enter : EnterFrame) (body : List Instruction)
+  /-- Leave just the callee's scope and copy its output values back to the caller. -/
+  | endCall (outerSize : Nat) (outputs : List CopyBack)
+  /-- A function returns a value. A procedure returns to the nearest call boundary. -/
+  | return_ (value : Option ReadValue)
 
 /-- A compiled process and its suspended continuation. A process restarts its
 body after the last statement, as required for an implicit process loop. -/

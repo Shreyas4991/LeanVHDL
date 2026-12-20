@@ -1,10 +1,10 @@
 /-
 Copyright (c) 2026 LeanVHDL Contributors. All rights reserved.
 SPDX-License-Identifier: GPL-3.0-only
-Authors: Shreyas Srinivas
+Authors: LeanVHDL Contributors
 -/
 
-import LeanVHDL.Simulation.Execute
+import LeanVHDL.Simulation.Process
 import LeanVHDL.Simulation.Implicit
 import LeanVHDL.Simulation.Network
 
@@ -44,12 +44,12 @@ def State.quiescent (state : State) : Bool :=
 
 /-- Test the wait at the instant of resumption. A postponed process can
 execute several deltas later, after its condition has become false again. -/
-private def resumes (process : ProcessState) (snapshot : Snapshot) : Result Bool := do
+private def resumes (process : ProcessState) (snapshot : Snapshot) (budget : Nat) : Result Bool := do
   if process.wakeAt == some snapshot.now.timeFs then return true
   unless process.sensitivity.any (fun i => snapshot.history[i]!.lastEvent == some snapshot.now) do
     return false
   let some test := process.condition | return true
-  return (← test snapshot process.locals) == boolValue true
+  return (← (test snapshot process.locals).run' budget) == boolValue true
 
 /-- Run postponed continuations once at initialization and once per settled
 physical time if awakened. Only initialization may create an immediate delta. -/
@@ -78,7 +78,7 @@ private def activate (state : State) (initial := false) : Result State := do
   let mut postponed := false
   for process in state.processes, i in [:state.processes.size] do
     if !initial && !process.ready then
-      unless ← resumes process snapshot do continue
+      unless ← resumes process snapshot state.kernel.maxStatements do continue
     if process.postponed then
       postponed := true
       processes := processes.set! i {process with ready := true, wakeAt := none}

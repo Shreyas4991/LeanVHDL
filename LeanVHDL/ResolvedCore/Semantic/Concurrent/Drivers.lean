@@ -1,6 +1,6 @@
 /-
 Copyright (c) 2026 LeanVHDL Contributors.
-Authors: Shreyas Srinivas
+Authors: LeanVHDL Contributors
 SPDX-License-Identifier: GPL-3.0-only
 
 This file is part of LeanVHDL and is licensed under the GNU General Public
@@ -27,10 +27,8 @@ Driver discovery and simulation must use the same formal parameter identities. -
 def procedureBody (program : Program) (id : DeclId) : Result Behavior.Body := do
   let library := program.behavior.library
   let declaration ← library.names.getDeclaration id
-  let original := declaration.completionOf.getD id
-  let some body := program.behavior.bodies.find? (fun body => match body.owner with
-    | .subprogram owner => owner == original || (library.names.declarations[owner.index]?).any (·.completionOf == some original)
-    | _ => false) | errorAt declaration.origin .unsupported "driver analysis requires an analyzed procedure body"
+  let some body := program.behavior.bodyFor? id
+    | errorAt declaration.origin .unsupported "driver analysis requires an analyzed procedure body"
   return body
 
 private def targets (design : Design) : Nat → InstanceId → List (DeclId × BoundExpr) → List DeclId → Bool → List Behavior.Statement → Result (List SignalLeaf)

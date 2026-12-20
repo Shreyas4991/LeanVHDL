@@ -1,6 +1,6 @@
 <!--
 Copyright (c) 2026 LeanVHDL Contributors.
-Authors: Shreyas Srinivas
+Authors: LeanVHDL Contributors
 SPDX-License-Identifier: GPL-3.0-only
 -->
 
@@ -119,13 +119,68 @@ explicit `on` list. A failed condition leaves the original timeout in place.
 Signal history includes `'event`, `'active`, `'last_value`, `'last_event`,
 `'last_active` and the current process's `'driving_value`.
 
-Process variables, dynamic signal selections, general user-defined functions,
-custom resolution functions and guarded disconnections remain unsupported in
-simulation.
+The simulator also executes process variables, ordinary `case` statements,
+nonrecursive procedures and nonrecursive pure functions. Dynamic signal
+selections, impure function calls, recursive calls, custom resolution functions
+and guarded disconnections remain unsupported in simulation.
 
 Default safety bounds are 1,000 deltas per physical time, 10,000 total updates
 and 10,000 instructions per process activation. Exceeding a safety bound reports
 an error. Configure them with `maxDeltas`, `maxSteps` and `maxStatements`.
+
+### Sequential execution
+
+The [controller](LeanVHDLTest/Examples/LeanFiles/Sequential/Controller.lean)
+illustrates the distinction between a variable and a signal. At 25 ns,
+`next_phase` returns `acknowledge`. The assignment `state := next_phase(...)`
+changes the variable immediately, so the next two statements read the new
+state. The assignments to `busy` and `ack` schedule their updates for Δ1.
+The process keeps its state when it reaches the next wait.
+
+[Bindings](LeanVHDL/Simulation/Bindings.lean) uses declaration identities
+to distinguish objects with the same spelling. Each elaborated process starts
+with its own initial variable values. The [interpreter](LeanVHDL/Simulation/Execute.lean)
+keeps these bindings across suspensions and restarts. A loop or subprogram
+adds its own bindings to the front of the list. Leaving that scope drops those
+bindings while preserving changes to enclosing variables. Labelled `next`
+and `exit` can unwind several nested loops.
+
+The [statement compiler](LeanVHDL/Simulation/Process.lean) prepares static
+`case` choices once. Each execution evaluates the selector once and tests
+the alternatives in order. Discrete ranges use inclusive bounds in their
+declared direction. The [behavior validator](LeanVHDL/ResolvedCore/Semantic/Behavior/Validate.lean)
+checks choice overlap, coverage and the placement of `others`.
+
+#### Subprogram calls
+
+The [ALU bench](LeanVHDLTest/Examples/LeanFiles/Sequential/ALU/Bench.lean)
+imports a [package](LeanVHDLTest/Examples/LeanFiles/Sequential/ALU/Operations.lean)
+that declares `compute` and defines it in the package body. Analysis,
+elaboration and simulation share [`Program.bodyFor?`](LeanVHDL/ResolvedCore/Semantic/Behavior/Model.lean).
+The public declaration selects the body, whose formal parameters have their
+own declaration IDs. Each call initializes its local constants and variables
+in declaration order. The adder's carry therefore starts at zero on every call.
+
+| Parameter | What the callee observes | What the caller observes |
+| --- | --- | --- |
+| Constant input | The value at entry | No change |
+| Variable input | A local copy of the input | No change |
+| Variable `inout` | A writable copy of the input | The final value on return |
+| Variable `out` | A fresh value initialized from the formal subtype | The final value on return |
+| Signal | The associated signal with its current history | Signal assignments take effect through the scheduler |
+
+LeanVHDL uses copying for supported vector variable parameters, a choice
+permitted by [VHDL-2008 §4.2.2.2](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=35).
+The caller's destination is selected at entry, even if an index changes
+during a procedure wait. Copy-back checks the destination subtype.
+Local vectors support scalar indexing and static slices. Array bounds that
+depend on runtime values are not generally supported.
+
+Functions run synchronously. A function and any calls it makes consume
+the same instruction budget as the calling expression. A missing result
+reports `missingReturn`. A nonterminating loop reports `executionLimit`.
+The [sequential tests](LeanVHDLTest/Simulation/Sequential.lean) exercise
+both failures, parameter passing across waits and exact output histories.
 
 ### Scheduling a simulation cycle
 
@@ -363,6 +418,7 @@ use the corresponding function.
 | [Clocked](LeanVHDLTest/Simulation/Clocked.lean) | `LeanVHDLTest.ClockedTests.run` | Clock edges, signal history and resolution |
 | [Delay](LeanVHDLTest/Simulation/Delay.lean) | `LeanVHDLTest.DelayTests.run` | Pulse rejection, cancellation and driver queues |
 | [Scheduling](LeanVHDLTest/Simulation/Scheduling.lean) | `LeanVHDLTest.SchedulingTests.run` | Attribute timers, postponed execution and diagnostics |
+| [Sequential](LeanVHDLTest/Simulation/Sequential.lean) | `LeanVHDLTest.SequentialTests.run` | Local state, case choices, functions, procedures, loops and copy-back |
 | [Viewer](LeanVHDLTest/Simulation/Viewer.lean) | `LeanVHDLTest.ViewerTests.run` | Cursors, hidden deltas, hierarchy and source locations |
 
 To check the interactive widget as well, open

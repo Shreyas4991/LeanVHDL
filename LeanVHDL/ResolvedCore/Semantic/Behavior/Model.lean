@@ -1,6 +1,6 @@
 /-
 Copyright (c) 2026 LeanVHDL Contributors.
-Authors: Shreyas Srinivas
+Authors: LeanVHDL Contributors
 SPDX-License-Identifier: GPL-3.0-only
 
 This file is part of LeanVHDL and is licensed under the GNU General Public
@@ -97,5 +97,15 @@ structure Program where
   /-- Concurrent regions await concurrent analysis and hierarchy elaboration. -/
   pendingConcurrent : List ScopeId
   deriving Repr, Inhabited
+
+/-- Resolve a subprogram specification or its completion to the same body.
+The formal declaration IDs in the body govern parameter bindings at a call. -/
+def Program.bodyFor? (program : Program) (id : DeclId) : Option Body :=
+  let declarations := program.library.names.declarations
+  let original := (declarations[id.index]?).bind (·.completionOf) |>.getD id
+  program.bodies.find? fun body => match body.owner with
+    | .subprogram owner =>
+      owner == original || (declarations[owner.index]?).any (·.completionOf == some original)
+    | _ => false
 
 end LeanVHDL.ResolvedCore.Semantic.Behavior

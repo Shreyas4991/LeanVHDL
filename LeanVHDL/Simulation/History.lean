@@ -1,7 +1,7 @@
 /-
 Copyright (c) 2026 LeanVHDL Contributors. All rights reserved.
 SPDX-License-Identifier: GPL-3.0-only
-Authors: Shreyas Srinivas
+Authors: LeanVHDL Contributors
 -/
 
 import LeanVHDL.Simulation.Basic
@@ -56,7 +56,7 @@ def historyAttribute (slots : List Nat) (vector : Bool) (name : String) (origin 
     | "last_event" => return elapsed snapshot.now last
     | "last_active" => return elapsed snapshot.now active
     | _ =>
-      selectionValue vector (leaves.map fun h =>
+      liftM <| selectionValue vector (leaves.map fun h =>
         if h.lastEvent == last then h.previous else h.current) origin
 
 /-- Convert a scalar BIT, BOOLEAN or STD_ULOGIC value to the IEEE edge domain. -/
