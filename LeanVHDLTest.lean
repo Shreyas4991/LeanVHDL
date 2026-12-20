@@ -9,7 +9,9 @@ License v3.0. See LICENSE in the project root for the full license text.
 
 import LeanVHDLTest.Frontend.Include
 import LeanVHDLTest.Simulation.Clocked
+import LeanVHDLTest.Simulation.Delay
 import LeanVHDLTest.Simulation.Scalar
+import LeanVHDLTest.Simulation.Scheduling
 import LeanVHDLTest.Simulation.Time
 import LeanVHDLTest.Simulation.Viewer
 import LeanVHDLTest.Standard.Index
@@ -42,6 +44,8 @@ def run : IO Unit := do
   TimeTests.run
   SimulationTests.run
   ClockedTests.run
+  DelayTests.run
+  SchedulingTests.run
   ViewerTests.run
   Include.run
   StandardSources.run

@@ -29,6 +29,10 @@ private def exhausted (state : State) (next : Nat) (code : ErrorCode) (message :
         throw [{
           code, origin := signal.origin, path := signal.path,
           message := s!"{message}, pending signal {signal.path}"}]
+  for (index, queue) in state.timers do
+    if queue.head?.any (·.timeFs == next) then
+      let signal := state.kernel.implicitSignals[index]!
+      errorAt signal.origin code s!"{message}, pending signal attribute"
   let some process := state.processes.find? (·.wakeAt == some next)
     | errorAt {} .invalidCore "scheduled work has no driver or process"
   errorAt process.origin code message

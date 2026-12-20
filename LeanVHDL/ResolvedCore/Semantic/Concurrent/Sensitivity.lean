@@ -44,7 +44,8 @@ non-static name. Function bodies are not an implicit concurrent-call sensitivity
 def expressionSignals (library : Library) : Nat → Expr → List Expr
   | 0, _ => []
   | fuel+1, expression =>
-    if signalObject library expression && staticName (fuel+1) expression then [expression]
+    if isImplicitSignal expression then [expression]
+    else if signalObject library expression && staticName (fuel+1) expression then [expression]
     else match expression.term with
       | .call _ args => args.flatMap (expressionSignals library fuel)
       | .dereference value | .field value _ | .checkSubtype _ value | .qualify _ value | .convert _ value => expressionSignals library fuel value

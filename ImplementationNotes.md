@@ -1,0 +1,442 @@
+<!--
+Copyright (c) 2026 LeanVHDL Contributors.
+Authors: Shreyas Srinivas
+SPDX-License-Identifier: GPL-3.0-only
+-->
+
+# LeanVHDL implementation notes
+
+LeanVHDL has two execution paths. Combinational evaluation applies a binary
+input vector to a compiled netlist. Timed simulation runs a testbench and
+records the changes to each signal. Both paths start with the same VHDL
+syntax and use Lean for analysis, elaboration and execution.
+
+See the [quick start](README.md) for setup and runnable examples. The
+[VHDL-2008 and GHDL comparison](VHDL2008StandardVsGHDL.md) records decisions
+where a reference run differs from our implementation.
+
+## From source to a checked design
+
+1. The [frontend](LeanVHDL/VHDLFrontEnd) lexes and parses a design into a
+   `VHDLFrontEnd.CST.Tree`. A named `vhdl … where` block, a `[vhdl| … ]`
+   quotation and `#include_vhdl` all produce this representation.
+2. The [resolved core](LeanVHDL/ResolvedCore/README.md) resolves names and
+   overloads, checks expression types and represents sequential statements.
+3. [Concurrent elaboration](LeanVHDL/ResolvedCore/Semantic/Concurrent/README.md)
+   selects a top entity and builds the instance hierarchy, signal connections,
+   processes and drivers. `ResolvedCore.Semantic.Concurrent.elaborateFiles`
+   returns a checked design for supported constructs.
+
+The [standard library](LeanVHDL/Standard/README.md) includes the VHDL-2008
+[STD](LeanVHDL/Standard/VHDL2008/STD) and [IEEE](LeanVHDL/Standard/VHDL2008/IEEE)
+sources as Lean quotations, together with Lean implementations of the supported
+operations. Import `LeanVHDL.Standard.Sources` to access the quoted designs
+directly. Parsing and indexing a package does not imply that every operation
+in its body can run in the simulator.
+
+### Including an existing VHDL file
+
+Use `#include_vhdl counter.vhdl` to define `counter` in the current Lean
+namespace. The file is read relative to the enclosing Lean module. The result
+is a `CST.Tree`, just like a `vhdl counter where` block. The command preserves
+all design units in the file. Selecting a top entity is a separate step.
+
+Quote paths containing directories or spaces. Use `as` to choose a different
+Lean name. For example, in a Lean file at the project root you can evaluate
+the [half adder](LeanVHDLTest/Examples/VHDLfiles/half_adder.vhdl) with both inputs high.
+
+```lean
+import LeanVHDL
+
+#include_vhdl "LeanVHDLTest/Examples/VHDLfiles/half_adder.vhdl" as dut
+
+#eval_vhdl dut "11"
+```
+
+This prints `01`. The include command embeds the design at elaboration
+time. For incremental builds, declare the external file as an `input_file`
+and add it to the importing library’s `needs` in `lakefile.toml`. See
+[the test library configuration](lakefile.toml) for an example.
+
+## Combinational evaluation
+
+[`LeanVHDL.evaluate`](LeanVHDL/Evaluate.lean) returns an `Except String String`.
+The `#eval_vhdl` command displays that result. The [circuit IR](LeanVHDL/CircuitIR/README.md)
+and [netlist generator](LeanVHDL/CircuitIR/Netlist/README.md) convert supported
+designs to typed circuits. The circuit semantics use Mathlib for dense time.
+For repeated evaluations, compile once with `CircuitIR.Netlist.compileSources`
+and call `program.evalBits` for each input vector.
+
+Try the [half adder](LeanVHDLTest/Examples/VHDLfiles/half_adder.vhdl) with both inputs high.
+
+```sh
+lake exe leanvhdl eval half_adder 11 LeanVHDLTest/Examples/VHDLfiles/half_adder.vhdl
+```
+
+The result is `01` because the sum is low and the carry is high.
+Use `leanvhdl eval TOP BITS FILE [FILE ...]` with the files in analysis order.
+The command loads them into WORK, elaborates the top and prints the settled
+outputs in flattened port order. Each input bit must be `0` or `1`. Pass
+`''` for a design without inputs.
+
+This command supports the [combinational subset](LeanVHDL/CircuitIR/Netlist/README.md).
+It does not schedule events, execute clocked testbenches or produce waveforms.
+Errors go to standard error and return a nonzero exit status.
+
+## Timed simulation
+
+[`LeanVHDL.trace`](LeanVHDL/Evaluate.lean) passes the design to
+[`Simulation.runFiles`](LeanVHDL/Simulation.lean). The simulator initializes
+the elaborated hierarchy and steps until the design settles or reaches the
+requested time bound. The Infoview and headless tests consume the same trace.
+
+To use a device defined in another Lean module, import that module and pass
+its VHDL quotation in `imports`. Dependencies are analyzed in list order in
+the VHDL library `work`. Top inference considers the final quotation only.
+In the [shared bus example](LeanVHDLTest/Examples/LeanFiles/SharedBus/Bench.lean),
+the interactive command and the headless call use the same designs.
+
+```lean
+import LeanVHDLTest.Examples.LeanFiles.SharedBus.Bench
+
+open LeanVHDLTest.Examples.SharedBus
+
+#trace_vhdl bench (imports := [transceiver]) (until := 40 ns)
+
+def busTrace := LeanVHDL.trace bench (imports := [transceiver])
+  (limits := .untilTime (.of 40 .ns))
+```
+
+The simulator supports scalar signals, constrained bit and logic vectors,
+static element and slice selections, direct ports including `inout`, delayed
+assignments, loops and nonrecursive procedures. IEEE `std_logic` and
+`std_logic_vector` resolve competing drivers per element. A driver can put
+`Z` on a line to release it. Unresolved signals reject multiple sources.
+
+Use `rising_edge` and `falling_edge` with bit, boolean or IEEE logic clocks.
+A conditional wait listens to the signals in its condition unless it has an
+explicit `on` list. A failed condition leaves the original timeout in place.
+Signal history includes `'event`, `'active`, `'last_value`, `'last_event`,
+`'last_active` and the current process's `'driving_value`.
+
+Process variables, dynamic signal selections, general user-defined functions,
+custom resolution functions and guarded disconnections remain unsupported in
+simulation.
+
+Default safety bounds are 1,000 deltas per physical time, 10,000 total updates
+and 10,000 instructions per process activation. Exceeding a safety bound reports
+an error. Configure them with `maxDeltas`, `maxSteps` and `maxStatements`.
+
+### Scheduling a simulation cycle
+
+The [network](LeanVHDL/Simulation/Network.lean) maps scalar drivers to signal
+leaves. The [process compiler](LeanVHDL/Simulation/Process.lean) prepares
+signal reads, assignments and sensitivity lists for each instance. The
+[interpreter](LeanVHDL/Simulation/Execute.lean) saves the continuation of a
+process when it suspends.
+
+After initialization the [scheduler](LeanVHDL/Simulation/Scheduler.lean)
+repeats these steps.
+
+1. Find the earliest pending driver transaction, attribute timer or process
+   timeout. At the current physical time, advance the delta index. At a later
+   physical time, reset the index to zero.
+2. Commit all driver transactions due together. Propagate connected ports,
+   resolve competing drivers and update signal histories. A write can create
+   activity without changing the effective value.
+3. Update [implicit signals](LeanVHDL/Simulation/Implicit.lean) in dependency
+   order. Evaluate wait conditions against the resulting snapshot. Ordinary
+   processes schedule new transactions while reading that same snapshot.
+4. Remember each resumed postponed process until no ordinary updates remain
+   at this physical time. Run it once against the settled snapshot. After
+   initialization, a postponed process that creates an extra delta produces
+   a `postponedDelta` diagnostic.
+
+### Delays and signal activity
+
+[Waveform projection](LeanVHDL/Simulation/Projection.lean) operates on one
+scalar driver at a time. An assignment replaces pending transactions at or
+after its first new transaction. Transport keeps all earlier transactions.
+Inertial delay keeps those strictly before the rejection cutoff and the
+uninterrupted suffix with the same value as the first new transaction.
+Every element of the newly assigned waveform survives this operation.
+
+Open [Inertial](LeanVHDLTest/Examples/LeanFiles/Delay/Inertial.lean) at
+`#trace_vhdl source`. Two assignments read the same input, `pulse`.
+The names `shifted` and `filtered` identify the two outputs in this example.
+
+```vhdl
+shifted <= transport pulse after 5 ns;
+filtered <= pulse after 5 ns;
+```
+
+The transport assignment copies each input edge 5 ns later. VHDL uses
+inertial delay by default. When the input falls at 5 ns, the pending rise
+on `filtered` at 6 ns is cancelled. Both outputs carry the wider pulses.
+
+| Input high | `shifted` high | `filtered` high |
+| --- | --- | --- |
+| 1–5 ns | 6–10 ns | Never |
+| 11–16 ns | 16–21 ns | 16–21 ns |
+| 22–28 ns | 27–33 ns | 27–33 ns |
+
+[Transport](LeanVHDLTest/Examples/LeanFiles/Delay/Transport.lean) isolates
+the first assignment. [Rejection](LeanVHDLTest/Examples/LeanFiles/Delay/Rejection.lean)
+uses `reject 5 ns inertial pulse after 10 ns`. The longer delay leaves the
+5 ns pulse's leading edge pending at the cutoff, so only the 6 ns pulse passes.
+[Cancellation](LeanVHDLTest/Examples/LeanFiles/Delay/Cancellation.lean) shows
+how a later assignment replaces pending transactions on the same driver.
+
+In [Attributes](LeanVHDLTest/Examples/LeanFiles/Scheduling/Attributes.lean),
+the line changes at 2 ns and receives the same value again at 4 ns.
+`line'stable(3 ns)` becomes true at 5 ns because it tracks changes.
+`line'quiet(3 ns)` waits until 7 ns because it tracks activity.
+`line'transaction` toggles once per active cycle and `line'delayed(2 ns)`
+copies each change two nanoseconds later.
+
+Expand 2 ns in [Postponed](LeanVHDLTest/Examples/LeanFiles/Scheduling/Postponed.lean).
+The ordinary observer samples the old output on the clock edge. The postponed
+observer samples after both zero-delay assignments settle. Both observers
+publish their samples at 3 ns.
+
+### Trace data and time units
+
+`LeanVHDL.trace source` returns an `Except String LeanVHDL.Simulation.Trace`.
+Use `result.history "clk"` for initial values and changes with exact times and
+delta indices. The convenience method `result.samples "c"` applies only to
+zero-time traces. For an elaborated design, `Simulation.start` and
+`Simulation.step` expose each update individually.
+
+[TimeUnit and Duration](LeanVHDL/Time.lean) are available through `import LeanVHDL`.
+The eight standard units are `fs`, `ps`, `ns`, `us`, `ms`, `sec`, `min` and `hr`.
+Conversions use exact rational numbers. Simulation durations are nonnegative
+whole femtoseconds. This example uses the [clock testbench](LeanVHDLTest/Examples/LeanFiles/Clock.lean).
+
+```lean
+import LeanVHDLTest.Examples.LeanFiles.Clock
+
+open LeanVHDL LeanVHDLTest.Examples.Clock
+
+#eval TimeUnit.convert 1 .ns .ps             -- 1000
+
+#eval (Duration.of 5 .ns).format .us         -- "0.005 us"
+
+#eval Duration.ofRat? (1 / 10) .fs           -- none
+
+def clockTrace := LeanVHDL.trace source (limits := .untilTime (.of 100 .ns))
+```
+
+Use `result.elapsed.inUnit .ns` for the trace duration and
+`event.time.inUnit .ps` for an event timestamp. The trace's `completion`
+distinguishes quiescence from reaching the inclusive time limit.
+
+## Waveforms in the Infoview
+
+[Waveform](LeanVHDL/Widgets/Waveform.lean) stores a shared timeline and
+sparse changes per signal. [Viewer](LeanVHDL/Widgets/Viewer.lean) retains
+all delta indices when it collapses a physical time to its settled sample.
+Zoom, pan, cursor placement and signal selection reuse that data.
+[Navigation](LeanVHDL/Widgets/Navigation.lean) connects a displayed signal
+to its source declaration when location information is available.
+
+Place the cursor on either command to inspect a 10 ns clock and its zero-delay copy.
+
+```lean
+import LeanVHDLTest.Examples.LeanFiles.Clock
+
+open LeanVHDLTest.Examples.Clock
+
+#trace_vhdl source (until := 1 us)
+
+#trace_vhdl source (until := 5 ns) (deltas := true) (unit := ps)
+```
+
+The first command records 1 µs and opens a window on the first few clock
+periods. The second shows individual updates at the first edge. At 5 ns the
+clock rises in Δ0 and its copy follows in Δ1. The time bound includes every
+update at that instant.
+
+| To inspect | Use |
+| --- | --- |
+| Clock period | Click the first rising edge at 5 ns, then Shift-click the next at 15 ns. The A and B cursors measure 10 ns. |
+| One update | Select A or B and use the single arrows to step. The value column follows both cursors. |
+| Propagation at one time | Select the 5 ns cursor and choose **Expand Δ**. Step from Δ0 to Δ1 to see the copy change. |
+| Longer runs | Use **+**, **−** and **Fit** to zoom. Pan with the slider or double arrows. |
+| Instances | Open **Signals** to filter by path and toggle individual signals or a whole instance. Use **Arrange** to move or hide rows. |
+| Declarations | Click a linked signal name to reveal the original identifier in Lean or an included VHDL file. |
+
+The **Physical time** view spaces transitions by elapsed time. Expanding
+deltas switches the axis to **Update order**, with equal spacing between
+successive observations. The cursor interval always measures physical time.
+Use **All Δ** to expand or collapse the entire trace.
+
+Try [Hierarchy.lean](LeanVHDLTest/Examples/LeanFiles/Hierarchy.lean) to compare
+two instances of the same entity. Source links are available for named
+`vhdl … where` blocks, `#include_vhdl` and direct quotations. A computed tree
+without a known source location still displays its signals.
+
+The **Time unit** menu changes the entire axis without rerunning the simulation.
+Auto selects the largest unit that gives every timestamp an integer label,
+including zero. For the clock the labels begin at `0 ns`, `5 ns`, `10 ns`.
+Use `(unit := ps)` to set the initial display and the terminal table to
+picoseconds. The stop time can use a different unit. Fractional stop times
+such as `(until := 12.5 ns)` must represent whole femtoseconds.
+
+For a design that settles without advancing physical time, LeanVHDL displays
+delta cycles by default. Open [DeltaChain.lean](LeanVHDLTest/Examples/LeanFiles/DeltaChain.lean) and
+place the cursor on `#trace_vhdl source`. The three signals start low. Select
+Δ1, Δ2 and Δ3 to watch the change propagate from `a` to `b` to `c`. Each
+delta is a separate update cycle at the same physical time. In a terminal,
+Lean prints the corresponding table.
+
+```text
+0 fs     Δ0  Δ1  Δ2  Δ3
+bench.a   0   1   1   1
+bench.b   0   0   1   1
+bench.c   0   0   0   1
+```
+
+Use `#trace_vhdl source "c"` to show one signal, or supply a full path such
+as `"bench.c"`. Both commands accept `(top := "bench")` after their arguments
+when the source contains multiple entities.
+
+## Building and testing
+
+Run the commands below from the repository root. Start with the same two
+commands as [native CI](.github/workflows/ci.yml).
+
+```sh
+lake build
+lake test
+```
+
+`lake build` builds the library and the `leanvhdl` CLI. `lake test` builds the
+[test driver](TestDrivers/All.lean) and executes [`LeanVHDLTest.run`](LeanVHDLTest.lean),
+including on cached builds. Both commands work without GHDL. CI runs them on
+pushes and pull requests using the pinned [Lean toolchain](lean-toolchain)
+and [dependency manifest](lake-manifest.json).
+
+The native suite covers parsing through elaboration, netlist evaluation,
+timed simulation, waveform data, embedded designs and file inclusion. A
+successful run exits with status zero and ends with checks for all 29
+bundled STD and IEEE sources. For a local review that treats warnings as
+errors, run both commands with `--wfail`.
+
+```sh
+lake --wfail build
+lake --wfail test
+```
+
+### Run one native suite
+
+| Command | What it checks |
+| --- | --- |
+| [`lake exe frontend_tests`](TestDrivers/Frontend.lean) | Parsing, reconstruction and Lean quotations |
+| [`lake exe resolved_core_tests`](TestDrivers/ResolvedCore.lean) | Declaration visibility, scalar semantics, hierarchy and validation |
+| [`lake exe semantic_tests`](TestDrivers/Semantic.lean) | Types, expressions, overloads, bounds and physical units |
+| [`lake exe behavior_tests`](TestDrivers/Behavior.lean) | Analysis of processes, subprograms, waits and assignments |
+| [`lake exe concurrent_tests`](TestDrivers/Concurrent.lean) | Elaboration of instances, generates, ports and drivers |
+| [`lake exe netlist_tests`](TestDrivers/Netlist.lean) | Circuit generation and combinational evaluation |
+
+### Run one simulation suite
+
+Build the test module, then call its `run` function. For example, these
+commands exercise implicit signals and postponed execution.
+
+```sh
+lake build LeanVHDLTest.Simulation.Scheduling
+lake env lean --stdin <<'LEAN'
+import LeanVHDLTest.Simulation.Scheduling
+
+#eval LeanVHDLTest.SchedulingTests.run
+LEAN
+```
+
+In the editor, put the `import` and `#eval` lines in a Lean file instead.
+To select another suite, replace the module name in both commands and
+use the corresponding function.
+
+| Module under `LeanVHDLTest.Simulation` | Function | Coverage |
+| --- | --- | --- |
+| [Time](LeanVHDLTest/Simulation/Time.lean) | `LeanVHDLTest.TimeTests.run` | Unit conversions and exact durations |
+| [Scalar](LeanVHDLTest/Simulation/Scalar.lean) | `LeanVHDLTest.SimulationTests.run` | Timed assignments, deltas, waits, loops and procedures |
+| [Clocked](LeanVHDLTest/Simulation/Clocked.lean) | `LeanVHDLTest.ClockedTests.run` | Clock edges, signal history and resolution |
+| [Delay](LeanVHDLTest/Simulation/Delay.lean) | `LeanVHDLTest.DelayTests.run` | Pulse rejection, cancellation and driver queues |
+| [Scheduling](LeanVHDLTest/Simulation/Scheduling.lean) | `LeanVHDLTest.SchedulingTests.run` | Attribute timers, postponed execution and diagnostics |
+| [Viewer](LeanVHDLTest/Simulation/Viewer.lean) | `LeanVHDLTest.ViewerTests.run` | Cursors, hidden deltas, hierarchy and source locations |
+
+To check the interactive widget as well, open
+[Clock.lean](LeanVHDLTest/Examples/LeanFiles/Clock.lean) in VS Code. Put the
+cursor on the first `#trace_vhdl`, measure 10 ns between the first two
+rising edges and expand 5 ns. The clock changes in Δ0 and its copy in Δ1.
+The native viewer tests exercise the data behind these interactions.
+
+### Check a VHDL file
+
+The standalone drivers can check a design at different stages. Try the
+[half adder](LeanVHDLTest/Examples/VHDLfiles/half_adder.vhdl) first.
+
+```sh
+file=LeanVHDLTest/Examples/VHDLfiles/half_adder.vhdl
+lake exe behavior_tests --check "$file"
+lake exe concurrent_tests --check half_adder "$file"
+lake exe netlist_tests --eval half_adder 11 "$file"
+```
+
+The first two commands should print `accept`. The hierarchy check also
+prints `entities=1 generates=0 processes=2`. The last command prints `01`.
+For scripted checks, inspect the output of `--check` because a rejected
+design can print `reject` and still return status zero. The behavior driver
+checks each file independently. The concurrent driver takes a top entity
+followed by all files in analysis order.
+
+### Check an additional standard library
+
+The [source suite](LeanVHDLTest/Standard/Sources.lean) always checks the
+bundled quotations. To check a second source tree, replace the path below
+with a directory containing both `std/v08` and `ieee2008`.
+
+```sh
+lake test -- --stdlib /path/to/sources
+```
+
+Each directory must contain at least one `.vhd` or `.vhdl` file directly
+inside it. After the native suites finish, the driver parses the external
+files and checks that it can reconstruct their source text. The final count
+applies to the external files. Omitting the path runs only the default suite.
+
+### Optional GHDL comparisons
+
+With `ghdl` on PATH, run the five comparison suites together or select one.
+The [comparison driver](TestDrivers/Ghdl.lean) prints the GHDL version and
+returns a nonzero status for a missing tool, invalid arguments or a failed
+comparison.
+
+```sh
+lake exe ghdl_tests
+```
+
+| Command | Compared results |
+| --- | --- |
+| [`lake exe ghdl_tests scalar`](LeanVHDLTest/Differential/Scalar.lean) | IEEE 1164 truth tables and driver resolution |
+| [`lake exe ghdl_tests semantic`](LeanVHDLTest/Differential/Declarations.lean) | Acceptance of declarations |
+| [`lake exe ghdl_tests behavior`](LeanVHDLTest/Differential/Behavior.lean) | Acceptance of processes and subprograms |
+| [`lake exe ghdl_tests concurrent`](LeanVHDLTest/Differential/Hierarchy.lean) | Acceptance and hierarchy counts |
+| [`lake exe ghdl_tests netlist`](LeanVHDLTest/Differential/Netlist.lean) | Settled output vectors from the CLI and a GHDL testbench |
+
+To narrow the [hierarchy fixtures](LeanVHDLTest/Differential/HierarchyCases.lean),
+pass a case-sensitive substring of a fixture label. The default is four
+parallel jobs. A filter that matches no cases fails the run.
+
+```sh
+lake exe ghdl_tests concurrent --filter "configuration" --jobs 2
+```
+
+See the [comparison rules](LeanVHDLTest/Differential/README.md) and
+[documented differences](VHDL2008StandardVsGHDL.md) when interpreting
+results. The netlist suite checks settled vectors. Use the native simulation
+suites for exact time and delta assertions.
+
+To run all five suites on GitHub, select **Actions → GHDL comparisons → Run workflow**.
+The [manual workflow](.github/workflows/ghdl.yml) installs GHDL 6.0.0
+with the mcode backend.

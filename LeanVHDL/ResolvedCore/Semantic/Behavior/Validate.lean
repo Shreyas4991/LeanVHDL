@@ -76,6 +76,7 @@ private def nonnegativeTime (library : Library) (expr : Expr) : Result Unit := d
 
 private def signalName (library : Library) (expr : Expr) : Result Unit := do
   validateExpression library 1024 expr
+  if isImplicitSignal expr then return ()
   require ((← targetInfo library 1024 expr).1 == .signal) "sensitivity expression is not a signal name" expr.origin
 
 private def validateWaveform (library : Library) (target : Expr) (mode : DelayMode) (waveform : Waveform) : Result Unit := do
@@ -118,6 +119,7 @@ private def validateCall (library : Library) (id : DeclId) (args : List Expr) : 
   require (signature.parameters.length == args.length) "procedure arity mismatch"
   for (formal,arg) in signature.parameters.zip args do
     expression library (← subtype library formal.subtype).base arg
+    if formal.class_ == .signal && formal.mode == .in_ && isImplicitSignal arg then continue
     if [.signal, .variable, .file].contains formal.class_ then
       require ((← targetInfo library 1024 arg).1 == formal.class_) "procedure actual/formal object class mismatch" arg.origin
     if formal.mode != .in_ then checkTarget library formal.class_ arg

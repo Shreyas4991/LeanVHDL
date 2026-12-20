@@ -173,11 +173,43 @@ structure History where
   lastActive : Option Instant := none
   deriving Inhabited, Repr, BEq
 
+/-- Scheduled behavior of one signal-valued attribute. Time parameters are
+static, nonnegative intervals in femtoseconds. -/
+inductive ImplicitKind where
+  /-- Fall on an event and rise after a full event-free interval. -/
+  | stable (timeFs : Nat)
+  /-- Fall on activity and rise after a full transaction-free interval. -/
+  | quiet (timeFs : Nat)
+  /-- Toggle once per cycle of activity, including same-value transactions. -/
+  | transaction
+  /-- Copy the effective value through a transport delay. -/
+  | delayed (timeFs : Nat)
+  deriving BEq, Inhabited
+
+/-- A signal selection bound to history slots in left-to-right order. -/
+structure Observation where
+  /-- Explicit scalar slots or a previously allocated implicit signal. -/
+  slots : List Nat
+  /-- Reconstruct a vector from its leaves. A delayed vector occupies one whole slot. -/
+  assemble : Bool
+  deriving BEq, Inhabited
+
+/-- An implicit signal follows an explicit selection or an earlier implicit
+signal. The order of allocation is the order of update. -/
+structure ImplicitSignal where
+  /-- Signal whose events or activity trigger this attribute. -/
+  source : Observation
+  /-- Attribute and elaborated interval. -/
+  kind : ImplicitKind
+  /-- First use of this signal, for scheduling diagnostics. -/
+  origin : Origin
+  deriving Inhabited
+
 /-- Immutable observation shared by every process in an activation phase. -/
 structure Snapshot where
   /-- Physical time and delta at which to interpret signal attributes. -/
   now : Instant
-  /-- Histories indexed by the scalar slots in the kernel. -/
+  /-- Explicit scalar histories followed by implicit signals in allocation order. -/
   history : Array History
   /-- Current values of individual process drivers for the driving_value attribute. -/
   drivers : Array Value
@@ -219,7 +251,11 @@ structure ProcessState where
   rest : List Instruction := []
   /-- Values retained across suspension. -/
   locals : Locals := []
-  /-- Scalar slot indices whose events can resume this wait. -/
+  /-- Run in the postponed phase after ordinary processes. -/
+  postponed : Bool := false
+  /-- A postponed process has resumed and awaits the final delta of this time. -/
+  ready : Bool := false
+  /-- History slots whose events can resume this wait. -/
   sensitivity : List Nat := []
   /-- Predicate checked on a sensitivity event, independently of the timeout. -/
   condition : Option ReadValue := none
@@ -247,6 +283,8 @@ structure Kernel where
   offsets : Array Nat
   /-- Scalar signal routes in parent-before-child order. -/
   routes : Array Route
+  /-- Shared implicit signals allocated while compiling processes. -/
+  implicitSignals : Array ImplicitSignal := #[]
   /-- Per-activation execution bound. -/
   maxStatements : Nat
 
@@ -269,6 +307,8 @@ structure State where
   drivers : Array Value
   /-- Future driver waveforms, including transactions due in the next delta. -/
   pending : Pending
+  /-- Future attribute updates indexed by implicit signal number. -/
+  timers : Pending := {}
   /-- All observations so far. -/
   trace : Trace
 

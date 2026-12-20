@@ -1,0 +1,109 @@
+<!--
+Copyright (c) 2026 LeanVHDL Contributors.
+Authors: Shreyas Srinivas
+SPDX-License-Identifier: GPL-3.0-only
+-->
+
+# VHDL-2008 and GHDL in LeanVHDL
+
+LeanVHDL targets [IEEE Std 1076-2008][lrm]. We use GHDL as an optional
+independent check. **✓ marks the behavior LeanVHDL implements.** When the
+standard leaves a choice open, the table identifies our convention explicitly.
+
+These observations apply to GHDL 6.0.0 (`e589c698c`, LLVM 22.1.0) with
+`--std=08`. A parser or linker failure describes what happened in that build.
+It does not establish a language restriction.
+
+## Timed simulation
+
+| Case | VHDL-2008 | GHDL 6.0.0 | LeanVHDL decision |
+| --- | --- | --- | --- |
+| Postponed `wait until rising_edge(clk)` followed by another delta | The event satisfies the wait. The process executes once after settlement, even if the condition has since become false. [§10.2][wait] and [§14.7.5.3][cycle] | The observer skips both scheduled writes. | ✓ Follow VHDL-2008. Remember the successful wait and sample the settled signals. |
+| Initial value of `s'transaction` | The initial bit is unspecified. [§14.7.5.2, note 1][initial] | Starts at `'1'` in the fixture. | ✓ LeanVHDL convention. Start at `'0'` and compare toggle times across simulators. Both initial values are permitted. |
+
+### Why the postponed wait matters
+
+In [`postponedEdge`](LeanVHDLTest/Simulation/Scheduling.lean#L142), the clock
+rises at 2 ns. The wait succeeds in Δ0. The assignment `stage <= clk` takes
+effect in Δ1 at the same physical time. The postponed process now reads
+`stage = '1'` and `clk'event = false`. It schedules both observations for 3 ns.
+
+| Signal at 3 ns | LeanVHDL | GHDL 6.0.0 |
+| --- | --- | --- |
+| `captured` | ✓ `'1'` | Remains `'0'` |
+| `edge_now` | ✓ `false` | Remains `true` |
+
+Replacing the wait with `wait until clk'event and clk = '1'` reproduces the
+discrepancy. With `wait on clk`, `wait until clk = '1'` or `wait for 2 ns`,
+both simulators produce both writes. This points to a GHDL issue with an
+event condition that expires before postponed execution.
+[Postponed.lean](LeanVHDLTest/Examples/LeanFiles/Scheduling/Postponed.lean)
+uses the unconditional wait to demonstrate sampling order separately.
+
+In [Attributes.lean](LeanVHDLTest/Examples/LeanFiles/Scheduling/Attributes.lean),
+both simulators toggle the transaction bit at 2, 4 and 8 ns. The write at
+4 ns repeats the current value. It still counts as activity. Code that needs
+to detect every transaction can wait on `line'transaction` without assuming
+which level comes first.
+
+## Analysis and elaboration
+
+Each row links to one fixture in the optional concurrent suite. The fixture
+names also work as filters for the comparison runner.
+
+| Fixture | VHDL-2008 | GHDL 6.0.0 | LeanVHDL decision |
+| --- | --- | --- | --- |
+| [inertial input name](LeanVHDLTest/Differential/HierarchyCases.lean#L375) | An input association can use `inertial x`. [§6.5.6.3][ports] | Parser rejects `inertial`. | ✓ Accept the signal expression and create the implicit assignment. |
+| [inertial input constant](LeanVHDLTest/Differential/HierarchyCases.lean#L383) | The same rule allows `p => inertial '1'`. [§6.5.6.3][ports] | Parser rejects `inertial`. | ✓ Accept the literal and create the implicit assignment. |
+| [configuration generate index outside](LeanVHDLTest/Differential/HierarchyCases.lean#L447) | The selected index must belong to the generate range. [§3.4.2][config] | Accepts `g(3)` for `0 to 2`. | ✓ Reject the out-of-range index. |
+| [configuration empty block index outside](LeanVHDLTest/Differential/HierarchyCases.lean#L449) | The index constraint also applies to an empty block configuration. [§3.4.2][config] | Accepts `g(3)` for `0 to 2`. | ✓ Reject the index even without a nested binding. |
+| [direct entity forward architecture](LeanVHDLTest/Differential/HierarchyCases.lean#L517) | A direct instance can select an architecture available at elaboration. [§11.7.1][direct] | The LLVM build fails to link the later architecture. | ✓ Accept the instance. Its entity is already analyzed and its architecture is available at elaboration. |
+| [concurrent null waveform rejected](LeanVHDLTest/Differential/HierarchyCases.lean#L633) | A concurrent assignment cannot contain an explicit null waveform element. [§11.6][concurrent] | Accepts `q <= guarded null`. | ✓ Reject the concurrent assignment. |
+| [two undriven output ports](LeanVHDLTest/Differential/HierarchyCases.lean#L637) | Each associated output port is a source. An unresolved signal can have at most one. [§6.4.2.3][sources] | Accepts two undriven outputs connected to one `bit`. | ✓ Reject the multiple sources even when neither output is assigned. |
+| [two unbound output ports](LeanVHDLTest/Differential/HierarchyCases.lean#L645) | The output ports of component instances count as sources. [§6.4.2.3][sources] | Accepts two unbound outputs connected to one `bit`. | ✓ Reject the multiple sources even when the components are unbound. |
+
+## Comparing hierarchy listings
+
+The [hierarchy runner](LeanVHDLTest/Differential/Hierarchy.lean) adjusts two
+counts so that the printed tree and the elaborated model describe the same
+objects. These adjustments affect reporting only.
+
+| Case | GHDL tree | LeanVHDL comparison |
+| --- | --- | --- |
+| [Null generate range](LeanVHDLTest/Differential/HierarchyCases.lean#L270) | Prints a placeholder for the loop. | ✓ Count zero elaborated iterations. |
+| [Input port expression](LeanVHDLTest/Differential/HierarchyCases.lean#L152) | Omits the implicit association process. | ✓ Keep the process in the model and omit it from the visible process count. |
+
+## Rechecking a decision
+
+Run the native regressions with `lake test`. With GHDL installed, run the
+[optional hierarchy suite](LeanVHDLTest/Differential/README.md) or select a
+specific fixture.
+
+```sh
+lake exe ghdl_tests concurrent
+lake exe ghdl_tests concurrent --filter "inertial input name"
+```
+
+The recorded run gave 91 direct comparisons and eight independent language
+checks. The runner always checks the Lean result. It recognizes only the
+listed fixture and observed GHDL outcome together. When that outcome changes,
+the ordinary comparison applies again.
+
+The timing observations above came from separate runs of the embedded
+testbenches. The optional hierarchy command does not compare timed traces.
+Use native histories to check individual deltas. A settled VCD trace can
+verify the two writes at 3 ns but cannot show the order of the deltas at 2 ns.
+
+When adding a difference, record the smallest reproducer, GHDL version and
+backend, the relevant clause, the observed result and a checked LeanVHDL
+decision. Recheck the fixture before retiring an exception.
+
+[lrm]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf
+[config]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=30
+[sources]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=83
+[ports]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=94
+[wait]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=161
+[concurrent]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=190
+[direct]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=191
+[initial]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=236
+[cycle]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=237

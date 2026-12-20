@@ -69,6 +69,8 @@ inductive ErrorCode where
   | unsupported | duplicate | unresolvedName | unknownLibrary | unknownPackage
   | typeMismatch | invalidLiteral | invalidBinding | invalidPortMap
   | ambiguous | recursiveHierarchy | cyclicDependency | invalidDriver | invalidCore
+  /-- A postponed process tried to start another delta after the time step settled. -/
+  | postponedDelta
   /-- Simulation still had scheduled transactions after the configured delta bound. -/
   | deltaLimit
   /-- A simulation exhausted the update or instruction budget. -/

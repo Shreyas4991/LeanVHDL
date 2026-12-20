@@ -98,6 +98,8 @@ def validateExpression (library : Library) : Nat → Expr → Result Unit
         require (signature.parameters.length == args.length && (← getSubtype library result).base == expr.type) "call result/arity mismatch" expr.origin
         for (formal,actual) in signature.parameters.zip args do
           require ((← getSubtype library formal.subtype).base == actual.type) "call actual/formal nominal type mismatch" actual.origin
+          if formal.class_ == .signal && formal.mode == .in_ && isImplicitSignal actual then
+            continue
           if [.signal, .variable, .file].contains formal.class_ then
             let some id := denotedObject actual | errorAt actual.origin .invalidCore "signal actual is not a name"
             let .object object ← getBinding library id | errorAt actual.origin .invalidCore "signal actual is not an object"
@@ -178,11 +180,21 @@ def validateExpression (library : Library) : Nat → Expr → Result Unit
       for arg in args do validateExpression library fuel arg
       if let some expected := signalAttributeType? context.base name then
         let .value value := base | errorAt expr.origin .invalidCore "signal attribute has a type prefix"
-        let some id := denotedObject value | errorAt expr.origin .invalidCore "signal attribute prefix is not an object"
-        let .object object ← getBinding library id | errorAt expr.origin .invalidCore "signal attribute prefix is not an object"
-        require (object.parameterClass.getD object.class_ == .signal) "signal attribute prefix is not a signal" expr.origin
+        unless isImplicitSignal value do
+          let some id := denotedObject value
+            | errorAt expr.origin .invalidCore "signal attribute prefix is not an object"
+          let .object object ← getBinding library id
+            | errorAt expr.origin .invalidCore "signal attribute prefix is not an object"
+          require (object.parameterClass.getD object.class_ == .signal)
+            "signal attribute prefix is not a signal" expr.origin
         require (expr.type == expected) "signal attribute result mismatch" expr.origin
-        require (if ["stable", "quiet"].contains name then args.length ≤ 1 && args.all (·.type == Builtin.time) else args.isEmpty) "signal attribute argument mismatch" expr.origin
+        require (args.length ≤ (if timedSignalAttribute name then 1 else 0))
+          "signal attribute argument count mismatch" expr.origin
+        for arg in args do
+          require (arg.type == Builtin.time && arg.staticness != .dynamic)
+            "signal attribute requires a static time" arg.origin
+          if let some (.number n) := staticValue library arg then
+            require (n ≥ 0) "negative signal attribute time" arg.origin
       else if ["left", "right", "high", "low", "length", "ascending"].contains name then
         let boundType ← match shape with
           | .array indices _ =>

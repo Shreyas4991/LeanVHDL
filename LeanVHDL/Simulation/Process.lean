@@ -5,6 +5,7 @@ Authors: Shreyas Srinivas
 -/
 
 import LeanVHDL.Simulation.History
+import LeanVHDL.Simulation.Projection
 
 /-!
 # Compiling VHDL processes for simulation
@@ -30,7 +31,9 @@ private structure Context where
   pid : ProcessId
   /-- Instance in which to resolve references. -/
   owner : InstanceId
-  /-- Signal parameters bound to the caller’s selected leaves. -/
+  /-- Read-only signal parameters can also denote implicit signals. -/
+  inputs : List (DeclId × Observation) := []
+  /-- Writable signal parameters retain the caller's selected driver leaves. -/
   aliases : List (DeclId × Concurrent.Selected) := []
   /-- Sequential loop parameters, distinct from elaborated generate parameters. -/
   loopParameters : List DeclId := []
@@ -46,10 +49,51 @@ private def selection (ctx : Context) (expr : Expr) : Result Concurrent.Selected
     if let some selected := ctx.aliases.lookup id then return selected
   Concurrent.selectSignal ctx.kernel.design ctx.owner expr
 
-/-- A sensitivity list listens to each selected element independently. -/
-private def sensitivity (ctx : Context) (signals : List Expr) : Result (List Nat) := do
-  let selected ← signals.mapM (selection ctx)
-  return (selected.flatMap (·.leaves)).map ctx.kernel.slot
+/-- Compile all processes against one registry so identical attributes have
+a single history and a single wake-up deadline. -/
+private abbrev Compile := StateT (Array ImplicitSignal) Result
+
+/-- Evaluate a static interval in the owning instance, including generic bounds. -/
+private def interval (ctx : Context) (args : List Expr) : Result Nat := do
+  let some arg := args.head? | return 0
+  let .number n ← Concurrent.evaluate ctx.kernel.design ctx.owner arg
+    | errorAt arg.origin .typeMismatch "expected a static time interval"
+  let some duration := Duration.ofRat? n .fs
+    | errorAt arg.origin .invalidLiteral "expected nonnegative whole femtoseconds"
+  return duration.timeFs
+
+/-- Allocate the source first, so nested attributes observe all of their
+dependencies in the same update phase. The source slots include instance identity. -/
+private def observe (ctx : Context) : Nat → Expr → Compile Observation
+  | 0, e => liftM (errorAt e.origin .unsupported "signal attribute nesting limit exceeded")
+  | fuel + 1, e => do
+    if let .reference id := e.term then
+      if let some source := ctx.inputs.lookup id then return source
+    if let .attribute_ (.value base) name args := e.term then
+      let source ← observe ctx fuel base
+      let timeFs ← interval ctx args
+      let kind ← match name with
+        | "stable" => pure (ImplicitKind.stable timeFs)
+        | "quiet" => pure (.quiet timeFs)
+        | "transaction" => pure .transaction
+        | "delayed" => pure (.delayed timeFs)
+        | _ => liftM (errorAt e.origin .typeMismatch "expected a signal-valued attribute")
+      let signals ← get
+      let index ← match signals.findIdx? (fun s => s.source == source && s.kind == kind) with
+        | some i => pure i
+        | none => do
+          set (signals.push {source, kind, origin := e.origin})
+          pure signals.size
+      return {slots := [ctx.kernel.routes.size + index], assemble := false}
+    let selected ← selection ctx e
+    return {
+      slots := selected.leaves.map ctx.kernel.slot
+      assemble := !selected.subtype.indices.isEmpty }
+
+/-- A sensitivity list observes selected leaves or the attribute signal itself. -/
+private def sensitivity (ctx : Context) (signals : List Expr) : Compile (List Nat) := do
+  let selected ← signals.mapM (observe ctx 1024)
+  return selected.flatMap (·.slots)
 
 /-- Find the driver's identity for each target leaf within this process. -/
 private def driverIndices (ctx : Context) (selected : Concurrent.Selected) (origin : Origin) :
@@ -61,12 +105,11 @@ private def driverIndices (ctx : Context) (selected : Concurrent.Selected) (orig
     return index
 
 /-- Read exactly the selected elements from the activation snapshot. -/
-private def readSignal (ctx : Context) (expr : Expr) : Result ReadValue := do
-  let selected ← selection ctx expr
-  let slots := selected.leaves.map ctx.kernel.slot
-  let vector := !selected.subtype.indices.isEmpty
-  return fun snapshot _ =>
-    selectionValue vector (slots.map fun i => snapshot.history[i]!.current) expr.origin
+private def readSignal (ctx : Context) (expr : Expr) : Compile ReadValue := do
+  let source ← observe ctx 1024 expr
+  return fun snapshot _ => do
+    let values := source.slots.map fun i => snapshot.history[i]!.current
+    selectionValue source.assemble values expr.origin
 
 /-- Evaluate a predefined operator. BIT and BOOLEAN have short-circuit
 semantics for AND, NAND, OR and NOR (VHDL-2008 §9.2.2). -/
@@ -89,7 +132,7 @@ private def operation (library : Library) (op : String) (domain result : TypeId)
 /-- Bind signal references to live object slots. Only immutable references may
 use the elaboration evaluator's initial values. -/
 private def expression (ctx : Context) :
-    Nat → Expr → Result ReadValue
+    Nat → Expr → Compile ReadValue
   | 0, e => errorAt e.origin .unsupported "simulation expression exceeds depth limit"
   | fuel + 1, e => do
     let design := ctx.kernel.design
@@ -101,7 +144,7 @@ private def expression (ctx : Context) :
     | .literal value => return fun _ _ => .ok value
     | .reference id =>
       if let .object obj ← Behavior.binding library id then
-        if obj.class_ == .signal || (ctx.aliases.lookup id).isSome then
+        if obj.parameterClass.getD obj.class_ == .signal then
           return ← readSignal ctx e
         if obj.class_ == .parameter || ctx.loopParameters.contains id then
           return fun _ locals => do
@@ -114,12 +157,14 @@ private def expression (ctx : Context) :
       return fun _ _ => .ok value
     | .index .. | .slice .. => readSignal ctx e
     | .attribute_ (.value base) name _ =>
-      let selected ← selection ctx base
-      let vector := !selected.subtype.indices.isEmpty
+      if isImplicitSignal e then return ← readSignal ctx e
       if name == "driving_value" then
+        let selected ← selection ctx base
+        let vector := !selected.subtype.indices.isEmpty
         let indices ← driverIndices ctx selected e.origin
         return fun snapshot _ => selectionValue vector (indices.map (snapshot.drivers[·]!)) e.origin
-      historyAttribute (selected.leaves.map ctx.kernel.slot) vector name e.origin
+      let source ← observe ctx fuel base
+      return ← historyAttribute source.slots source.assemble name e.origin
     | .aggregate items =>
       if items.all (·.choices.isEmpty) then
         let reads ← items.mapM (fun item => expression ctx fuel item.value)
@@ -139,9 +184,9 @@ private def expression (ctx : Context) :
           pure op
       if ["rising_edge", "falling_edge"].contains op then
         let [arg] := arguments | errorAt e.origin .invalidCore "expected a clock argument"
-        let [leaf] := (← selection ctx arg).leaves
+        let [slot] := (← observe ctx fuel arg).slots
           | errorAt e.origin .typeMismatch "expected a scalar clock signal"
-        return edgeTest (ctx.kernel.slot leaf) arg.type (op == "rising_edge") e.origin
+        return edgeTest slot arg.type (op == "rising_edge") e.origin
       let args ← arguments.mapM (expression ctx fuel)
       return operation library op (arguments.head?.map (·.type) |>.getD e.type) e.type args e.origin
     | .checkSubtype sid inner | .qualify sid inner =>
@@ -155,7 +200,7 @@ private def expression (ctx : Context) :
     | _ => errorAt e.origin .unsupported "unsupported simulation expression"
 
 /-- A delay must be an exact, nonnegative number of femtoseconds. -/
-private def delay (ctx : Context) (e : Expr) : Result (Snapshot → Locals → Result Nat) := do
+private def delay (ctx : Context) (e : Expr) : Compile (Snapshot → Locals → Result Nat) := do
   let read ← expression ctx 1024 e
   return fun values locals => do
     let .number n ← read values locals
@@ -164,25 +209,10 @@ private def delay (ctx : Context) (e : Expr) : Result (Snapshot → Locals → R
       | errorAt e.origin .invalidLiteral "expected a nonnegative whole number of femtoseconds"
     return duration.timeFs
 
-/-- Replace the projected waveform from the first new transaction onward.
-For inertial delay, preserve earlier transactions outside the rejection
-window and the equal-valued suffix immediately preceding the new value. -/
-private def project (old : List Transaction) (first : Transaction)
-    (rejection : Nat) : List Transaction := Id.run do
-  let earlier := old.takeWhile (·.timeFs < first.timeFs)
-  if rejection == 0 then return earlier
-  let cutoff := first.timeFs - rejection
-  let mut keep := []
-  let mut same := true
-  for tx in earlier.reverse do
-    same := same && tx.value == first.value
-    if same || tx.timeFs < cutoff then keep := tx :: keep
-  return keep
-
 /-- Capture each waveform once, then project its transactions onto the driver
 of each scalar element. Array positions follow the target’s declared direction. -/
 private def assignment (ctx : Context) (target : Expr) (mode : Behavior.DelayMode)
-    (elements : List Behavior.Transaction) (rhsOwner : InstanceId) : Result Instruction := do
+    (elements : List Behavior.Transaction) (rhsOwner : InstanceId) : Compile Instruction := do
   let design := ctx.kernel.design
   let selected ← selection ctx target
   let indices ← driverIndices ctx selected target.origin
@@ -219,16 +249,16 @@ private def assignment (ctx : Context) (target : Expr) (mode : Behavior.DelayMod
         queues := queues.modify i ({tx with value} :: ·)
     let mut result := pending
     for index in indices, queue in queues do
-      let next := queue.reverse
-      let first :: _ := next | errorAt target.origin .invalidCore "missing element transaction"
-      let kept := project (result.getD index []) first rejection
-      result := result.insert index (kept ++ next)
+      let first :: later := queue.reverse
+        | errorAt target.origin .invalidCore "missing element transaction"
+      let waveform := Transaction.project (result.getD index []) first later rejection
+      result := result.insert index waveform
     return result
 
 /-- Bind signal parameters by identity and ordinary inputs by value.
 The caller's locals are restored when the procedure finishes. -/
 private def procedure (ctx : Context) (id : DeclId) (args : List Expr) (origin : Origin) :
-    Result (Context × List (DeclId × ReadValue) × List Behavior.Statement) := do
+    Compile (Context × List (DeclId × ReadValue) × List Behavior.Statement) := do
   if ctx.calls.contains id then
     errorAt origin .unsupported "recursive procedures require dynamic call frames"
   let program := ctx.kernel.design.program
@@ -242,7 +272,9 @@ private def procedure (ctx : Context) (id : DeclId) (args : List Expr) (origin :
   let mut inputs := []
   for formal in signature.parameters, actual in args do
     let some key := formal.declaration | errorAt origin .invalidCore "unnamed procedure formal"
-    if formal.class_ == .signal then
+    if formal.class_ == .signal && formal.mode == .in_ then
+      nested := {nested with inputs := (key, ← observe ctx 1024 actual) :: nested.inputs}
+    else if formal.class_ == .signal then
       nested := {nested with aliases := (key, ← selection ctx actual) :: nested.aliases}
     else if formal.class_ == .constant && formal.mode == .in_ then
       inputs := (key, ← expression ctx 1024 actual) :: inputs
@@ -252,7 +284,7 @@ private def procedure (ctx : Context) (id : DeclId) (args : List Expr) (origin :
 
 /-- Compile statement sequences without unrolling loops or evaluating actuals early. -/
 private def statements (ctx : Context) :
-    Nat → List Behavior.Statement → Result (List Instruction)
+    Nat → List Behavior.Statement → Compile (List Instruction)
   | 0, body => errorAt (body.head?.map (·.origin) |>.getD {}) .unsupported
       "simulation statements exceed depth limit"
   | fuel + 1, body => do
@@ -298,7 +330,7 @@ private def statements (ctx : Context) :
 
 /-- Infer the sensitivity of an explicit `process(all)`, including signal reads
 inside loops and called procedure bodies. Signal formals resolve in the callee. -/
-private def readSet (ctx : Context) : Nat → List Behavior.Statement → Result (List Nat)
+private def readSet (ctx : Context) : Nat → List Behavior.Statement → Compile (List Nat)
   | 0, _ => errorAt {} .unsupported "sensitivity analysis exceeds depth limit"
   | fuel + 1, body => do
     let library := ctx.kernel.design.program.behavior.library
@@ -330,19 +362,19 @@ private def readSet (ctx : Context) : Nat → List Behavior.Statement → Result
 
 /-- A sensitized process ends with an implicit wait. An unsensitized process
 instead suspends at the waits in its own body or in called procedures. -/
-def prepareProcess (kernel : Kernel) (pid : ProcessId) : Result ProcessState := do
+private def compileProcess (kernel : Kernel) (pid : ProcessId) : Compile ProcessState := do
   let design := kernel.design
   let some process := design.processes[pid.index]? | errorAt {} .invalidCore "unknown process"
   let program := design.program.behavior
   let ctx : Context := {kernel, pid, owner := process.owner}
-  let compileBody (origin : Origin) (body : List Behavior.Statement) : Result ProcessState := do
-    if process.postponed then errorAt origin .unsupported "postponed processes are pending"
+  let compileBody (origin : Origin) (body : List Behavior.Statement) : Compile ProcessState := do
+    let postponed := process.postponed
     let code ← statements ctx 1024 body
     let ids ← match process.sensitivity with
       | .explicit signals => sensitivity ctx signals
       | .all => readSet ctx 1024 body
-      | .absent => return {origin, body := code}
-    return {origin, body := code ++ [.suspend ids.eraseDups none none]}
+      | .absent => return {origin, postponed, body := code}
+    return {origin, postponed, body := code ++ [.suspend ids.eraseDups none none]}
   match process.code with
   | .body scope =>
     let some body := program.bodies.find? (·.scope == scope)
@@ -357,5 +389,12 @@ def prepareProcess (kernel : Kernel) (pid : ProcessId) : Result ProcessState := 
     let inputs ← sensitivity {ctx with owner := actual.owner} signals
     let assign ← assignment ctx target .transport [{value := actual.expression}] actual.owner
     return {origin := target.origin, body := [assign, .suspend inputs.eraseDups none none]}
+
+/-- Compile every process in elaboration order, then freeze the shared
+attribute registry for initialization and subsequent simulation cycles. -/
+def prepareProcesses (kernel : Kernel) : Result (Kernel × Array ProcessState) := do
+  let ids := Array.range kernel.design.processes.size
+  let (processes, implicitSignals) ← (ids.mapM fun i => compileProcess kernel ⟨i⟩).run #[]
+  return ({kernel with implicitSignals}, processes)
 
 end LeanVHDL.Simulation

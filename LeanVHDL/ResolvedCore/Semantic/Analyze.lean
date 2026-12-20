@@ -832,6 +832,9 @@ private partial def resolveActuals (point : Names.Point) (signature : Callable)
     let expression ← if let some actual := actual then resolveExpr point actual (some formal.subtype)
       else match formal.defaultValue with
         | some value => pure value | none => fail origin .typeMismatch "missing required actual parameter"
+    if formal.class_ == .signal && formal.mode == .in_ && isImplicitSignal expression then
+      args := args ++ [expression]
+      continue
     if [.signal, .variable, .file].contains formal.class_ || formal.mode != .in_ then
       let some actualId := denotedObject expression | fail origin .typeMismatch "signal/output formal needs an object name"
       let .object object ← resolveDecl actualId | fail origin .typeMismatch "formal requires an object"
@@ -1028,10 +1031,36 @@ private partial def resolveAggregate (point : Names.Point) (tree : CST.Tree) (ex
 
 private partial def resolveAttribute (point : Names.Point) (tree : CST.Tree) (_expected : Option SubtypeId) : AnalyzeM Expr := do
   let origin ← originAt point tree
-  let tokens := tree.tokens
-  let before := tokens.takeWhile (·.text != "'")
-  let some token := (tokens.dropWhile (·.text != "'") |>.drop 1).head? | fail origin .unsupported "missing attribute name"
+  let tokens := View.directTokens tree
+  let some token := (tokens.dropWhile (·.text != "'") |>.drop 1).head?
+    | fail origin .unsupported "missing attribute name"
   let name := token.canonical
+  let trees := (View.child? .associationList tree).map (View.children .association) |>.getD []
+  if let some result := signalAttributeResult? name then
+    let parts := tree.children.takeWhile fun
+      | .token t => t.text != "'"
+      | _ => true
+    let signal ← resolveExpr point (.node .name parts)
+    unless isImplicitSignal signal do
+      let some id := denotedObject signal | fail origin .typeMismatch "attribute requires a signal"
+      let .object obj ← resolveDecl id | fail origin .typeMismatch "attribute requires a signal"
+      unless obj.parameterClass.getD obj.class_ == .signal do
+        fail origin .typeMismatch "attribute requires a signal"
+    if trees.length > (if timedSignalAttribute name then 1 else 0) then
+      fail origin .typeMismatch "wrong number of signal attribute arguments"
+    let args ← trees.mapM fun tree => do
+      let arg ← resolveExpr point tree (some (← first Builtin.time))
+      if arg.staticness == .dynamic then
+        fail arg.origin .typeMismatch "signal attribute time must be static"
+      if let some (.number n) := staticValue (← lib) arg then
+        if n < 0 then fail arg.origin .invalidLiteral "signal attribute time must be nonnegative"
+      return arg
+    let type := result signal.type
+    let sid ← if name == "delayed" then pure signal.subtype else pure (some (← first type))
+    return {
+      type, subtype := sid, term := .attribute_ (.value signal) name args,
+      staticness := .dynamic, origin}
+  let before := tree.tokens.takeWhile (·.text != "'")
   let [id] ← resolvedNames point (.node .name (before.map CST.Tree.token)) | fail origin .ambiguous "attribute prefix is not unique"
   let binding ← resolveDecl id
   let prefixDecl ← declaration id
@@ -1042,22 +1071,9 @@ private partial def resolveAttribute (point : Names.Point) (tree : CST.Tree) (_e
         term := .reference id, origin}, object.subtype)
     | _ => fail origin .typeMismatch "attribute prefix must be an object or subtype"
   let context ← subtype sid
-  let trees := (View.child? .associationList tree).map (View.children .association) |>.getD []
   let mut args := []
   let mut staticness := Staticness.local
-  let type ← if let some expected := signalAttributeType? context.base name then do
-    let .object object := binding | fail origin .typeMismatch "attribute requires a signal object"
-    if object.parameterClass.getD object.class_ != .signal then fail origin .typeMismatch "attribute requires a signal object"
-    staticness := .dynamic
-    if ["stable", "quiet"].contains name then
-      if trees.length > 1 then fail origin .typeMismatch "signal attribute takes at most one time argument"
-      args ← trees.mapM (fun tree => do resolveExpr point tree (some (← first Builtin.time)))
-      for arg in args do
-        if let some (.number n) := staticValue (← lib) arg then
-          if n < 0 then fail origin .invalidLiteral "signal attribute time must be nonnegative"
-    else if !trees.isEmpty then fail origin .typeMismatch "signal attribute takes no arguments"
-    pure expected
-  else if ["left", "right", "high", "low", "length", "ascending"].contains name then do
+  let type ← if ["left", "right", "high", "low", "length", "ascending"].contains name then do
     match ← shape context.base with
     | .array dimensions _ =>
       if trees.length > 1 then fail origin .typeMismatch "array attribute takes at most one dimension"

@@ -40,13 +40,34 @@ def scalar (library : Library) (id : TypeId) : Bool :=
   numeric library id || discrete library id || match (library.types[id.index]?).map NominalType.shape with
     | some (.physical _) => true | _ => false
 
-/-- Result type of a predefined signal attribute. Value attributes retain
-the nominal type of the signal, including its vector element type. -/
-def signalAttributeType? (signal : TypeId) : String → Option TypeId
-  | "event" | "active" | "stable" | "quiet" => some Builtin.boolean
-  | "last_event" | "last_active" => some Builtin.time
-  | "last_value" | "driving_value" => some signal
+/-- A signal-valued attribute has its own events and can appear in a
+sensitivity list independently of the signal in its prefix. -/
+def implicitSignalName : String → Bool
+  | "stable" | "quiet" | "transaction" | "delayed" => true
+  | _ => false
+
+/-- Identify a reference to a predefined implicit signal. -/
+def isImplicitSignal (expr : Expr) : Bool :=
+  match expr.term with
+  | .attribute_ (.value _) name _ => implicitSignalName name
+  | _ => false
+
+/-- Signal attributes accepting an optional static TIME argument. -/
+def timedSignalAttribute (name : String) : Bool :=
+  ["stable", "quiet", "delayed"].contains name
+
+/-- Select the result type from the signal prefix's nominal type. -/
+def signalAttributeResult? : String → Option (TypeId → TypeId)
+  | "event" | "active" | "stable" | "quiet" => some fun _ => Builtin.boolean
+  | "last_event" | "last_active" => some fun _ => Builtin.time
+  | "transaction" => some fun _ => Builtin.bit
+  | "last_value" | "driving_value" | "delayed" => some id
   | _ => none
+
+/-- Result type of a predefined signal attribute, including the base
+type of a delayed vector. -/
+def signalAttributeType? (signal : TypeId) (name : String) : Option TypeId :=
+  (signalAttributeResult? name).map (· signal)
 
 def rank? : Value → Option Int
   | .number n => if n.den == 1 then some n.num else none
