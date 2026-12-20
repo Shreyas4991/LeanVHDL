@@ -169,22 +169,36 @@ private def bindProfile (id : DeclId) (signature : Callable) : AnalyzeM Unit := 
 
 mutual
 
+/-- Resolve profiles before deciding which outer homographs are hidden. -/
+private partial def visibleNames (point : Names.Point) (name : Names.Designator) :
+    AnalyzeM (List DeclId) := do
+  for id in ← (← lib).names.potentialCandidates point name do
+    if (← declaration id).signature == .pending then discard (resolveDecl id)
+  liftM ((← lib).names.lookup point name)
+
+/-- Apply visibility to the alias spelling first. From here on calls and references
+use the original declaration, even if its own spelling is hidden at the use site. -/
+private partial def denotations (ids : List DeclId) : AnalyzeM (List DeclId) := do
+  let targets ← ids.mapM fun id => do
+    let d ← declaration id
+    if d.kind != .alias_ && d.kind != .overloadAlias then return id
+    let .alias_ target ← resolveDecl id | fail d.origin .invalidCore "missing alias target"
+    return target
+  return targets.eraseDups
+
 private partial def resolvedNames (point : Names.Point) (tree : CST.Tree) : AnalyzeM (List DeclId) := do
   if tree.tokens.any (fun t => ![.identifier, .extendedIdentifier, .string, .character].contains t.kind && t.text != ".") then
     fail (← originAt point tree) .unsupported "expected a simple or package-selected name"
   let parts := tree.tokens.filterMap fun t => if t.text == "." then none else some (Names.Designator.ofToken t)
   let firstName :: rest := parts | fail (← originAt point tree) .unresolvedName "empty name"
-  let potential ← (← lib).names.potentialCandidates point firstName
-  for id in potential do
-    if (← declaration id).signature == .pending then let _ ← resolveDecl id; pure ()
-  let mut candidates ← (← lib).names.lookup point firstName
+  let mut candidates ← visibleNames point firstName
   for name in rest do
     let [headId] := candidates | fail (← originAt point tree) .unresolvedName "selected prefix is not unique"
     let d ← declaration headId
     if d.kind != .library && d.kind != .package_ then fail d.origin .typeMismatch "prefix requires value-directed selection"
     candidates ← (← lib).names.selectMember headId name
   if candidates.isEmpty then fail (← originAt point tree) .unresolvedName "unknown source declaration"
-  return candidates
+  denotations candidates
 
 private partial def resolveDecl (id : DeclId) (allowIncomplete : Bool := false) : AnalyzeM Binding := do
   let state ← get
@@ -219,21 +233,62 @@ private partial def resolveDecl (id : DeclId) (allowIncomplete : Bool := false) 
       if let some implicitOp := state.library.index.implicitOperators.find? (·.declaration == id) then
         resolveImplicit implicitOp
       else resolveCallable id
-    | .alias_ =>
-      let source ← site id
-      if (View.child? .signature source.tree).isSome then
-        fail d.origin .unsupported "alias signatures require overload selection"
-      if (View.child? .subtypeIndication source.tree).isSome then fail d.origin .unsupported "subtype-bearing aliases require alias-view analysis"
-      let [target] ← resolvedNames source.visibleAt (← View.required d.origin.source .name source.tree)
-        | fail d.origin .ambiguous "alias target is not unique"
-      let _ ← resolveDecl target
-      pure (Binding.alias_ target)
+    | .alias_ | .overloadAlias => resolveAlias id d
     | .constant | .signal | .variable | .sharedVariable | .file | .generic_ | .port | .parameter | .loopParameter =>
       resolveObject id
     | _ => fail d.origin .unsupported s!"declaration kind is not a type, object, or callable: {repr d.kind}"
   setBinding id binding
   modify fun state => {state with resolved := (id :: state.resolved).eraseDups, busy := state.busy.filter (· != id)}
   return binding
+
+/-- Resolve signature marks at the alias declaration. Absence of `return` selects
+a procedure, whereas a function or literal requires an explicit result base type. -/
+private partial def aliasProfile (point : Names.Point) (tree : CST.Tree) : AnalyzeM Names.Profile := do
+  let types ← (View.children .name tree).mapM fun mark => do
+    if !(mark.find .appliedName).isEmpty then
+      fail (← originAt point mark) .typeMismatch "a signature requires a type mark without an inline constraint"
+    let sid ← resolveSubtype point (.node .subtypeIndication [mark])
+    return (← subtype sid).base
+  if View.hasToken "return" tree then
+    let some result := types.getLast? | fail (← originAt point tree) .typeMismatch "missing result type"
+    return {parameters := types.dropLast, result := some result}
+  return {parameters := types}
+
+/-- Bind an alias once, requiring an exact signature match (§6.6.3). The alias
+keeps its own scope and source location while sharing the selected entity. -/
+private partial def resolveAlias (id : DeclId) (d : Names.Declaration) : AnalyzeM Binding := do
+  let source ← site id
+  let name ← View.required d.origin.source .name source.tree
+  let candidates ← resolvedNames source.visibleAt name
+  if (View.child? .subtypeIndication source.tree).isSome then
+    if d.kind == .overloadAlias then
+      fail d.origin .typeMismatch "a nonobject alias cannot specify a subtype indication"
+    fail d.origin .unsupported "subtype-bearing aliases require alias-view analysis"
+  if let some tree := View.child? .signature source.tree then
+    let profile ← aliasProfile source.visibleAt tree
+    let mut matchesProfile := []
+    for candidate in candidates do
+      -- A package-selected declaration can still have a pending profile.
+      if (← declaration candidate).signature == .pending then discard (resolveDecl candidate)
+      if (← declaration candidate).signature == .resolved profile then
+        matchesProfile := candidate :: matchesProfile
+    let origin := View.origin d.origin.source tree
+    let [target] := matchesProfile
+      | if matchesProfile.isEmpty then fail origin .typeMismatch "no declaration matches the alias signature"
+        else fail origin .ambiguous "multiple declarations match the alias signature"
+    unless d.name.acceptsAlias (← declaration target).kind profile.parameters.length do
+      fail d.origin .typeMismatch "alias designator is incompatible with its target"
+    let env ← (← lib).names.bindProfile id profile (some target)
+    modifyLibrary fun library => {library with names := env}
+    return .alias_ target
+  let [target] := candidates | fail d.origin .ambiguous "alias target is not unique"
+  let original ← declaration target
+  if original.kind.overloadable then
+    fail d.origin .typeMismatch "a subprogram or enumeration literal alias requires a signature"
+  unless d.name.acceptsAlias original.kind 0 do
+    fail d.origin .typeMismatch "alias designator is incompatible with its target"
+  discard (resolveDecl target)
+  return .alias_ target
 
 private partial def resolveType (id : DeclId) : AnalyzeM Binding := do
   let d ← declaration id
@@ -356,8 +411,6 @@ private partial def resolveSubtype (point : Names.Point) (tree : CST.Tree) (allo
   let binding ← resolveDecl id allowIncomplete
   let baseId ← match binding with
     | .subtype sid => pure sid
-    | .alias_ target => match ← resolveDecl target allowIncomplete with
-      | .subtype sid => pure sid | _ => fail origin .typeMismatch "alias does not denote a subtype"
     | _ => fail origin .typeMismatch "name does not denote a type or subtype"
   let parent ← subtype baseId
   let mut constraint := parent.constraint
@@ -585,8 +638,7 @@ private partial def resolveExpr (point : Names.Point) (tree : CST.Tree) (expecte
   | some .literal => resolveLiteral point tree expected
   | some .physicalLiteral =>
     let [number, unit] := tree.tokens | fail origin .invalidLiteral "malformed physical literal"
-    let env := (← lib).names
-    let candidates ← env.lookup point (Names.Designator.ofToken unit)
+    let candidates ← denotations (← visibleNames point (Names.Designator.ofToken unit))
     let mut values := []
     for id in candidates do
       if let .unit type scale ← resolveDecl id then
@@ -724,14 +776,6 @@ private partial def resolveName (point : Names.Point) (tree : CST.Tree) (expecte
           expressions := expressions ++ [{
             type := (← subtype signature.result.get!).base,
             term := .call (.declaration id) args, staticness := if signature.pure_ then .global else .dynamic, origin}]
-    | .alias_ target =>
-      let targetDecl ← declaration target
-      let env := (← lib).names
-      let expr ← resolveName (env.point targetDecl.scope) (.node .name [CST.Tree.token {
-        kind := (match targetDecl.name with
-          | .identifier (.extended _) => .extendedIdentifier | .operatorSymbol _ => .string
-          | .characterLiteral _ => .character | _ => .identifier), text := targetDecl.name.spelling, leading := "", span := origin.span.getD ⟨0,0⟩}]) expected
-      expressions := expressions ++ [expr]
     | _ => pure ()
   match expressions with
   | [expr] => return expr
@@ -758,13 +802,7 @@ private partial def resolveCall (point : Names.Point) (tree : CST.Tree) (name : 
             return {type := if isComparison then Builtin.boolean else type, term := .call (.primitive op) args, staticness := .local, origin}
         catch _ => pure ()
         set saved
-  -- Bind all visible pending implicit/user profiles before applying hiding rules.
-  let library ← lib
-  let possible ← library.names.potentialCandidates point name
-  for id in possible do
-    if (← declaration id).signature == .pending then let _ ← resolveDecl id; pure ()
-  let env := (← lib).names
-  let candidates ← env.lookup point name
+  let candidates ← denotations (← visibleNames point name)
   applyCandidates point tree candidates arguments expected origin
 
 private partial def resolveActuals (point : Names.Point) (signature : Callable)
@@ -1082,6 +1120,9 @@ end
 
 private def bootstrap (index : Units.Index) : Result Library := do
   let mut library ← bootstrapStandard index
+  if let some link := index.packageLinks[0]? then
+    let d ← index.names.getDeclaration link.declaration
+    errorAt d.origin .unsupported "generic package specialization is pending"
   let names := index.names
   for site in index.declarations do
     let d := names.declarations[site.declaration.index]!
@@ -1106,7 +1147,8 @@ def analyzeIndex (index : Units.Index) : Result Library := do
     for id in [:index.names.declarations.size] do
       let d := index.names.declarations[id]!
       if [.type_, .subtype_, .enumerationLiteral, .physicalUnit, .function_, .procedure,
-          .constant, .signal, .variable, .sharedVariable, .file, .generic_, .port, .parameter, .field, .loopParameter, .alias_].contains d.kind then
+          .constant, .signal, .variable, .sharedVariable, .file, .generic_, .port, .parameter, .field, .loopParameter,
+          .alias_, .overloadAlias].contains d.kind then
         let _ ← resolveDecl ⟨id⟩
         pure ()
   let (_, state) ← action.run {library, resolved := preResolved}

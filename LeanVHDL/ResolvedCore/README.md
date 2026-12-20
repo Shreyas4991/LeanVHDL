@@ -48,15 +48,21 @@ visible when a nested scope opens. All names in a grouped declaration share the
 same visibility point for their initializer. Package use clauses are not
 implicitly re-exported as package members.
 
-`Units.Index.validate` checks the index's references, ownership, unit links,
-source spans, and visibility points. `Units.Index.pending` lists overload profiles
-and unit bodies still requiring semantic analysis. **Indexing success is not
-successful type checking or elaboration.** In particular, indexing a file/access
-or user type declaration does not yet establish its semantic legality. Package
-instances, nested package completion, and syntax not accepted by the existing
-parser still report unsupported diagnostics. The bootstrap package interfaces
-are supplied by the [standard library](../Standard/README.md); replacing those with ordinary
-analyzed standard-library sources remains future work.
+`Units.Index.validate` checks ownership, source spans, visibility points and
+dependency order. Each source unit follows its prerequisites in `index.units`.
+A single-member import records the owning package as a dependency and keeps
+the selected member in the use clause.
+
+`index.packageLinks` connects each formal package and package instance to its
+generic template. Its declaration site retains the original generic map.
+`Units.Index.pending` lists overload profiles, package specializations and
+unit bodies awaiting analysis. Instance scopes remain empty until specialization.
+The type checker reports pending specialization at the source declaration.
+
+The ordinary `indexFiles` path installs built-in package interfaces for the
+semantic analyzer. [`indexStandardFiles`](../Standard/README.md#indexing-the-quoted-standard-package)
+builds a separate declaration index from the quoted STD.STANDARD package and
+other supplied units. It keeps type-dependent work pending.
 
 The [test fixtures](Tests/Fixtures.lean) include a package body, nested scopes and a waiting process.
 
@@ -110,6 +116,13 @@ Implemented declaration/expression analysis includes:
 - Object classes and modes; subprogram parameter/result profiles and defaults;
   matching subprogram specifications to bodies in the same region or package
   body; package members and multiple logical libraries.
+- Aliases of subprograms, operators and enumeration literals. A signature
+  selects a single target by parameter and result base types at the alias
+  declaration. A signature without `return` selects a procedure. Calls use
+  the target declaration directly, including its formal names, modes and
+  defaults. Two aliases with the same name and profile may denote the same
+  subprogram. Distinct targets with that profile conflict in the same scope.
+  Ordinary object aliases cannot introduce overloads.
 - Contextual numeric/character/string and basic B/O/X bit-string literals;
   predefined and user overload selection; positional/named/default calls;
   qualification and related-type conversions; field selection, explicit/implicit
@@ -137,7 +150,8 @@ This is a general source-level pass under active development, with explicit
 unsupported diagnostics. Remaining work includes protected/shared types, package
 instantiation and generic subprogram/package interfaces, element/record resolution
 indications, record constraints, multidimensional aggregates,
-explicit-length/signed bit strings, deferred constants, file opening interfaces,
+explicit-length/signed bit strings, deferred constants, object alias views with
+explicit subtype indications, file opening interfaces,
 and remaining statement forms described below. Some named aggregates and
 attributes type-check without a constant value being available. Standard/1164
 interfaces are bootstrapped; numeric_std bodies and arithmetic are not supplied.

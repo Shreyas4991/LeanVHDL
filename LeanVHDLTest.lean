@@ -8,6 +8,7 @@ License v3.0. See LICENSE in the project root for the full license text.
 -/
 
 import LeanVHDLTest.Include
+import LeanVHDLTest.StandardIndex
 import LeanVHDLTest.StandardSources
 import LeanVHDL.VHDLFrontEnd.Tests
 import LeanVHDL.ResolvedCore.Tests
@@ -36,5 +37,6 @@ def run : IO Unit := do
   LeanVHDL.CircuitIR.Netlist.Tests.run
   Include.run
   StandardSources.run
+  StandardIndex.run
 
 end LeanVHDLTest

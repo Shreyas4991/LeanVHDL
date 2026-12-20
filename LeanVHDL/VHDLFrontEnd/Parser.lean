@@ -218,6 +218,9 @@ private partial def primary : P Unit := do
     if (← current).kind == .identifier then
       identifier
       wrap start .physicalLiteral
+  else if t.kind == .string && (← look 1) == "(" then
+    -- A quoted operator can be called in function notation, e.g. "+"(x, y).
+    name
   else if t.kind == .character || t.kind == .string || t.kind == .bitString || t.canonical == "null" then
     node .literal take
   else nameOrQualification

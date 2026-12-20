@@ -117,6 +117,8 @@ private def rejections : IO Unit := do
   reject "" "return;"
   reject "" "wait;" "(i)"
   reject "procedure pause is begin wait for 1 ns; end;" "pause;" "(i)"
+  reject "procedure pause is begin wait for 1 ns; end; alias delay is pause [];" "delay;" "(i)"
+  reject "procedure put(x : out bit); alias write_bit is put [bit];" "write_bit('0');"
   reject "function bad return integer is begin wait; return 1; end;" "wait;"
   reject "function bad return integer is begin return true; end;" "wait;"
   reject "procedure bad is begin return 1; end;" "wait;"

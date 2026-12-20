@@ -17,7 +17,7 @@ VHDL source files. A region records the lexical context in which its declaration
 statements will be analyzed.
 
 `Index.validate` checks the links between these records. `Index.pending` identifies overload
-profiles and bodies that still need analysis.
+profiles, generic package bindings and bodies that still need analysis.
 -/
 
 namespace LeanVHDL.ResolvedCore.Units
@@ -60,6 +60,7 @@ structure IndexedUnit where
   primary : Option DeclId := none
   scope : ScopeId
   contextScope : ScopeId
+  /-- Prerequisite library units in the index or built-in package interfaces. -/
   dependencies : List DeclId := []
   tree : CST.Tree
   context : CST.Tree
@@ -86,6 +87,17 @@ structure ConfigurationSite where
   source : Nat
   deriving Repr, Inhabited
 
+/-- A generic package reference awaiting specialization. The declaration site
+retains the source map, including the box and default forms of formal packages. -/
+structure PackageLink where
+  /-- Library unit containing the reference, or the instance itself for a primary unit. -/
+  owner : DeclId
+  /-- Instance or interface package declaration with its own member scope. -/
+  declaration : DeclId
+  /-- Generic package declaration selected by the name following `new`. -/
+  template : DeclId
+  deriving Repr, BEq, Inhabited
+
 structure Index where
   sources : Array SourceFile
   names : Names.Environment
@@ -95,6 +107,8 @@ structure Index where
   regions : Array Region := #[]
   implicitOperators : Array ImplicitOperator := #[]
   configurationSites : Array ConfigurationSite := #[]
+  /-- Uninstantiated interfaces and instances, in dependency order. -/
+  packageLinks : Array PackageLink := #[]
   /-- Interfaces supplied by the initial prelude; no source bodies are implied. -/
   externalPackages : List DeclId := []
   deriving Repr, Inhabited
@@ -102,26 +116,31 @@ structure Index where
 /-- Type-dependent work is not confused with successful declaration indexing. -/
 inductive AnalysisTask where
   | overloadProfile (declaration : DeclId)
+  /-- Check the generic map and provide instance-specific declarations. -/
+  | specializePackage (link : PackageLink)
   | unitBody (unit : UnitId)
   deriving Repr, BEq, Inhabited
 
 def Index.pending (index : Index) : List AnalysisTask :=
   (index.names.declarations.toList.zipIdx.filterMap fun (decl, id) =>
     if decl.signature == .pending then some (.overloadProfile ⟨id⟩) else none) ++
+  (index.packageLinks.toList.map AnalysisTask.specializePackage) ++
   (List.range index.units.size).map (fun id => .unitBody ⟨id⟩)
 
 private def require (condition : Bool) (message : String) : Result Unit :=
   if condition then .ok () else .error [{code := .invalidCore, message, origin := {}}]
 
-private def checkOrigin (index : Index) (origin : Origin) : Result Unit := do
-  require (origin.source < index.sources.size) "invalid source in declaration index"
+/-- Check the half-open byte interval against precomputed UTF-8 source lengths. -/
+private def checkOrigin (lengths : Array Nat) (origin : Origin) : Result Unit := do
+  require (origin.source < lengths.size) "invalid source in declaration index"
   if let some span := origin.span then
-    require (span.start ≤ span.stop && span.stop ≤ index.sources[origin.source]!.tree.source.utf8ByteSize)
+    require (span.start ≤ span.stop && span.stop ≤ lengths[origin.source]!)
       "invalid source span in declaration index"
 
 /-- Structural integrity only; pending type and body work remains explicit. -/
 def Index.validate (index : Index) : Result Unit := do
   index.names.validate
+  let lengths := index.sources.map (·.tree.source.utf8ByteSize)
   let getScope (id : ScopeId) : Result Names.Scope :=
     match index.names.scopes[id.index]? with
     | some scope => .ok scope
@@ -131,8 +150,9 @@ def Index.validate (index : Index) : Result Unit := do
     let declaration ← index.names.getDeclaration library.declaration
     require (declaration.kind == .library && declaration.name.key == (Names.Designator.identifier library.name).key &&
       declaration.memberScope == some library.scope) "invalid library declaration"
+  let mut available := index.externalPackages
   for unit in index.units do
-    checkOrigin index unit.origin
+    checkOrigin lengths unit.origin
     let declaration ← index.names.getDeclaration unit.declaration
     let library ← index.names.getDeclaration unit.library
     require (library.kind == .library && index.libraries.any (·.declaration == unit.library)) "unit has no logical library"
@@ -160,10 +180,28 @@ def Index.validate (index : Index) : Result Unit := do
         pure owner.scope
     require ((← getScope unit.contextScope).parent == some expectedParent) "wrong lexical parent for unit context"
     require (unit.kind.secondary == unit.primary.isSome) "primary/secondary unit classification mismatch"
-    for dependency in unit.dependencies do let _ ← index.names.getDeclaration dependency; pure ()
+    for dependency in unit.dependencies do
+      require (available.contains dependency) "unit dependency missing or out of order"
+    if let some primary := unit.primary then
+      require (unit.dependencies.contains primary) "missing primary dependency"
+    available := unit.declaration :: available
+  for link in index.packageLinks do
+    require (index.units.any fun u => u.declaration == link.owner &&
+      u.dependencies.contains link.template) "missing generic package dependency"
+    require (index.units.any fun u => u.declaration == link.template && u.kind == .package_ &&
+      u.tree.children.any (·.kind? == some .genericClause)) "invalid generic package template"
+    let instanceDecl ← index.names.getDeclaration link.declaration
+    require (instanceDecl.kind == .package_ && instanceDecl.memberScope.isSome)
+      "invalid generic package declaration"
+    let kind := if link.owner == link.declaration then CST.Kind.packageInstantiation else .interfacePackage
+    require (index.declarations.any fun site => site.declaration == link.declaration &&
+      site.tree.kind? == some kind) "missing package map source"
   for site in index.declarations do
     let declaration ← index.names.getDeclaration site.declaration
-    checkOrigin index declaration.origin
+    if site.tree.kind? == some .packageInstantiation || site.tree.kind? == some .interfacePackage then
+      require ((index.packageLinks.filter (·.declaration == site.declaration)).size == 1)
+        "expected one generic package link"
+    checkOrigin lengths declaration.origin
     require (site.visibleAt.scope == declaration.scope && (site.completion || site.visibleAt.before ≤ declaration.ordinal))
       "invalid visibility point for declaration initializer"
   for region in index.regions do
@@ -174,7 +212,7 @@ def Index.validate (index : Index) : Result Unit := do
     let _ ← getScope site.scope
     require (site.visibleAt.scope == site.scope && site.visibleAt.before ≤ index.names.nextOrdinal) "invalid configuration visibility point"
     require (site.tree.kind? == some .configurationSpec) "invalid configuration specification source"
-    checkOrigin index {source := site.source, span := site.tree.span?}
+    checkOrigin lengths {source := site.source, span := site.tree.span?}
   for implicitOp in index.implicitOperators do
     let declaration ← index.names.getDeclaration implicitOp.declaration
     let owner ← index.names.getDeclaration implicitOp.owner

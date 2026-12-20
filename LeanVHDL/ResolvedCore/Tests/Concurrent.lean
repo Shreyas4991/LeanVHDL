@@ -89,6 +89,27 @@ private def genericsAndGenerates : IO Semantic.Concurrent.Design := do
   ensure (parameters.map (·.initial) == [some (.number 2),some (.number 1),some (.number 0)]) "generate parameter values are not instance-local"
   return design
 
+/-- Elaboration evaluates the aliased function body and follows the selected
+procedure to discover its signal driver. Both target names are overloaded. -/
+private def aliasBodies : IO Unit := do
+  let design ← elaborate "
+    entity t is end;
+    architecture a of t is
+      function count(n : integer) return integer is begin return n + 1; end;
+      function count(n : integer) return boolean is begin return false; end;
+      alias size is count [natural return natural];
+      procedure drive(signal x : out bit) is begin x <= '1'; end;
+      procedure drive(signal x : out boolean) is begin x <= true; end;
+      alias set_high is drive [bit];
+      signal q : bit;
+    begin
+      g : for i in 1 to size(2) generate begin end generate;
+      process begin set_high(q); wait; end process;
+    end;"
+  ensure ((design.instances.filter (·.kind == .generate)).size == 3)
+    "aliased function produced the wrong generate range"
+  ensure (design.drivers.size == 1) "aliased procedure lost its driver"
+
 /-- Check block expansion and default architecture selection. -/
 private def blocksAndArchitecture : IO Unit := do
   let design ← elaborate "entity t is end; architecture old of t is begin end; architecture newest of t is begin
@@ -184,6 +205,7 @@ private def mutations (design : Semantic.Concurrent.Design) : IO Unit := do
 def run : IO Unit := do
   scalar
   let design ← genericsAndGenerates
+  aliasBodies
   blocksAndArchitecture
   compositeMaps
   configurations

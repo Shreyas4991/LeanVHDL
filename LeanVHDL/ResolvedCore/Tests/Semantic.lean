@@ -262,11 +262,79 @@ private def librarySyntax : IO Unit := do
     | throw (IO.userError "missing qualified allocator initializer")
   ensure (Semantic.staticValue updated initial == some (.number 42)) "allocator value changed"
   badExpression library "new bit'('1')" .typeMismatch (some sid)
-  for decl in ["subtype wire is (resolve_bit) bit_vector;",
-               "function f return bit; alias g is f [return bit];"] do
-    expectError .unsupported (Semantic.analyzeFiles [← file (design decl)])
+  let wire ← file (design "subtype wire is (resolve_bit) bit_vector;")
+  expectError .unsupported (Semantic.analyzeFiles [wire])
   let pkg ← file "package p is generic (package i is new work.template generic map (<>)); end;"
-  expectError .unsupported (indexFiles [pkg])
+  expectError .unresolvedName (indexFiles [pkg])
+
+/-- Use aliases in value, operator and function position. A later overload of
+the original name cannot change the declaration captured by an earlier alias. -/
+private def aliases : IO Unit := do
+  let library ← analyze "
+    type shade is (dark, light);
+    type other is (light, dark);
+    alias bright is light [return shade];
+    alias bright is light [return other];
+    alias 'Z' is dark [return shade];
+    constant white : shade := bright;
+    constant pale : other := bright;
+    constant black : shade := 'Z';
+    alias add is \"+\" [natural, integer return integer];
+    alias \"*\" is add [integer, integer return natural];
+    constant product : integer := 2 * 3;
+    constant explicit_call : integer := \"*\"(3, 4);
+    function pick(x : integer) return boolean;
+    function pick(x : integer) return bit;
+    alias choose is pick [integer return boolean];
+    alias choose is pick [integer return bit];
+    alias choose is pick [natural return bit];
+    alias pick is pick [integer return bit];
+    constant b : boolean := choose(1);
+    constant v : bit := choose(1);
+    function f return bit;
+    alias g is f [return bit];
+    function f return boolean;
+    constant single : bit := g;
+    alias first_name is white;
+    alias second_name is first_name;
+    constant copy : shade := second_name;"
+  for (name, value) in [("white", 1), ("pale", 0), ("black", 0), ("copy", 1)] do
+    ensure ((← constant library name) == some (.enumeration value)) s!"wrong literal for {name}"
+  ensure ((← constant library "product") == some (.number 5)) "infix alias called multiplication"
+  ensure ((← constant library "explicit_call") == some (.number 7)) "quoted operator call lost its target"
+  badExpression library "choose(1)" .ambiguous
+  let (g, _) ← expression library "g"
+  let .call (.declaration target) [] := g.term | throw (IO.userError "missing nullary call")
+  let id ← find library "g"
+  ensure (library.bindings[id.index]! == some (.alias_ target)) "call bypassed the selected function"
+  let broken := library.bindings.set! id.index (some (.alias_ (← find library "white")))
+  expectError .invalidCore (Semantic.validateLibrary {library with bindings := broken})
+
+/-- Require exact signatures, declaration-point visibility and legal designators.
+Invalid overloads must fail even when there are no calls to the alias. -/
+private def invalidAliases : IO Unit := do
+  for (code, decl) in [
+      (ErrorCode.duplicate, "procedure p(x : integer); procedure q(x : integer);
+        alias a is p [integer]; alias a is q [natural];"),
+      (.duplicate, "constant x, y : integer := 2; alias a is x; alias a is y;"),
+      (.typeMismatch, "function f return bit; alias a is f [];"),
+      (.typeMismatch, "function f return bit; alias a is f;"),
+      (.typeMismatch, "procedure p; alias a is p [return bit];"),
+      (.typeMismatch, "procedure p(x : bit); alias a is p [integer]; procedure p(x : integer);"),
+      (.typeMismatch, "procedure p; alias \"+\" is p [];"),
+      (.typeMismatch, "function f return bit; alias 'Q' is f [return bit];"),
+      (.typeMismatch, "function f return bit; alias \"*\" is f [return bit];"),
+      (.typeMismatch, "alias a is true;"),
+      (.typeMismatch, "constant x : integer := 2; alias a is x [return integer];"),
+      (.unresolvedName, "alias a is missing [bit];"),
+      (.unresolvedName, "procedure p; alias a is p [missing];")] do
+    expectError code (Semantic.analyzeFiles [← file (design decl)])
+  let packages ← file "
+    package p is procedure f; end;
+    package q is procedure f; end;
+    use work.p.all; use work.q.all;
+    package r is alias a is f []; end;"
+  expectError .ambiguous (Semantic.analyzeFiles [packages])
 
 /-- Corrupt otherwise valid tables and expressions to exercise the independent checker. -/
 private def mutations (library : Semantic.Library) : IO Unit := do
@@ -290,6 +358,8 @@ def run : IO Unit := do
   numericAndConstraints
   completionsAndPackages
   librarySyntax
+  aliases
+  invalidAliases
   mutations library
   IO.println "Semantic tests passed: nominal types, subtypes, symbolic bounds, packages, overloads, composites, physical units, exact arithmetic, and validator checks."
 

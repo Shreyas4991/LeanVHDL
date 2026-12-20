@@ -54,17 +54,37 @@ inductive DeclKind where
   | type_ | subtype_ | constant | signal | variable | sharedVariable | file
   | generic_ | port | parameter | function_ | procedure | enumerationLiteral
   | physicalUnit | component | alias_ | attribute_ | label | field | loopParameter
+  /-- A signature selects one subprogram or enumeration literal at the alias declaration. -/
+  | overloadAlias
   deriving Repr, BEq, Inhabited
 
 def DeclKind.overloadable : DeclKind → Bool
-  | .function_ | .procedure | .enumerationLiteral => true
+  | .function_ | .procedure | .enumerationLiteral | .overloadAlias => true
   | _ => false
 
-/-- Nominal type IDs, not spellings of type marks or subtype names. -/
+/-- The nominal base types that distinguish overloaded declarations (VHDL-2008 §4.5). -/
 structure Profile where
+  /-- Formal parameter base types in declaration order, including defaulted parameters. -/
   parameters : List TypeId := []
+  /-- Result base type for a function or literal. Only a procedure has no result. -/
   result : Option TypeId := none
   deriving Repr, BEq, Inhabited
+
+/-- An operator alias must name a function of the indicated arity (§4.5.2).
+A character designator can only rename an enumeration literal (§6.6.1). -/
+def Designator.acceptsAlias (name : Designator) (target : DeclKind) (arity : Nat) : Bool :=
+  match name with
+  | .identifier _ => true
+  | .characterLiteral _ => target == .enumerationLiteral
+  | .operatorSymbol op =>
+    let op := op.toLower
+    let both := ["+", "-", "and", "or", "xor", "nand", "nor", "xnor"]
+    target == .function_ && match arity with
+      | 1 => both.contains op || ["abs", "not", "??"].contains op
+      | 2 => both.contains op || ["*", "/", "mod", "rem", "**", "&", "=", "/=", "<", "<=",
+          ">", ">=", "?=", "?/=", "?<", "?<=", "?>", "?>=", "sll", "srl", "sla", "sra",
+          "rol", "ror"].contains op
+      | _ => false
 
 inductive Signature where
   | ordinary
@@ -83,6 +103,8 @@ structure Declaration where
   signature : Signature := .ordinary
   /-- Region exported by libraries, packages, components, records, etc. -/
   memberScope : Option ScopeId := none
+  /-- Canonical entity of a resolved subprogram or literal alias, used for homography. -/
+  overloadTarget : Option DeclId := none
   completionOf : Option DeclId := none
   origin : Origin := {}
   deriving Repr, BEq, Inhabited
@@ -143,9 +165,14 @@ def Environment.getDeclaration (env : Environment) (id : DeclId) : Result Declar
   | some declaration => .ok declaration
   | none => fail .invalidCore "invalid declaration reference"
 
-/-- `none` means profiles still need resolution before homography can be decided. -/
-def homographs (left right : Declaration) : Option Bool :=
-  if left.completionOf.isSome || right.completionOf.isSome || left.signature == .disabled || right.signature == .disabled then some false
+/-- Declarations of the same overloadable entity are never homographs (§12.3).
+Supply the IDs when comparing an alias with the original declaration. A pending
+profile leaves the comparison undecided until both signatures are available. -/
+def homographs (left right : Declaration) (leftId rightId : Option DeclId := none) : Option Bool :=
+  let leftEntity := left.overloadTarget.orElse (fun _ => leftId)
+  let rightEntity := right.overloadTarget.orElse (fun _ => rightId)
+  if leftEntity.isSome && leftEntity == rightEntity then some false
+  else if left.completionOf.isSome || right.completionOf.isSome || left.signature == .disabled || right.signature == .disabled then some false
   else if left.name.key != right.name.key then some false
   else if !left.kind.overloadable || !right.kind.overloadable then some true
   else match left.signature, right.signature with
@@ -160,6 +187,17 @@ def Environment.openScope (env : Environment) (kind : ScopeKind) (parent : Scope
     scopes := env.scopes.push {kind, parent := some parent, parentBefore := env.nextOrdinal}
     nextOrdinal := env.nextOrdinal + 1})
 
+/-- Check the canonical target independently of the analyzer's binding table. -/
+private def checkOverloadTarget (env : Environment) (d : Declaration) : Result Unit := do
+  if let some target := d.overloadTarget then
+    let original ← env.getDeclaration target
+    unless d.kind == .overloadAlias && original.kind.overloadable &&
+        original.kind != .overloadAlias && original.signature == d.signature &&
+        d.signature != .pending && d.signature != .disabled do
+      fail .invalidCore "incompatible overload alias target" d.origin
+  else if d.kind == .overloadAlias && d.signature != .pending then
+    fail .invalidCore "missing overload alias target" d.origin
+
 /-- Register a declaration; unresolved overload profiles are checked on binding. -/
 def Environment.declare (env : Environment) (scope : ScopeId) (name : Designator)
     (kind : DeclKind) (origin : Origin := {}) (signature : Signature := .ordinary)
@@ -169,6 +207,7 @@ def Environment.declare (env : Environment) (scope : ScopeId) (name : Designator
     if signature == .ordinary then fail .invalidCore "overloadable declaration requires a signature" origin
   else if signature != .ordinary then fail .invalidCore "ordinary declaration cannot have an overload profile" origin
   let declaration : Declaration := {name, kind, scope, ordinal := env.nextOrdinal, signature, origin}
+  checkOverloadTarget env declaration
   for previous in region.declarations do
     let other ← env.getDeclaration previous
     if homographs declaration other == some true then
@@ -179,15 +218,18 @@ def Environment.declare (env : Environment) (scope : ScopeId) (name : Designator
     scopes := env.scopes.modify scope.index fun region => {region with declarations := region.declarations ++ [id]}
     nextOrdinal := env.nextOrdinal + 1})
 
-/-- Resolve a pending overload profile and check for duplicate homographs. -/
-def Environment.bindProfile (env : Environment) (id : DeclId) (profile : Profile) : Result Environment := do
+/-- Resolve a pending overload profile and check for duplicate homographs.
+An alias must identify the original declaration at the same time. -/
+def Environment.bindProfile (env : Environment) (id : DeclId) (profile : Profile)
+    (overloadTarget : Option DeclId := none) : Result Environment := do
   let declaration ← env.getDeclaration id
   if !declaration.kind.overloadable then fail .invalidCore "cannot bind an ordinary declaration's profile" declaration.origin
   if declaration.signature != .pending then fail .invalidCore "overload profile is already bound" declaration.origin
-  let updated := {declaration with signature := .resolved profile}
+  let updated := {declaration with signature := .resolved profile, overloadTarget}
+  checkOverloadTarget env updated
   for otherId in (← getScope env declaration.scope).declarations do
     if otherId != id then
-      if homographs updated (← env.getDeclaration otherId) == some true then
+      if homographs updated (← env.getDeclaration otherId) id otherId == some true then
         fail .duplicate s!"duplicate overload of '{declaration.name.spelling}'" declaration.origin
   return {env with declarations := env.declarations.set! id.index updated}
 
@@ -241,7 +283,7 @@ private def hiddenBy (env : Environment) (closer : List DeclId) (id : DeclId) : 
   let declaration ← env.getDeclaration id
   for otherId in closer do
     let other ← env.getDeclaration otherId
-    match homographs other declaration with
+    match homographs other declaration otherId id with
     | some true => return true
     | some false => pure ()
     | none => fail .unsupported s!"overload profiles of '{declaration.name.spelling}' must be resolved before semantic lookup" declaration.origin
@@ -300,7 +342,7 @@ def Environment.selectOverload (env : Environment) (candidates : List DeclId)
     | .ordinary | .disabled => pure ()
     | .resolved profile =>
       if profile.parameters == parameters && (result.isNone || result == profile.result) then
-        selected := selected ++ [id]
+        selected := selected ++ [declaration.overloadTarget.getD id]
   match selected.eraseDups with
   | [id] => return id
   | [] => fail .typeMismatch "no matching overload"
@@ -366,7 +408,7 @@ def Environment.validate (env : Environment) : Result Unit := do
   let ordinals := (env.scopes.toList.drop 1).map (·.parentBefore) ++
     env.declarations.toList.map (·.ordinal) ++
     env.scopes.toList.flatMap (fun scope => scope.directBindings.map (·.ordinal) ++ scope.uses.map (·.ordinal))
-  if ordinals.eraseDups.length != ordinals.length then invalid "duplicate visibility ordinals"
+  if (Std.HashSet.ofList ordinals).size != ordinals.length then invalid "duplicate visibility ordinals"
   let mut homographGroups : Std.HashMap (Nat × String) (List DeclId) := {}
   for index in [:env.declarations.size] do
     let declaration := env.declarations[index]!
@@ -378,6 +420,7 @@ def Environment.validate (env : Environment) : Result Unit := do
       if original.name.key != declaration.name.key || original.kind != declaration.kind ||
           original.signature != declaration.signature || original.ordinal ≥ declaration.ordinal then
         invalid "invalid declaration completion"
+    checkOverloadTarget env declaration
     if declaration.kind.overloadable == (declaration.signature == .ordinary) then invalid "invalid signature category"
     if let some memberScope := declaration.memberScope then let _ ← getScope env memberScope; pure ()
     -- Homographs must share both scope and designator. Compare each such pair
@@ -385,7 +428,7 @@ def Environment.validate (env : Environment) : Result Unit := do
     let key := (declaration.scope.index,declaration.name.key)
     let previous := homographGroups.getD key []
     for otherId in previous do
-      if homographs declaration (← env.getDeclaration otherId) == some true then
+      if homographs declaration (← env.getDeclaration otherId) id otherId == some true then
         invalid "duplicate homographs in declaration region"
     homographGroups := homographGroups.insert key (id :: previous)
 

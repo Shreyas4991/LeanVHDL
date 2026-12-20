@@ -9,6 +9,7 @@ License v3.0. See LICENSE in the project root for the full license text.
 
 import LeanVHDL.ResolvedCore.Units
 import LeanVHDL.Standard.Declarations
+import LeanVHDL.Standard.VHDL2008.STD.Standard
 import LeanVHDL.ResolvedCore.SourceView
 
 /-!
@@ -18,13 +19,26 @@ The indexer collects design units and their nested declarations across logical l
 records where names become visible, links secondary units to their primaries and follows
 package and context dependencies.
 
-`indexFiles` produces a `Units.Index` that subsequent passes can reuse across top-level
-selections. The index retains source syntax for declarations and bodies that still need type
-checking.
+`indexFiles` prepares user designs with the built-in interfaces used by semantic analysis.
+`indexStandardFiles` indexes the quoted standard library itself. Both retain declaration
+syntax and pending work for later stages.
 -/
 
 namespace LeanVHDL.ResolvedCore
 open VHDLFrontEnd
+
+/-- Resolve the STD library and its unique STANDARD package by declaration identity.
+Both the indexer and semantic bootstrap use these IDs to distinguish STANDARD from
+an identically named package in a different logical library. -/
+def Units.Index.standardDeclarations (index : Units.Index) : Result (DeclId × DeclId) := do
+  let some std := index.libraries.find? (·.name.key == "std")
+    | errorAt {} .invalidCore "missing STD library"
+  let [standard] ← index.names.selectMember std.declaration (.identifier (.basic "standard"))
+    | errorAt {} .invalidCore "expected a single STD.STANDARD declaration"
+  let decl ← index.names.getDeclaration standard
+  unless decl.kind == .package_ do
+    errorAt decl.origin .invalidCore "STD.STANDARD must be a package"
+  return (std.declaration, standard)
 
 namespace UnitIndex
 open Names
@@ -156,19 +170,6 @@ private def addHeader (library : Units.Library) (context body : CST.Tree) (sourc
   modify fun state => {state with headers := state.headers.push {
       kind, library := library.declaration, declaration, primary, tree := body, context, origin}}
 
-/-- Index object interfaces with a shared visibility point for each group of names. -/
-private def addInterface (scope : ScopeId) (source : Nat) (tree : CST.Tree) (kind : DeclKind) : Build Unit := do
-  for parameterList in View.children .parameterList tree do
-    for item in View.children .interfaceDecl parameterList do
-      if (View.child? .interfacePackage item).isSome then
-        raise (View.origin source item) .unsupported "generic package interfaces require package instantiation"
-      let identifiers ← View.required source .identifierList item
-      let beforeDecl := (← names).point scope
-      for token in identifiers.tokens do
-        if token.kind == .identifier || token.kind == .extendedIdentifier then
-          let _ ← declare scope (Designator.ofToken token) kind (View.origin source item) (some item) (some beforeDecl)
-          pure ()
-
 private def addImplicitOperators (scope : ScopeId) (owner : DeclId) (tree : CST.Tree) : Build Unit := do
   let comparison := ["=", "/=", "<", "<=", ">", ">="]
   let equalOnly := ["=", "/="]
@@ -194,7 +195,10 @@ private def addImplicitOperators (scope : ScopeId) (owner : DeclId) (tree : CST.
 
 mutual
 
-private partial def indexUnit (declaration : DeclId) (stack : List DeclId) : Build Units.IndexedUnit := do
+/-- Index one unit after its primary and implicit package dependencies. The stack
+tracks units still being visited, independently of the order of the input files. -/
+private partial def indexUnit (declaration : DeclId) (stack : List DeclId) :
+    Build Units.IndexedUnit := do
   if let some unit := (← get).index.units.find? (·.declaration == declaration) then return unit
   let some header := (← get).headers.find? (·.declaration == declaration)
     | raise {} .invalidCore "missing unit header"
@@ -208,24 +212,28 @@ private partial def indexUnit (declaration : DeclId) (stack : List DeclId) : Bui
     parent := unit.scope
     dependencies := [primary]
   let contextScope ← openRegion .context_ parent
-  let std ← getLibrary "std" header.origin
-  bindLibrary contextScope (.basic "std") std.declaration
+  let (std, standard) ← (← get).index.standardDeclarations
+  bindLibrary contextScope (.basic "std") std
   bindLibrary contextScope (.basic "work") header.library
-  -- STANDARD is implicitly use-visible in every compilation unit.
-  let env ← names
-  let [standard] ← env.selectMember std.declaration (.identifier (.basic "standard"))
-    | raise header.origin .invalidCore "missing STANDARD package"
-  let some standardScope := (← env.getDeclaration standard).memberScope
-    | raise header.origin .invalidCore "missing STANDARD interface"
-  setNames (← (← names).use contextScope (.all standardScope))
+  -- STANDARD defines the implicit environment. Its own context cannot import it.
+  if declaration != standard then
+    if !(← get).index.externalPackages.contains standard then
+      discard (indexUnit standard stack)
+      dependencies := dependencies ++ [standard]
+    let env ← names
+    let some standardScope := (← env.getDeclaration standard).memberScope
+      | raise header.origin .invalidCore "missing STANDARD interface"
+    setNames (← env.use contextScope (.all standardScope))
   dependencies := dependencies ++ (← contextItems contextScope header.library header.origin.source header.context stack)
   let scope ← openRegion (scopeKind header.kind) contextScope
   setMembers declaration scope
-  if header.kind == .packageInstance then
-    raise header.origin .unsupported "generic package instantiation requires generic semantic analysis"
-  if header.kind == .context_ then
-    dependencies := dependencies ++ (← contextItems scope header.library header.origin.source header.tree stack)
-    modify fun state => {state with index := {state.index with regions := state.index.regions.push {scope, tree := header.tree}}}
+  if header.kind == .packageInstance || header.kind == .context_ then
+    let imports ← if header.kind == .packageInstance then
+        linkPackage ((← names).point contextScope) header.origin.source declaration header.tree stack
+      else contextItems scope header.library header.origin.source header.tree stack
+    dependencies := dependencies ++ imports
+    modify fun state => {state with index := {state.index with
+      regions := state.index.regions.push {scope, tree := header.tree}}}
   else
     dependencies := dependencies ++ (← indexRegion scope header.library header.origin.source header.tree stack)
   let unit : Units.IndexedUnit := {
@@ -235,22 +243,83 @@ private partial def indexUnit (declaration : DeclId) (stack : List DeclId) : Bui
   modify fun state => {state with index := {state.index with units := state.index.units.push unit}}
   return unit
 
-private partial def resolveParts (scope : ScopeId) (parts : List Designator) (stack : List DeclId)
-    : Build (List DeclId) := do
-  let first :: rest := parts | raise {} .unresolvedName "empty selected name"
+/-- Source units must precede their consumers. Built-in packages are already
+available, and a local declaration introduces no separate unit dependency. -/
+private partial def unitDependency (id : DeclId) (stack : List DeclId) : Build (List DeclId) := do
+  if (← get).headers.any (·.declaration == id) then
+    discard (indexUnit id stack)
+    return [id]
+  if (← get).index.externalPackages.contains id then return [id]
+  return []
+
+/-- Follow the packages in a selected name, indexing a source package before
+looking up its members. Retain the package owner for single-member imports. -/
+private partial def resolveParts (point : Point) (parts : List Designator) (stack : List DeclId)
+    (origin : Origin) : Build (List DeclId × List DeclId) := do
+  let mut dependencies := []
+  let first :: rest := parts | raise origin .unresolvedName "empty selected name"
   let env ← names
-  let mut candidates ← env.lookup (env.point scope) first
+  let mut candidates ← env.lookup point first
   for part in rest do
-    let [id] := candidates | raise {} .unresolvedName "selected-name prefix is not unique"
+    let [id] := candidates | raise origin .unresolvedName "selected-name prefix is not unique"
     let prefixDecl ← (← names).getDeclaration id
     if prefixDecl.kind != .library && prefixDecl.kind != .package_ then
       raise prefixDecl.origin .invalidBinding "use/context selected-name prefixes must denote libraries or packages"
-    if (← get).headers.any (·.declaration == id) then
-      let _ ← indexUnit id stack
-      pure ()
+    dependencies := dependencies ++ (← unitDependency id stack)
     candidates ← (← names).selectMember id part
-  if candidates.isEmpty then raise {} .unresolvedName "selected declaration does not exist"
-  return candidates
+  if candidates.isEmpty then raise origin .unresolvedName "selected declaration does not exist"
+  return (candidates, dependencies)
+
+/-- Link a package instance or formal to a generic package declaration. Selected
+library units in the map are dependencies even when the map cannot yet be typed. -/
+private partial def linkPackage (point : Point) (source : Nat) (id : DeclId)
+    (tree : CST.Tree) (stack : List DeclId) : Build (List DeclId) := do
+  let origin := View.origin source tree
+  let owner :: _ := stack | raise origin .invalidCore "package reference outside a unit"
+  let name ← View.required source .name tree
+  let ([template], _) ← resolveParts point (← selectedParts source name) stack (View.origin source name)
+    | raise origin .ambiguous "generic package name is not unique"
+  let some header := (← get).headers.find? (·.declaration == template)
+    | raise origin .invalidBinding "expected a generic package declaration"
+  discard (indexUnit template stack)
+  unless header.kind == .package_ && (View.child? .genericClause header.tree).isSome do
+    raise origin .invalidBinding "expected a generic package declaration"
+  let mut dependencies := [template]
+  if let some map := View.child? .genericMap tree then
+    for actual in map.find .name do
+      let first :: dot :: second :: _ := actual.tokens | continue
+      if dot.text != "." then continue
+      let env ← names
+      let [lib] ← env.lookup point (Designator.ofToken first) | continue
+      if (← env.getDeclaration lib).kind != .library then continue
+      let [unit] ← env.selectMember lib (Designator.ofToken second)
+        | raise (View.origin source actual) .unresolvedName "unknown library unit in generic map"
+      dependencies := dependencies ++ (← unitDependency unit stack)
+  modify fun state => {state with index := {state.index with
+    packageLinks := state.index.packageLinks.push {owner, declaration := id, template}}}
+  return dependencies
+
+/-- Index formal packages in declaration order. Each has a separate member scope
+whose contents depend on specialization. Grouped objects share one visibility point. -/
+private partial def addInterface (scope : ScopeId) (source : Nat) (tree : CST.Tree)
+    (kind : DeclKind) (stack : List DeclId) : Build (List DeclId) := do
+  let mut dependencies := []
+  for parameterList in View.children .parameterList tree do
+    for item in View.children .interfaceDecl parameterList do
+      if let some formal := View.child? .interfacePackage item then
+        let point := (← names).point scope
+        let id ← declare scope (← declaredName source formal) .package_
+          (View.origin source formal) (some formal)
+        dependencies := dependencies ++ (← linkPackage point source id formal stack)
+        setMembers id (← openRegion .package_ scope)
+        continue
+      let identifiers ← View.required source .identifierList item
+      let beforeDecl := (← names).point scope
+      for token in identifiers.tokens do
+        if token.kind == .identifier || token.kind == .extendedIdentifier then
+          let _ ← declare scope (Designator.ofToken token) kind (View.origin source item) (some item) (some beforeDecl)
+          pure ()
+  return dependencies
 
 private partial def contextItems (scope : ScopeId) (library : DeclId) (source : Nat)
     (tree : CST.Tree) (stack : List DeclId) : Build (List DeclId) := do
@@ -266,25 +335,24 @@ private partial def contextItems (scope : ScopeId) (library : DeclId) (source : 
       for name in View.children .name clause do
         let parts ← selectedParts source name
         let isAll := name.tokens.getLast?.any (·.canonical == "all")
-        let targets ← resolveParts scope (if isAll then parts.dropLast else parts) stack
+        let (targets, owners) ← resolveParts ((← names).point scope)
+          (if isAll then parts.dropLast else parts) stack (View.origin source name)
+        dependencies := dependencies ++ owners
+        for id in targets do
+          dependencies := dependencies ++ (← unitDependency id stack)
         if isAll then
           let [id] := targets | raise (View.origin source name) .ambiguous "use .all prefix is not unique"
-          if (← get).headers.any (·.declaration == id) then
-            let _ ← indexUnit id stack
-            pure ()
           let declaration ← (← names).getDeclaration id
           if declaration.kind != .package_ then raise (View.origin source name) .unknownPackage "use .all requires a package"
           let some members := declaration.memberScope | raise (View.origin source name) .unknownPackage "package has no member scope"
           setNames (← (← names).use scope (.all members) (View.origin source name))
-          dependencies := dependencies ++ [id]
         else
           for target in targets do
             setNames (← (← names).use scope (.declaration target) (View.origin source name))
-          -- Record the imported package as well as the selected declarations.
-          dependencies := dependencies ++ targets
     else if clause.kind? == some .contextReference then
       for name in View.children .name clause do
-        let [id] ← resolveParts scope (← selectedParts source name) stack
+        let ([id], _) ← resolveParts ((← names).point scope)
+          (← selectedParts source name) stack (View.origin source name)
           | raise (View.origin source name) .ambiguous "context reference is not unique"
         let declaration ← (← names).getDeclaration id
         if declaration.kind != .context_ then raise (View.origin source name) .invalidBinding "expected a context declaration"
@@ -310,14 +378,17 @@ private partial def indexRegion (scope : ScopeId) (library : DeclId) (source : N
     match child.kind? with
     | some .name | some .sensitivityList | some .expression | some .range | some .subtypeIndication
     | some .genericMap | some .portMap | some .choice | some .blockConfiguration => pure ()
-    | some .genericClause => addInterface scope source child .generic_
-    | some .portClause => addInterface scope source child .port
+    | some .genericClause =>
+      dependencies := dependencies ++ (← addInterface scope source child .generic_ stack)
+    | some .portClause =>
+      dependencies := dependencies ++ (← addInterface scope source child .port stack)
     | some .elsifBranch | some .elseBranch | some .caseAlternative =>
       -- Generate alternatives have independent declarative regions.
       let parent := ((← names).scopes[scope.index]!).parent.getD scope
       let alternative ← openRegion .generate parent
       dependencies := dependencies ++ (← indexRegion alternative library source child stack)
-    | some .parameterList => addInterface scope source (.node .genericClause [child]) .parameter
+    | some .parameterList =>
+      dependencies := dependencies ++ (← addInterface scope source (.node .genericClause [child]) .parameter stack)
     | some .useClause =>
       dependencies := dependencies ++ (← contextItems scope library source (.node .contextClause [child]) stack)
     | some .concurrentStatements | some .sequentialStatements =>
@@ -340,7 +411,8 @@ private partial def indexDeclaration (scope : ScopeId) (library : DeclId) (sourc
     | some .fileDecl => pure .file
     | some .typeDecl => pure .type_
     | some .subtypeDecl => pure .subtype_
-    | some .aliasDecl => pure .alias_
+    | some .aliasDecl =>
+      pure (if (View.child? .signature tree).isSome then .overloadAlias else .alias_)
     | some .attributeDecl =>
       -- Attribute specifications reference an existing name; they do not declare it.
       if View.hasToken "of" tree then return [] else pure .attribute_
@@ -418,12 +490,25 @@ private partial def indexStatements (scope : ScopeId) (library : DeclId) (source
 
 end
 
-private def build (files : List SourceFile) : Build Unit := do
+/-- Choose how to supply the initial library scopes before collecting headers. -/
+private inductive Prelude where
+  /-- Install the interfaces and resolved profiles used by the semantic analyzer. -/
+  | builtin
+  /-- Obtain all package declarations from the input design units. -/
+  | quoted
+
+/-- Collect the headers before following primary and implicit package dependencies. -/
+private def build (files : List SourceFile) (prelude : Prelude) : Build Unit := do
   let registry ← openRegion .library ⟨0⟩
   let _ ← addLibrary registry (.basic "std")
   let _ ← addLibrary registry (.basic "ieee")
-  let index ← Standard.install (← get).index
-  modify fun state => {state with index}
+  match prelude with
+  | .builtin =>
+    let index ← Standard.install (← get).index
+    modify fun state => {state with index}
+  | .quoted =>
+    unless files.any (fun f => f.library.toLower == "std" && f.tree == Standard.STD.standard) do
+      raise {} .unknownPackage "expected the quoted STD.STANDARD package in library STD"
   let _ ← addLibrary registry (.basic "work")
   for file in files do
     let name := if file.library.startsWith "\\" then Identifier.extended file.library else .basic file.library
@@ -445,14 +530,25 @@ private def build (files : List SourceFile) : Build Unit := do
     let _ ← indexUnit header.declaration []
     pure ()
 
-end UnitIndex
-
-/-- Index declarations, regions, and dependencies without choosing a top or
-instantiating any circuit. This does not yet type-check expression bodies. -/
-def indexFiles (files : List SourceFile) : Result Units.Index := do
-  let initial : UnitIndex.State := {index := {sources := files.toArray, names := {}}}
-  let (_, state) ← (UnitIndex.build files).run initial
+/-- Use the same validation and source numbering for both environments. -/
+private def run (files : List SourceFile) (prelude : Prelude) : Result Units.Index := do
+  let initial : State := {index := {sources := files.toArray, names := {}}}
+  let (_, state) ← (build files prelude).run initial
   state.index.validate
   return state.index
+
+end UnitIndex
+
+/-- Index user designs against the built-in package interfaces. This is the entry
+point for the current semantic analyzer. -/
+def indexFiles (files : List SourceFile) : Result Units.Index :=
+  UnitIndex.run files .builtin
+
+/-- Index the embedded standard library and its consumers without installing synthetic
+packages. The input must include the quoted STANDARD tree in STD. Its file name and
+position are immaterial. The resulting index records source declarations and pending
+profiles and bodies, and is not yet a typed standard environment. -/
+def indexStandardFiles (files : List SourceFile) : Result Units.Index :=
+  UnitIndex.run files .quoted
 
 end LeanVHDL.ResolvedCore

@@ -44,6 +44,23 @@ private def cases : List Fixture := [
       variable p : link := null;",
   declaration "file record element" .reject
     "type f is file of integer; type r is record bad : f; end record;",
+  declaration "overloaded aliases" .accept
+    "procedure p(x : integer) is begin null; end; \
+     procedure p(x : bit) is begin null; end; \
+     alias a is p [natural]; alias a is p [bit];",
+  declaration "alias result type" .accept
+    "alias flip is \"not\" [bit return bit]; constant b : bit := flip('0');",
+  declaration "alias of overloaded literal" .accept
+    "type a is (x,y); type b is (y,x); alias z is x [return b]; constant c : b := z;",
+  declaration "alias without function result" .reject
+    "alias flip is \"not\" [bit];",
+  declaration "repeated alias of one procedure" .accept
+    "procedure p(x : integer) is begin null; end; \
+     alias a is p [integer]; alias a is p [natural]; alias p is p [integer];",
+  declaration "alias profile conflict" .reject
+    "procedure p(x : integer) is begin null; end; \
+     procedure q(x : integer) is begin null; end; \
+     alias a is p [natural]; alias a is q [integer];",
   declaration "unopened file" .accept "type f is file of character; file log : f;",
   declaration "descending attribute" .accept
     "subtype backwards is integer range 7 downto 0; constant x : integer := \

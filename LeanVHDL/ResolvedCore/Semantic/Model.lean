@@ -176,6 +176,7 @@ inductive Binding where
   | enumeration (type : TypeId) (position : Nat)
   | unit (type : TypeId) (scale : Rat)
   | callable (signature : Callable)
+  /-- The declaration selected at the alias site. Alias chains end at the original entity. -/
   | alias_ (target : DeclId)
   deriving Repr, BEq, Inhabited
 

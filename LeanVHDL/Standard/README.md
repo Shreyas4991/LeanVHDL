@@ -55,10 +55,49 @@ recursion limit. The elaborator checks that decoding preserves the entire
 parser result. `lake test` independently reparses each compiled tree’s source
 and compares the complete trees, including token positions.
 
-The analyzer still installs the built-in declarations listed above. Full
-type checking and execution of the quoted packages remain separate work.
-The foreign attributes in ENV and TEXTIO remain source text and never invoke
-an external simulator.
+## Indexing the quoted STANDARD package
+
+Use `ResolvedCore.indexStandardFiles` to inspect declarations in the embedded
+library. Supply the quoted STANDARD tree in the logical library STD together
+with any units that use it. The input order and file names do not affect
+which package supplies the implicit declarations.
+
+```lean
+import LeanVHDL
+
+open LeanVHDL.ResolvedCore
+
+vhdl sink where
+  entity sink is port (x : in bit); end;
+end vhdl
+
+def sinkIndex : Result Units.Index :=
+  indexStandardFiles [
+    {name := "sink", tree := sink},
+    {name := "standard", library := "std", tree := Standard.STD.standard}]
+```
+
+This index contains a single source declaration for STD.STANDARD. At the port,
+`BIT` and `STD.STANDARD.BIT` resolve to the same declaration. All package
+interfaces in this mode come from the supplied source units. Missing packages
+must be supplied explicitly.
+
+Use `indexFiles` for ordinary user designs. It retains the built-in interfaces
+required by `Semantic.analyzeIndex`. Type checking a quoted STANDARD index
+currently reports an unsupported operation at the package declaration.
+
+`indexStandardFiles Standard.sources` indexes all 29 embedded units. The index
+includes 14 package declarations, 11 bodies, two package instances and two
+contexts. The two overloads of `STD.TEXTIO.BREAD` have distinct declaration IDs.
+`FIXED_PKG`, `FLOAT_PKG` and the formal package of `FLOAT_GENERIC_PKG` retain
+their generic maps and template links for later specialization.
+
+[The regression suite](../../LeanVHDLTest/StandardIndex.lean) checks the entire
+catalog in reverse order. A separate test checks calls to `BREAD` and `BWRITE`
+against the quoted TEXTIO declarations using the built-in type environment.
+That test omits the two file-opening declarations. File opening and TEXTIO
+execution remain unsupported. Foreign attributes in ENV and TEXTIO remain
+source text and never invoke an external simulator.
 
 ## Source provenance and licenses
 

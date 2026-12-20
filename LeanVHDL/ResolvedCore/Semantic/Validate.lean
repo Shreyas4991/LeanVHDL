@@ -269,6 +269,8 @@ def validateLibrary (library : Library) : Result Unit := do
   for n in [:library.bindings.size] do
     let d := library.names.declarations[n]!
     require (d.signature != .pending) "unresolved overload profile in typed library" d.origin
+    if d.kind == .overloadAlias || d.kind == .alias_ then
+      let .alias_ _ ← getBinding library ⟨n⟩ | errorAt d.origin .invalidCore "missing alias binding"
     if let some binding := library.bindings[n]! then
       match binding with
       | .subtype sid => let _ ← getSubtype library sid; pure ()
@@ -280,7 +282,17 @@ def validateLibrary (library : Library) : Result Unit := do
           if let some value := staticValue library initial then require (valueFits library subtype value) "initializer violates object subtype" initial.origin
       | .enumeration type position => require (valueHasType library 1024 type (.enumeration position)) "invalid enumeration binding" d.origin
       | .unit type _ => let .physical _ := (← getType library type).shape | errorAt d.origin .invalidCore "unit has non-physical type"
-      | .alias_ target => let _ ← getBinding library target; pure ()
+      | .alias_ target =>
+        let original ← library.names.getDeclaration target
+        let binding ← getBinding library target
+        require (d.signature == original.signature) "alias profile differs from its target" d.origin
+        match d.signature, binding with
+        | .resolved profile, .callable _ | .resolved profile, .enumeration .. =>
+          require (d.kind == .overloadAlias && d.overloadTarget == some target &&
+            d.name.acceptsAlias original.kind profile.parameters.length) "invalid overload alias" d.origin
+        | .ordinary, .object _ | .ordinary, .subtype _ | .ordinary, .unit .. =>
+          require (d.kind == .alias_ && d.name.acceptsAlias original.kind 0) "invalid alias" d.origin
+        | _, _ => errorAt d.origin .invalidCore "alias must refer directly to a compatible entity"
       | .callable signature =>
         if d.signature == .disabled then continue
         let .resolved profile := d.signature | errorAt d.origin .invalidCore "callable has no resolved profile"

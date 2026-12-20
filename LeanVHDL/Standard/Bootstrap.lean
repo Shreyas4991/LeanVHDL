@@ -17,6 +17,8 @@ It assigns the predefined types their shapes and bounds, connects logic subtypes
 resolver, and installs bindings for built-in declarations.
 
 The resulting library retains the source units whose bodies still need analysis.
+Indexes built entirely from quotations need a separate mapping from source types
+to predefined type identities before this analysis can run.
 -/
 
 namespace LeanVHDL.ResolvedCore.Semantic
@@ -24,7 +26,13 @@ namespace LeanVHDL.ResolvedCore.Semantic
 def numberExpr (type : TypeId) (number : Rat) (origin : Origin := {}) : Expr :=
   {type, term := .literal (.number number), staticness := .local, origin}
 
+/-- Populate the predefined type tables for an index with built-in interfaces.
+Reject source-only indexes before assigning a second identity to a predefined type. -/
 def bootstrapStandard (index : Units.Index) : Result Library := do
+  let (_, standard) ← index.standardDeclarations
+  unless index.externalPackages.contains standard do
+    let decl ← index.names.getDeclaration standard
+    errorAt decl.origin .unsupported "semantic analysis of quoted STD.STANDARD is not implemented"
   let names := index.names
   let enumerated (items : List String) := TypeShape.enumeration (items.map (fun s => Names.Designator.identifier (.basic s)))
   let shapes : Array TypeShape := #[
