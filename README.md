@@ -54,14 +54,33 @@ Open [Clock.lean](LeanVHDLTest/Examples/LeanFiles/Clock.lean) and place the
 cursor on either command to inspect a 10 ns clock and its zero-delay copy.
 
 ```lean
-#trace_vhdl source (until := 20 ns)
+#trace_vhdl source (until := 1 us)
 #trace_vhdl source (until := 5 ns) (deltas := true) (unit := ps)
 ```
 
-The first command shows the settled values at each physical time. The second
-shows the individual updates at the first edge. At 5 ns the clock rises in Δ0
-and its copy follows in Δ1. The time bound includes all updates at that instant.
-Use the slider, arrow buttons or signal plot to move the cursor.
+The first command records 1 µs and opens a window on the first few clock
+periods. The second shows individual updates at the first edge. At 5 ns the
+clock rises in Δ0 and its copy follows in Δ1. The time bound includes every
+update at that instant.
+
+| To inspect | Use |
+| --- | --- |
+| Clock period | Click the first rising edge at 5 ns, then Shift-click the next at 15 ns. The A and B cursors measure 10 ns. |
+| One update | Select A or B and use the single arrows to step. The value column follows both cursors. |
+| Propagation at one time | Select the 5 ns cursor and choose **Expand Δ**. Step from Δ0 to Δ1 to see the copy change. |
+| Longer runs | Use **+**, **−** and **Fit** to zoom. Pan with the slider or double arrows. |
+| Instances | Open **Signals** to filter by path and toggle individual signals or a whole instance. Use **Arrange** to move or hide rows. |
+| Declarations | Click a linked signal name to reveal the original identifier in Lean or an included VHDL file. |
+
+The **Physical time** view spaces transitions by elapsed time. Expanding
+deltas switches the axis to **Update order**, with equal spacing between
+successive observations. The cursor interval always measures physical time.
+Use **All Δ** to expand or collapse the entire trace.
+
+Try [Hierarchy.lean](LeanVHDLTest/Examples/LeanFiles/Hierarchy.lean) to compare
+two instances of the same entity. Source links are available for named
+`vhdl … where` blocks, `#include_vhdl` and direct quotations. A computed tree
+without a known source location still displays its signals.
 
 The **Time unit** menu changes the entire axis without rerunning the simulation.
 Auto selects the largest unit that gives every timestamp an integer label,

@@ -7,6 +7,7 @@ Authors: Shreyas Srinivas
 import LeanVHDL.ResolvedCore.Tests.Fixtures
 import LeanVHDLTest.Examples.LeanFiles.Clock
 import LeanVHDLTest.Examples.LeanFiles.DeltaChain
+import LeanVHDLTest.Examples.LeanFiles.Hierarchy
 
 /-!
 # Timed and delta-cycle simulation tests
@@ -177,18 +178,7 @@ private def sequential : IO Unit := do
 /-- A direct port connection adds no delta. A dynamic input expression has its
 own implicit assignment and evaluates in the enclosing architecture. -/
 private def hierarchy : IO Unit := do
-  let source := [vhdl|
-    entity leaf is port (x : in bit; y : out bit); end;
-    architecture rtl of leaf is begin y <= x; end;
-    entity bench is end;
-    architecture sim of bench is
-      signal a, b, c : bit;
-    begin
-      a <= '1';
-      direct_map : entity work.leaf port map (a, b);
-      expression_map : entity work.leaf port map (not a, c);
-    end;
-  |]
+  let source := Examples.Hierarchy.source
   let .error _ := LeanVHDL.trace source
     | throw (IO.userError "silently selected a top in a multi-entity design")
   let trace ← IO.ofExcept (LeanVHDL.trace source (top := "bench"))

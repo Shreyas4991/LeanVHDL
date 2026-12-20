@@ -8,6 +8,7 @@ License v3.0. See LICENSE in the project root for the full license text.
 -/
 
 import LeanVHDL.VHDLFrontEnd.File
+import LeanVHDL.VHDLFrontEnd.Location
 import LeanVHDL.VHDLFrontEnd.Syntax
 import LeanVHDL.VHDLFrontEnd.Packed
 
@@ -72,6 +73,13 @@ private def elaborateString (fragment : Fragment) (stx : Syntax) : TermElabM Exp
   let source ← readSourceText path
   elaborateSource .design source (some name)
 
+/-- Register the location only after Lean has accepted the declaration. -/
+private def recordLocation (id : Ident) (location : DesignLocation) : Command.CommandElabM Unit := do
+  let env ← getEnv
+  let name := (← getCurrNamespace) ++ id.getId
+  if env.contains name && !designLocations.contains env name then
+    modifyEnv fun e => designLocations.insert e name location
+
 /-- Declare the included design in the current namespace. Expanding to `vhdl_file%`
 keeps path resolution, syntax checks and the resulting tree identical for both forms. -/
 @[command_elab includeVhdl]
@@ -87,6 +95,7 @@ def elabIncludeVhdl : Command.CommandElab := fun stx => do
   let literal := Syntax.mkStrLit path (SourceInfo.fromRef file)
   Command.elabCommand (← `(command|
     $[$doc:docComment]? def $name : CST.Tree := vhdl_file% $literal:str))
+  recordLocation name (.included path)
 
 /-- Reuse the checked quotation elaborator and normal Lean definition machinery. -/
 private def elaborateCommandBlock (fragment : Fragment) : Command.CommandElab := fun stx => do
@@ -102,6 +111,9 @@ private def elaborateCommandBlock (fragment : Fragment) : Command.CommandElab :=
     | .concurrent => `(vhdl_conc% $source:str)
   Command.elabCommand (← `(command|
     $[$doc:docComment]? def $name : CST.Tree := $value))
+  if let .design := fragment then
+    if let some location := DesignLocation.ofSyntax? (← getFileMap) stx[4] then
+      recordLocation name location
 
 @[command_elab commandBlock]
 def elabCommandBlock : Command.CommandElab := elaborateCommandBlock .design

@@ -10,9 +10,9 @@ import LeanVHDL
 # A free-running clock and a zero-delay copy
 
 The clock toggles every 5 ns. Its copy follows one delta cycle later at the
-same physical time. The first waveform shows the settled values over 20 ns.
-The second expands the first edge in picoseconds to show when the copy
-catches up. Change the unit in the Infoview to compare the two timelines.
+same physical time. The first waveform covers 1 µs. Place cursor A at 5 ns
+and cursor B at 15 ns to measure a 10 ns period. Expand the first edge to
+inspect the propagation delta, or use the second view in picoseconds.
 -/
 
 namespace LeanVHDLTest.Examples.Clock
@@ -28,7 +28,7 @@ vhdl source where
   end architecture;
 end vhdl
 
-#trace_vhdl source (until := 20 ns)
+#trace_vhdl source (until := 1 us)
 
 #trace_vhdl source (until := 5 ns) (deltas := true) (unit := ps)
 

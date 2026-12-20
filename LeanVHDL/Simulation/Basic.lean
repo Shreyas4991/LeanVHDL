@@ -49,6 +49,8 @@ structure Signal where
   name : String
   /-- Enumeration labels in position order, empty for numeric types. -/
   literals : Array String
+  /-- Instance names from root to owner, preserving dots in extended identifiers. -/
+  hierarchy : Array String := #[]
   /-- Elaborated instance path followed by the declared signal name. -/
   path : String
   /-- Nominal type for interpreting numbers and enumeration positions. -/

@@ -62,6 +62,18 @@ private structure Network where
   /-- All objects supplied by each source, including the source itself. -/
   fanout : Array (List ObjectId)
 
+/-- Recover instance boundaries from the hierarchy instead of splitting VHDL names. -/
+private def hierarchy (design : Concurrent.Design) (owner : InstanceId) : Array String := Id.run do
+  let mut id := owner
+  let mut names := []
+  for _ in [:design.instances.size] do
+    let inst := design.instances[id.index]!
+    let some parent := inst.parent | return (inst.path :: names).toArray
+    let root := design.instances[parent.index]!.path ++ "."
+    names := (inst.path.dropPrefix root).toString :: names
+    id := parent
+  return names.toArray
+
 /-- Give implicit input assignments their anonymous signal's default before
 the first delta, then propagate initial values through direct connections. -/
 private def network (design : Concurrent.Design) : Result Network := do
@@ -97,6 +109,7 @@ private def network (design : Concurrent.Design) : Result Network := do
       | _ => #[]
     signals := signals.push {
       object := oid, name := decl.name.spelling, path, literals
+      hierarchy := hierarchy design obj.owner
       type := obj.subtype.type, initial, origin := decl.origin}
     values := values.set! i (some initial)
     fanout := fanout.modify root.index (oid :: ·)
