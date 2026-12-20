@@ -7,7 +7,7 @@ This file is part of LeanVHDL and is licensed under the GNU General Public
 License v3.0. See LICENSE in the project root for the full license text.
 -/
 
-import LeanVHDL.ResolvedCore.Prelude
+import LeanVHDL.Standard.Scalar
 import LeanVHDL.ResolvedCore.Index
 
 namespace LeanVHDL.ResolvedCore
@@ -65,7 +65,7 @@ def resolveSubtype (source : Nat) (context : Visibility) (tree : CST.Tree) : Res
   let short := (key.splitOn ".").getLast!
   let some subtype := Standard.subtypes.find? (fun s => s.name == short)
     | errorAt (View.origin source tree) .unresolvedName s!"unknown or unsupported type '{key}'"
-  let pkg := if subtype.base == Standard.logic then "ieee.std_logic_1164" else "std.standard"
+  let pkg := Standard.packageFor subtype.base
   if key != short then
     if key != pkg ++ "." ++ short then
       return ← errorAt (View.origin source tree) .unresolvedName s!"unknown type '{key}'"

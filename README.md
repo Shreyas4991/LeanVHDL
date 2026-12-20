@@ -1,11 +1,17 @@
 # LeanVHDL
 
-LeanVHDL embeds a subset of VHDL-2008 in Lean. It depends only on the Lean toolchain.
+LeanVHDL embeds a subset of VHDL-2008 in Lean.
 The [frontend](LeanVHDL/VHDLFrontEnd) parses source text and supports VHDL quotations.
 The [resolved IR](LeanVHDL/ResolvedCore/README.md) represents declarations, typed
 expressions, sequential behavior and [elaborated hierarchies](LeanVHDL/ResolvedCore/Semantic/Concurrent/README.md).
 Analysis preserves signal transactions and delays. Event scheduling and waveform
 simulation are outside the current implementation.
+
+The [standard library](LeanVHDL/Standard/README.md) provides the existing
+STANDARD and IEEE logic implementation. The [circuit IR](LeanVHDL/CircuitIR/README.md)
+and [netlist generator](LeanVHDL/CircuitIR/Netlist/README.md) convert supported
+designs to typed circuits. The circuit semantics use Mathlib for dense time.
+Parsing and standard library analysis can be imported separately.
 
 ## Using the library
 
@@ -40,10 +46,11 @@ lake exe resolved_core_tests
 lake exe semantic_tests
 lake exe behavior_tests
 lake exe concurrent_tests
+lake exe netlist_tests
 ```
 
 The [test fixtures](LeanVHDL/ResolvedCore/Tests/Fixtures.lean) are self-contained.
 See the [validation commands](LeanVHDL/ResolvedCore/README.md#validation-and-next-stage)
-for optional differential checks with GHDL.
+for optional differential checks with GHDL. Run `python3 LeanVHDL/CircuitIR/Netlist/Ghdl.py` for settled netlist outputs.
 
 Extracted from CircleanN. Licensed under [GPL-3.0-only](LICENSE).

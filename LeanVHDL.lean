@@ -8,4 +8,6 @@ License v3.0. See LICENSE in the project root for the full license text.
 -/
 
 import LeanVHDL.VHDLFrontEnd
+import LeanVHDL.Standard
 import LeanVHDL.ResolvedCore
+import LeanVHDL.CircuitIR

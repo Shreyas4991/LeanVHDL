@@ -8,7 +8,7 @@ License v3.0. See LICENSE in the project root for the full license text.
 -/
 
 import LeanVHDL.ResolvedCore.Units
-import LeanVHDL.ResolvedCore.Prelude
+import LeanVHDL.Standard.Declarations
 import LeanVHDL.ResolvedCore.SourceView
 
 namespace LeanVHDL.ResolvedCore
@@ -88,93 +88,6 @@ private def addLibrary (registry : ScopeId) (name : Identifier) : Build Units.Li
   let library : Units.Library := {name, declaration := id, scope}
   modify fun state => {state with index := {state.index with libraries := state.index.libraries.push library}}
   return library
-
-private def makePrelude (registry : ScopeId) : Build Unit := do
-  let std ← addLibrary registry (.basic "std")
-  let ieee ← addLibrary registry (.basic "ieee")
-  let mut packages : List (String × ScopeId) := []
-  for package in Standard.packages.push ⟨"std.env", false⟩ do
-    let [library, name] := package.name.splitOn "." | raise {} .invalidCore "invalid prelude package name"
-    let library ← getLibrary library {}
-    let id ← declare library.scope (.identifier (.basic name)) .package_ {}
-    let scope ← openRegion .package_ ⟨0⟩
-    setMembers id scope
-    packages := packages ++ [(package.name, scope)]
-    modify fun state => {state with index := {state.index with externalPackages := state.index.externalPackages ++ [id]}}
-  let some (_, environmentScope) := packages.find? (fun (name,_) => name == "std.env") | raise {} .invalidCore "missing environment package"
-  for name in ["finish","stop"] do
-    for parameters in [[],[Standard.integer]] do
-      let (_,names) ← (← names).declare environmentScope (.identifier (.basic name)) .procedure {} (.resolved {parameters,result := none})
-      setNames names
-  for subtype in Standard.subtypes do
-    let package := if subtype.base == Standard.logic then "ieee.std_logic_1164" else "std.standard"
-    let some (_, scope) := packages.find? (fun (name, _) => name == package)
-      | raise {} .invalidCore "missing prelude package"
-    let kind := if ["boolean", "bit", "integer", "time", "std_ulogic"].contains subtype.name then DeclKind.type_ else .subtype_
-    let _ ← declare scope (.identifier (.basic subtype.name)) kind {}
-  for (package, name, kind) in [
-      ("std.standard", "character", DeclKind.type_), ("std.standard", "real", .type_),
-      ("std.standard", "string", .type_), ("std.standard", "bit_vector", .type_),
-      ("std.standard", "severity_level", .type_), ("ieee.std_logic_1164", "std_ulogic_vector", .type_),
-      ("ieee.std_logic_1164", "std_logic_vector", .subtype_)] do
-    let some (_, scope) := packages.find? (fun (n, _) => n == package) | raise {} .invalidCore "missing package"
-    let _ ← declare scope (.identifier (.basic name)) kind {}
-    pure ()
-  for subprogram in Standard.subprograms do
-    let some (_, scope) := packages.find? (fun (name, _) => name == subprogram.packageName)
-      | raise {} .invalidCore "missing prelude package"
-    let name := if ["not", "and", "nand", "or", "nor", "xor", "xnor", "=", "/=", "<", "<=", ">", ">=", "+", "-", "*", "/"].contains subprogram.name
-      then Designator.operatorSymbol subprogram.name else .identifier (.basic subprogram.name)
-    let (id, env) ← (← names).declare scope name .function_ {} (.resolved {
-      parameters := subprogram.parameters.map (·.type), result := some subprogram.result})
-    let _ := id
-    setNames env
-  let mut extra : List (String × String × List TypeId × TypeId) := []
-  for type in ([⟨6⟩, ⟨7⟩, ⟨8⟩, ⟨9⟩, ⟨5⟩, ⟨10⟩] : List TypeId) do
-    let package := if type.index == 5 then "ieee.std_logic_1164" else "std.standard"
-    for op in ["=", "/=", "<", "<=", ">", ">="] do extra := extra ++ [(package, op, [type,type], ⟨0⟩)]
-  for type in ([⟨0⟩, ⟨1⟩, ⟨2⟩] : List TypeId) do
-    let package := if type.index == 2 then "ieee.std_logic_1164" else "std.standard"
-    for op in ["<", "<=", ">", ">="] do extra := extra ++ [(package, op, [type,type], ⟨0⟩)]
-  for op in ["+", "-", "*", "/"] do extra := extra ++ [("std.standard", op, [⟨7⟩,⟨7⟩], ⟨7⟩)]
-  for op in ["+", "-", "abs"] do extra := extra ++ [("std.standard", op, [⟨7⟩], ⟨7⟩)]
-  extra := extra ++ [("std.standard", "abs", [⟨3⟩], ⟨3⟩), ("std.standard", "mod", [⟨3⟩,⟨3⟩], ⟨3⟩),
-    ("std.standard", "rem", [⟨3⟩,⟨3⟩], ⟨3⟩), ("std.standard", "**", [⟨3⟩,⟨3⟩], ⟨3⟩),
-    ("std.standard", "**", [⟨7⟩,⟨3⟩], ⟨7⟩)]
-  for (type, element) in ([(⟨8⟩, ⟨6⟩), (⟨9⟩, ⟨1⟩), (⟨5⟩, ⟨2⟩)] : List (TypeId × TypeId)) do
-    let package := if type.index == 5 then "ieee.std_logic_1164" else "std.standard"
-    for args in [[type,type], [type,element], [element,type], [element,element]] do extra := extra ++ [(package,"&",args,type)]
-    if type.index != 8 then
-      for op in ["and", "or", "xor", "xnor", "nand", "nor"] do extra := extra ++ [(package,op,[type,type],type)]
-      extra := extra ++ [(package,"not",[type],type)]
-  for (package, op, parameters, result) in extra do
-    let some (_, scope) := packages.find? (fun (name, _) => name == package) | raise {} .invalidCore "missing package"
-    let (_, env) ← (← names).declare scope (.operatorSymbol op) .function_ {} (.resolved {parameters, result := some result})
-    setNames env
-  for (package, type, literals) in [
-      ("std.standard", Standard.boolean, [Designator.identifier (.basic "false"), .identifier (.basic "true")]),
-      ("std.standard", Standard.bit, [.characterLiteral '0', .characterLiteral '1']),
-      ("ieee.std_logic_1164", Standard.logic, Logic.all.map (fun l => Designator.characterLiteral l.toChar))] do
-    let some (_, scope) := packages.find? (fun (name, _) => name == package)
-      | raise {} .invalidCore "missing enumeration package"
-    for literal in literals do
-      let (_, env) ← (← names).declare scope literal .enumerationLiteral {} (.resolved {result := some type})
-      setNames env
-  let some (_, standardScope) := packages.find? (fun (name, _) => name == "std.standard")
-    | raise {} .invalidCore "missing STANDARD package"
-  for unit in ["fs", "ps", "ns", "us", "ms", "sec", "min", "hr"] do
-    let _ ← declare standardScope (.identifier (.basic unit)) .physicalUnit {}
-    pure ()
-  for code in [:256] do
-    let (_, env) ← (← names).declare standardScope (.characterLiteral (Char.ofNat code)) .enumerationLiteral {}
-      (.resolved {result := some ⟨6⟩})
-    setNames env
-  for (position, literal) in ["note", "warning", "error", "failure"].zipIdx do
-    let (_, env) ← (← names).declare standardScope (.identifier (.basic position)) .enumerationLiteral {}
-      (.resolved {result := some ⟨10⟩})
-    let _ := literal
-    setNames env
-  let _ := (std, ieee)
 
 private def declaredName (source : Nat) (tree : CST.Tree) : Result Designator := do
   let some token := (View.directTokens tree).find? fun token =>
@@ -492,7 +405,10 @@ end
 
 private def build (files : List SourceFile) : Build Unit := do
   let registry ← openRegion .library ⟨0⟩
-  makePrelude registry
+  let _ ← addLibrary registry (.basic "std")
+  let _ ← addLibrary registry (.basic "ieee")
+  let index ← Standard.install (← get).index
+  modify fun state => {state with index}
   let _ ← addLibrary registry (.basic "work")
   for file in files do
     let name := if file.library.startsWith "\\" then Identifier.extended file.library else .basic file.library

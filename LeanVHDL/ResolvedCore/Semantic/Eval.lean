@@ -7,33 +7,9 @@ This file is part of LeanVHDL and is licensed under the GNU General Public
 License v3.0. See LICENSE in the project root for the full license text.
 -/
 
-import LeanVHDL.ResolvedCore.Semantic.Model
+import LeanVHDL.Standard.Operations
 
 namespace LeanVHDL.ResolvedCore.Semantic
-
-/-- Numeric category; nominal identity is still checked separately. -/
-def numeric (library : Library) (id : TypeId) : Bool :=
-  match (library.types[id.index]?).map NominalType.shape with
-  | some .integer | some .real | some .universalInteger | some .universalReal => true
-  | _ => false
-
-def integral (library : Library) (id : TypeId) : Bool :=
-  match (library.types[id.index]?).map NominalType.shape with
-  | some .integer | some .universalInteger => true | _ => false
-
-def discrete (library : Library) (id : TypeId) : Bool :=
-  integral library id || match (library.types[id.index]?).map NominalType.shape with
-    | some (.enumeration _) => true | _ => false
-
-def scalar (library : Library) (id : TypeId) : Bool :=
-  numeric library id || discrete library id || match (library.types[id.index]?).map NominalType.shape with
-    | some (.physical _) => true | _ => false
-
-def rank? : Value → Option Int
-  | .number n => if n.den == 1 then some n.num else none
-  | .enumeration n => some n | _ => none
-
-def boolValue (value : Bool) : Value := .enumeration (if value then 1 else 0)
 
 /-- Root object of a name/view. Explicit qualification and conversion are values,
 so they do not satisfy signal/variable/file formal requirements. -/
@@ -52,89 +28,6 @@ def attributeSubtype (library : Library) (base : AttributePrefix) : Option Subty
   | .value expression =>
     let sid ← expression.subtype.orElse fun _ => (library.types[expression.type.index]?).map NominalType.firstSubtype
     library.subtypes[sid.index]?
-
-private def evalNumeric (operator : String) (values : List Value) : Option Value :=
-  match operator, values with
-  | "+", [.number a] => some (.number a)
-  | "-", [.number a] => some (.number (-a))
-  | "abs", [.number a] => some (.number (if a < 0 then -a else a))
-  | "+", [.number a, .number b] => some (.number (a+b))
-  | "-", [.number a, .number b] => some (.number (a-b))
-  | "*", [.number a, .number b] => some (.number (a*b))
-  | "/", [.number a, .number b] => if b == 0 then none else some (.number (a/b))
-  | "mod", [.number a, .number b] =>
-    if a.den != 1 || b.den != 1 || b == 0 then none
-    else some (.number (Rat.ofInt (a.num - b.num * (a/b).floor)))
-  | "rem", [.number a, .number b] =>
-    if a.den != 1 || b.den != 1 || b == 0 then none
-    else some (.number (Rat.ofInt (a.num.tmod b.num)))
-  | "**", [.number a, .number b] =>
-    if b.den != 1 || b.num.natAbs > 10000 then none
-    else if b.num < 0 then if a == 0 then none else some (.number (1 / a^b.num.natAbs))
-    else some (.number (a^b.num.toNat))
-  | "<", [.number a, .number b] => some (boolValue (a < b))
-  | "<=", [.number a, .number b] => some (boolValue (a ≤ b))
-  | ">", [.number a, .number b] => some (boolValue (a > b))
-  | ">=", [.number a, .number b] => some (boolValue (a ≥ b))
-  | _, _ => none
-
-private def evalLogic (type : TypeId) (operator : String) (values : List Value) : Option Value := do
-  let bits ← values.mapM fun | .enumeration p => some p | _ => none
-  if type == Builtin.logic then
-    let bits ← bits.mapM (fun p => Logic.all[p]?)
-    let result ← match operator, bits with
-      | "not", [a] => some a.not
-      | "and", [a,b] => some (a.and b) | "nand", [a,b] => some (a.and b).not
-      | "or", [a,b] => some (a.or b) | "nor", [a,b] => some (a.or b).not
-      | "xor", [a,b] => some (a.xor b) | "xnor", [a,b] => some (a.xor b).not
-      | _ , _ => none
-    return .enumeration ((Logic.all.zipIdx.find? (fun (l, _) => l == result)).getD (.x, 1)).2
-  else if type == Builtin.bit || type == Builtin.boolean then
-    match operator, bits with
-    | "not", [a] => return boolValue (a == 0)
-    | "and", [a,b] => return boolValue (a == 1 && b == 1)
-    | "nand", [a,b] => return boolValue (!(a == 1 && b == 1))
-    | "or", [a,b] => return boolValue (a == 1 || b == 1)
-    | "nor", [a,b] => return boolValue (!(a == 1 || b == 1))
-    | "xor", [a,b] => return boolValue (a != b)
-    | "xnor", [a,b] => return boolValue (a == b)
-    | _, _ => none
-  else none
-
-/-- Pure predefined operations; history-dependent operations intentionally have no static value. -/
-def evalOperation (library : Library) (operator : String) (domain result : TypeId)
-    (values : List Value) : Option Value := do
-  if operator == "=" || operator == "/=" then
-    let [a,b] := values | none
-    return boolValue (if operator == "=" then a == b else a != b)
-  if operator == "resolved" then
-    let [.array values] := values | none
-    let logic ← values.mapM fun | .enumeration p => Logic.all[p]? | _ => none
-    let resolved := Logic.resolve logic
-    return .enumeration (Logic.all.zipIdx.find? (fun (l,_) => l == resolved) |>.getD (.x,1)).2
-  if let some (.array _ element) := (library.types[domain.index]?).map NominalType.shape then
-    if ["not", "and", "or", "nand", "nor", "xor", "xnor"].contains operator then
-      let elementType ← (library.subtypes[element.index]?).map Subtype.base
-      match values with
-      | [.array a] => return .array (← a.mapM (fun v => evalLogic elementType operator [v]))
-      | [.array a, .array b] =>
-        if a.length != b.length then none
-        else return .array (← (a.zip b).mapM (fun (a,b) => evalLogic elementType operator [a,b]))
-      | _ => none
-  if let some value := evalLogic domain operator values then return value
-  if let some (.number n) := evalNumeric operator values then
-    return .number (if integral library result && operator == "/" then Rat.ofInt (n.num.tdiv n.den) else n)
-  if let some value := evalNumeric operator values then return value
-  match operator, values with
-  | "<", [.enumeration a, .enumeration b] => return boolValue (a < b)
-  | "<=", [.enumeration a, .enumeration b] => return boolValue (a ≤ b)
-  | ">", [.enumeration a, .enumeration b] => return boolValue (a > b)
-  | ">=", [.enumeration a, .enumeration b] => return boolValue (a ≥ b)
-  | "&", [.array a, .array b] => return .array (a ++ b)
-  | "&", [.array a, b] => return .array (a ++ [b])
-  | "&", [a, .array b] => return .array (a :: b)
-  | "&", [a,b] => return .array [a,b]
-  | _, _ => none
 
 /-- Bounded, total static evaluation. Generic defaults are never substituted for generic actuals. -/
 def staticValue (library : Library) (expression : Expr) : Option Value :=

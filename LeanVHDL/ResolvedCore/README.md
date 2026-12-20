@@ -49,7 +49,7 @@ successful type checking or elaboration.** In particular, indexing a file/access
 or user type declaration does not yet establish its semantic legality. Package
 instances, nested package completion, and syntax not accepted by the existing
 parser still report unsupported diagnostics. The bootstrap package interfaces
-are currently supplied by the scalar prelude; replacing those with ordinary
+are supplied by the [standard library](../Standard/README.md); replacing those with ordinary
 analyzed standard-library sources remains future work.
 
 The [test fixtures](Tests/Fixtures.lean) include a package body, nested scopes and a waiting process.

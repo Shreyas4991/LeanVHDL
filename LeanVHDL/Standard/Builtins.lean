@@ -1,0 +1,22 @@
+/-
+Copyright (c) 2026 CircleanN Authors.
+Authors: CircleanN Authors
+SPDX-License-Identifier: GPL-3.0-only
+
+This file is part of LeanVHDL and is licensed under the GNU General Public
+License v3.0. See LICENSE in the project root for the full license text.
+-/
+
+
+namespace LeanVHDL.ResolvedCore
+
+inductive Builtin where
+  | logicNot | logicAnd | logicNand | logicOr | logicNor | logicXor | logicXnor
+  | boolNot | boolAnd | boolNand | boolOr | boolNor | boolXor | boolXnor
+  | bitNot | bitAnd | bitNand | bitOr | bitNor | bitXor | bitXnor
+  | equal | notEqual | less | lessEqual | greater | greaterEqual
+  | add | subtract | multiply | divide | negate | identity
+  | risingEdge | fallingEdge | resolved
+  deriving Repr, BEq, Inhabited
+
+end LeanVHDL.ResolvedCore

@@ -34,48 +34,6 @@ def valueHasType (library : Library) : Nat → TypeId → Value → Bool
     | some (.access _), .null_ => true
     | _, _ => false
 
-/-- Only the explicitly supplied STD.ENV termination procedures are trusted
-external procedure effects; user declarations cannot acquire this status. -/
-def environmentProcedure (library : Library) (id : DeclId) : Bool := Id.run do
-  let some d := library.names.declarations[id.index]? | return false
-  if d.kind != .procedure || !["id:finish","id:stop"].contains d.name.key then return false
-  return library.index.externalPackages.any fun pkg =>
-    (library.names.declarations[pkg.index]?).any fun p => p.name.key == "id:env" && p.memberScope == some d.scope &&
-      library.index.libraries.any (fun l => l.name.key == "std" && l.scope == p.scope)
-
-private def primitiveSignature (library : Library) (op : String) (args : List TypeId) (result : TypeId) : Bool :=
-  let same := args.all (· == result)
-  let numericResult := numeric library result
-  let physical (id : TypeId) := match (library.types[id.index]?).map NominalType.shape with | some (.physical _) => true | _ => false
-  if ["=", "/=", "<", "<=", ">", ">="].contains op then
-    match args with
-    | [a,b] => result == Builtin.boolean && a == b
-    | _ => false
-  else if ["+", "-", "abs"].contains op then
-    (numericResult || physical result) && same && (args.length == 1 || (op != "abs" && args.length == 2))
-  else if ["mod", "rem"].contains op then integral library result && same && args.length == 2
-  else if op == "**" then
-    match args with | [a,b] => a == result && numericResult && integral library b | _ => false
-  else if ["*", "/"].contains op then
-    match args with
-    | [a,b] => (numericResult && same) ||
-      (physical result && ((a == result && numeric library b) || (op == "*" && b == result && numeric library a))) ||
-      (op == "/" && result == Builtin.universalInteger && a == b && physical a)
-    | _ => false
-  else if ["not", "and", "or", "nand", "nor", "xor", "xnor"].contains op then
-    let logical := [Builtin.boolean, Builtin.bit, Builtin.logic].contains result ||
-      match (library.types[result.index]?).map NominalType.shape with
-      | some (.array [_] element) => (library.subtypes[element.index]?).any (fun s => [Builtin.boolean, Builtin.bit, Builtin.logic].contains s.base)
-      | _ => false
-    logical && same && args.length == (if op == "not" then 1 else 2)
-  else if op == "&" then
-    match (library.types[result.index]?).map NominalType.shape with
-    | some (.array [_] element) => (library.subtypes[element.index]?).any (fun s => args.length == 2 && args.all (fun a => a == result || a == s.base))
-    | _ => false
-  else if ["rising_edge", "falling_edge"].contains op then args == [Builtin.logic] && result == Builtin.boolean
-  else if op == "resolved" then args == [Builtin.logicVector] && result == Builtin.logic
-  else false
-
 private def noValueCycle (library : Library) : Nat → List TypeId → TypeId → Bool
   | 0, _, _ => false
   | fuel+1, path, id =>

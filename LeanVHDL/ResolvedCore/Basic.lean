@@ -8,7 +8,8 @@ License v3.0. See LICENSE in the project root for the full license text.
 -/
 
 import LeanVHDL.VHDLFrontEnd.CST
-import LeanVHDL.ResolvedCore.Logic
+import LeanVHDL.Standard.StdLogic1164
+import LeanVHDL.Standard.Builtins
 
 /-!
 # Resolved VHDL core
@@ -119,15 +120,6 @@ inductive Value where
   /-- Exact femtoseconds, the fixed resolution of this initial implementation. -/
   | time (femtoseconds : Int)
   | array (elements : List Value)
-  deriving Repr, BEq, Inhabited
-
-inductive Builtin where
-  | logicNot | logicAnd | logicNand | logicOr | logicNor | logicXor | logicXnor
-  | boolNot | boolAnd | boolNand | boolOr | boolNor | boolXor | boolXnor
-  | bitNot | bitAnd | bitNand | bitOr | bitNor | bitXor | bitXnor
-  | equal | notEqual | less | lessEqual | greater | greaterEqual
-  | add | subtract | multiply | divide | negate | identity
-  | risingEdge | fallingEdge | resolved
   deriving Repr, BEq, Inhabited
 
 inductive ArgumentClass where

@@ -7,7 +7,7 @@
 
 """Optional differential check against an installed GHDL IEEE library.
 
-Run from any directory after `lake build LeanVHDL.ResolvedCore.Logic`.
+Run from any directory after `lake build LeanVHDL.Standard.StdLogic1164`.
 Uses temporary files only; does not read or modify DroopsExample.
 """
 import difflib
@@ -21,7 +21,7 @@ if not shutil.which("ghdl"):
     raise SystemExit("GHDL must be installed for this optional differential test.")
 
 LEAN = r'''
-import LeanVHDL.ResolvedCore.Logic
+import LeanVHDL.Standard.StdLogic1164
 open LeanVHDL.ResolvedCore
 #eval do
   for a in Logic.all do

@@ -7,6 +7,11 @@ defaultTargets = ["LeanVHDL"]
 pp.unicode.fun = true # pretty-prints `fun a ↦ b`
 maxSynthPendingDepth = 3
 
+[[require]]
+name = "mathlib"
+scope = "leanprover-community"
+rev = "v4.37.1"
+
 [[lean_lib]]
 name = "LeanVHDL"
 
@@ -29,3 +34,7 @@ root = "LeanVHDL.ResolvedCore.Tests.Behavior"
 [[lean_exe]]
 name = "concurrent_tests"
 root = "LeanVHDL.ResolvedCore.Tests.Concurrent"
+
+[[lean_exe]]
+name = "netlist_tests"
+root = "LeanVHDL.CircuitIR.Netlist.Tests"
