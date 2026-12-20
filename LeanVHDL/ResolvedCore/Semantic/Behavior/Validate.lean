@@ -1,0 +1,405 @@
+/-
+Copyright (c) 2026 CircleanN Authors.
+Authors: CircleanN Authors
+SPDX-License-Identifier: GPL-3.0-only
+
+This file is part of LeanVHDL and is licensed under the GNU General Public
+License v3.0. See LICENSE in the project root for the full license text.
+-/
+
+import LeanVHDL.ResolvedCore.Semantic.Behavior.Model
+import LeanVHDL.ResolvedCore.Semantic.Validate
+
+namespace LeanVHDL.ResolvedCore.Semantic.Behavior
+
+private def require (ok : Bool) (message : String) (origin : Origin := {}) : Result Unit :=
+  if ok then .ok () else errorAt origin .invalidCore message
+
+def binding (library : Library) (id : DeclId) : Result Binding :=
+  match library.bindings[id.index]?.join with
+  | some value => .ok value
+  | none => errorAt {} .invalidCore "missing behavior declaration binding"
+
+def subtype (library : Library) (id : SubtypeId) : Result Subtype :=
+  match library.subtypes[id.index]? with
+  | some value => .ok value
+  | none => errorAt {} .invalidCore "missing behavior subtype"
+
+private def scope (library : Library) (id : ScopeId) : Result Names.Scope :=
+  match library.names.scopes[id.index]? with
+  | some value => .ok value
+  | none => errorAt {} .invalidCore "missing behavior scope"
+
+/-- Class and root declaration of an assignable name. Access-designated objects
+are variables even when the access value itself is a constant. -/
+def targetInfo (library : Library) : Nat → Expr → Result (ObjectClass × Option DeclId)
+  | 0, expr => errorAt expr.origin .invalidCore "target exceeds validation depth"
+  | fuel+1, expr => do
+    match expr.term with
+    | .reference id =>
+      let .object object ← binding library id | errorAt expr.origin .typeMismatch "target is not an object"
+      return (object.parameterClass.getD object.class_, some id)
+    | .field parent _ | .index parent _ | .slice parent _ | .checkSubtype _ parent => targetInfo library fuel parent
+    | .dereference _ => return (.variable, none)
+    | _ => errorAt expr.origin .typeMismatch "target must be an object name"
+
+def checkTarget (library : Library) (expected : ObjectClass) (expr : Expr) : Result Unit := do
+  let (class_, root) ← targetInfo library 1024 expr
+  if class_ != expected then errorAt expr.origin .typeMismatch "assignment has the wrong target object class"
+  if let some id := root then
+    let .object object ← binding library id | errorAt expr.origin .invalidCore "missing assignment object"
+    let declaration ← library.names.getDeclaration id
+    if library.index.declarations.any (fun site => site.declaration == id && site.tree.kind? == some .blockStmt) then
+      errorAt expr.origin .typeMismatch "the implicit GUARD signal cannot have a source"
+    if (declaration.kind == .port || declaration.kind == .parameter) && object.mode == .in_ then
+      errorAt expr.origin .typeMismatch "an input interface object is not writable"
+
+private def expression (library : Library) (type : TypeId) (expr : Expr) : Result Unit := do
+  validateExpression library 1024 expr
+  require (expr.type == type) "statement expression nominal type mismatch" expr.origin
+
+private def nonnegativeTime (library : Library) (expr : Expr) : Result Unit := do
+  expression library Builtin.time expr
+  if let some (.number value) := staticValue library expr then
+    require (value ≥ 0) "negative statement delay or timeout" expr.origin
+
+private def signalName (library : Library) (expr : Expr) : Result Unit := do
+  validateExpression library 1024 expr
+  require ((← targetInfo library 1024 expr).1 == .signal) "sensitivity expression is not a signal name" expr.origin
+
+private def validateWaveform (library : Library) (target : Expr) (mode : DelayMode) (waveform : Waveform) : Result Unit := do
+  let rejection := match mode with | .inertial value => value | _ => none
+  if let some time := rejection then nonnegativeTime library time
+  match waveform with
+  | .unaffected => pure ()
+  | .transactions elements =>
+    require (!elements.isEmpty) "empty transaction waveform" target.origin
+    let mut previous : Option Rat := none
+    for element in elements do
+      if let some value := element.value then expression library target.type value
+      else
+        let (_,root) ← targetInfo library 1024 target
+        let some root := root | errorAt target.origin .invalidCore "disconnection has no declared signal"
+        let guarded := library.index.declarations.any (fun site => site.declaration == root &&
+          (View.hasToken "bus" site.tree || View.hasToken "register" site.tree))
+        require guarded "null transactions require guarded signals" target.origin
+      if let some time := element.after then nonnegativeTime library time
+      let time := element.after.map (staticValue library) |>.getD (some (.number 0))
+      let current := match time with | some (.number value) => some value | _ => none
+      if let some before := previous then
+        if let some now := current then require (now > before) "waveform delays are not strictly increasing" target.origin
+      previous := current
+    if let some reject := rejection then
+      if let some (.number duration) := staticValue library reject then
+        let first := elements.head!.after.map (staticValue library) |>.getD (some (.number 0))
+        if let some (.number time) := first then require (duration ≤ time) "rejection exceeds first transaction delay" reject.origin
+
+private structure Context where
+  result : Option SubtypeId := none
+  subprogram : Bool := false
+  waits : Bool := true
+  loops : List ScopeId := []
+  scope : ScopeId
+
+private def validateCall (library : Library) (id : DeclId) (args : List Expr) : Result Unit := do
+  let .callable signature ← binding library id | errorAt {} .invalidCore "procedure call has no callable binding"
+  require signature.result.isNone "function used as a procedure"
+  require (signature.parameters.length == args.length) "procedure arity mismatch"
+  for (formal,arg) in signature.parameters.zip args do
+    expression library (← subtype library formal.subtype).base arg
+    if [.signal, .variable, .file].contains formal.class_ then
+      require ((← targetInfo library 1024 arg).1 == formal.class_) "procedure actual/formal object class mismatch" arg.origin
+    if formal.mode != .in_ then checkTarget library formal.class_ arg
+
+private def validateChoice (library : Library) (type : TypeId) : Choice → Result Unit
+  | .value value => do
+    expression library type value
+    require (value.staticness == .local) "case choice is not locally static" value.origin
+  | .range range => do
+    expression library type range.left
+    expression library type range.right
+    require (range.left.staticness == .local && range.right.staticness == .local) "case range is not locally static" range.left.origin
+  | .others => .ok ()
+  | .field _ => errorAt {} .invalidCore "record field used as a case choice"
+
+/-- Interval checks avoid enumerating the (potentially very large) integer domain. -/
+private def caseCoverage (library : Library) (selector : Expr) (alternatives : List Alternative) : Result Unit := do
+  let mut others := false
+  let mut intervals : List (Int × Int) := []
+  let mut arrayValues : List Value := []
+  let isDiscrete := discrete library selector.type
+  for (alternative,position) in alternatives.zipIdx do
+    for choice in alternative.choices do
+      if let .others := choice then
+        require (!others && alternative.choices.length == 1 && position+1 == alternatives.length) "others must occur alone in the final case alternative" selector.origin
+        others := true
+      else if isDiscrete then
+        let interval ← match choice with
+          | .value value =>
+            let some n := staticValue library value >>= rank? | errorAt value.origin .invalidCore "case choice has no static discrete value"
+            pure (some (n,n))
+          | .range range =>
+            let some a := staticValue library range.left >>= rank? | errorAt selector.origin .invalidCore "case bound has no static discrete value"
+            let some b := staticValue library range.right >>= rank? | errorAt selector.origin .invalidCore "case bound has no static discrete value"
+            pure (if range.direction == .to then if a ≤ b then some (a,b) else none else if b ≤ a then some (b,a) else none)
+          | _ => errorAt selector.origin .invalidCore "invalid discrete case choice"
+        if let some (a,b) := interval then
+          require (!intervals.any (fun (c,d) => a ≤ d && c ≤ b)) "overlapping case choices" selector.origin
+          intervals := intervals ++ [(a,b)]
+      else
+        let .value value := choice | errorAt selector.origin .invalidCore "array case choices must be values"
+        let some value := staticValue library value | errorAt selector.origin .invalidCore "array case choice has no static value"
+        require (!arrayValues.contains value) "duplicate array case choices" selector.origin
+        arrayValues := value :: arrayValues
+  if others then return
+  if !isDiscrete then
+    let some sid := selector.subtype | errorAt selector.origin .unsupported "array case requires constrained bounds"
+    let .array [some range] := (← subtype library sid).constraint | errorAt selector.origin .unsupported "array case requires one constrained dimension"
+    let some length := rangeLength library range | errorAt selector.origin .unsupported "array case bounds must be locally static"
+    let some type := library.types[selector.type.index]? | errorAt selector.origin .invalidCore "missing case type"
+    let .array [_] element := type.shape | errorAt selector.origin .invalidCore "invalid array case type"
+    let elementType := (← subtype library element).base
+    let some type := library.types[elementType.index]? | errorAt selector.origin .invalidCore "missing array element type"
+    let .enumeration literals := type.shape | errorAt selector.origin .unsupported "finite array case coverage requires enumeration elements"
+    if length > 100000 then errorAt selector.origin .unsupported "array case coverage exceeds resource bound"
+    require (arrayValues.length == literals.length ^ length) "array case alternatives do not cover the domain" selector.origin
+    return
+  let context : Option Subtype ← selector.subtype.mapM (subtype library)
+  let domain ← match context.map (fun (s : Subtype) => s.constraint) with
+    | some (.scalar range) =>
+      let some a := staticValue library range.left >>= rank? | errorAt selector.origin .unsupported "case domain is not locally static"
+      let some b := staticValue library range.right >>= rank? | errorAt selector.origin .unsupported "case domain is not locally static"
+      pure (if range.direction == .to then (a,b) else (b,a))
+    | _ =>
+      match (library.types[selector.type.index]?).map NominalType.shape with
+      | some (.enumeration literals) => pure ((0 : Int), (literals.length : Int)-1)
+      | _ => errorAt selector.origin .unsupported "case domain requires a constrained selector subtype or others"
+  require (intervals.all (fun (a,b) => domain.1 ≤ a && b ≤ domain.2) &&
+    intervals.foldl (fun size (a,b) => size + (b-a+1).toNat) 0 == (domain.2-domain.1+1).toNat) "case alternatives do not cover the selector subtype" selector.origin
+
+private def validateStatements (library : Library) : Nat → Context → List Statement → Result Unit
+  | 0, _, _ => errorAt {} .invalidCore "statement exceeds validation depth"
+  | fuel+1, context, statements => do
+    for statement in statements do
+      if let some label := statement.label then
+        let declaration ← library.names.getDeclaration label
+        require (declaration.kind == .label && declaration.scope == context.scope) "statement label has wrong owner" statement.origin
+      match statement.node with
+      | .null_ => pure ()
+      | .assignVariable target value =>
+        validateExpression library 1024 target
+        checkTarget library .variable target
+        expression library target.type value
+      | .assignSignal target mode waveform =>
+        validateExpression library 1024 target
+        checkTarget library .signal target
+        validateWaveform library target mode waveform
+      | .force target _ value =>
+        validateExpression library 1024 target
+        checkTarget library .signal target
+        expression library target.type value
+      | .release target _ =>
+        validateExpression library 1024 target
+        checkTarget library .signal target
+      | .branch condition yes no =>
+        expression library Builtin.boolean condition
+        validateStatements library fuel context yes
+        validateStatements library fuel context no
+      | .case_ selector alternatives =>
+        validateExpression library 1024 selector
+        require (discrete library selector.type || match (library.types[selector.type.index]?).map NominalType.shape with
+          | some (.array [_] element) => (library.subtypes[element.index]?).any (fun s => discrete library s.base)
+          | _ => false) "invalid case selector type" selector.origin
+        require (!alternatives.isEmpty) "case has no alternatives" statement.origin
+        caseCoverage library selector alternatives
+        for alternative in alternatives do
+          require (!alternative.choices.isEmpty) "case alternative has no choices" statement.origin
+          for choice in alternative.choices do validateChoice library selector.type choice
+          validateStatements library fuel context alternative.statements
+      | .loop_ scope scheme body =>
+        let region ← Behavior.scope library scope
+        require (region.kind == .loop_ && region.parent == some context.scope) "loop scope mismatch" statement.origin
+        match scheme with
+        | .forever => pure ()
+        | .while_ condition => expression library Builtin.boolean condition
+        | .for_ parameter range =>
+          let declaration ← library.names.getDeclaration parameter
+          let .object object ← binding library parameter | errorAt statement.origin .invalidCore "loop parameter has no object"
+          require (declaration.kind == .loopParameter && declaration.scope == scope && object.class_ == .loopParameter) "invalid loop parameter" statement.origin
+          let type := (← subtype library object.subtype).base
+          require (discrete library type) "non-discrete loop parameter" statement.origin
+          -- The bounds of an implicit integer subtype can be universal integers.
+          validateExpression library 1024 range.left
+          validateExpression library 1024 range.right
+          require (range.left.type == range.right.type && (range.left.type == type || (integral library type && range.left.type == Builtin.universalInteger))) "loop range/type mismatch" statement.origin
+        validateStatements library fuel {context with scope, loops := scope :: context.loops} body
+      | .next_ loop condition | .exit_ loop condition =>
+        require (context.loops.contains loop) "next/exit does not name an enclosing loop" statement.origin
+        if let some condition := condition then expression library Builtin.boolean condition
+      | .return_ value =>
+        require context.subprogram "return outside a subprogram" statement.origin
+        match context.result, value with
+        | some sid, some value => expression library (← subtype library sid).base value
+        | none, none => pure ()
+        | _, _ => errorAt statement.origin .invalidCore "return expression does not match the subprogram kind"
+      | .wait signals condition timeout =>
+        require context.waits "wait is not permitted in this context" statement.origin
+        for signal in signals do signalName library signal
+        if let some condition := condition then expression library Builtin.boolean condition
+        if let some timeout := timeout then nonnegativeTime library timeout
+      | .assert_ condition message severity =>
+        expression library Builtin.boolean condition
+        if let some message := message then expression library Builtin.string message
+        if let some severity := severity then expression library Builtin.severity severity
+      | .report message severity =>
+        expression library Builtin.string message
+        if let some severity := severity then expression library Builtin.severity severity
+      | .call id args => validateCall library id args
+
+/-- Direct and transitive suspension effects of procedure calls. -/
+private def effects : Nat → List Statement → Bool × List DeclId
+  | 0, _ => (true, [])
+  | fuel+1, statements => statements.foldl (fun (waiting,calls) statement =>
+    let child := match statement.node with
+      | .wait .. => (true, [])
+      | .call id _ => (false, [id])
+      | .branch _ yes no => let a := effects fuel yes; let b := effects fuel no; (a.1 || b.1, a.2 ++ b.2)
+      | .case_ _ alternatives => alternatives.foldl (fun (acc : Bool × List DeclId) (a : Alternative) => let e := effects fuel a.statements; (acc.1 || e.1, acc.2 ++ e.2)) (false,[])
+      | .loop_ _ _ body => effects fuel body
+      | _ => (false, [])
+    (waiting || child.1, calls ++ child.2)) (false, [])
+
+private def bodyFor (program : Program) (id : DeclId) : Option Body :=
+  let original := (program.library.names.declarations[id.index]?).bind (·.completionOf) |>.getD id
+  program.bodies.find? fun body => match body.owner with
+    | .subprogram owner => owner == original || (program.library.names.declarations[owner.index]?).any (·.completionOf == some original)
+    | _ => false
+
+private def suspends (program : Program) : Nat → List DeclId → DeclId → Bool
+  | 0, _, _ => true
+  | fuel+1, visited, id =>
+    if visited.contains id || environmentProcedure program.library id then false else
+    match bodyFor program id with
+    | none => true -- External/absent procedure bodies do not establish absence of waits.
+    | some body => let effect := effects 1024 body.statements
+                   effect.1 || effect.2.any (suspends program fuel (id :: visited))
+
+private def expressionReferences : Nat → Expr → List DeclId
+  | 0, _ => []
+  | fuel+1, expr =>
+    let refs := expressionReferences fuel
+    match expr.term with
+    | .reference id => [id]
+    | .call callee args => (match callee with | .declaration id => [id] | _ => []) ++ args.flatMap refs
+    | .dereference value | .field value _ | .checkSubtype _ value | .qualify _ value | .convert _ value => refs value
+    | .index value indices => refs value ++ indices.flatMap refs
+    | .slice value range => refs value ++ refs range.left ++ refs range.right
+    | .aggregate items => items.flatMap (fun item => refs item.value ++ item.choices.flatMap (fun c => match c with
+      | .value value => refs value | .range range => refs range.left ++ refs range.right | _ => []))
+    | .attribute_ base _ args => (match base with | .value value => refs value | _ => []) ++ args.flatMap refs
+    | .allocate _ value => value.toList.flatMap refs
+    | .literal _ => []
+
+private def statementReferences : Nat → List Statement → List DeclId
+  | 0, _ => []
+  | fuel+1, statements => statements.flatMap fun statement =>
+    let refs := expressionReferences 1024
+    let optionRefs := fun (value : Option Expr) => value.toList.flatMap refs
+    match statement.node with
+    | .assignVariable target value | .force target _ value => refs target ++ refs value
+    | .assignSignal target mode waveform => refs target ++
+      (match mode with | .inertial value => optionRefs value | _ => []) ++
+      (match waveform with | .transactions elements => elements.flatMap (fun t => optionRefs t.value ++ optionRefs t.after) | _ => [])
+    | .release target _ => refs target
+    | .branch condition yes no => refs condition ++ statementReferences fuel yes ++ statementReferences fuel no
+    | .case_ selector alternatives => refs selector ++ alternatives.flatMap (fun a => statementReferences fuel a.statements)
+    | .loop_ _ scheme body => (match scheme with | .while_ condition => refs condition | .for_ _ r => refs r.left ++ refs r.right | _ => []) ++ statementReferences fuel body
+    | .wait signals condition timeout => signals.flatMap refs ++ optionRefs condition ++ optionRefs timeout
+    | .return_ value | .next_ _ value | .exit_ _ value => optionRefs value
+    | .assert_ condition message severity => refs condition ++ optionRefs message ++ optionRefs severity
+    | .report message severity => refs message ++ optionRefs severity
+    | .call id args => id :: args.flatMap refs
+    | .null_ => []
+
+private def bodyReferences (library : Library) (body : Body) : List DeclId :=
+  statementReferences 1024 body.statements ++
+    library.bindings.toList.zipIdx.flatMap (fun (value,n) =>
+      if (library.names.declarations[n]?).any (·.scope == body.scope) then
+        match value with
+        | some (.object object) =>
+          if object.class_ == .parameter then [] else object.initial.toList.flatMap (expressionReferences 1024)
+        | _ => []
+      else [])
+
+private def within (library : Library) (allowed : List ScopeId) (scope : ScopeId) : Bool := Id.run do
+  let mut current := some scope
+  for _ in [:library.names.scopes.size+1] do
+    if let some scope := current then
+      if allowed.contains scope then return true
+      current := (library.names.scopes[scope.index]?).bind (·.parent)
+  return false
+
+private def validatePureReferences (program : Program) : Nat → List DeclId → List ScopeId → List DeclId → Result Unit
+  | 0, _, _, _ => errorAt {} .invalidCore "purity analysis exceeds validation depth"
+  | fuel+1, visited, allowed, refs => do
+    for id in refs.eraseDups do
+      match ← binding program.library id with
+      | .object object =>
+        if ![ObjectClass.constant, .generic_].contains object.class_ then
+          let declaration ← program.library.names.getDeclaration id
+          require (within program.library allowed declaration.scope) "pure function captures an external nonconstant object" declaration.origin
+      | .callable signature =>
+        if signature.result.isSome || environmentProcedure program.library id then require signature.pure_ "pure function calls an impure function"
+        if !visited.contains id && signature.primitive.isNone then
+          match bodyFor program id with
+          | some body => validatePureReferences program fuel (id::visited) (body.scope::allowed) (bodyReferences program.library body)
+          | none => require signature.result.isSome "pure function calls a procedure without an analyzed effect summary"
+      | _ => pure ()
+
+def validateProgram (program : Program) : Result Unit := do
+  validateLibrary program.library
+  require ((program.bodies.toList.map (·.scope)).eraseDups.length == program.bodies.size) "duplicate analyzed body"
+  let required := program.library.index.regions.toList.filter (fun region => (View.child? .sequentialStatements region.tree).isSome && region.tree.kind? != some .loopStmt)
+  require ((required.map (·.scope)).all (fun scope => program.bodies.any (·.scope == scope)) &&
+    program.bodies.all (fun body => required.any (·.scope == body.scope))) "sequential body coverage mismatch"
+  let pending := program.library.index.regions.toList.filterMap (fun region => if (View.child? .concurrentStatements region.tree).isSome then some region.scope else none)
+  require (program.pendingConcurrent == pending) "pending concurrent regions mismatch"
+  for body in program.bodies do
+    let scope ← scope program.library body.scope
+    let context ← match body.owner with
+      | .process_ _ sensitivity =>
+        require (scope.kind == .process_) "process body scope mismatch" body.origin
+        if let .explicit signals := sensitivity then for signal in signals do signalName program.library signal
+        pure ({scope := body.scope, waits := sensitivity == .absent} : Context)
+      | .subprogram id =>
+        let declaration ← program.library.names.getDeclaration id
+        require (declaration.memberScope == some body.scope && [.function_, .procedure].contains declaration.kind) "subprogram body owner mismatch" body.origin
+        let .callable signature ← binding program.library id | errorAt body.origin .invalidCore "body owner has no signature"
+        pure {scope := body.scope, result := signature.result, subprogram := true, waits := signature.result.isNone}
+    validateStatements program.library 1024 context body.statements
+    if let .subprogram id := body.owner then
+      let .callable signature ← binding program.library id | errorAt body.origin .invalidCore "missing subprogram binding"
+      if signature.result.isSome && signature.pure_ then
+        validatePureReferences program (program.bodies.size+1) [id] [body.scope] (bodyReferences program.library body)
+    if !context.waits then
+      let effect := effects 1024 body.statements
+      require (!effect.1 && !effect.2.any (suspends program (program.bodies.size+1) [])) "body may suspend indirectly" body.origin
+
+def WellTyped (program : Program) : Prop := validateProgram program = .ok ()
+structure CheckedProgram where
+  program : Program
+  wellTyped : WellTyped program
+
+def checkProgram (program : Program) : Result CheckedProgram :=
+  match proof : validateProgram program with
+  | .ok () => .ok ⟨program, proof⟩
+  | .error errors => .error errors
+
+end LeanVHDL.ResolvedCore.Semantic.Behavior
+
+namespace LeanVHDL.ResolvedCore.Semantic.Behavior
+
+def validateConcurrentStatement (library : Library) (scope : ScopeId) (statement : Statement) : Result Unit :=
+  validateStatements library 1024 {scope} [statement]
+
+end LeanVHDL.ResolvedCore.Semantic.Behavior

@@ -1,0 +1,447 @@
+/-
+Copyright (c) 2026 CircleanN Authors.
+Authors: CircleanN Authors
+SPDX-License-Identifier: GPL-3.0-only
+
+This file is part of LeanVHDL and is licensed under the GNU General Public
+License v3.0. See LICENSE in the project root for the full license text.
+-/
+
+import LeanVHDL.ResolvedCore.Semantic.Concurrent.Analyze
+import LeanVHDL.ResolvedCore.Semantic.Concurrent.Signals
+import LeanVHDL.ResolvedCore.Semantic.Concurrent.Sensitivity
+
+namespace LeanVHDL.ResolvedCore.Semantic.Concurrent
+
+private abbrev Build := StateT Design (Except Diagnostics)
+private def fail (origin : Origin) (code : ErrorCode) (message : String) : Build α := liftM (errorAt origin code message)
+private def library : Build Library := return (← get).program.behavior.library
+private def declaration (id : DeclId) : Build Names.Declaration := do (← library).names.getDeclaration id
+private def getObject (id : DeclId) : Build Semantic.Object := do
+  let .object object ← Behavior.binding (← library) id | fail {} .invalidCore "declaration is not an object"
+  return object
+private def unit (id : DeclId) : Build Units.IndexedUnit := do
+  let some unit := (← library).index.units.find? (·.declaration == id) | fail {} .invalidBinding "design unit is not indexed"
+  return unit
+private def newInstance (value : Instance) : Build InstanceId := do
+  let design ← get
+  if design.instances.size ≥ design.limits.maxInstances then fail {} .recursiveHierarchy "elaboration instance resource bound exceeded"
+  let id : InstanceId := ⟨design.instances.size⟩
+  let configuration := value.configuration.orElse (fun _ => value.parent.bind (fun parent => (design.instances[parent.index]?).bind (·.configuration)))
+  let value := {value with configuration}
+  modify fun design => {design with instances := design.instances.push value}
+  if let some parent := value.parent then
+    modify fun design => {design with instances := design.instances.modify parent.index (fun p => {p with children := p.children ++ [id]})}
+  return id
+private def addObject (owner : InstanceId) (id : DeclId) (subtype : SubtypeInstance) (initial : Option Value)
+    (actual : Option BoundExpr := none) : Build ObjectId := do
+  let source ← getObject id
+  if let some value := initial then
+    if !valueInSubtype (← library) 1024 subtype value then fail (← declaration id).origin .typeMismatch "elaborated initial/generic value violates its subtype"
+  let index : ObjectId := ⟨(← get).objects.size⟩
+  modify fun design => {design with
+    objects := design.objects.push {declaration := id,owner,subtype,initial,actual,class_ := source.class_}
+    instances := design.instances.modify owner.index (fun node => {node with objects := node.objects ++ [index]})}
+  return index
+
+private def selected (owner : InstanceId) (expression : Expr) : Build Selected := do selectSignal (← get) owner expression
+private def addProcess (value : Process) : Build ProcessId := do
+  let id : ProcessId := ⟨(← get).processes.size⟩
+  modify fun design => {design with processes := design.processes.push value}
+  return id
+
+private def partialInterface (owner scopeCaller : InstanceId) (id : DeclId) (kind : Names.DeclKind)
+    (entries : List Association) : Build Unit := do
+  let source ← getObject id
+  let library ← library
+  let sourceSubtype := library.subtypes[source.subtype.index]!
+  let mut inferred : Option SubtypeInstance := none
+  if let .array [index] element := (library.types[sourceSubtype.base.index]!).shape then
+    if let .array [none] := sourceSubtype.constraint then
+      let mut points : List (Int × Value) := []
+      for entry in entries do
+        match entry.selection.term with
+        | .index _ [index] =>
+          let value ← evaluate (← get) owner index
+          let some n := rank? value | fail entry.origin .invalidPortMap "formal index must be static and discrete"
+          points := points ++ [(n,value)]
+        | .slice _ range =>
+          let range ← evaluateBounds (← get) owner range
+          for value in [range.left,range.right] do
+            let some n := rank? value | fail entry.origin .invalidPortMap "formal bounds must be static and discrete"
+            points := points ++ [(n,value)]
+        | _ => fail entry.origin .unsupported "unconstrained individual formal requires an indexed name or slice"
+      let some first := points.head? | fail {} .invalidPortMap "empty individual association"
+      let low := points.foldl (fun a b => if a.1 ≤ b.1 then a else b) first
+      let high := points.foldl (fun a b => if a.1 ≥ b.1 then a else b) first
+      let direction := match (library.subtypes[index.index]!).constraint with | .scalar r => r.direction | _ => Direction.to
+      let bounds : Bounds := {left := if direction == .to then low.2 else high.2,right := if direction == .to then high.2 else low.2,direction}
+      inferred := some {template := source.subtype,type := typeIdentity (← get) owner sourceSubtype.base,indices := [bounds],components := [← specialize (← get) owner element]}
+  let subtype ← specialize (← get) owner source.subtype inferred
+  let initial ← initialDefault (← get) owner subtype
+  let oid ← addObject owner id subtype initial
+  let mut covered : List SignalLeaf := []
+  for entry in entries do
+    let formal ← selectFormal (← get) owner entry.selection
+    for leaf in formal.leaves do
+      if covered.contains leaf then fail entry.origin .invalidPortMap "overlapping individual formal associations"
+      covered := leaf :: covered
+    let .expression expression := entry.actual | fail entry.origin .invalidPortMap "individual formal cannot be open or defaulted"
+    let evaluated := evaluate (← get) scopeCaller expression
+    if kind == .generic_ then
+      let value ← evaluated
+      if !valueInSubtype library 1024 formal.subtype value then fail entry.origin .typeMismatch "individual generic value violates formal subtype"
+      let updated ← updateSelection (← get) oid formal value
+      modify fun d => {d with objects := d.objects.modify oid.index (fun o => {o with initial := updated})}
+    else
+      let design ← get
+      let selection := if entry.inertial then errorAt entry.origin .invalidPortMap "inertial actual introduces an anonymous signal" else selectSignal design scopeCaller expression
+      match selection with
+      | .ok actual =>
+        if !compatible 1024 formal.subtype actual.subtype then fail entry.origin .typeMismatch "individual port association type/bounds mismatch"
+        for (formal,actual) in formal.leaves.zip actual.leaves do modify fun d => {d with connections := d.connections.push {formal,actual}}
+      | .error errors =>
+        if source.mode != .in_ then throw errors
+        if entry.inertial || expression.staticness == .dynamic then
+          let _ ← addProcess {owner,code := .association oid entry.selection {owner := scopeCaller,expression},postponed := false,sensitivity := associationSensitivity library expression}
+          pure ()
+      if let .ok value := evaluated then
+        if !valueInSubtype library 1024 formal.subtype value then fail entry.origin .typeMismatch "individual actual violates formal subtype"
+        let updated ← updateSelection (← get) oid formal value
+        modify fun d => {d with objects := d.objects.modify oid.index (fun o => {o with initial := updated})}
+  let leaves ← objectLeaves (← get) oid
+  if !leaves.all covered.contains then fail (← declaration id).origin .invalidPortMap "individual associations do not cover the complete formal"
+  if kind == .generic_ && ((← get).objects[oid.index]!).initial.isNone then fail {} .unsupported "generic aggregate value could not be assembled"
+
+private def newInterface (owner : InstanceId) (scope : ScopeId) (caller : InstanceId)
+    (kind : Names.DeclKind) (associations : List Association) (root : Bool := false) : Build Unit := do
+  let formals := interface (← library) scope kind
+  for id in formals do
+    let source ← getObject id
+    let entries := associations.filter (·.formal == id)
+    if entries.length > 1 || entries.any (fun a => match a.selection.term with | .reference _ => false | _ => true) then
+      partialInterface owner caller id kind entries
+      continue
+    let actual : Option Actual := entries.head?.map (fun (a : Association) => a.actual)
+    let data : Option Value × Option SubtypeInstance × Option BoundExpr ← match actual with
+      | some (.expression expression) =>
+        let inferred := (inferExpressionSubtype (← get) caller expression).toOption
+        let design ← get
+        let value ← if kind == .generic_ then do pure (some (← evaluate design caller expression))
+          else pure (evaluate design caller expression).toOption
+        pure (value,inferred,some {owner := caller,expression})
+      | some (.default_ expression) =>
+        pure (some (← evaluate (← get) owner expression), (inferExpressionSubtype (← get) owner expression).toOption, none)
+      | _ =>
+        let value ← source.initial.mapM (fun e => do evaluate (← get) owner e)
+        pure (value,none,none)
+    let (value,inferred,bound) := data
+    let subtype ← specialize (← get) owner source.subtype inferred
+    if let .array dimensions _ := ((← library).types[subtype.type.template.index]!).shape then
+      if subtype.indices.length != dimensions.length then fail (← declaration id).origin .invalidPortMap "unconstrained interface requires actual bounds or a default"
+    if kind == .generic_ && value.isNone then fail (← declaration id).origin .invalidPortMap "generic requires an actual or default value"
+    let value ← if value.isSome then pure value else initialDefault (← get) owner subtype
+    let oid ← addObject owner id subtype value bound
+    if kind == .port && !root then
+      if let some bound := bound then
+        let design ← get
+        let inertial := entries.head?.any (·.inertial)
+        let selection := if inertial then errorAt bound.expression.origin .invalidPortMap "inertial actual introduces an anonymous signal" else selectSignal design bound.owner bound.expression
+        match selection with
+        | .ok selected =>
+          if !compatible 1024 subtype selected.subtype then fail bound.expression.origin .typeMismatch "port actual has incompatible nominal type or elaborated bounds"
+          let leaves ← objectLeaves design oid
+          if leaves.length != selected.leaves.length then fail bound.expression.origin .invalidPortMap "port leaf-count mismatch"
+          for (formal,actual) in leaves.zip selected.leaves do
+            modify fun design => {design with connections := design.connections.push {formal,actual}}
+        | .error errors =>
+          if source.mode != .in_ then throw errors
+          if inertial || bound.expression.staticness == .dynamic then
+            let _ ← addProcess {owner,code := .association oid entries.head!.selection bound,postponed := false,sensitivity := associationSensitivity design.program.behavior.library bound.expression}
+            pure ()
+
+private def locals (owner : InstanceId) (scope : ScopeId) : Build Unit := do
+  let ids := (((← library).names.scopes[scope.index]?).map (·.declarations)).getD []
+  let lib ← library
+  for id in ids do
+    let entry : Option Binding := lib.bindings[id.index]?.join
+    if let some (.object source) := entry then
+      if [.generic_,.parameter,.field,.loopParameter].contains source.class_ || (← declaration id).kind == .port then continue
+      let inferred ← source.initial.mapM (fun expression => do return (inferExpressionSubtype (← get) owner expression).toOption)
+      let subtype ← specialize (← get) owner source.subtype inferred.join
+      if source.class_ == .signal && lib.index.declarations.any (fun site => site.declaration == id && (View.hasToken "bus" site.tree || View.hasToken "register" site.tree)) && !subtype.resolved then
+        fail (← declaration id).origin .typeMismatch "guarded signals require a resolution function"
+      let initial ← if let some expression := source.initial then pure (some (← evaluate (← get) owner expression))
+        else initialDefault (← get) owner subtype
+      let _ ← addObject owner id subtype initial
+      pure ()
+
+private def latestArchitecture (entity : DeclId) (explicit : Option DeclId) : Build DeclId := do
+  if let some id := explicit then
+    let architecture ← unit id
+    if architecture.kind != .architecture || architecture.primary != some entity then fail architecture.origin .invalidBinding "architecture/entity mismatch"
+    return id
+  let library ← library
+  let candidates := library.index.units.toList.filter (fun unit => unit.kind == .architecture && unit.primary == some entity)
+  let some newest := candidates.foldl (fun best current => match best with
+    | none => some current
+    | some previous => if (library.names.declarations[current.declaration.index]!).ordinal > (library.names.declarations[previous.declaration.index]!).ordinal then some current else best) none
+    | fail (← declaration entity).origin .invalidBinding "bound entity has no architecture"
+  return newest.declaration
+
+private def defaultEntity (component : DeclId) : Build (Option DeclId) := do
+  let source ← declaration component
+  let library ← library
+  let candidates := (library.names.potentialCandidates (library.names.point source.scope) source.name).toOption |>.getD []
+  if let some entity := candidates.find? (fun id => (library.names.declarations[id.index]?).any (·.kind == .entity)) then return some entity
+  let mut scope := some source.scope
+  for _ in [:library.names.scopes.size+1] do
+    let some current := scope | break
+    if let some owner := library.index.units.find? (·.scope == current) then
+      let matching :=  library.index.units.toList.filter (fun unit => unit.kind == .entity && unit.library == owner.library &&
+        (library.names.declarations[unit.declaration.index]!).name.key == source.name.key)
+      return matching.head?.map (·.declaration)
+    scope := (library.names.scopes[current.index]?).bind (·.parent)
+  return none
+
+private def defaultMap (component entity : DeclId) (kind : Names.DeclKind) : Build (List Association) := do
+  let library ← library
+  let some localScope := (library.names.declarations[component.index]!).memberScope | fail {} .invalidCore "component has no interface"
+  let some formalScope := (library.names.declarations[entity.index]!).memberScope | fail {} .invalidCore "entity has no interface"
+  let locals := interface library localScope kind
+  let formals := interface library formalScope kind
+  let mut result := []
+  for localId in locals do
+    let localDecl := library.names.declarations[localId.index]!
+    let some formal := formals.find? (fun id => (library.names.declarations[id.index]!).name.key == localDecl.name.key)
+      | fail localDecl.origin .invalidBinding "component interface has no same-named entity formal"
+    let source ← getObject localId
+    let target ← getObject formal
+    let a := (library.subtypes[source.subtype.index]!).base
+    let b := (library.subtypes[target.subtype.index]!).base
+    if a != b || (target.mode != .in_ && source.mode == .in_) then fail localDecl.origin .invalidBinding "component/entity interface type or mode mismatch"
+    result := result ++ [{
+      formal
+      selection := {type := b,subtype := some target.subtype,term := .reference formal}
+      actual := .expression {type := a,subtype := some source.subtype,term := .reference localId}
+      origin := localDecl.origin}]
+  for formal in formals do
+    if !result.any (·.formal == formal) then
+      let source ← getObject formal
+      let actual ← if let some value := source.initial then pure (Actual.default_ value)
+        else if kind == .generic_ || source.mode == .in_ then fail (← declaration formal).origin .invalidBinding "entity formal has no component association or default"
+        else pure .open_
+      result := result ++ [{formal,selection := {type := (library.subtypes[source.subtype.index]!).base,subtype := some source.subtype,term := .reference formal},actual,origin := (← declaration formal).origin}]
+  return result
+
+private def segment (statement : Statement) (position : Nat) : Build String := do
+  if let some label := statement.label then return (← declaration label).name.spelling
+  return s!"$concurrent{position}"
+
+private def selectionMatches (selection : InstantiationSelection) (label : Option DeclId) : Bool :=
+  match selection with | .all | .others => true | .labels labels => label.any labels.contains
+
+private def ruleFor (owner : InstanceId) (scope : ScopeId) (component : DeclId) (label : Option DeclId)
+    (rules : List BindingRule) : Build (Option BindingRule) := do
+  let design ← get
+  let mut applicable := []
+  for rule in rules do
+    if rule.scope == scope && rule.component == component && selectionMatches rule.selection label &&
+        configurationAncestorsMatch design owner rule.ancestors then
+      if ← configurationBlocksMatch design owner rule.blocks then applicable := applicable ++ [rule]
+  let explicit := applicable.filter (fun rule => rule.selection != .others)
+  if explicit.length > 1 then fail {} .invalidBinding "component instance has overlapping configuration bindings"
+  if let some rule := explicit.head? then return some rule
+  if applicable.length > 1 then fail {} .invalidBinding "component instance has multiple others bindings"
+  return applicable.head?
+
+private def mergeMap (primary additional : List Association) (ports : Bool) (origin : Origin) : Build (List Association) := do
+  let mut result := primary
+  for formal in (additional.map (·.formal)).eraseDups do
+    if ports && (primary.filter (·.formal == formal)).any (fun a => !a.wasOpen && a.actual != .open_) then
+      fail origin .invalidBinding "incremental binding cannot replace a non-open port association"
+    result := result.filter (·.formal != formal) ++ additional.filter (·.formal == formal)
+  return result
+
+private def componentBinding (owner : InstanceId) (reference : SourceRef) (component : DeclId) (label : Option DeclId) : Build (Option BindingRule) := do
+  let design ← get
+  let localRule ← ruleFor owner reference.scope component label design.program.bindingRules
+  let configurationRules := (design.instances[owner.index]!).configuration.bind (fun id => design.program.configurations.find? (·.declaration == id)) |>.map (·.rules) |>.getD []
+  let some configured ← ruleFor owner reference.scope component label configurationRules | return localRule
+  if let some primary := localRule then
+    if let some target := primary.target then
+      if configured.explicitOpen || configured.target.any (· != target) then fail configured.origin .invalidBinding "incremental entity aspect must preserve its primary binding"
+  let target ← if let some target := configured.target.orElse (fun _ => localRule.bind (·.target)) then pure (some target)
+    else if configured.explicitOpen || localRule.any (·.explicitOpen) then pure none
+    else pure ((← defaultEntity component).map (fun entity => Target.entity entity none))
+  if target.isNone then return some {configured with explicitOpen := true}
+  let some target := target | fail configured.origin .invalidCore "binding target is missing"
+  let entity ← match target with
+    | .entity id _ => pure id
+    | .configuration id =>
+      let some cfg := design.program.configurations.find? (·.declaration == id) | fail configured.origin .invalidCore "binding configuration is missing"
+      pure cfg.entity
+    | .component _ => fail configured.origin .invalidCore "invalid binding target"
+  let incremental := configured.incremental || localRule.any (fun r => !r.explicitOpen)
+  let generics ← if incremental then do
+      let base ← if let some values := localRule.bind (·.generics) then pure values else defaultMap component entity .generic_
+      if let some values := configured.generics then pure (some (← mergeMap base values false configured.origin)) else pure (some base)
+    else pure (configured.generics.orElse (fun _ => localRule.bind (·.generics)))
+  let ports ← if incremental then do
+      let base ← if let some values := localRule.bind (·.ports) then pure values else defaultMap component entity .port
+      if let some values := configured.ports then pure (some (← mergeMap base values true configured.origin)) else pure (some base)
+    else pure (configured.ports.orElse (fun _ => localRule.bind (·.ports)))
+  return some {configured with target := some target,generics,ports,explicitOpen := false}
+
+mutual
+private partial def entityInstance (parent : Option InstanceId) (caller : Option InstanceId) (path : String)
+    (entity : DeclId) (explicit : Option DeclId) (generics ports : List Association) (source : Option SourceRef)
+    (depth : Nat) (configuration : Option DeclId := none) : Build InstanceId := do
+  if depth == 0 then fail {} .recursiveHierarchy "hierarchy depth resource bound exceeded"
+  let architecture ← latestArchitecture entity explicit
+  let entityUnit ← unit entity
+  let architectureUnit ← unit architecture
+  let id ← newInstance {kind := .entity entity architecture,parent,lexicalParent := none,scopes := [entityUnit.scope,architectureUnit.scope],path,source,configuration}
+  let caller := caller.getD id
+  newInterface id entityUnit.scope caller .generic_ generics parent.isNone
+  newInterface id entityUnit.scope caller .port ports parent.isNone
+  locals id entityUnit.scope
+  locals id architectureUnit.scope
+  expandRegion id entityUnit.scope depth
+  expandRegion id architectureUnit.scope depth
+  return id
+
+private partial def expandRegion (owner : InstanceId) (scope : ScopeId) (depth : Nat) : Build Unit := do
+  let some region := (← get).program.regions.find? (·.scope == scope) | return
+  for (statement,position) in region.statements.zipIdx do
+    let reference : SourceRef := {scope,position}
+    let path := (← get).instances[owner.index]!.path ++ "." ++ (← segment statement position)
+    match statement.node with
+    | .process_ scope =>
+      let some body := (← get).program.behavior.bodies.find? (·.scope == scope) | fail statement.origin .invalidCore "process body was not analyzed"
+      let .process_ postponed sensitivity := body.owner | fail statement.origin .invalidCore "process body owner mismatch"
+      let id ← newInstance {kind := .process_,parent := some owner,lexicalParent := some owner,scopes := [scope],path,source := some reference}
+      locals id scope
+      let _ ← addProcess {owner := id,code := .body scope,postponed,sensitivity}
+      pure ()
+    | .equivalent code postponed guard =>
+      let _ ← addProcess {owner,code := .equivalent code guard,postponed,sensitivity := equivalentSensitivity (← library) code guard}
+      pure ()
+    | .instance template =>
+      match template.target with
+      | .entity entity architecture =>
+        let _ ← entityInstance (some owner) (some owner) path entity architecture template.generics template.ports (some reference) (depth-1)
+        pure ()
+      | .configuration configuration =>
+        let some cfg := (← get).program.configurations.find? (·.declaration == configuration) | fail statement.origin .invalidBinding "configuration does not exist"
+        let _ ← entityInstance (some owner) (some owner) path cfg.entity (some cfg.architecture) template.generics template.ports (some reference) (depth-1) (some configuration)
+        pure ()
+      | .component component =>
+        let source ← declaration component
+        let some scope := source.memberScope | fail statement.origin .invalidCore "component interface is absent"
+        let rule ← componentBinding owner reference component statement.label
+        let binding : Option Target ← if let some rule := rule then
+          if rule.explicitOpen then pure none
+          else if rule.target.isSome then pure rule.target
+          else do pure ((← defaultEntity component).map (fun entity => Target.entity entity none))
+        else do pure ((← defaultEntity component).map (fun entity => Target.entity entity none))
+        let kind := if binding.isSome then InstanceKind.component component else .unbound component
+        let id ← newInstance {kind,parent := some owner,lexicalParent := some owner,scopes := [scope],path,source := some reference}
+        newInterface id scope owner .generic_ template.generics
+        newInterface id scope owner .port template.ports
+        if let some binding := binding then
+          let (entity,architecture,configuration) ← match binding with
+            | .entity entity architecture => pure (entity,architecture,none)
+            | .configuration id =>
+              let some cfg := (← get).program.configurations.find? (·.declaration == id) | fail statement.origin .invalidBinding "binding configuration does not exist"
+              pure (cfg.entity,some cfg.architecture,some id)
+            | .component _ => fail statement.origin .invalidBinding "binding indication cannot select a component"
+          let generics ← if let some values := rule.bind (·.generics) then pure values else defaultMap component entity .generic_
+          let ports ← if let some values := rule.bind (·.ports) then pure values else defaultMap component entity .port
+          let _ ← entityInstance (some id) (some id) (path ++ ".$entity") entity architecture generics ports none (depth-1) configuration
+          pure ()
+    | .block_ scope generics ports guard =>
+      let id ← newInstance {kind := .block_,parent := some owner,lexicalParent := some owner,scopes := [scope],path,source := some reference,guard}
+      newInterface id scope owner .generic_ generics
+      newInterface id scope owner .port ports
+      locals id scope
+      expandRegion id scope (depth-1)
+    | .forGenerate scope parameter range =>
+      let bounds ← evaluateBounds (← get) owner range
+      let some length := bounds.length | fail statement.origin .invalidLiteral "generate bounds are not discrete"
+      if length > (← get).limits.maxInstances then fail statement.origin .recursiveHierarchy "generate exceeds instance resource bound"
+      let some first := rank? bounds.left | fail statement.origin .invalidLiteral "generate bounds are not discrete"
+      for offset in [:length] do
+        let index := if bounds.direction == .to then first+(offset : Int) else first-(offset : Int)
+        let value := match bounds.left with | .enumeration _ => Value.enumeration index.toNat | _ => .number (Rat.ofInt index)
+        let id ← newInstance {kind := .generate,parent := some owner,lexicalParent := some owner,scopes := [scope],path := path ++ s!"({index})",source := some reference,generateValue := some value}
+        let source ← getObject parameter
+        let subtype ← specialize (← get) owner source.subtype
+        let _ ← addObject id parameter subtype (some value)
+        locals id scope
+        expandRegion id scope (depth-1)
+    | .ifGenerate alternatives =>
+      for alternative in alternatives do
+        let selected ← if let some condition := alternative.condition then
+          pure ((← evaluate (← get) owner condition) == .enumeration 1) else pure true
+        if selected then
+          generateRegion owner alternative.scope path reference depth
+          break
+    | .caseGenerate selector alternatives =>
+      let value ← evaluate (← get) owner selector
+      let mut chosen := none
+      let mut otherwise := none
+      for alternative in alternatives do
+        for choice in alternative.choices do
+          if choice == .others then otherwise := some alternative.scope
+          else if ← choiceMatches owner value choice then chosen := some alternative.scope
+      let some scope := chosen.orElse (fun _ => otherwise) | fail statement.origin .invalidLiteral "case generate has no matching alternative"
+      generateRegion owner scope path reference depth
+
+private partial def generateRegion (owner : InstanceId) (scope : ScopeId) (path : String) (source : SourceRef) (depth : Nat) : Build Unit := do
+  let id ← newInstance {kind := .generate,parent := some owner,lexicalParent := some owner,scopes := [scope],path,source := some source}
+  locals id scope
+  expandRegion id scope (depth-1)
+
+private partial def choiceMatches (owner : InstanceId) (value : Value) (choice : Choice) : Build Bool := do
+  match choice with
+  | .others => return true
+  | .value expression => return (← evaluate (← get) owner expression) == value
+  | .range range =>
+    let bounds ← evaluateBounds (← get) owner range
+    let some a := rank? bounds.left | return false
+    let some b := rank? bounds.right | return false
+    let some n := rank? value | return false
+    return if bounds.direction == .to then a ≤ n && n ≤ b else b ≤ n && n ≤ a
+  | _ => return false
+end
+
+/-- Hierarchy construction; driver discovery and independent validation follow. -/
+def elaborateHierarchy (program : Program) (top : Top) (limits : Limits := {}) : Result Design := do
+  let library := program.behavior.library
+  let some logical := library.index.libraries.find? (·.name.key == top.library.toLower) | errorAt {} .unknownLibrary "top library does not exist"
+  let selected := library.index.units.find? (fun unit => [Units.Kind.entity,.configuration].contains unit.kind && unit.library == logical.declaration &&
+    (library.names.declarations[unit.declaration.index]!).name.key == (Names.Designator.identifier (.basic top.entity)).key)
+  let some selected := selected | errorAt {} .unresolvedName "top entity/configuration does not exist"
+  let cfg := program.configurations.find? (·.declaration == selected.declaration)
+  let entityId := cfg.map (·.entity) |>.getD selected.declaration
+  let some entity := library.index.units.find? (·.declaration == entityId) | errorAt {} .invalidCore "configuration entity is absent"
+  let explicit ← top.architecture.mapM fun name => do
+    let some unit := library.index.units.find? (fun unit => unit.kind == .architecture && unit.primary == some entity.declaration &&
+      (library.names.declarations[unit.declaration.index]!).name.key == (Names.Designator.identifier (.basic name)).key) | errorAt {} .unresolvedName "top architecture does not exist"
+    return unit.declaration
+  let mut generics := []
+  for (name,value) in top.generics do
+    let some formal := (interface library entity.scope .generic_).find? (fun id => (library.names.declarations[id.index]!).name.key == (Names.Designator.identifier (.basic name)).key)
+      | errorAt {} .invalidPortMap "top generic does not exist"
+    if generics.any (·.formal == formal) then errorAt {} .duplicate "duplicate top generic override"
+    let .object source ← Behavior.binding library formal | errorAt {} .invalidCore "top generic has no binding"
+    let type := (library.subtypes[source.subtype.index]!).base
+    if !valueHasType library 1024 type value then errorAt {} .typeMismatch "top generic value has a different type"
+    generics := generics ++ [{formal,selection := {type,term := .reference formal,subtype := some source.subtype},actual := .expression {type,term := .literal value},origin := {}}]
+  if cfg.isSome && top.architecture.isSome then errorAt {} .invalidBinding "a top configuration determines its architecture"
+  let explicit := (cfg.map (·.architecture)).orElse (fun _ => explicit)
+  let (_,design) ← (entityInstance none none top.entity entity.declaration explicit generics [] none limits.maxDepth (cfg.map (·.declaration))).run {program,top,limits,root := ⟨0⟩}
+  return design
+
+end LeanVHDL.ResolvedCore.Semantic.Concurrent

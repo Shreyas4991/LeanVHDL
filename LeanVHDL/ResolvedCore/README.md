@@ -1,0 +1,279 @@
+# Resolved core
+
+The target is full VHDL-2008, including testbenches. This folder separates source
+library/declaration analysis from hierarchy elaboration and from the concrete
+parser in `LeanVHDL/VHDLFrontEnd`. Full language support is not complete. Import
+`LeanVHDL.ResolvedCore` for the public API:
+
+## General concurrent analysis and elaboration
+
+`Semantic.Concurrent.analyzeFiles` checks all concurrent templates;
+`Semantic.Concurrent.elaborateFiles files top` returns an independently checked
+general hierarchy. This is separate from the older scalar API shown above.
+It specializes generics and subtype bounds; expands blocks and all three generate
+forms; binds entities/components/configurations; preserves process suspension and
+transaction delays; and checks scalar connections and signal sources at port
+boundaries. See [the concurrent-stage documentation](Semantic/Concurrent/README.md)
+for the data model, supported forms, limitations, and precise GHDL comparison rules.
+
+## General declaration and scope foundation
+
+`indexFiles : List SourceFile → Result Units.Index` collects library units and
+nested declaration regions without selecting a top or instantiating a circuit.
+It supports logical libraries, packages and bodies, entities/architectures,
+context declarations/references, use clauses, generic/port/parameter names,
+subprogram regions, process locals, record fields, enumeration literals,
+physical units, and loop/generate regions. Source bodies, initializers, type
+marks, and symbolic generic defaults remain in their CSTs for later analysis.
+Package/context dependencies are traversed explicitly and dependency cycles
+produce diagnostics. Architecture names are scoped to their primary entities;
+equal primary names in different logical libraries remain distinct. Collection
+is dependency-driven rather than tied to the source-list order. This is not
+simulation of VHDL's incremental library replacement/reanalysis rules.
+
+`Names.Environment` is independent of the old instance/object tables. It uses
+stable `DeclId`/`ScopeId` references and structured name designators, including
+operator symbols and case-sensitive character literals. Extended identifiers
+are never split at embedded dots. Lookup handles lexical hiding, overload
+profiles, selected names, direct/use visibility, ambiguity, and nominal-type
+profile selection. Pending overload profiles are explicit and cannot be guessed.
+Visibility points preserve declaration order, including enclosing declarations
+visible when a nested scope opens. All names in a grouped declaration share the
+same visibility point for their initializer. Package use clauses are not
+implicitly re-exported as package members.
+
+`Units.Index.validate` checks the index's references, ownership, unit links,
+source spans, and visibility points. `Units.Index.pending` lists overload profiles
+and unit bodies still requiring semantic analysis. **Indexing success is not
+successful type checking or elaboration.** In particular, indexing a file/access
+or user type declaration does not yet establish its semantic legality. Package
+instances, nested package completion, and syntax not accepted by the existing
+parser still report unsupported diagnostics. The bootstrap package interfaces
+are currently supplied by the scalar prelude; replacing those with ordinary
+analyzed standard-library sources remains future work.
+
+The [test fixtures](Tests/Fixtures.lean) include a package body, nested scopes and a waiting process.
+
+The existing scalar pipeline now carries this index in `Analysis.unitIndex` and
+also exposes separate entry points:
+
+```lean
+-- analyze files : Result Analysis             -- existing scalar interface pass
+-- elaborateAnalyzed analysis top : Result CheckedDesign
+```
+
+One scalar analysis can be reused for several top/architecture selections. The
+new general semantic pass below consumes the same source index. The scalar pass
+still resolves architecture/process expressions per instantiated hierarchy; it
+has not yet been replaced by general behavioral analysis.
+
+## General type/subtype and expression analysis
+
+`Semantic.analyzeFiles : List SourceFile → Result Semantic.Library` resolves
+declarations without selecting a top or instantiating hardware.
+`Semantic.analyzeIndex` reuses an existing index. `Semantic.analyzeCheckedFiles`
+returns a `CheckedLibrary` carrying evidence that the independent validator
+accepted the result. Import `LeanVHDL.ResolvedCore` for these APIs.
+
+```lean
+open LeanVHDL.ResolvedCore
+-- Semantic.analyzeCheckedFiles files : Result Semantic.CheckedLibrary
+-- Semantic.analyzeExpression library point expressionCST expectedSubtype
+--   : Result (Semantic.Expr × Semantic.Library)
+-- Semantic.analyzeSubtype library point subtypeCST
+--   : Result (SubtypeId × Semantic.Library)
+```
+
+Expression/subtype queries return an updated library because inferred bounds can
+create new constrained subtypes. Use a `Names.Point` from the indexed source
+region, such as `Region.statementsAt`, to preserve lexical visibility. The typed
+name environment is `library.names`; `library.index.names` is the original index
+and still contains pending profiles. `library.pendingBodies` conservatively lists
+unit bodies awaiting the statement pass. Passing declaration analysis does not
+assert that their statements are legal or executable.
+
+Implemented declaration/expression analysis includes:
+
+- Nominal enumerations, integer/real and physical types, scaled physical units,
+  constrained/unconstrained arrays, records, access types, and unopened file
+  objects. Incomplete types can be completed for access-mediated recursion.
+- Separate base types, first subtypes, constraints, inherited resolution
+  descriptors, and explicit scalar resolution-function indications. Intermediate arithmetic uses base subtypes. Array bounds retain
+  their direction and expressions; generic defaults are never substituted as
+  actual generic values. Constants can infer array bounds from their initializer.
+- Object classes and modes; subprogram parameter/result profiles and defaults;
+  matching subprogram specifications to bodies in the same region or package
+  body; package members and multiple logical libraries.
+- Contextual numeric/character/string and basic B/O/X bit-string literals;
+  predefined and user overload selection; positional/named/default calls;
+  qualification and related-type conversions; field selection, explicit/implicit
+  access dereference, indexing, slicing, allocators, record aggregates, and
+  one-dimensional array aggregates. Static named array choices are checked for
+  overlap and constrained-range coverage.
+- Scalar/array bound attributes, discrete position/successor attributes,
+  image/value attribute typing, and selected signal history attributes. Signal
+  attributes remain dynamic. Constant evaluation supports the implemented pure
+  primitives and static selections, with exact rational arithmetic. User function
+  bodies and image/value conversion are not evaluated.
+
+`Semantic.Expr` refers to source `DeclId`s, with nominal type, optional subtype,
+source origin, staticness, and selected callable references. It does not contain
+instance-specific object IDs. A required dynamic subtype check remains explicit
+as `Term.checkSubtype`; a symbolic bound is not discarded because it cannot yet
+be evaluated. `Semantic.validateLibrary` and `validateExpression` independently
+check references, nominal typing, signatures, composite shapes, resolution
+references, static constraints, and value recursion boundaries. Their executable
+checks have explicit resource/depth limits. `CheckedLibrary.wellTyped` proves
+acceptance by this stage-specific checker; it is not a proof of full VHDL legality
+or of semantic preservation of analysis.
+
+This is a general source-level pass under active development, with explicit
+unsupported diagnostics. Remaining work includes protected/shared types, package
+instantiation and generic subprogram/package interfaces, element/record resolution
+indications, record constraints, multidimensional aggregates,
+explicit-length/signed bit strings, deferred constants, file opening interfaces,
+and remaining statement forms described below. Some named aggregates and
+attributes type-check without a constant value being available. Standard/1164
+interfaces are bootstrapped; numeric_std bodies and arithmetic are not supplied.
+Real/physical constant arithmetic is exact rational analysis, not a floating-point
+or quantized physical-time simulator. Builtin integer/natural/positive use the
+current fixed bounds; user numeric base types do not model implementation-specific
+finite ranges. These choices remain to be parameterized for execution semantics.
+
+## Sequential behavior and testbench analysis
+
+`Semantic.Behavior.analyzeFiles : List SourceFile → Result CheckedProgram`
+performs declaration analysis and checks every process and subprogram statement
+body. `Behavior.analyzeLibrary` reuses an already typed library. The result owns
+an updated declaration library plus source-level `Body`/`Statement` trees; it
+requires neither a selected top nor a synthesized circuit.
+
+```lean
+open LeanVHDL.ResolvedCore
+-- Semantic.Behavior.analyzeFiles files
+--   : Result Semantic.Behavior.CheckedProgram
+```
+
+Supported statements include variable/signal assignments, conditional and
+selected assignments, force/release, if/elsif/else, ordinary case, for/while/plain
+loops, labelled next/exit, return, procedure calls with named/default actuals,
+wait/on/until/for, assertions, reports, and null. Discrete loop ranges can be
+subtypes or constrained `'range`/`'reverse_range` attributes. Postponed process
+metadata and process sensitivity are retained. Transactions retain value/null,
+`after`, transport/inertial mode, and explicit rejection time; dynamic delays
+remain expressions. Case analysis checks disjointness and coverage with intervals
+for scalars and cardinality for constrained enumeration arrays.
+
+The independent `Behavior.validateProgram` checks body coverage, types, writable
+target classes and modes, loop ownership, return kinds, sensitivity signal names,
+static delay order/rejection constraints, guarded-signal disconnection, and both
+direct and transitive suspension restrictions. Pure-function analysis checks
+nonconstant captures and impure calls, including effects through analyzed
+procedures. Impure functions can read/write external signals. A call to an absent
+procedure body does not establish that a sensitive process cannot suspend.
+`CheckedProgram.wellTyped` proves acceptance by this bounded, executable checker;
+it does not prove correspondence to the source or full standard conformance.
+
+`Program.pendingConcurrent` explicitly retains concurrent regions awaiting
+analysis. `Library.pendingBodies` still describes the declaration-only stage;
+consult the `Program` for analyzed sequential regions. No concurrent region is
+silently marked checked by the sequential pass. General component/entity binding,
+generic/generate elaboration, aggregate assignment targets, matching case/select,
+protected/shared state, external names, file opening/I/O, and standard-library
+bodies remain unfinished. There is no Lean event scheduler or waveform generation
+yet. The existing scalar hierarchy path remains available independently.
+
+The behavioral and concurrent tests share a testbench with a suspending procedure and delayed signal assignments.
+
+## Representation
+
+| File | Role |
+| --- | --- |
+| `Names.lean` | General declarations, regions, lexical points, imports, and overload lookup |
+| `Units.lean` | Source-level library units, declaration sites, pending analysis tasks, index validation |
+| `Index.lean` | Library-unit collection, dependencies, contexts, and nested declaration indexing |
+| `SourceView.lean` | Shared source-tree access and diagnostics |
+| `Semantic/Model.lean` | Source-level nominal types, subtypes, declarations, and typed expressions |
+| `Semantic/Analyze.lean` | General declaration, subtype, profile, and expression analysis |
+| `Semantic/Eval.lean` | Exact static evaluation and subtype membership checks |
+| `Semantic/Validate.lean` | Independent typed-library/expression checker and `CheckedLibrary` |
+| `Semantic/Behavior/Model.lean` | Typed statements, loops, suspension, transactions, and source bodies |
+| `Semantic/Behavior/Analyze.lean` | Process/subprogram body analysis and procedure calls |
+| `Semantic/Behavior/Validate.lean` | Body invariants, case coverage, purity/suspension effects, and `CheckedProgram` |
+| `Tests/Semantic.lean` | General semantic acceptance/rejection and corruption regressions |
+| `Basic.lean` | Typed reference IDs, type/subtype and overload tables, typed expressions, objects, processes, drivers, instances, bindings, source locations |
+| `Logic.lean` | Nine-valued scalar IEEE 1164 logic, resolution, and edge predicates |
+| `Prelude.lean` | Scalar STANDARD/1164 signatures, pure primitive evaluation, exact TIME units |
+| `Analyze.lean` | Library/use visibility, design-unit collection, scalar interfaces |
+| `Resolve.lean` | Object lookup, contextual literal typing, overload selection, attributes, locally static evaluation |
+| `Elaborate.lean` | Component/direct-entity binding, port maps, hierarchy expansion, statement resolution, driver allocation |
+| `Validate.lean` | Independent executable invariant checker and `CheckedDesign` |
+| `API.lean` | Checked elaboration entry points and diagnostic rendering |
+| `Tests.lean` | Whole-design, accepted/rejected fixture, standard-logic, and corruption tests |
+
+A `Design` owns tables of types, subtypes, subprograms, objects, instances,
+processes, and drivers. Every core expression carries a base type and source
+origin. Object declarations retain subtype constraints and resolution functions.
+Names become typed IDs; calls identify a selected overload. Direct port-to-signal
+bindings retain both the binding expression and an alias to the enclosing signal.
+`canonicalObject` follows these connections to identify the enclosing net.
+
+Statements contain signal schedules, variable writes, Boolean branches, or null.
+Each process/target pair owns one driver, shared by all its assignment branches.
+Waveforms preserve value expressions, exact delay expressions, transport/inertial
+mode, and explicit rejection times. TIME literals normalize to integer
+femtoseconds, without floating point. Finer-than-femtosecond literals are rejected;
+dynamic timing expressions remain expressions and require runtime checks later.
+Source delays are behavioral VHDL data, **not** assumed physical port-pair delays.
+
+`validate` checks table references, the fixed builtin environment, expression and
+statement types, ownership and scope, preorder hierarchy, bindings and aliases,
+static delay ordering/rejection constraints, and multiple drivers on unresolved
+canonical nets. Recursive expression/statement checks have a depth limit of 1024.
+`CheckedDesign.wellFormed` proves that this checker accepted the design. It is not
+a proof that elaboration implements every VHDL rule or that a circuit satisfies a
+timing property. More detailed boundary-resolution semantics belong to the later
+signal-history interpretation.
+
+## Current scalar elaboration subset
+
+Supported constructs include scalar Boolean/bit/logic/integer/TIME ports and
+objects; locally static initializers/constants; scalar standard operators;
+`rising_edge`, `falling_edge`, `'event`, and `'last_value`; component and direct
+entity instantiation; positional/named/open/default port associations; ordinary
+processes with sensitivity lists or `all`; if/elsif/else; conditional and simple
+signal assignments; variable assignment; and null. Output ports can be read, as
+in VHDL-2008. Signal parameters require actual signal names. Scalar IEEE semantics
+include weak levels, unknowns, and the single-driver `'-'` resolution exception.
+Integers are mathematical Lean integers; `natural` and `positive` use explicit
+bounds through 2147483647. This is not a selectable machine-integer model.
+
+`std.standard` and the supported scalar part of `ieee.std_logic_1164` have explicit
+signatures and meanings. `ieee.numeric_std` is recognized as an interface-only
+import; its arithmetic exports are not implemented. The import is never treated
+as evidence that an unsupported operation exists.
+
+Arrays/vectors, generics/generates, user packages/subprograms/types, configurations,
+wait/loop/case statements, postponed/guarded/force/release assignments, and other
+unsupported constructs produce diagnostics. Component port defaults are also
+rejected; direct entity defaults are supported. The scalar elaborator currently
+supports the `work` design library; the general index supports multiple logical
+libraries. All scalar interfaces are analyzed; only architectures reachable from
+the selected top have their bodies resolved. The frontend accepts a broader syntax
+than this first semantic implementation.
+
+## Validation and next stage
+
+```sh
+lake exe semantic_tests
+lake exe behavior_tests
+lake exe concurrent_tests
+lake exe resolved_core_tests
+lake exe frontend_tests
+lake build
+# Optional: compare declaration fixtures and scalar truth tables with GHDL
+python3 LeanVHDL/ResolvedCore/Tests/GhdlSemantic.py
+python3 LeanVHDL/ResolvedCore/Tests/GhdlBehavior.py
+python3 LeanVHDL/ResolvedCore/Tests/GhdlConcurrent.py
+python3 LeanVHDL/ResolvedCore/Tests/GhdlScalar.py
+```

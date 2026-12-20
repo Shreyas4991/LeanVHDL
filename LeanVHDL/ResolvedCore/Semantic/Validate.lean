@@ -1,0 +1,347 @@
+/-
+Copyright (c) 2026 CircleanN Authors.
+Authors: CircleanN Authors
+SPDX-License-Identifier: GPL-3.0-only
+
+This file is part of LeanVHDL and is licensed under the GNU General Public
+License v3.0. See LICENSE in the project root for the full license text.
+-/
+
+import LeanVHDL.ResolvedCore.Semantic.Eval
+
+namespace LeanVHDL.ResolvedCore.Semantic
+
+private def require (condition : Bool) (message : String) (origin : Origin := {}) : Result Unit :=
+  if condition then .ok () else errorAt origin .invalidCore message
+private def getType (library : Library) (id : TypeId) : Result NominalType :=
+  match library.types[id.index]? with | some t => .ok t | none => errorAt {} .invalidCore "invalid semantic type reference"
+private def getSubtype (library : Library) (id : SubtypeId) : Result Subtype :=
+  match library.subtypes[id.index]? with | some t => .ok t | none => errorAt {} .invalidCore "invalid semantic subtype reference"
+private def getBinding (library : Library) (id : DeclId) : Result Binding :=
+  match library.bindings[id.index]?.join with | some b => .ok b | none => errorAt {} .invalidCore "invalid semantic declaration binding"
+
+def valueHasType (library : Library) : Nat → TypeId → Value → Bool
+  | 0, _, _ => false
+  | fuel+1, type, value =>
+    match (library.types[type.index]?).map NominalType.shape, value with
+    | some (.enumeration literals), .enumeration n => n < literals.length
+    | some .integer, .number n | some .universalInteger, .number n => n.den == 1
+    | some .real, .number _ | some .universalReal, .number _ | some (.physical _), .number _ => true
+    | some (.array _ element), .array values =>
+      (library.subtypes[element.index]?).any (fun s => values.all (valueHasType library fuel s.base))
+    | some (.record fields), .record values => fields.length == values.length &&
+      (fields.zip values).all (fun ((_,sid),value) => (library.subtypes[sid.index]?).any (fun s => valueHasType library fuel s.base value))
+    | some (.access _), .null_ => true
+    | _, _ => false
+
+/-- Only the explicitly supplied STD.ENV termination procedures are trusted
+external procedure effects; user declarations cannot acquire this status. -/
+def environmentProcedure (library : Library) (id : DeclId) : Bool := Id.run do
+  let some d := library.names.declarations[id.index]? | return false
+  if d.kind != .procedure || !["id:finish","id:stop"].contains d.name.key then return false
+  return library.index.externalPackages.any fun pkg =>
+    (library.names.declarations[pkg.index]?).any fun p => p.name.key == "id:env" && p.memberScope == some d.scope &&
+      library.index.libraries.any (fun l => l.name.key == "std" && l.scope == p.scope)
+
+private def primitiveSignature (library : Library) (op : String) (args : List TypeId) (result : TypeId) : Bool :=
+  let same := args.all (· == result)
+  let numericResult := numeric library result
+  let physical (id : TypeId) := match (library.types[id.index]?).map NominalType.shape with | some (.physical _) => true | _ => false
+  if ["=", "/=", "<", "<=", ">", ">="].contains op then
+    match args with
+    | [a,b] => result == Builtin.boolean && a == b
+    | _ => false
+  else if ["+", "-", "abs"].contains op then
+    (numericResult || physical result) && same && (args.length == 1 || (op != "abs" && args.length == 2))
+  else if ["mod", "rem"].contains op then integral library result && same && args.length == 2
+  else if op == "**" then
+    match args with | [a,b] => a == result && numericResult && integral library b | _ => false
+  else if ["*", "/"].contains op then
+    match args with
+    | [a,b] => (numericResult && same) ||
+      (physical result && ((a == result && numeric library b) || (op == "*" && b == result && numeric library a))) ||
+      (op == "/" && result == Builtin.universalInteger && a == b && physical a)
+    | _ => false
+  else if ["not", "and", "or", "nand", "nor", "xor", "xnor"].contains op then
+    let logical := [Builtin.boolean, Builtin.bit, Builtin.logic].contains result ||
+      match (library.types[result.index]?).map NominalType.shape with
+      | some (.array [_] element) => (library.subtypes[element.index]?).any (fun s => [Builtin.boolean, Builtin.bit, Builtin.logic].contains s.base)
+      | _ => false
+    logical && same && args.length == (if op == "not" then 1 else 2)
+  else if op == "&" then
+    match (library.types[result.index]?).map NominalType.shape with
+    | some (.array [_] element) => (library.subtypes[element.index]?).any (fun s => args.length == 2 && args.all (fun a => a == result || a == s.base))
+    | _ => false
+  else if ["rising_edge", "falling_edge"].contains op then args == [Builtin.logic] && result == Builtin.boolean
+  else if op == "resolved" then args == [Builtin.logicVector] && result == Builtin.logic
+  else false
+
+private def noValueCycle (library : Library) : Nat → List TypeId → TypeId → Bool
+  | 0, _, _ => false
+  | fuel+1, path, id =>
+    if path.contains id then false else
+    match (library.types[id.index]?).map NominalType.shape with
+    | some (.array _ element) => (library.subtypes[element.index]?).any (fun s => noValueCycle library fuel (id::path) s.base)
+    | some (.record fields) => fields.all (fun (_,sid) => (library.subtypes[sid.index]?).any (fun s => noValueCycle library fuel (id::path) s.base))
+    | some _ => true
+    | none => false
+
+private def validateResolution (library : Library) : Nat → TypeId → Resolution → Result Unit
+  | 0, _, _ => errorAt {} .invalidCore "resolution exceeds validation depth"
+  | fuel+1, target, resolution => do
+    match resolution with
+    | .function_ id =>
+      let .callable signature ← getBinding library id | errorAt {} .invalidCore "resolver is not a function"
+      let [formal] := signature.parameters | errorAt {} .invalidCore "resolver must have one parameter"
+      let some result := signature.result | errorAt {} .invalidCore "resolver has no result"
+      require (signature.pure_ && formal.class_ == .constant && formal.mode == .in_ && (← getSubtype library result).base == target) "invalid resolver result or parameter class"
+      let .array [_] element := (← getType library (← getSubtype library formal.subtype).base).shape | errorAt {} .invalidCore "resolver input is not a one-dimensional array"
+      require ((← getSubtype library element).base == target) "resolver input element mismatch"
+    | .element child =>
+      let .array _ element := (← getType library target).shape | errorAt {} .invalidCore "element resolution on non-array"
+      validateResolution library fuel (← getSubtype library element).base child
+    | .record fields =>
+      let .record members := (← getType library target).shape | errorAt {} .invalidCore "field resolution on non-record"
+      require ((fields.map Prod.fst).eraseDups.length == fields.length) "duplicate resolved fields"
+      for (field, child) in fields do
+        let some (_,sid) := members.find? (fun (id,_) => id == field) | errorAt {} .invalidCore "resolved field not in record"
+        validateResolution library fuel (← getSubtype library sid).base child
+
+/-- Reference and typing validation of resolved expressions, independent of source parsing. -/
+def validateExpression (library : Library) : Nat → Expr → Result Unit
+  | 0, expr => errorAt expr.origin .invalidCore "expression exceeds validation depth"
+  | fuel+1, expr => do
+    let type ← getType library expr.type
+    if let some sid := expr.subtype then require ((← getSubtype library sid).base == expr.type) "expression subtype/base mismatch" expr.origin
+    match expr.term with
+    | .literal value => require (valueHasType library 1024 expr.type value) "literal/type mismatch" expr.origin
+    | .reference id =>
+      match ← getBinding library id with
+      | .object object => require ((← getSubtype library object.subtype).base == expr.type) "object reference/type mismatch" expr.origin
+      | .enumeration t _ | .unit t _ => require (t == expr.type) "literal declaration/type mismatch" expr.origin
+      | _ => errorAt expr.origin .invalidCore "reference is not a value declaration"
+    | .call callee args =>
+      for arg in args do validateExpression library fuel arg
+      match callee with
+      | .declaration id =>
+        let .callable signature ← getBinding library id | errorAt expr.origin .invalidCore "callee is not a subprogram"
+        let some result := signature.result | errorAt expr.origin .invalidCore "procedure used as expression"
+        require (signature.parameters.length == args.length && (← getSubtype library result).base == expr.type) "call result/arity mismatch" expr.origin
+        for (formal,actual) in signature.parameters.zip args do
+          require ((← getSubtype library formal.subtype).base == actual.type) "call actual/formal nominal type mismatch" actual.origin
+          if [.signal, .variable, .file].contains formal.class_ then
+            let some id := denotedObject actual | errorAt actual.origin .invalidCore "signal actual is not a name"
+            let .object object ← getBinding library id | errorAt actual.origin .invalidCore "signal actual is not an object"
+            require (object.parameterClass.getD object.class_ == formal.class_) "signal actual is not a signal" actual.origin
+      | .primitive op =>
+        require (["+", "-", "*", "/", "mod", "rem", "abs", "**", "=", "/=", "<", "<=", ">", ">="].contains op &&
+          ([Builtin.universalInteger, Builtin.universalReal].contains expr.type || (expr.type == Builtin.boolean && ["=", "/=", "<", "<=", ">", ">="].contains op)) && !args.isEmpty && args.length ≤ 2 &&
+          args.all (fun a => [Builtin.universalInteger, Builtin.universalReal].contains a.type)) "invalid universal primitive call" expr.origin
+      if let .primitive op := callee then
+        require (primitiveSignature library op (args.map (·.type)) expr.type) "universal primitive signature mismatch" expr.origin
+    | .dereference base =>
+      validateExpression library fuel base
+      let .access sid := (← getType library base.type).shape | errorAt expr.origin .invalidCore "dereference of non-access value"
+      require ((← getSubtype library sid).base == expr.type) "dereference type mismatch" expr.origin
+    | .field base id =>
+      validateExpression library fuel base
+      let .record fields := (← getType library base.type).shape | errorAt expr.origin .invalidCore "field selected from non-record"
+      let some (_, sid) := fields.find? (fun (field,_) => field == id) | errorAt expr.origin .invalidCore "field does not belong to record"
+      require ((← getSubtype library sid).base == expr.type) "field result/type mismatch" expr.origin
+    | .index base indices =>
+      validateExpression library fuel base
+      let .array dimensions element := (← getType library base.type).shape | errorAt expr.origin .invalidCore "index of non-array"
+      require (dimensions.length == indices.length && (← getSubtype library element).base == expr.type) "index result/arity mismatch" expr.origin
+      for (sid,index) in dimensions.zip indices do
+        validateExpression library fuel index
+        require ((← getSubtype library sid).base == index.type) "array index/type mismatch" index.origin
+    | .slice base range =>
+      validateExpression library fuel base
+      let .array indices _ := (← getType library base.type).shape | errorAt expr.origin .invalidCore "slice of non-array"
+      require (indices.length == 1 && expr.type == base.type) "invalid slice result" expr.origin
+      validateExpression library fuel range.left
+      validateExpression library fuel range.right
+      require (range.left.type == range.right.type && range.left.type == (← getSubtype library indices[0]!).base) "slice bound/type mismatch" expr.origin
+    | .aggregate items =>
+      match type.shape with
+      | .record fields =>
+        require (fields.length == items.length) "record aggregate coverage mismatch" expr.origin
+        for ((field,sid), item) in fields.zip items do
+          require (item.choices == [.field field] && item.value.type == (← getSubtype library sid).base) "record aggregate field/type mismatch" expr.origin
+          validateExpression library fuel item.value
+      | .array indices element =>
+        require (indices.length == 1) "unsupported multidimensional aggregate" expr.origin
+        for item in items do
+          require (item.value.type == (← getSubtype library element).base) "array aggregate element/type mismatch" item.value.origin
+          validateExpression library fuel item.value
+          for choice in item.choices do
+            match choice with
+            | .others => pure ()
+            | .field _ => errorAt expr.origin .invalidCore "record field in array aggregate"
+            | .value value =>
+              validateExpression library fuel value
+              require (value.type == (← getSubtype library indices[0]!).base) "aggregate choice/type mismatch" value.origin
+            | .range range =>
+              validateExpression library fuel range.left
+              validateExpression library fuel range.right
+              require (range.left.type == range.right.type && range.left.type == (← getSubtype library indices[0]!).base) "aggregate range/type mismatch" expr.origin
+      | _ => errorAt expr.origin .invalidCore "aggregate has a scalar type"
+    | .qualify sid value | .checkSubtype sid value =>
+      validateExpression library fuel value
+      require ((← getSubtype library sid).base == expr.type && value.type == expr.type) "qualification/type mismatch" expr.origin
+    | .convert target value =>
+      validateExpression library fuel value
+      require (target == expr.type) "conversion target mismatch" expr.origin
+      let related ← if value.type == target || (numeric library target && numeric library value.type) then pure true else
+        match type.shape, (← getType library value.type).shape with
+        | .array dims elem, .array otherDims otherElem => pure (dims.length == otherDims.length && (← getSubtype library elem).base == (← getSubtype library otherElem).base)
+        | _, _ => pure false
+      require related "invalid conversion between unrelated types" expr.origin
+    | .attribute_ base name args =>
+      let sid ← match base with
+        | .value value =>
+          validateExpression library fuel value
+          let some sid := value.subtype | errorAt expr.origin .invalidCore "attribute prefix lacks a subtype"
+          pure sid
+        | .subtype sid => pure sid
+      let context ← getSubtype library sid
+      let shape := (← getType library context.base).shape
+      for arg in args do validateExpression library fuel arg
+      if ["event", "active", "stable", "quiet", "last_value", "driving_value"].contains name then
+        let .value value := base | errorAt expr.origin .invalidCore "signal attribute has a type prefix"
+        let some id := denotedObject value | errorAt expr.origin .invalidCore "signal attribute prefix is not an object"
+        let .object object ← getBinding library id | errorAt expr.origin .invalidCore "signal attribute prefix is not an object"
+        require (object.parameterClass.getD object.class_ == .signal) "signal attribute prefix is not a signal" expr.origin
+        require (expr.type == (if ["last_value", "driving_value"].contains name then context.base else Builtin.boolean)) "signal attribute result mismatch" expr.origin
+        require (if ["stable", "quiet"].contains name then args.length ≤ 1 && args.all (·.type == Builtin.time) else args.isEmpty) "signal attribute argument mismatch" expr.origin
+      else if ["left", "right", "high", "low", "length", "ascending"].contains name then
+        let boundType ← match shape with
+          | .array indices _ =>
+            require (args.length ≤ 1 && args.all (·.type == Builtin.integer)) "array attribute dimension argument mismatch" expr.origin
+            let dimension ← match args with
+              | [] => pure 0
+              | [arg] =>
+                let some n := staticValue library arg >>= rank? | errorAt expr.origin .invalidCore "array attribute dimension is not static"
+                require (n > 0 && n ≤ indices.length) "array attribute dimension out of range" expr.origin
+                pure (n.toNat-1)
+              | _ => errorAt expr.origin .invalidCore "too many array attribute arguments"
+            pure (← getSubtype library indices[dimension]!).base
+          | _ =>
+            require (scalar library context.base && name != "length" && args.isEmpty) "invalid scalar bound attribute" expr.origin
+            pure context.base
+        require (expr.type == (if name == "length" then Builtin.integer else if name == "ascending" then Builtin.boolean else boundType)) "bound attribute result mismatch" expr.origin
+      else if ["pos", "val", "succ", "pred", "leftof", "rightof", "image", "value"].contains name then
+        let .subtype _ := base | errorAt expr.origin .invalidCore "function attribute requires a subtype prefix"
+        require (scalar library context.base && (["image", "value"].contains name || discrete library context.base)) "function attribute prefix mismatch" expr.origin
+        require (args.length == 1 && args.all (·.type == (if name == "val" then Builtin.integer else if name == "value" then Builtin.string else context.base))) "function attribute argument mismatch" expr.origin
+        require (expr.type == (if name == "pos" then Builtin.integer else if name == "image" then Builtin.string else context.base)) "function attribute result mismatch" expr.origin
+      else errorAt expr.origin .invalidCore "unrecognized analyzed attribute"
+    | .allocate sid initial =>
+      let .access designated := type.shape | errorAt expr.origin .invalidCore "allocator has non-access type"
+      require ((← getSubtype library designated).base == (← getSubtype library sid).base) "allocator designated type mismatch" expr.origin
+      if let some value := initial then
+        validateExpression library fuel value
+        require (value.type == (← getSubtype library sid).base) "allocator initialization/type mismatch" expr.origin
+    if let some sid := expr.subtype then
+      if let some value := staticValue library expr then require (valueFits library (← getSubtype library sid) value) "static value violates expression subtype" expr.origin
+
+/-- Validate analyzed declaration/type tables. Statement bodies may remain pending. -/
+def validateLibrary (library : Library) : Result Unit := do
+  library.index.validate
+  library.names.validate
+  require (library.bindings.size == library.names.declarations.size) "binding table size mismatch"
+  for n in [:library.types.size] do
+    let type := library.types[n]!
+    require (noValueCycle library (library.types.size+1) [] ⟨n⟩) "recursive composite type without an access boundary"
+    require ((← getSubtype library type.firstSubtype).base == ⟨n⟩ && (← getSubtype library type.baseSubtype).base == ⟨n⟩) "first subtype has different nominal identity"
+    match type.shape with
+    | .incomplete => errorAt {} .invalidCore "uncompleted semantic type"
+    | .enumeration literals => require (!literals.isEmpty && (literals.map (·.key)).eraseDups.length == literals.length) "invalid enumeration literals"
+    | .integer | .real | .universalInteger | .universalReal => pure ()
+    | .physical units =>
+      for unit in units do
+        require (unit.scale > 0 && unit.scale.den == 1) "invalid physical unit scale"
+        let .unit owner scale ← getBinding library unit.declaration | errorAt {} .invalidCore "physical unit declaration has no binding"
+        require (owner == ⟨n⟩ && scale == unit.scale) "physical unit owner/scale mismatch"
+    | .array indices element =>
+      require (!indices.isEmpty) "array has no index dimensions"
+      for sid in indices do require (discrete library (← getSubtype library sid).base) "non-discrete array index type"
+      let _ ← getSubtype library element
+      pure ()
+    | .record fields =>
+      require (!fields.isEmpty) "empty record type"
+      require ((fields.map Prod.fst).eraseDups.length == fields.length) "duplicate record fields"
+      for (field,sid) in fields do
+        let .object object ← getBinding library field | errorAt {} .invalidCore "record field has no object binding"
+        require (object.class_ == .field && object.subtype == sid) "record field/subtype mismatch"
+    | .access sid | .file sid => let _ ← getSubtype library sid; pure ()
+  for subtype in library.subtypes do
+    let type ← getType library subtype.base
+    if let some resolution := subtype.resolution then validateResolution library 1024 subtype.base resolution
+    match subtype.constraint with
+    | .none => pure ()
+    | .scalar range =>
+      let boundsCompatible := range.left.type == subtype.base ||
+        (integral library subtype.base && integral library range.left.type) ||
+        ((numeric library subtype.base && !integral library subtype.base) && numeric library range.left.type) ||
+        (match type.shape with | .physical _ => integral library range.left.type | _ => false)
+      require (scalar library subtype.base && range.left.type == range.right.type && boundsCompatible) "invalid scalar constraint"
+      validateExpression library 1024 range.left
+      validateExpression library 1024 range.right
+    | .array ranges =>
+      let .array indices _ := type.shape | errorAt {} .invalidCore "array constraint on non-array"
+      require (ranges.length == indices.length) "array constraint dimension mismatch"
+      for (range,index) in ranges.zip indices do
+        if let some range := range then
+          validateExpression library 1024 range.left
+          validateExpression library 1024 range.right
+          require (range.left.type == range.right.type && (range.left.type == (← getSubtype library index).base || (range.left.type == Builtin.universalInteger && integral library (← getSubtype library index).base))) "array constraint bound/type mismatch"
+    | .record fields => for (_,sid) in fields do let _ ← getSubtype library sid; pure ()
+  for n in [:library.bindings.size] do
+    let d := library.names.declarations[n]!
+    require (d.signature != .pending) "unresolved overload profile in typed library" d.origin
+    if let some binding := library.bindings[n]! then
+      match binding with
+      | .subtype sid => let _ ← getSubtype library sid; pure ()
+      | .object object =>
+        let subtype ← getSubtype library object.subtype
+        if let some initial := object.initial then
+          validateExpression library 1024 initial
+          require (initial.type == subtype.base) "initializer/object type mismatch" initial.origin
+          if let some value := staticValue library initial then require (valueFits library subtype value) "initializer violates object subtype" initial.origin
+      | .enumeration type position => require (valueHasType library 1024 type (.enumeration position)) "invalid enumeration binding" d.origin
+      | .unit type _ => let .physical _ := (← getType library type).shape | errorAt d.origin .invalidCore "unit has non-physical type"
+      | .alias_ target => let _ ← getBinding library target; pure ()
+      | .callable signature =>
+        if d.signature == .disabled then continue
+        let .resolved profile := d.signature | errorAt d.origin .invalidCore "callable has no resolved profile"
+        require (signature.parameters.length == profile.parameters.length) "signature/profile arity mismatch" d.origin
+        for (formal,type) in signature.parameters.zip profile.parameters do
+          require ((← getSubtype library formal.subtype).base == type) "signature/profile parameter mismatch" d.origin
+          if let some initial := formal.defaultValue then validateExpression library 1024 initial
+        let result ← signature.result.mapM fun sid => return (← getSubtype library sid).base
+        require (result == profile.result) "signature/profile result mismatch" d.origin
+        if let some op := signature.primitive then
+          let implicit := library.index.implicitOperators.any (·.declaration.index == n)
+          require (implicit || !library.index.declarations.any (·.declaration.index == n)) "user function has a primitive body" d.origin
+          let spelling := match d.name with | .operatorSymbol op => op | .identifier i => i.key | _ => ""
+          require (op == spelling) "primitive binding differs from its declaration name" d.origin
+          if environmentProcedure library ⟨n⟩ then
+            require (result.isNone && !signature.pure_ && (profile.parameters.isEmpty || profile.parameters == [Builtin.integer])) "invalid STD.ENV procedure signature" d.origin
+          else
+            let some result := result | errorAt d.origin .invalidCore "primitive has no result"
+            require (primitiveSignature library op profile.parameters result) "invalid primitive declaration signature" d.origin
+  for unit in library.pendingBodies do require (unit.index < library.index.units.size) "invalid pending body reference"
+
+/-- Acceptance proves these stage-specific invariants, not full VHDL legality. -/
+def WellTyped (library : Library) : Prop := validateLibrary library = .ok ()
+structure CheckedLibrary where
+  library : Library
+  wellTyped : WellTyped library
+
+def checkLibrary (library : Library) : Result CheckedLibrary :=
+  match proof : validateLibrary library with
+  | .ok () => .ok ⟨library, proof⟩
+  | .error diagnostics => .error diagnostics
+
+end LeanVHDL.ResolvedCore.Semantic

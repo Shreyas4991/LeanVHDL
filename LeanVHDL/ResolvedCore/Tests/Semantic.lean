@@ -1,0 +1,245 @@
+/-
+Copyright (c) 2026 CircleanN Authors.
+Authors: CircleanN Authors
+SPDX-License-Identifier: GPL-3.0-only
+
+This file is part of LeanVHDL and is licensed under the GNU General Public
+License v3.0. See LICENSE in the project root for the full license text.
+-/
+
+import LeanVHDL.ResolvedCore.Semantic.Analyze
+import LeanVHDL.ResolvedCore.Tests.Fixtures
+
+namespace LeanVHDL.ResolvedCore.SemanticTests
+open VHDLFrontEnd
+
+private def ensure (value : Bool) (message : String) : IO Unit :=
+  unless value do throw (IO.userError message)
+private def must (result : Result α) : IO α :=
+  match result with | .ok value => pure value | .error errors => throw (IO.userError (reprStr errors))
+private def expectError (code : ErrorCode) (result : Result α) : IO Unit :=
+  match result with
+  | .ok _ => throw (IO.userError s!"expected failure {repr code}")
+  | .error errors => ensure (errors.any (·.code == code)) s!"expected {repr code}, got {repr errors}"
+private def file (text : String) (library : String := "work") : IO SourceFile := do
+  match parse .design text with
+  | .ok tree => return {name := "semantic-fixture.vhdl", tree, library}
+  | .error error => throw (IO.userError (error.format text))
+private def design (declarations : String) : String :=
+  "library ieee; use ieee.std_logic_1164.all; entity t is generic(n : positive := 4); end;\n" ++
+  s!"architecture a of t is {declarations}\nbegin end;"
+private def analyze (declarations : String) : IO Semantic.Library := do
+  must (Semantic.analyzeFiles [← file (design declarations)])
+private def arch (library : Semantic.Library) : IO ScopeId :=
+  match library.index.units.find? (·.kind == .architecture) with
+  | some unit => pure unit.scope | none => throw (IO.userError "missing architecture")
+private def find (library : Semantic.Library) (name : String) : IO DeclId := do
+  let scope ← arch library
+  must (library.names.lookupOne (library.names.point scope) (.identifier (.basic name)))
+private def subtypeOf (library : Semantic.Library) (name : String) : IO SubtypeId := do
+  let id ← find library name
+  match library.bindings[id.index]! with
+  | some (.subtype sid) => pure sid | some (.object object) => pure object.subtype
+  | _ => throw (IO.userError s!"{name} has no subtype")
+private def expression (library : Semantic.Library) (text : String) (expected : Option SubtypeId := none) : IO (Semantic.Expr × Semantic.Library) := do
+  let scope ← arch library
+  match parse .expression text with
+  | .ok tree => match Semantic.analyzeExpression library (library.names.point scope) tree expected with
+    | .ok result => pure result
+    | .error errors => throw (IO.userError s!"expression {text}: {repr errors}")
+  | .error error => throw (IO.userError (error.format text))
+private def badExpression (library : Semantic.Library) (text : String) (code : ErrorCode)
+    (expected : Option SubtypeId := none) : IO Unit := do
+  let scope ← arch library
+  let .ok tree := parse .expression text | throw (IO.userError s!"invalid test expression {text}")
+  expectError code (Semantic.analyzeExpression library (library.names.point scope) tree expected)
+private def constant (library : Semantic.Library) (name : String) : IO (Option Semantic.Value) := do
+  let id ← find library name
+  let some (.object object) := library.bindings[id.index]! | throw (IO.userError "constant binding missing")
+  return object.initial.bind (Semantic.staticValue library)
+
+private def userTypes : IO Semantic.Library := do
+  let library ← analyze "
+    type color is (red, green, blue);
+    type other_color is (red, green, blue);
+    type small is range -2 to 7;
+    subtype count is integer range 0 to n-1;
+    subtype tiny is small range 0 to 3;
+    type bits is array(natural range <>) of bit;
+    subtype nibble is bits(3 downto 0);
+    type packet is record state : color; data : nibble; end record;
+    type link is access packet;
+    type log_file is file of character;
+    type duration is range 0 to 100000 units tick; double_tick = 2 tick; end units;
+    constant c : color := green;
+    constant other : other_color := green;
+    constant k : tiny := 2;
+    constant v : nibble := \"1010\";
+    constant p : packet := (state => red, data => \"1100\");
+    constant delay : duration := 3 double_tick;
+    constant limit : integer := n-1;
+    variable pointer : link := null;
+    file log : log_file;
+    signal sample : std_logic;
+    function f(x : color) return color;
+    function f(x : integer; extra : integer := 1) return integer;
+  "
+  let color ← subtypeOf library "color"
+  let other ← subtypeOf library "other_color"
+  ensure (library.subtypes[color.index]!.base != library.subtypes[other.index]!.base) "structurally equal enumeration types lost nominal identity"
+  ensure ((← constant library "c") == some (.enumeration 1)) "enumeration initializer not resolved"
+  ensure ((← constant library "k") == some (.number 2)) "constrained numeric initializer lost value"
+  ensure ((← constant library "v") == some (.array [.enumeration 1, .enumeration 0, .enumeration 1, .enumeration 0])) "array string literal is not element typed"
+  ensure ((← constant library "delay") == some (.number 6)) "physical units did not normalize to the primary unit"
+  ensure ((← constant library "limit")).isNone "generic default was substituted into a generic-dependent expression"
+  let limit ← find library "limit"
+  let some (.object object) := library.bindings[limit.index]! | throw (IO.userError "missing limit")
+  ensure (object.initial.any (·.staticness == .global)) "generic-dependent staticness was lost"
+  let (_, library) ← expression library "c = color'(green)"
+  let (field, library) ← expression library "p.state"
+  ensure (Semantic.staticValue library field == some (.enumeration 0)) "record field selection was not resolved"
+  let (indexed, library) ← expression library "v(2)"
+  ensure (Semantic.staticValue library indexed == some (.enumeration 0)) "descending array index uses wrong offset"
+  let (slice, library) ← expression library "v(2 downto 1)"
+  ensure (slice.type == library.subtypes[(← subtypeOf library "bits").index]!.base) "slice changed nominal identity"
+  let (nestedIndex, library) ← expression library "p.data(2)"
+  ensure (Semantic.staticValue library nestedIndex == some (.enumeration 1)) "record-array indexing failed"
+  let (deref, library) ← expression library "pointer.all.state"
+  ensure (deref.type == library.subtypes[color.index]!.base) "explicit dereference lost its designated record"
+  let (length, library) ← expression library "nibble'length"
+  ensure (Semantic.staticValue library length == some (.number 4)) "array length attribute is incorrect"
+  let (left, library) ← expression library "nibble'left"
+  ensure (Semantic.staticValue library left == some (.number 3)) "descending left bound attribute is incorrect"
+  let (pos, library) ← expression library "color'pos(blue)"
+  ensure (Semantic.staticValue library pos == some (.number 2)) "enumeration position attribute is incorrect"
+  let (event, library) ← expression library "sample'stable(1 ns)"
+  ensure (event.staticness == .dynamic) "signal history attribute was folded"
+  let (_, library) ← expression library "f(c)"
+  let (_, library) ← expression library "f(extra => 2, x => 4)"
+  let (_, library) ← expression library "f(4)"
+  let (_, library) ← expression library "rising_edge(sample)"
+  let (aggregate, library) ← expression library "(others => '1')" (some (← subtypeOf library "nibble"))
+  ensure (aggregate.type == indexed.type || aggregate.type == library.subtypes[(← subtypeOf library "nibble").index]!.base) "aggregate is not typed as its context"
+  badExpression library "color'(other)" .typeMismatch
+  badExpression library "other = c" .typeMismatch
+  badExpression library "f(c, 2)" .typeMismatch
+  badExpression library "f(x => 1, x => 2)" .typeMismatch
+  badExpression library "f(x => 1, 2)" .typeMismatch
+  badExpression library "rising_edge('1')" .typeMismatch
+  badExpression library "p.absent" .unresolvedName
+  badExpression library "v(true)" .typeMismatch
+  badExpression library "c'event" .typeMismatch
+  badExpression library "nibble'length(2)" .typeMismatch
+  badExpression library "sample'event(1)" .typeMismatch
+  badExpression library "sample'stable(-1 ns)" .invalidLiteral
+  badExpression library "(0 => '1', 0 => '0', others => '0')" .typeMismatch (some (← subtypeOf library "nibble"))
+  badExpression library "(0 => '1')" .typeMismatch (some (← subtypeOf library "nibble"))
+  badExpression library "(state => red)" .typeMismatch (some (← subtypeOf library "packet"))
+  badExpression library "(state => red, state => green, data => \"1100\")" .typeMismatch (some (← subtypeOf library "packet"))
+  badExpression library "(others => '1')" .typeMismatch (some (← subtypeOf library "bits"))
+  return library
+
+private def numericAndConstraints : IO Unit := do
+  let library ← analyze "
+    subtype narrow is integer range 1 to 3;
+    subtype small_real is real range 0.0 to 1.0;
+    constant decimal : real := 0.1 + 0.2;
+    constant converted : real := real(1);
+    constant power : real := 2.0 ** 3;
+    constant based : integer := 16#F# + 1;
+    constant division : integer := -7 / 3;
+    constant remainder : integer := (-7) rem 3;
+    constant modulus : integer := (-7) mod 3;
+    constant rounded : integer := integer(2.5);
+    constant less : boolean := 1 < 2;
+    type small is range 0 to 7;
+    constant intermediate : small := 6 + 6 - 6;
+    constant inferred : bit_vector := \"101\";
+    constant hex : bit_vector(7 downto 0) := X\"a5\";
+    subtype backwards is integer range 7 downto 0;
+    constant prior : integer := backwards'leftof(3);
+    type matrix is array(1 to 2, 1 to 3) of integer;
+    signal table_value : matrix;
+  "
+  ensure ((← constant library "decimal") == some (.number (3/10))) "real arithmetic used host floating point"
+  ensure ((← constant library "converted") == some (.number 1)) "explicit integer-to-real conversion failed"
+  ensure ((← constant library "power") == some (.number 8)) "real exponent did not accept an integer exponent"
+  ensure ((← constant library "based") == some (.number 16)) "based literal arithmetic failed"
+  ensure ((← constant library "division") == some (.number (-2))) "integer division does not truncate toward zero"
+  ensure ((← constant library "remainder") == some (.number (-1))) "rem sign is wrong"
+  ensure ((← constant library "modulus") == some (.number 2)) "mod sign is wrong"
+  ensure ((← constant library "rounded") == some (.number 3)) "real-to-integer conversion rounding is wrong"
+  ensure ((← constant library "intermediate") == some (.number 6)) "intermediate arithmetic was checked against the first subtype"
+  ensure ((← constant library "prior") == some (.number 4)) "leftof ignored descending subtype direction"
+  ensure ((← constant library "hex") == some (.array [.enumeration 1, .enumeration 0, .enumeration 1, .enumeration 0, .enumeration 0, .enumeration 1, .enumeration 0, .enumeration 1])) "hex bit string expansion failed"
+  let (length, _) ← expression library "inferred'length"
+  ensure (Semantic.staticValue library length == some (.number 3)) "constant did not infer initializer bounds"
+  let (element, library) ← expression library "table_value(1, 2)"
+  ensure (element.type == Semantic.Builtin.integer) "multidimensional indexing failed"
+  badExpression library "1 / 0" .invalidLiteral (some (← subtypeOf library "narrow"))
+  let expected ← subtypeOf library "narrow"
+  badExpression library "0" .typeMismatch (some expected)
+  badExpression library "2.0" .typeMismatch (some expected)
+  badExpression library "1.25" .typeMismatch (some (← subtypeOf library "small_real"))
+  let badCases := [
+    "type one is (a,b); type two is (a,b); constant x : one := two'(a);",
+    "constant x : real := 1;",
+    "constant x : real := 1.0 + 1;",
+    "constant x : boolean := 1 < 2.0;",
+    "subtype s is integer range 0 to 2; constant x : s := 3;",
+    "type r is range 0 to 7; subtype bad is r range 0 to 8;",
+    "type v is array(boolean range <>) of bit; signal x : v(0 to 1);",
+    "type v is array(natural range <>) of bit; signal x : v(3 downto 0) := \"101\";",
+    "type v is array(real range <>) of bit;",
+    "type f is file of integer; variable v : f;",
+    "file f : integer;",
+    "signal unconstrained : bit_vector := \"10\";",
+    "variable unconstrained : bit_vector := \"10\";",
+    "type f is file of integer; type r is record bad : f; end record;",
+    "function f(variable v : integer) return integer;",
+    "type x; variable bad : x; type x is record value : integer; end record;"
+  ]
+  for text in badCases do expectError .typeMismatch (Semantic.analyzeFiles [← file (design text)])
+  let duplicate ← file (design "type x is (a,a);")
+  expectError .duplicate (Semantic.analyzeFiles [duplicate])
+
+private def completionsAndPackages : IO Unit := do
+  let package ← file "package p is type t is (a,b); function f(x : t) return t; end;
+    package body p is function f(x : t) return t is begin return x; end; end;" "devices"
+  let consumer ← file "library devices; use devices.p.all; entity t is end;
+    architecture a of t is constant value : devices.p.t := b; begin end;"
+  let library ← must (Semantic.analyzeFiles [consumer,package])
+  ensure (library.names.declarations.any (·.completionOf.isSome)) "package body signature was not linked to its declaration"
+  ensure ((← constant library "value") == some (.enumeration 1)) "selected package type was not analyzed"
+  let forward ← analyze "type node; type node_link is access node;
+    type node is record tail : node_link; value : integer; end record;
+    variable root : node_link := null;"
+  ensure (!forward.types.any (fun t => t.shape == .incomplete)) "legal access recursion left an incomplete type"
+  let body ← analyze "function f(x : integer) return integer;
+    function f(x : integer) return integer is begin return x+1; end; constant c : integer := f(2);"
+  ensure (body.names.declarations.any (·.completionOf.isSome)) "same-region subprogram completion not linked"
+
+private def mutations (library : Semantic.Library) : IO Unit := do
+  expectError .invalidCore (Semantic.validateLibrary {library with types := #[]})
+  expectError .invalidCore (Semantic.validateLibrary {library with subtypes := #[]})
+  let sid ← subtypeOf library "color"
+  let expr : Semantic.Expr := {type := library.subtypes[sid.index]!.base, term := .literal (.enumeration 9999)}
+  expectError .invalidCore (Semantic.validateExpression library 1024 expr)
+  let (attr, updated) ← expression library "nibble'length"
+  expectError .invalidCore (Semantic.validateExpression updated 1024 {attr with type := Semantic.Builtin.bit})
+  let (value, updated) ← expression library "p.state"
+  expectError .invalidCore (Semantic.validateExpression updated 1024 {value with type := Semantic.Builtin.integer})
+
+def run : IO Unit := do
+  let _ ← must (Semantic.analyzeCheckedFiles Fixtures.types)
+  let _ ← must (Semantic.analyzeCheckedFiles Fixtures.scopes)
+  let general ← must (Semantic.analyzeFiles Fixtures.scopes)
+  ensure (general.pendingBodies.length == 4) "statement bodies were silently marked analyzed"
+  let library ← userTypes
+  numericAndConstraints
+  completionsAndPackages
+  mutations library
+  IO.println "Semantic tests passed: nominal types, subtypes, symbolic bounds, packages, overloads, composites, physical units, exact arithmetic, and validator checks."
+end LeanVHDL.ResolvedCore.SemanticTests
+
+def main : IO Unit := LeanVHDL.ResolvedCore.SemanticTests.run

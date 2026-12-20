@@ -1,0 +1,240 @@
+/-
+Copyright (c) 2026 CircleanN Authors.
+Authors: CircleanN Authors
+SPDX-License-Identifier: GPL-3.0-only
+
+This file is part of LeanVHDL and is licensed under the GNU General Public
+License v3.0. See LICENSE in the project root for the full license text.
+-/
+
+import LeanVHDL.ResolvedCore.Semantic.Behavior
+
+namespace LeanVHDL.ResolvedCore.Semantic.Concurrent
+
+inductive Actual where
+  | expression (value : Expr)
+  | default_ (value : Expr)
+  | open_
+  deriving Repr, BEq, Inhabited
+
+structure Association where
+  formal : DeclId
+  /-- A selected subelement/slice, or the whole interface object. -/
+  selection : Expr
+  actual : Actual
+  inertial : Bool := false
+  wasOpen : Bool := false
+  origin : Origin
+  deriving Repr, BEq, Inhabited
+
+inductive Target where
+  | entity (declaration : DeclId) (architecture : Option DeclId)
+  | component (declaration : DeclId)
+  | configuration (declaration : DeclId)
+  deriving Repr, BEq, Inhabited
+
+structure InstanceTemplate where
+  target : Target
+  generics : List Association
+  ports : List Association
+  deriving Repr, BEq, Inhabited
+
+structure GenerateAlternative where
+  scope : ScopeId
+  condition : Option Expr := none
+  choices : List Choice := []
+  deriving Repr, BEq, Inhabited
+
+inductive Node where
+  | process_ (scope : ScopeId)
+  | equivalent (statement : Behavior.Statement) (postponed : Bool) (guard : Option DeclId)
+  | instance (template : InstanceTemplate)
+  | block_ (scope : ScopeId) (generics ports : List Association) (guard : Option (DeclId × Expr))
+  | forGenerate (scope : ScopeId) (parameter : DeclId) (range : DiscreteRange)
+  | ifGenerate (alternatives : List GenerateAlternative)
+  | caseGenerate (selector : Expr) (alternatives : List GenerateAlternative)
+  deriving Repr, BEq, Inhabited
+
+structure Statement where
+  label : Option DeclId
+  origin : Origin
+  node : Node
+  deriving Repr, BEq, Inhabited
+
+structure Region where
+  scope : ScopeId
+  statements : List Statement
+  deriving Repr, BEq, Inhabited
+
+inductive InstantiationSelection where
+  | all | others | labels (declarations : List DeclId)
+  deriving Repr, BEq, Inhabited
+
+structure BlockSelection where
+  scope : ScopeId
+  choice : Option Choice := none
+  origin : Origin
+  deriving Repr, BEq, Inhabited
+
+structure ConfiguredBlock where
+  path : List BlockSelection
+  ancestors : List (ScopeId × DeclId × InstantiationSelection) := []
+  deriving Repr, BEq, Inhabited
+
+structure BindingRule where
+  scope : ScopeId
+  component : DeclId
+  selection : InstantiationSelection
+  target : Option Target
+  explicitOpen : Bool := false
+  incremental : Bool := false
+  ancestors : List (ScopeId × DeclId × InstantiationSelection) := []
+  blocks : List BlockSelection := []
+  generics : Option (List Association) := none
+  ports : Option (List Association) := none
+  origin : Origin
+  deriving Repr, BEq, Inhabited
+
+structure Configuration where
+  declaration : DeclId
+  entity : DeclId
+  architecture : DeclId
+  rules : List BindingRule
+  blocks : List ConfiguredBlock := []
+  deriving Repr, BEq, Inhabited
+
+structure Program where
+  behavior : Behavior.Program
+  regions : Array Region
+  bindingRules : List BindingRule := []
+  configurations : Array Configuration := #[]
+  deriving Repr, Inhabited
+
+/-- A source type declared in an instantiated region acquires a fresh nominal
+identity in each elaboration of that region. Package/prelude types remain global. -/
+structure TypeIdentity where
+  template : TypeId
+  owner : Option InstanceId := none
+  deriving Repr, BEq, Inhabited
+
+structure Bounds where
+  left : Value
+  right : Value
+  direction : Direction
+  deriving Repr, BEq, Inhabited
+
+def Bounds.length (bounds : Bounds) : Option Nat := do
+  let a ← rank? bounds.left
+  let b ← rank? bounds.right
+  return (if bounds.direction == .to then b-a+1 else a-b+1).toNat
+
+structure SubtypeInstance where
+  template : SubtypeId
+  type : TypeIdentity
+  scalarRange : Option Bounds := none
+  indices : List Bounds := []
+  /-- Array element or record fields, in declaration order. Access designated
+  subtypes are not recursively expanded at elaboration. -/
+  components : List SubtypeInstance := []
+  resolved : Bool := false
+  deriving Repr, BEq
+instance : Inhabited SubtypeInstance := ⟨{template := ⟨0⟩, type := {template := ⟨0⟩}}⟩
+
+structure BoundExpr where
+  owner : InstanceId
+  expression : Expr
+  deriving Repr, BEq, Inhabited
+
+structure SourceRef where
+  scope : ScopeId
+  position : Nat
+  deriving Repr, BEq, Inhabited
+
+inductive InstanceKind where
+  | entity (entity architecture : DeclId)
+  | component (declaration : DeclId)
+  | block_ | generate | process_ | unbound (component : DeclId)
+  deriving Repr, BEq, Inhabited
+
+structure Instance where
+  kind : InstanceKind
+  parent : Option InstanceId
+  /-- Entity instances start a fresh lexical environment; structural children
+  retain theirs. Port actuals explicitly reference the caller's environment. -/
+  lexicalParent : Option InstanceId
+  scopes : List ScopeId
+  path : String
+  source : Option SourceRef := none
+  configuration : Option DeclId := none
+  generateValue : Option Value := none
+  guard : Option (DeclId × Expr) := none
+  objects : List ObjectId := []
+  children : List InstanceId := []
+  deriving Repr, BEq, Inhabited
+
+structure Object where
+  declaration : DeclId
+  owner : InstanceId
+  subtype : SubtypeInstance
+  class_ : ObjectClass
+  initial : Option Value
+  /-- Input expressions are connections, not aliases to their denoted root. -/
+  actual : Option BoundExpr := none
+  deriving Repr, BEq, Inhabited
+
+structure SignalLeaf where
+  object : ObjectId
+  /-- Array ordinal positions and record field positions, recursively. -/
+  path : List Nat := []
+  deriving Repr, BEq, Inhabited
+
+structure Connection where
+  formal : SignalLeaf
+  actual : SignalLeaf
+  deriving Repr, BEq, Inhabited
+
+inductive ProcessCode where
+  | body (scope : ScopeId)
+  | equivalent (statement : Behavior.Statement) (guard : Option DeclId)
+  | association (target : ObjectId) (selection : Expr) (actual : BoundExpr)
+  deriving Repr, BEq, Inhabited
+
+structure Process where
+  owner : InstanceId
+  code : ProcessCode
+  postponed : Bool
+  sensitivity : Behavior.Sensitivity
+  deriving Repr, BEq, Inhabited
+
+structure Driver where
+  process : ProcessId
+  target : SignalLeaf
+  deriving Repr, BEq, Inhabited
+
+structure Limits where
+  maxInstances : Nat := 10000
+  maxLeaves : Nat := 100000
+  maxDepth : Nat := 256
+  evaluationFuel : Nat := 100000
+  deriving Repr, BEq, Inhabited
+
+structure Top where
+  library : String := "work"
+  entity : String
+  architecture : Option String := none
+  generics : List (String × Value) := []
+  deriving Repr, Inhabited
+
+structure Design where
+  program : Program
+  top : Top
+  limits : Limits
+  root : InstanceId
+  instances : Array Instance := #[]
+  objects : Array Object := #[]
+  processes : Array Process := #[]
+  drivers : Array Driver := #[]
+  connections : Array Connection := #[]
+  deriving Repr, Inhabited
+
+end LeanVHDL.ResolvedCore.Semantic.Concurrent

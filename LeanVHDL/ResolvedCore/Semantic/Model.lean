@@ -1,0 +1,199 @@
+/-
+Copyright (c) 2026 CircleanN Authors.
+Authors: CircleanN Authors
+SPDX-License-Identifier: GPL-3.0-only
+
+This file is part of LeanVHDL and is licensed under the GNU General Public
+License v3.0. See LICENSE in the project root for the full license text.
+-/
+
+import LeanVHDL.ResolvedCore.Index
+
+/-! Source-level types and expressions. No instance or signal-object IDs appear
+here: generics and other source objects refer to declarations. Nominal identity,
+subtype constraints, symbolic bounds, and selected overloads survive analysis. -/
+namespace LeanVHDL.ResolvedCore.Semantic
+
+inductive Staticness where
+  | local | global | dynamic
+  deriving Repr, BEq, Inhabited
+
+def Staticness.join (a b : Staticness) : Staticness :=
+  if a == .dynamic || b == .dynamic then .dynamic
+  else if a == .global || b == .global then .global else .local
+
+inductive Value where
+  | number (value : Rat)
+  | enumeration (position : Nat)
+  | array (elements : List Value)
+  | record (fields : List Value)
+  | null_
+  deriving Repr, BEq, Inhabited
+
+inductive Callee where
+  | declaration (id : DeclId)
+  | primitive (operator : String)
+  deriving Repr, BEq, Inhabited
+
+mutual
+structure Expr where
+  type : TypeId
+  subtype : Option SubtypeId := none
+  term : Term
+  staticness : Staticness := .dynamic
+  origin : Origin := {}
+  deriving Repr, BEq
+
+inductive Term where
+  | literal (value : Value)
+  | reference (declaration : DeclId)
+  | call (callee : Callee) (arguments : List Expr)
+  | dereference (access : Expr)
+  | field (record : Expr) (declaration : DeclId)
+  | index (array : Expr) (indices : List Expr)
+  | slice (array : Expr) (range : DiscreteRange)
+  | aggregate (items : List AggregateItem)
+  | checkSubtype (subtype : SubtypeId) (value : Expr)
+  | qualify (subtype : SubtypeId) (value : Expr)
+  | convert (target : TypeId) (value : Expr)
+  | attribute_ (base : AttributePrefix) (name : String) (arguments : List Expr)
+  | allocate (subtype : SubtypeId) (initial : Option Expr)
+  deriving Repr, BEq
+
+structure DiscreteRange where
+  left : Expr
+  right : Expr
+  direction : Direction
+  deriving Repr, BEq
+
+inductive AttributePrefix where
+  | value (expression : Expr)
+  | subtype (id : SubtypeId)
+  deriving Repr, BEq
+
+inductive Choice where
+  | value (expression : Expr)
+  | range (range : DiscreteRange)
+  | field (declaration : DeclId)
+  | others
+  deriving Repr, BEq
+
+structure AggregateItem where
+  choices : List Choice := []
+  value : Expr
+  deriving Repr, BEq
+end
+
+instance : Inhabited Expr := ⟨{type := ⟨0⟩, term := .literal (.number 0)}⟩
+instance : Inhabited DiscreteRange := ⟨{left := default, right := default, direction := .to}⟩
+instance : Inhabited AggregateItem := ⟨{value := default}⟩
+
+inductive Resolution where
+  | function_ (declaration : DeclId)
+  | element (resolution : Resolution)
+  | record (fields : List (DeclId × Resolution))
+  deriving Repr, BEq, Inhabited
+
+inductive Constraint where
+  | none
+  | scalar (range : DiscreteRange)
+  | array (indices : List (Option DiscreteRange))
+  | record (fields : List (DeclId × SubtypeId))
+  deriving Repr, BEq, Inhabited
+
+structure Subtype where
+  base : TypeId
+  constraint : Constraint := .none
+  resolution : Option Resolution := none
+  declaration : Option DeclId := none
+  deriving Repr, BEq, Inhabited
+
+structure PhysicalUnit where
+  declaration : DeclId
+  scale : Rat
+  deriving Repr, BEq, Inhabited
+
+inductive TypeShape where
+  | enumeration (literals : List Names.Designator)
+  | integer | real | universalInteger | universalReal
+  | physical (units : List PhysicalUnit)
+  | array (indices : List SubtypeId) (element : SubtypeId)
+  | record (fields : List (DeclId × SubtypeId))
+  | access (designated : SubtypeId)
+  | file (element : SubtypeId)
+  | incomplete
+  deriving Repr, BEq, Inhabited
+
+structure NominalType where
+  shape : TypeShape
+  firstSubtype : SubtypeId
+  baseSubtype : SubtypeId
+  declaration : Option DeclId := none
+  name : String := ""
+  deriving Repr, BEq, Inhabited
+
+inductive ObjectClass where
+  | constant | variable | signal | file | generic_ | parameter | field | loopParameter
+  deriving Repr, BEq, Inhabited
+
+structure Object where
+  subtype : SubtypeId
+  class_ : ObjectClass
+  mode : PortMode := .in_
+  initial : Option Expr := none
+  parameterClass : Option ObjectClass := none
+  deriving Repr, BEq, Inhabited
+
+structure Formal where
+  declaration : Option DeclId := none
+  name : Option Names.Designator := none
+  subtype : SubtypeId
+  class_ : ObjectClass
+  mode : PortMode := .in_
+  defaultValue : Option Expr := none
+  deriving Repr, BEq, Inhabited
+
+structure Callable where
+  parameters : List Formal
+  result : Option SubtypeId
+  pure_ : Bool := true
+  primitive : Option String := none
+  completionOf : Option DeclId := none
+  deriving Repr, BEq, Inhabited
+
+inductive Binding where
+  | subtype (id : SubtypeId)
+  | object (object : Object)
+  | enumeration (type : TypeId) (position : Nat)
+  | unit (type : TypeId) (scale : Rat)
+  | callable (signature : Callable)
+  | alias_ (target : DeclId)
+  deriving Repr, BEq, Inhabited
+
+structure Library where
+  index : Units.Index
+  names : Names.Environment
+  types : Array NominalType := #[]
+  subtypes : Array Subtype := #[]
+  bindings : Array (Option Binding) := #[]
+  /-- Declaration bodies/statements have not yet been analyzed by this pass. -/
+  pendingBodies : List UnitId := []
+  deriving Repr, Inhabited
+
+namespace Builtin
+def boolean : TypeId := ⟨0⟩
+def bit : TypeId := ⟨1⟩
+def logic : TypeId := ⟨2⟩
+def integer : TypeId := ⟨3⟩
+def time : TypeId := ⟨4⟩
+def logicVector : TypeId := ⟨5⟩
+def character : TypeId := ⟨6⟩
+def real : TypeId := ⟨7⟩
+def string : TypeId := ⟨8⟩
+def bitVector : TypeId := ⟨9⟩
+def severity : TypeId := ⟨10⟩
+def universalInteger : TypeId := ⟨11⟩
+def universalReal : TypeId := ⟨12⟩
+end Builtin
+
+end LeanVHDL.ResolvedCore.Semantic

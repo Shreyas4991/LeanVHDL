@@ -1,0 +1,184 @@
+/-
+Copyright (c) 2026 CircleanN Authors.
+Authors: CircleanN Authors
+SPDX-License-Identifier: GPL-3.0-only
+
+This file is part of LeanVHDL and is licensed under the GNU General Public
+License v3.0. See LICENSE in the project root for the full license text.
+-/
+
+import LeanVHDL.ResolvedCore.Names
+
+/-!
+Source-level library units, independent of an instantiated `Design`. This is the
+input to semantic analysis, not a claim that preserved CST bodies are already
+fully resolved. Names, regions, imports and dependencies are indexed now; type
+profiles and expression/statement bodies have explicit remaining analysis work.
+-/
+namespace LeanVHDL.ResolvedCore.Units
+open VHDLFrontEnd
+
+inductive Kind where
+  | entity | architecture | package_ | packageBody | packageInstance | context_ | configuration
+  deriving Repr, BEq, Inhabited
+
+def Kind.secondary : Kind → Bool
+  | .architecture | .packageBody => true
+  | _ => false
+
+structure Library where
+  name : Identifier
+  declaration : DeclId
+  scope : ScopeId
+  deriving Repr, BEq, Inhabited
+
+structure DeclarationSite where
+  declaration : DeclId
+  tree : CST.Tree
+  /-- Lookup before the whole declaration, including all names in a grouped declaration. -/
+  visibleAt : Names.Point
+  completion : Bool := false
+  deriving Repr, Inhabited
+
+structure Region where
+  scope : ScopeId
+  tree : CST.Tree
+  /-- Exact point at the beginning of this region's statements, if it has any. -/
+  statementsAt : Option Names.Point := none
+  deriving Repr, Inhabited
+
+structure IndexedUnit where
+  kind : Kind
+  library : DeclId
+  declaration : DeclId
+  /-- Entity for an architecture; package declaration for a package body. -/
+  primary : Option DeclId := none
+  scope : ScopeId
+  contextScope : ScopeId
+  dependencies : List DeclId := []
+  tree : CST.Tree
+  context : CST.Tree
+  origin : Origin
+  deriving Repr, Inhabited
+
+inductive ImplicitLayout where
+  | same | comparison | exponent | integerLeft | integerRight | realLeft | realRight
+  | ratio | elementLeft | elementRight | elementPair
+  deriving Repr, BEq, Inhabited
+
+structure ImplicitOperator where
+  declaration : DeclId
+  owner : DeclId
+  operator : String
+  arity : Nat
+  layout : ImplicitLayout
+  deriving Repr, BEq, Inhabited
+
+structure ConfigurationSite where
+  scope : ScopeId
+  tree : CST.Tree
+  visibleAt : Names.Point
+  source : Nat
+  deriving Repr, Inhabited
+
+structure Index where
+  sources : Array SourceFile
+  names : Names.Environment
+  libraries : Array Library := #[]
+  units : Array IndexedUnit := #[]
+  declarations : Array DeclarationSite := #[]
+  regions : Array Region := #[]
+  implicitOperators : Array ImplicitOperator := #[]
+  configurationSites : Array ConfigurationSite := #[]
+  /-- Interfaces supplied by the initial prelude; no source bodies are implied. -/
+  externalPackages : List DeclId := []
+  deriving Repr, Inhabited
+
+/-- Type-dependent work is not confused with successful declaration indexing. -/
+inductive AnalysisTask where
+  | overloadProfile (declaration : DeclId)
+  | unitBody (unit : UnitId)
+  deriving Repr, BEq, Inhabited
+
+def Index.pending (index : Index) : List AnalysisTask :=
+  (index.names.declarations.toList.zipIdx.filterMap fun (decl, id) =>
+    if decl.signature == .pending then some (.overloadProfile ⟨id⟩) else none) ++
+  (List.range index.units.size).map (fun id => .unitBody ⟨id⟩)
+
+private def require (condition : Bool) (message : String) : Result Unit :=
+  if condition then .ok () else .error [{code := .invalidCore, message, origin := {}}]
+
+private def checkOrigin (index : Index) (origin : Origin) : Result Unit := do
+  require (origin.source < index.sources.size) "invalid source in declaration index"
+  if let some span := origin.span then
+    require (span.start ≤ span.stop && span.stop ≤ index.sources[origin.source]!.tree.source.utf8ByteSize)
+      "invalid source span in declaration index"
+
+/-- Structural integrity only; pending type and body work remains explicit. -/
+def Index.validate (index : Index) : Result Unit := do
+  index.names.validate
+  let getScope (id : ScopeId) : Result Names.Scope :=
+    match index.names.scopes[id.index]? with
+    | some scope => .ok scope
+    | none => .error [{code := .invalidCore, message := "invalid indexed region", origin := {}}]
+  require ((index.units.toList.map (·.declaration)).eraseDups.length == index.units.size) "duplicate indexed units"
+  for library in index.libraries do
+    let declaration ← index.names.getDeclaration library.declaration
+    require (declaration.kind == .library && declaration.name.key == (Names.Designator.identifier library.name).key &&
+      declaration.memberScope == some library.scope) "invalid library declaration"
+  for unit in index.units do
+    checkOrigin index unit.origin
+    let declaration ← index.names.getDeclaration unit.declaration
+    let library ← index.names.getDeclaration unit.library
+    require (library.kind == .library && index.libraries.any (·.declaration == unit.library)) "unit has no logical library"
+    let expectedKind := match unit.kind with
+      | .entity => Names.DeclKind.entity | .architecture => .architecture
+      | .package_ | .packageInstance => .package_ | .packageBody => .packageBody
+      | .context_ => .context_ | .configuration => .configuration
+    require (declaration.kind == expectedKind) "unit declaration kind mismatch"
+    let expectedScope := match unit.kind with
+      | .entity => Names.ScopeKind.entity | .architecture => .architecture
+      | .package_ | .packageInstance => .package_ | .packageBody => .packageBody
+      | .context_ => .context_ | .configuration => .configuration
+    require ((← getScope unit.scope).kind == expectedScope) "unit region kind mismatch"
+    require (index.regions.any (·.scope == unit.scope)) "unit has no indexed region"
+    require (declaration.memberScope == some unit.scope) "unit/member region mismatch"
+    require ((← getScope unit.scope).parent == some unit.contextScope) "unit/context region mismatch"
+    let expectedParent ← match unit.primary with
+      | none => pure (⟨0⟩ : ScopeId)
+      | some primary => do
+        let some owner := index.units.find? (·.declaration == primary)
+          | require false "secondary unit has no indexed primary"; pure ⟨0⟩
+        require (owner.library == unit.library) "secondary unit crosses libraries"
+        require ((unit.kind == .architecture && owner.kind == .entity) ||
+          (unit.kind == .packageBody && owner.kind == .package_)) "wrong primary unit kind"
+        pure owner.scope
+    require ((← getScope unit.contextScope).parent == some expectedParent) "wrong lexical parent for unit context"
+    require (unit.kind.secondary == unit.primary.isSome) "primary/secondary unit classification mismatch"
+    for dependency in unit.dependencies do let _ ← index.names.getDeclaration dependency; pure ()
+  for site in index.declarations do
+    let declaration ← index.names.getDeclaration site.declaration
+    checkOrigin index declaration.origin
+    require (site.visibleAt.scope == declaration.scope && (site.completion || site.visibleAt.before ≤ declaration.ordinal))
+      "invalid visibility point for declaration initializer"
+  for region in index.regions do
+    let _ ← getScope region.scope
+    if let some point := region.statementsAt then
+      require (point.scope == region.scope && point.before ≤ index.names.nextOrdinal) "invalid statement visibility point"
+  for site in index.configurationSites do
+    let _ ← getScope site.scope
+    require (site.visibleAt.scope == site.scope && site.visibleAt.before ≤ index.names.nextOrdinal) "invalid configuration visibility point"
+    require (site.tree.kind? == some .configurationSpec) "invalid configuration specification source"
+    checkOrigin index {source := site.source, span := site.tree.span?}
+  for implicitOp in index.implicitOperators do
+    let declaration ← index.names.getDeclaration implicitOp.declaration
+    let owner ← index.names.getDeclaration implicitOp.owner
+    require (declaration.kind == .function_ && owner.kind == .type_ && declaration.scope == owner.scope)
+      "invalid implicit operator owner"
+  for package in index.externalPackages do
+    let declaration ← index.names.getDeclaration package
+    require (declaration.kind == .package_ && declaration.memberScope.isSome &&
+      !index.units.any (·.declaration == package)) "external package is not an interface-only package"
+
+
+end LeanVHDL.ResolvedCore.Units
