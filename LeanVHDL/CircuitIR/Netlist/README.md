@@ -77,5 +77,5 @@ lake exe netlist_tests
 
 The tests exercise generated arrow syntax, hierarchy, aliases, arrays,
 generic constants, muxes, file input, bit ordering and rejection cases.
-[Optional comparisons](../../../tools/ghdl/README.md) check the same evaluator
+[Optional comparisons](../../../LeanVHDLTest/Differential/README.md) check the same evaluator
 against settled GHDL outputs.

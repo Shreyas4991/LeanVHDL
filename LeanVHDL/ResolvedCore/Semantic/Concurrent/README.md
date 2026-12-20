@@ -63,7 +63,7 @@ compiler preserves VHDL execution semantics or that the circuit satisfies timing
 ## Tests and conformance boundaries
 
 Run `lake exe concurrent_tests` for the native suite. See the
-[optional comparison rules](../../../../tools/ghdl/README.md#concurrent-comparison-rules)
+[optional comparison rules](../../../../LeanVHDLTest/Differential/README.md#concurrent-comparison-rules)
 for the differences between language requirements and the external tool’s behavior.
 
 The declaration/expression/sequential analyzer's limitations still apply.

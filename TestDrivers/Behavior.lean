@@ -14,11 +14,10 @@ import LeanVHDL.ResolvedCore.Tests.Behavior
 
 The `behavior_tests` executable runs the sequential behavior suite. In `--check` mode it
 reports whether each supplied VHDL file passes the frontend and behavioral analyzer, one
-result per file for the GHDL comparison script.
+result per file.
 -/
 
-/-- The differential driver checks several independent files using compiled Lean
-code, avoiding repeated bytecode evaluation of the analyzer. -/
+/-- Run the suite or report acceptance for each independent design file. -/
 def main (args : List String) : IO Unit := do
   if args.isEmpty then LeanVHDL.ResolvedCore.BehaviorTests.run
   else if args.head? == some "--check" then

@@ -119,8 +119,9 @@ To check an additional source tree, run `lake test -- --stdlib PATH`, where
 `PATH` contains both `std/v08` and `ieee2008`. The original `--stdlib` flag
 without a path runs the default suite.
 
-[Optional comparisons with GHDL](tools/ghdl/README.md) live under `tools/ghdl/`.
-They are separate from the build and native tests.
+Run the [optional GHDL comparisons](LeanVHDLTest/Differential/README.md) with
+`lake exe ghdl_tests`. The five suites are written in Lean and require GHDL
+only when invoked. Use `lake exe ghdl_tests behavior` to run a single suite.
 
 Extracted from CircleanN. LeanVHDL is licensed under [GPL-3.0-only](LICENSE).
 See [source provenance and licenses](LeanVHDL/Standard/README.md#source-provenance-and-licenses)

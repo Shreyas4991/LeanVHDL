@@ -14,7 +14,7 @@ import LeanVHDL.ResolvedCore.Tests.Concurrent
 
 The `concurrent_tests` executable runs the hierarchy tests. Its `--check` mode elaborates a
 selected top from named files and prints acceptance and counts of entities, generate
-instances and visible processes for comparison with GHDL.
+instances and visible processes.
 -/
 
 /-- Standalone entry point for the Concurrent tests. -/

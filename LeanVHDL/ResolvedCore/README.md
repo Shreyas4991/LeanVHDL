@@ -279,5 +279,5 @@ lake exe frontend_tests
 lake build
 ```
 
-The [optional comparison scripts](../../tools/ghdl/README.md) check the same
+The [optional comparison suites](../../LeanVHDLTest/Differential/README.md) check the same
 stages against GHDL.

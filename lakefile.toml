@@ -62,3 +62,8 @@ root = "TestDrivers.Concurrent"
 [[lean_exe]]
 name = "netlist_tests"
 root = "TestDrivers.Netlist"
+
+[[lean_exe]]
+name = "ghdl_tests"
+root = "TestDrivers.Ghdl"
+needs = ["leanvhdl:exe"]
