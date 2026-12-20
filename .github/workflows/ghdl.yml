@@ -1,0 +1,46 @@
+# Copyright (c) 2026 LeanVHDL Contributors.
+# Authors: Shreyas Srinivas
+# SPDX-License-Identifier: GPL-3.0-only
+
+name: GHDL comparisons
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    name: Compare with GHDL 6.0.0
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Lean and fetch Mathlib artifacts
+        uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
+        with:
+          auto-config: "false"
+          use-mathlib-cache: "true"
+          use-github-cache: "false"
+
+      - name: Install GHDL with the mcode backend
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgnat-13
+          curl --fail --location --retry 3 --output ghdl.tar.gz \
+            https://github.com/ghdl/ghdl/releases/download/v6.0.0/ghdl-mcode-6.0.0-ubuntu24.04-x86_64.tar.gz
+          echo "30d6a977b8456d140bbafecbbe64b1947a3d92eeae8f5e6d9f528a174f9566e7  ghdl.tar.gz" | sha256sum --check
+          mkdir ghdl
+          tar -xzf ghdl.tar.gz -C ghdl
+          binary=$(find "$PWD/ghdl" -path '*/bin/ghdl' -print -quit)
+          "$binary" --version
+          dirname "$binary" >> "$GITHUB_PATH"
+
+      - name: Run all five comparison suites
+        run: lake exe ghdl_tests

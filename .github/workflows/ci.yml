@@ -1,0 +1,35 @@
+# Copyright (c) 2026 LeanVHDL Contributors.
+# Authors: Shreyas Srinivas
+# SPDX-License-Identifier: GPL-3.0-only
+
+name: Native CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    name: Build and test LeanVHDL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run lake build and lake test
+        uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
+        with:
+          auto-config: "false"
+          use-mathlib-cache: "true"
+          use-github-cache: "true"
+          build: "true"
+          test: "true"
