@@ -176,12 +176,12 @@ def validateExpression (library : Library) : Nat → Expr → Result Unit
       let context ← getSubtype library sid
       let shape := (← getType library context.base).shape
       for arg in args do validateExpression library fuel arg
-      if ["event", "active", "stable", "quiet", "last_value", "driving_value"].contains name then
+      if let some expected := signalAttributeType? context.base name then
         let .value value := base | errorAt expr.origin .invalidCore "signal attribute has a type prefix"
         let some id := denotedObject value | errorAt expr.origin .invalidCore "signal attribute prefix is not an object"
         let .object object ← getBinding library id | errorAt expr.origin .invalidCore "signal attribute prefix is not an object"
         require (object.parameterClass.getD object.class_ == .signal) "signal attribute prefix is not a signal" expr.origin
-        require (expr.type == (if ["last_value", "driving_value"].contains name then context.base else Builtin.boolean)) "signal attribute result mismatch" expr.origin
+        require (expr.type == expected) "signal attribute result mismatch" expr.origin
         require (if ["stable", "quiet"].contains name then args.length ≤ 1 && args.all (·.type == Builtin.time) else args.isEmpty) "signal attribute argument mismatch" expr.origin
       else if ["left", "right", "high", "low", "length", "ascending"].contains name then
         let boundType ← match shape with

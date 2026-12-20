@@ -10,7 +10,7 @@ import Std.Data.TreeMap
 import Std.Data.TreeSet
 
 /-!
-# Scalar simulation state and traces
+# Simulation state and traces
 
 A simulation starts with the effective values of the elaborated signals. The trace
 records subsequent changes in simulation order. The scheduler keeps driver transactions
@@ -41,13 +41,13 @@ For example, `Limits.untilTime (.of 100 .ns)` runs through 100 ns. -/
 def Limits.untilTime (stop : Duration) : Limits :=
   {untilFs := some stop.timeFs}
 
-/-- A trace channel corresponding to one scalar signal or port. -/
+/-- A trace channel corresponding to one signal or port. -/
 structure Signal where
   /-- Instance-specific object ID, also used in events. -/
   object : ObjectId
   /-- Local name from the declaration, shared by every instance. -/
   name : String
-  /-- Enumeration labels in position order, empty for numeric types. -/
+  /-- Enumeration labels for a scalar or vector element, empty for numeric types. -/
   literals : Array String
   /-- Instance names from root to owner, preserving dots in extended identifiers. -/
   hierarchy : Array String := #[]
@@ -160,20 +160,43 @@ abbrev Pending := Std.TreeMap Nat (List Transaction)
 /-- Loop parameters and constant procedure arguments in the current lexical scope. -/
 abbrev Locals := List (DeclId × Value)
 
-/-- A scalar expression bound to its elaborated instance and lexical scope. -/
-abbrev ReadValue := Values → Locals → Result Value
+/-- History of one scalar signal or vector element. Activity includes transactions
+that leave the effective value unchanged. The initial value counts as neither. -/
+structure History where
+  /-- Effective value visible to all processes in this cycle. -/
+  current : Value
+  /-- Value immediately before the most recent event, initially the starting value. -/
+  previous : Value
+  /-- Most recent change of effective value, including its delta index. -/
+  lastEvent : Option Instant := none
+  /-- Most recent update of a contributing source, including its delta index. -/
+  lastActive : Option Instant := none
+  deriving Inhabited, Repr, BEq
+
+/-- Immutable observation shared by every process in an activation phase. -/
+structure Snapshot where
+  /-- Physical time and delta at which to interpret signal attributes. -/
+  now : Instant
+  /-- Histories indexed by the scalar slots in the kernel. -/
+  history : Array History
+  /-- Current values of individual process drivers for the driving_value attribute. -/
+  drivers : Array Value
+
+/-- An expression bound to its elaborated instance and lexical scope. -/
+abbrev ReadValue := Snapshot → Locals → Result Value
 
 /-- Process instructions retain the rest of each loop and call across waits.
 An assignment evaluates against a shared signal snapshot and the current frame. -/
 inductive Instruction where
   /-- Schedule transactions on the bound driver at the current time. -/
-  | assign (schedule : Nat → Values → Locals → Pending → Result Pending)
+  | assign (schedule : Snapshot → Locals → Pending → Result Pending)
   /-- Choose a statement sequence at execution time. -/
   | branch (test : ReadValue) (yes no : List Instruction)
-  /-- Suspend on a set of signals, an optional delay or both. -/
-  | suspend (signals : List ObjectId) (delay : Option (Values → Locals → Result Nat))
+  /-- Suspend until a qualifying event or an independent timeout. -/
+  | suspend (signals : List Nat) (condition : Option ReadValue)
+      (delay : Option (Snapshot → Locals → Result Nat))
   /-- Evaluate the discrete bounds once on entry to a for loop. -/
-  | forLoop (parameter : DeclId) (bounds : Values → Locals → Result Concurrent.Bounds)
+  | forLoop (parameter : DeclId) (bounds : Snapshot → Locals → Result Concurrent.Bounds)
       (body : List Instruction)
   /-- Resume a for loop at the next discrete value without expanding its range. -/
   | iteration (parameter : DeclId) (value : Value) (direction : Direction)
@@ -196,19 +219,41 @@ structure ProcessState where
   rest : List Instruction := []
   /-- Values retained across suspension. -/
   locals : Locals := []
-  /-- Signals that can resume this particular wait. -/
-  sensitivity : List ObjectId := []
+  /-- Scalar slot indices whose events can resume this wait. -/
+  sensitivity : List Nat := []
+  /-- Predicate checked on a sensitivity event, independently of the timeout. -/
+  condition : Option ReadValue := none
   /-- Absolute timeout in femtoseconds, absent for an indefinite wait. -/
   wakeAt : Option Nat := none
+
+/-- Sources of a scalar signal or one element of a vector. Direct port mappings
+carry driving values out of the instance and effective values into it. -/
+structure Route where
+  /-- Value used in the absence of sources and to initialize process drivers. -/
+  initial : Value
+  /-- Local driver indices for this element. -/
+  drivers : List Nat := []
+  /-- Slots of child ports contributing their driving values. -/
+  outputs : List Nat := []
+  /-- Actual supplying the effective value of an input or bidirectional port. -/
+  input : Option Nat := none
+  deriving Inhabited
 
 /-- Static connections shared by successive simulation states. -/
 structure Kernel where
   /-- Checked hierarchy supplying object identities, subtypes and source locations. -/
   design : Concurrent.Design
-  /-- Scalar objects that share each driver's effective value, keyed by driver index. -/
-  targets : Array (List ObjectId)
+  /-- First scalar slot of each object. Vector slots follow left-to-right order. -/
+  offsets : Array Nat
+  /-- Scalar signal routes in parent-before-child order. -/
+  routes : Array Route
   /-- Per-activation execution bound. -/
   maxStatements : Nat
+
+/-- Translate an elaborated scalar or one-dimensional vector element to its slot.
+Kernel construction rejects other shapes before routing any leaves. -/
+def Kernel.slot (kernel : Kernel) (leaf : Concurrent.SignalLeaf) : Nat :=
+  kernel.offsets[leaf.object.index]! + leaf.path.head?.getD 0
 
 /-- Simulation state at the end of initialization or one complete simulation cycle. -/
 structure State where
@@ -218,6 +263,8 @@ structure State where
   processes : Array ProcessState
   /-- Effective values available for the next process activation. -/
   values : Values
+  /-- Per-element history after the last complete update phase. -/
+  history : Array History
   /-- Current driving value of every elaborated driver, in driver order. -/
   drivers : Array Value
   /-- Future driver waveforms, including transactions due in the next delta. -/

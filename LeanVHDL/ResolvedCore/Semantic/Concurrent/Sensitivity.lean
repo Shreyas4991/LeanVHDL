@@ -29,7 +29,8 @@ private def signalObject (library : Library) (expression : Expr) : Bool :=
     | some (.object object) => object.class_ == .signal || object.parameterClass == some .signal
     | _ => false
 
-private def staticName : Nat → Expr → Bool
+/-- A name whose selected leaves can be fixed before simulation begins. -/
+def staticName : Nat → Expr → Bool
   | 0, _ => false
   | fuel+1, expression => match expression.term with
     | .reference _ => true

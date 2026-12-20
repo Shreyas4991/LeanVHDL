@@ -93,9 +93,9 @@ def SourceDocument.resolve (tree : CST.Tree) (ref : Option SourceReference) :
 
 /-- Resolve a declaration in this source. Only its first line inherits the
 column of the opening quotation. Subsequent lines begin at column zero. -/
-def SourceDocument.location? (doc : SourceDocument) (signal : Simulation.Signal) :
-    Option Lsp.Location := do
-  guard (signal.origin.source == 0)
+def SourceDocument.location? (doc : SourceDocument) (signal : Simulation.Signal)
+    (sourceIndex : Nat := 0) : Option Lsp.Location := do
+  guard (signal.origin.source == sourceIndex)
   let span ← signal.origin.span
   let target := doc.names.getD (span.start, signal.name) span
   guard (target.stop ≤ doc.text.source.utf8ByteSize)

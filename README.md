@@ -10,7 +10,7 @@ LeanVHDL embeds a subset of VHDL-2008 in Lean.
 The [frontend](LeanVHDL/VHDLFrontEnd) parses source text and supports VHDL quotations.
 The [resolved IR](LeanVHDL/ResolvedCore/README.md) represents declarations, typed
 expressions, sequential behavior and [elaborated hierarchies](LeanVHDL/ResolvedCore/Semantic/Concurrent/README.md).
-The [simulator](LeanVHDL/Simulation.lean) runs timed scalar designs and
+The [simulator](LeanVHDL/Simulation.lean) runs timed and clocked designs and
 displays signal changes in the Lean Infoview using ProofWidgets.
 
 The [standard library](LeanVHDL/Standard/README.md) includes the VHDL-2008
@@ -134,10 +134,46 @@ Use `result.elapsed.inUnit .ns` for the trace duration and
 `event.time.inUnit .ps` for an event timestamp. The trace's `completion`
 distinguishes quiescence from reaching the inclusive time limit.
 
-The simulator supports single-driver unresolved scalar signals, directed ports,
-delayed assignments, waits on signals or timeouts, loops and nonrecursive
-procedures with scalar signal and constant input parameters. Conditional waits,
-process variables, resolved signals and edge detection remain unsupported.
+### Clocked designs and shared signals
+
+Open a Lean example and put the cursor on its `#trace_vhdl` command.
+
+| Example | What to inspect |
+| --- | --- |
+| [Register](LeanVHDLTest/Examples/LeanFiles/Register.lean) | The two-bit output samples data on rising edges at 5 and 15 ns. Expand either time to see the output update one delta later. |
+| [Contention](LeanVHDLTest/Examples/LeanFiles/Contention.lean) | Two drivers disagree at 4 ns. The wire reads `X` until one releases it at 6 ns. Both release it by 8 ns. |
+| [Handoff](LeanVHDLTest/Examples/LeanFiles/Handoff.lean) | At 2 ns the drivers exchange roles. The wire stays low, so only `'active` is true. |
+| [SharedBus](LeanVHDLTest/Examples/LeanFiles/SharedBus/Bench.lean) | Two instances of an [imported transceiver](LeanVHDLTest/Examples/LeanFiles/SharedBus/Transceiver.lean) drive a four-bit bus on rising edges and sample it on falling edges. Both read `1XX0` at 20 ns. |
+
+To use a device defined in another Lean module, import that module and pass
+its VHDL quotation in `imports`. Dependencies are analyzed in list order in
+the VHDL library `work`. Top inference considers the final quotation only.
+In the shared bus example, the interactive command and the headless call use
+the same designs.
+
+```lean
+#trace_vhdl bench (imports := [transceiver]) (until := 40 ns)
+
+def busTrace := LeanVHDL.trace bench (imports := [transceiver])
+  (limits := .untilTime (.of 40 .ns))
+```
+
+The simulator supports scalar signals, constrained bit and logic vectors,
+static element and slice selections, direct ports including `inout`, delayed
+assignments, loops and nonrecursive procedures. IEEE `std_logic` and
+`std_logic_vector` resolve competing drivers per element. A driver can put
+`Z` on a line to release it. Unresolved signals reject multiple sources.
+
+Use `rising_edge` and `falling_edge` with bit, boolean or IEEE logic clocks.
+A conditional wait listens to the signals in its condition unless it has an
+explicit `on` list. A failed condition leaves the original timeout in place.
+Signal history includes `'event`, `'active`, `'last_value`, `'last_event`,
+`'last_active` and the current process's `'driving_value`.
+
+Process variables, dynamic signal selections, user-defined resolution functions,
+implicit signals such as `'stable` and `'quiet`, and postponed processes remain
+unsupported in simulation.
+
 Default safety bounds are 1,000 deltas per physical time, 10,000 total updates
 and 10,000 instructions per process activation. Exceeding a safety bound reports
 an error. Configure them with `maxDeltas`, `maxSteps` and `maxStatements`.

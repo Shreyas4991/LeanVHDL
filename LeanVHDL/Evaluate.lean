@@ -46,12 +46,17 @@ def evaluate (source : CST.Tree) (input : String) (top : Option String := none) 
 /-- Simulate an embedded testbench until quiescence or a physical time limit.
 Omit the top for a single entity. For a clock, use
 `trace source (limits := .untilTime (.of 100 .ns))` to include all updates
-through 100 ns. Read one signal with `result.history "clk"` or inspect
+through 100 ns. Supply other quoted designs in dependency order with
+`(imports := [device])`. The top entity is inferred from the final source.
+Read one signal with `result.history "clk"` or inspect
 `result.events` for all changes in simulation order. -/
-def trace (source : CST.Tree) (top : Option String := none) (limits : Simulation.Limits := {}) :
+def trace (source : CST.Tree) (top : Option String := none) (limits : Simulation.Limits := {})
+    (imports : List CST.Tree := []) :
     Except String Simulation.Trace := do
   let entity ← resolveTop source top
-  let files : List SourceFile := [{name := entity, tree := source}]
+  let dependencies : List SourceFile := imports.zipIdx.map fun (tree, i) =>
+    {name := s!"import {i + 1}", tree}
+  let files := dependencies ++ [{name := entity, tree := source}]
   (Simulation.runFiles files {entity} limits).mapError (SourceFile.formatDiagnostics files entity)
 
 /--

@@ -1045,7 +1045,7 @@ private partial def resolveAttribute (point : Names.Point) (tree : CST.Tree) (_e
   let trees := (View.child? .associationList tree).map (View.children .association) |>.getD []
   let mut args := []
   let mut staticness := Staticness.local
-  let type ← if ["event", "active", "stable", "quiet", "last_value", "driving_value"].contains name then do
+  let type ← if let some expected := signalAttributeType? context.base name then do
     let .object object := binding | fail origin .typeMismatch "attribute requires a signal object"
     if object.parameterClass.getD object.class_ != .signal then fail origin .typeMismatch "attribute requires a signal object"
     staticness := .dynamic
@@ -1056,7 +1056,7 @@ private partial def resolveAttribute (point : Names.Point) (tree : CST.Tree) (_e
         if let some (.number n) := staticValue (← lib) arg then
           if n < 0 then fail origin .invalidLiteral "signal attribute time must be nonnegative"
     else if !trees.isEmpty then fail origin .typeMismatch "signal attribute takes no arguments"
-    pure (if ["last_value", "driving_value"].contains name then context.base else Builtin.boolean)
+    pure expected
   else if ["left", "right", "high", "low", "length", "ascending"].contains name then do
     match ← shape context.base with
     | .array dimensions _ =>

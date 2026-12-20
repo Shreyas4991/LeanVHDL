@@ -22,7 +22,7 @@ only settled values.
 
 namespace LeanVHDL.Widgets
 
-open Simulation
+open Simulation ResolvedCore.Semantic
 
 /-- A labelled position on the timeline. -/
 structure Tick where
@@ -42,7 +42,7 @@ structure Sample where
   value : String
   deriving Lean.ToJson, Lean.FromJson
 
-/-- One scalar signal on the timeline. -/
+/-- One signal on the timeline. -/
 structure Row where
   /-- Full instance path, including the signal name. -/
   path : String
@@ -79,10 +79,13 @@ structure Waveform where
   rows : Array Row
   deriving Lean.ToJson, Lean.FromJson
 
-/-- Interpret an enumeration position in the signal's declared type. -/
+/-- Render scalar literals and vector elements in the declared left-to-right order. -/
 private def label (signal : Signal) : ResolvedCore.Semantic.Value → String
   | .enumeration i => signal.literals[i]?.getD "?"
   | .number n => toString n
+  | .array elements => String.join (elements.map fun
+    | .enumeration i => signal.literals[i]?.getD "?"
+    | _ => "?")
   | _ => "?"
 
 /-- Use one scale for the entire timeline. Zero does not affect the greatest
@@ -95,7 +98,8 @@ across the hierarchy. A full instance path disambiguates repeated names.
 The interactive view retains hidden deltas for on-demand expansion. -/
 def Waveform.ofTrace (result : Trace) (name : Option String := none)
     (deltas : Option Bool := none) (unit : Option TimeUnit := none)
-    (interactive : Bool := false) (doc : Option SourceDocument := none) :
+    (interactive : Bool := false) (doc : Option SourceDocument := none)
+    (imports : Array (Option SourceDocument) := #[]) :
     Except String Waveform := do
   let expanded := deltas.getD (result.timeFs == 0)
   let automatic := commonUnit result
@@ -121,6 +125,7 @@ def Waveform.ofTrace (result : Trace) (name : Option String := none)
       let some signal := result.signal? path
         | throw s!"unknown or ambiguous signal '{path}', use a full instance path"
       pure #[signal]
+  let documents := imports.push doc
   let mut indices : Std.TreeMap Nat Nat := {}
   let mut rows : Array Row := #[]
   for signal in signals do
@@ -129,8 +134,9 @@ def Waveform.ofTrace (result : Trace) (name : Option String := none)
       path := signal.path
       name := signal.name
       hierarchy := signal.hierarchy
-      location := doc.bind (·.location? signal)
-      binary := signal.literals == #["0", "1"]
+      location := documents[signal.origin.source]?.join.bind
+        (·.location? signal signal.origin.source)
+      binary := signal.literals == #["0", "1"] && signal.type.template != Builtin.bitVector
       samples := #[{tick := 0, value := label signal signal.initial}] }
   for event in result.events do
     if let some i := indices.get? event.object.index then
@@ -140,6 +146,11 @@ def Waveform.ofTrace (result : Trace) (name : Option String := none)
       rows := rows.modify i fun row =>
         let prior := if row.samples.back?.any (·.tick == tick) then row.samples.pop else row.samples
         {row with samples := prior.push sample}
+  -- Only two-level IEEE traces can use a binary path. Keep X, Z and weak levels visible.
+  for signal in signals, i in [:signals.size] do
+    if signal.type.template == Builtin.logic then
+      rows := rows.modify i fun row =>
+        {row with binary := row.samples.all (fun s => s.value == "0" || s.value == "1")}
   return {
     ticks, expanded, axis, status, rows
     autoUnit := automatic.symbol
@@ -176,8 +187,9 @@ def waveform : ProofWidgets.Component Waveform where
 /-- Log one interactive message with a plain-text alternative for headless Lean. -/
 def showTrace (result : Except String Trace) (name : Option String)
     (deltas : Option Bool) (unit : Option TimeUnit := none)
-    (doc : Option SourceDocument := none) : Lean.CoreM Unit := do
-  let wave ← match result.bind (Waveform.ofTrace · name deltas unit true doc) with
+    (doc : Option SourceDocument := none)
+    (imports : Array (Option SourceDocument) := #[]) : Lean.CoreM Unit := do
+  let wave ← match result.bind (Waveform.ofTrace · name deltas unit true doc imports) with
     | .ok wave => pure wave
     | .error message => throwError "{message}"
   let widget ← Lean.Widget.WidgetInstance.ofHash waveform.javascriptHash (pure (Lean.toJson wave))
@@ -186,9 +198,12 @@ def showTrace (result : Except String Trace) (name : Option String)
 /-- Evaluate the design once and attach editor locations independently of the trace. -/
 def showDesign (source : VHDLFrontEnd.CST.Tree) (ref : Option SourceReference)
     (top name : Option String) (stop : Option Nat) (deltas : Option Bool)
-    (unit : Option TimeUnit) : Lean.CoreM Unit := do
+    (unit : Option TimeUnit)
+    (imports : List (VHDLFrontEnd.CST.Tree × Option SourceReference) := []) : Lean.CoreM Unit := do
   let doc ← SourceDocument.resolve source ref
-  showTrace (LeanVHDL.trace source top {untilFs := stop}) name deltas unit doc
+  let docs ← imports.mapM fun (tree, loc) => SourceDocument.resolve tree loc
+  let result := LeanVHDL.trace source top {untilFs := stop} (imports.map Prod.fst)
+  showTrace result name deltas unit doc docs.toArray
 
 end LeanVHDL.Widgets
 
@@ -197,6 +212,7 @@ namespace LeanVHDL
 /-- Named settings for the simulation and its display. Settings may appear in any order. -/
 declare_syntax_cat vhdlTraceOption
 
+syntax "(" &"imports" " := " "[" term,* "]" ")" : vhdlTraceOption
 syntax "(" &"top" " := " str ")" : vhdlTraceOption
 syntax "(" &"until" " := " num ppSpace ident ")" : vhdlTraceOption
 syntax "(" &"until" " := " scientific ppSpace ident ")" : vhdlTraceOption
@@ -237,6 +253,8 @@ cursor B. Use Expand Δ at a cursor to inspect the updates at that time. The
 Signals browser filters by instance or path. Arrange reorders or hides rows.
 Click a linked signal name to reveal the declaration in the editor.
 
+For a design split across Lean modules, import the modules and list their
+quoted designs in dependency order, as in `#trace_vhdl bench (imports := [device])`.
 Select one signal by local name or instance path, as in
 `#trace_vhdl design "clk" (top := "bench") (until := 12.5 ns) (unit := ps)`.
 In the terminal the same command prints a table. Use `LeanVHDL.trace` to
@@ -247,6 +265,7 @@ syntax (name := traceVhdl) "#trace_vhdl " term:max (ppSpace str)?
 
 macro_rules
   | `(#trace_vhdl $source:term $[$signal:str]? $[$args:vhdlTraceOption]*) => do
+    let mut imports ← `([])
     let mut selected ← `(none)
     let mut stop ← `(none)
     let mut expand ← `(none)
@@ -257,6 +276,9 @@ macro_rules
       if seen.contains key then Lean.Macro.throwErrorAt arg s!"duplicate option '{key}'"
       seen := key :: seen
       match arg with
+      | `(vhdlTraceOption| (imports := [$sources:term,*])) =>
+        let entries ← sources.getElems.mapM fun tree => `(($tree, vhdlLocation% $tree))
+        imports ← `([$entries,*])
       | `(vhdlTraceOption| (top := $top:str)) => selected ← `(some $top)
       | `(vhdlTraceOption| (deltas := $flag:term)) => expand ← `(some $flag)
       | `(vhdlTraceOption| (unit := $id:ident)) =>
@@ -273,6 +295,6 @@ macro_rules
       | some path => `(some $path)
       | none => `(none)
     `(#eval LeanVHDL.Widgets.showDesign $source (vhdlLocation% $source)
-        $selected $name $stop $expand $display)
+        $selected $name $stop $expand $display $imports)
 
 end LeanVHDL

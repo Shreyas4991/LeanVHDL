@@ -40,6 +40,14 @@ def scalar (library : Library) (id : TypeId) : Bool :=
   numeric library id || discrete library id || match (library.types[id.index]?).map NominalType.shape with
     | some (.physical _) => true | _ => false
 
+/-- Result type of a predefined signal attribute. Value attributes retain
+the nominal type of the signal, including its vector element type. -/
+def signalAttributeType? (signal : TypeId) : String → Option TypeId
+  | "event" | "active" | "stable" | "quiet" => some Builtin.boolean
+  | "last_event" | "last_active" => some Builtin.time
+  | "last_value" | "driving_value" => some signal
+  | _ => none
+
 def rank? : Value → Option Int
   | .number n => if n.den == 1 then some n.num else none
   | .enumeration n => some n | _ => none
@@ -167,7 +175,8 @@ def primitiveSignature (library : Library) (op : String) (args : List TypeId) (r
     match (library.types[result.index]?).map NominalType.shape with
     | some (.array [_] element) => (library.subtypes[element.index]?).any (fun s => args.length == 2 && args.all (fun a => a == result || a == s.base))
     | _ => false
-  else if ["rising_edge", "falling_edge"].contains op then args == [Builtin.logic] && result == Builtin.boolean
+  else if ["rising_edge", "falling_edge"].contains op then
+    [[Builtin.bit], [Builtin.boolean], [Builtin.logic]].contains args && result == Builtin.boolean
   else if op == "resolved" then args == [Builtin.logicVector] && result == Builtin.logic
   else false
 

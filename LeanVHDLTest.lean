@@ -8,6 +8,7 @@ License v3.0. See LICENSE in the project root for the full license text.
 -/
 
 import LeanVHDLTest.Frontend.Include
+import LeanVHDLTest.Simulation.Clocked
 import LeanVHDLTest.Simulation.Scalar
 import LeanVHDLTest.Simulation.Time
 import LeanVHDLTest.Simulation.Viewer
@@ -40,6 +41,7 @@ def run : IO Unit := do
   LeanVHDL.CircuitIR.Netlist.Tests.run
   TimeTests.run
   SimulationTests.run
+  ClockedTests.run
   ViewerTests.run
   Include.run
   StandardSources.run

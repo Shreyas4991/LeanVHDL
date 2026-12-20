@@ -68,9 +68,11 @@ def subprograms : Array Subprogram := Id.run do
   result := result.push (signature "std.standard" "*" [integer, time] time .multiply)
   result := result.push (signature "std.standard" "/" [time, integer] time .divide)
   for (name, op) in [("rising_edge", Builtin.risingEdge), ("falling_edge", .fallingEdge)] do
-    result := result.push {
-      packageName := "ieee.std_logic_1164", name := name,
-      parameters := [{ type := logic, class_ := .signal }], result := boolean, builtin := op }
+    for type in [bit, boolean, logic] do
+      let pkg := if type == logic then "ieee.std_logic_1164" else "std.standard"
+      result := result.push {
+        packageName := pkg, name := name,
+        parameters := [{ type, class_ := .signal }], result := boolean, builtin := op }
   result := result.push (signature "ieee.std_logic_1164" "resolved" [logicVector] logic .resolved)
   return result
 

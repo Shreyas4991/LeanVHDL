@@ -29,8 +29,9 @@ private def advance (v : Value) (direction : Direction) : Value :=
 
 /-- Execute one activation. A zero timeout suspends until the next delta.
 The budget also bounds loops and implicit process restarts without waits. -/
-def ProcessState.resume (process : ProcessState) (now : Nat) (values : Values)
+def ProcessState.resume (process : ProcessState) (snapshot : Snapshot)
     (scheduled : Pending) (budget : Nat) : Result (ProcessState × Pending) := do
+  let now := snapshot.now.timeFs
   let mut rest := process.rest
   let mut locals := process.locals
   let mut pending := scheduled
@@ -39,15 +40,15 @@ def ProcessState.resume (process : ProcessState) (now : Nat) (values : Values)
     let inst :: tail := rest | break
     rest := tail
     match inst with
-    | .assign schedule => pending ← schedule now values locals pending
+    | .assign schedule => pending ← schedule snapshot locals pending
     | .branch test yes no =>
-      let chosen := if (← test values locals) == boolValue true then yes else no
+      let chosen := if (← test snapshot locals) == boolValue true then yes else no
       rest := chosen ++ rest
-    | .suspend sensitivity duration =>
-      let wakeAt ← duration.mapM fun read => do return now + (← read values locals)
-      return ({process with rest, locals, sensitivity, wakeAt}, pending)
+    | .suspend sensitivity condition duration =>
+      let wakeAt ← duration.mapM fun read => do return now + (← read snapshot locals)
+      return ({process with rest, locals, sensitivity, condition, wakeAt}, pending)
     | .forLoop id bounds body =>
-      let range ← bounds values locals
+      let range ← bounds snapshot locals
       let some count := range.length
         | errorAt process.origin .typeMismatch "expected discrete loop bounds"
       if count > 0 then
@@ -58,10 +59,10 @@ def ProcessState.resume (process : ProcessState) (now : Nat) (values : Values)
       rest := body ++ (.restore locals :: rest)
       locals := (id, value) :: locals
     | .repeatLoop test body =>
-      if (← test.mapM (· values locals)).getD (boolValue true) == boolValue true then
+      if (← test.mapM (· snapshot locals)).getD (boolValue true) == boolValue true then
         rest := body ++ (inst :: rest)
     | .call inputs body =>
-      let args ← inputs.mapM fun (id, read) => do return (id, ← read values locals)
+      let args ← inputs.mapM fun (id, read) => do return (id, ← read snapshot locals)
       rest := body ++ (.restore locals :: rest)
       locals := args ++ locals
     | .restore saved => locals := saved

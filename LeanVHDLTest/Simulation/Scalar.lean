@@ -328,7 +328,9 @@ private def diagnostics : IO Unit := do
       process begin wait until x = '1'; end process;
     end;
   |])
-  discard (rejects .unsupported (Simulation.run conditional))
+  let waiting ← must (Simulation.run conditional)
+  ensure (waiting.completion == .quiescent && waiting.events.isEmpty)
+    "a conditional wait without events must stay suspended"
   let overflow ← elaborate ([vhdl|
     entity bench is end;
     architecture sim of bench is

@@ -4,7 +4,7 @@ SPDX-License-Identifier: GPL-3.0-only
 Authors: Shreyas Srinivas
 -/
 
-import LeanVHDL.Simulation.Basic
+import LeanVHDL.Simulation.History
 
 /-!
 # Compiling VHDL processes for simulation
@@ -24,30 +24,51 @@ open ResolvedCore.Semantic
 
 /-- Static bindings visible while compiling one process or procedure. -/
 private structure Context where
-  /-- Elaborated design containing the process. -/
-  design : Concurrent.Design
+  /-- Shared routing and elaborated design containing the process. -/
+  kernel : Kernel
   /-- Process responsible for all assignments, including procedure calls. -/
   pid : ProcessId
   /-- Instance in which to resolve references. -/
   owner : InstanceId
-  /-- Signal parameters bound to the caller's object identities. -/
-  aliases : List (DeclId × ObjectId) := []
+  /-- Signal parameters bound to the caller’s selected leaves. -/
+  aliases : List (DeclId × Concurrent.Selected) := []
   /-- Sequential loop parameters, distinct from elaborated generate parameters. -/
   loopParameters : List DeclId := []
   /-- Active procedure declarations, used to reject recursive expansion. -/
   calls : List DeclId := []
 
-/-- Resolve an entire scalar signal. Composite selections require separate routing. -/
-private def signalId (ctx : Context) (expr : Expr) : Result ObjectId := do
+/-- Resolve names once, rejecting dynamic selectors instead of freezing their
+initial values into the process. -/
+private def selection (ctx : Context) (expr : Expr) : Result Concurrent.Selected := do
+  unless Concurrent.staticName 1024 expr do
+    errorAt expr.origin .unsupported "simulation requires a static signal selection"
   if let .reference id := expr.term then
-    if let some oid := ctx.aliases.lookup id then return oid
-  let selected ← Concurrent.selectSignal ctx.design ctx.owner expr
-  let [leaf] := selected.leaves | errorAt expr.origin .unsupported "expected a scalar signal"
-  unless leaf.path.isEmpty do
-    errorAt expr.origin .unsupported "simulation of composite signal elements is pending"
-  return leaf.object
+    if let some selected := ctx.aliases.lookup id then return selected
+  Concurrent.selectSignal ctx.kernel.design ctx.owner expr
 
-/-- Evaluate a predefined scalar operator. BIT and BOOLEAN have short-circuit
+/-- A sensitivity list listens to each selected element independently. -/
+private def sensitivity (ctx : Context) (signals : List Expr) : Result (List Nat) := do
+  let selected ← signals.mapM (selection ctx)
+  return (selected.flatMap (·.leaves)).map ctx.kernel.slot
+
+/-- Find the driver's identity for each target leaf within this process. -/
+private def driverIndices (ctx : Context) (selected : Concurrent.Selected) (origin : Origin) :
+    Result (List Nat) :=
+  selected.leaves.mapM fun leaf => do
+    let route := ctx.kernel.routes[ctx.kernel.slot leaf]!
+    let some index := route.drivers.find? (fun i => ctx.kernel.design.drivers[i]!.process == ctx.pid)
+      | errorAt origin .invalidDriver "process has no driver for the selected signal"
+    return index
+
+/-- Read exactly the selected elements from the activation snapshot. -/
+private def readSignal (ctx : Context) (expr : Expr) : Result ReadValue := do
+  let selected ← selection ctx expr
+  let slots := selected.leaves.map ctx.kernel.slot
+  let vector := !selected.subtype.indices.isEmpty
+  return fun snapshot _ =>
+    selectionValue vector (slots.map fun i => snapshot.history[i]!.current) expr.origin
+
+/-- Evaluate a predefined operator. BIT and BOOLEAN have short-circuit
 semantics for AND, NAND, OR and NOR (VHDL-2008 §9.2.2). -/
 private def operation (library : Library) (op : String) (domain result : TypeId)
     (args : List ReadValue) (origin : Origin) : ReadValue := fun values locals => do
@@ -62,7 +83,7 @@ private def operation (library : Library) (op : String) (domain result : TypeId)
       else pure [x, ← right values locals]
     | _ => args.mapM (· values locals)
   let some value := evalOperation library op domain result operands
-    | errorAt origin .invalidLiteral s!"cannot evaluate scalar operation '{op}'"
+    | errorAt origin .invalidLiteral s!"cannot evaluate operation '{op}'"
   return value
 
 /-- Bind signal references to live object slots. Only immutable references may
@@ -71,21 +92,17 @@ private def expression (ctx : Context) :
     Nat → Expr → Result ReadValue
   | 0, e => errorAt e.origin .unsupported "simulation expression exceeds depth limit"
   | fuel + 1, e => do
-    let design := ctx.design
+    let design := ctx.kernel.design
     let owner := ctx.owner
     let library := design.program.behavior.library
-    unless scalar library e.type do
-      errorAt e.origin .unsupported "simulation requires scalar expressions"
+    unless scalar library e.type || e.type == Builtin.logicVector || e.type == Builtin.bitVector do
+      errorAt e.origin .unsupported "expected a scalar or vector expression"
     match e.term with
     | .literal value => return fun _ _ => .ok value
     | .reference id =>
       if let .object obj ← Behavior.binding library id then
         if obj.class_ == .signal || (ctx.aliases.lookup id).isSome then
-          let oid ← signalId ctx e
-          return fun values _ => do
-            let some value := values[oid.index]?.join
-              | errorAt e.origin .invalidCore "signal has no current value"
-            return value
+          return ← readSignal ctx e
         if obj.class_ == .parameter || ctx.loopParameters.contains id then
           return fun _ locals => do
             let some value := locals.lookup id
@@ -93,6 +110,22 @@ private def expression (ctx : Context) :
             return value
         unless [.constant, .generic_, .loopParameter].contains obj.class_ do
           errorAt e.origin .unsupported "mutable process objects require execution frames"
+      let value ← Concurrent.evaluate design owner e
+      return fun _ _ => .ok value
+    | .index .. | .slice .. => readSignal ctx e
+    | .attribute_ (.value base) name _ =>
+      let selected ← selection ctx base
+      let vector := !selected.subtype.indices.isEmpty
+      if name == "driving_value" then
+        let indices ← driverIndices ctx selected e.origin
+        return fun snapshot _ => selectionValue vector (indices.map (snapshot.drivers[·]!)) e.origin
+      historyAttribute (selected.leaves.map ctx.kernel.slot) vector name e.origin
+    | .aggregate items =>
+      if items.all (·.choices.isEmpty) then
+        let reads ← items.mapM (fun item => expression ctx fuel item.value)
+        return fun snapshot locals => do return .array (← reads.mapM (· snapshot locals))
+      if items.any (·.value.staticness == .dynamic) then
+        errorAt e.origin .unsupported "dynamic named aggregate in simulation"
       let value ← Concurrent.evaluate design owner e
       return fun _ _ => .ok value
     | .call callee arguments =>
@@ -105,7 +138,10 @@ private def expression (ctx : Context) :
             | errorAt e.origin .unsupported "user function calls during simulation are pending"
           pure op
       if ["rising_edge", "falling_edge"].contains op then
-        errorAt e.origin .unsupported "edge detection requires signal history"
+        let [arg] := arguments | errorAt e.origin .invalidCore "expected a clock argument"
+        let [leaf] := (← selection ctx arg).leaves
+          | errorAt e.origin .typeMismatch "expected a scalar clock signal"
+        return edgeTest (ctx.kernel.slot leaf) arg.type (op == "rising_edge") e.origin
       let args ← arguments.mapM (expression ctx fuel)
       return operation library op (arguments.head?.map (·.type) |>.getD e.type) e.type args e.origin
     | .checkSubtype sid inner | .qualify sid inner =>
@@ -119,7 +155,7 @@ private def expression (ctx : Context) :
     | _ => errorAt e.origin .unsupported "unsupported simulation expression"
 
 /-- A delay must be an exact, nonnegative number of femtoseconds. -/
-private def delay (ctx : Context) (e : Expr) : Result (Values → Locals → Result Nat) := do
+private def delay (ctx : Context) (e : Expr) : Result (Snapshot → Locals → Result Nat) := do
   let read ← expression ctx 1024 e
   return fun values locals => do
     let .number n ← read values locals
@@ -143,26 +179,27 @@ private def project (old : List Transaction) (first : Transaction)
     if same || tx.timeFs < cutoff then keep := tx :: keep
   return keep
 
-/-- Bind a scalar driver and capture all waveform values when its process runs. -/
+/-- Capture each waveform once, then project its transactions onto the driver
+of each scalar element. Array positions follow the target’s declared direction. -/
 private def assignment (ctx : Context) (target : Expr) (mode : Behavior.DelayMode)
     (elements : List Behavior.Transaction) (rhsOwner : InstanceId) : Result Instruction := do
-  let design := ctx.design
-  let oid ← signalId ctx target
-  let some index := design.drivers.findIdx? (fun d => d.process == ctx.pid && d.target.object == oid)
-    | errorAt target.origin .invalidDriver "missing driver for the assignment"
+  let design := ctx.kernel.design
+  let selected ← selection ctx target
+  let indices ← driverIndices ctx selected target.origin
   let inputs ← elements.mapM fun tx => do
     let some value := tx.value
       | errorAt target.origin .unsupported "disconnection transactions are pending"
     return (← expression {ctx with owner := rhsOwner} 1024 value, ← tx.after.mapM (delay ctx))
-  let reject : Option (Values → Locals → Result Nat) ← match mode with
+  let reject : Option (Snapshot → Locals → Result Nat) ← match mode with
     | .transport => pure (some (fun _ _ => .ok 0))
     | .inertial limit => limit.mapM (delay ctx)
-  return .assign fun now values locals pending => do
+  return .assign fun values locals pending => do
+    let now := values.now.timeFs
     let mut updates : Array Transaction := #[]
     for (read, duration) in inputs do
       let value ← read values locals
       unless Concurrent.valueInSubtype design.program.behavior.library 1024
-          design.objects[oid.index]!.subtype value do
+          selected.subtype value do
         errorAt target.origin .typeMismatch "assigned value violates the signal subtype"
       let timeFs := now + (← duration.mapM (· values locals)).getD 0
       if updates.back?.any (·.timeFs ≥ timeFs) then
@@ -173,8 +210,20 @@ private def assignment (ctx : Context) (target : Expr) (mode : Behavior.DelayMod
     let rejection := (← reject.mapM (· values locals)).getD initial
     if rejection > initial then
       errorAt target.origin .invalidLiteral "rejection limit exceeds the first delay"
-    let kept := project (pending.getD index []) first rejection
-    return pending.insert index (kept ++ updates.toList)
+    let mut queues := Array.replicate indices.length []
+    for tx in updates do
+      let items := match tx.value with
+        | .array elements => elements
+        | value => [value]
+      for value in items, i in [:items.length] do
+        queues := queues.modify i ({tx with value} :: ·)
+    let mut result := pending
+    for index in indices, queue in queues do
+      let next := queue.reverse
+      let first :: _ := next | errorAt target.origin .invalidCore "missing element transaction"
+      let kept := project (result.getD index []) first rejection
+      result := result.insert index (kept ++ next)
+    return result
 
 /-- Bind signal parameters by identity and ordinary inputs by value.
 The caller's locals are restored when the procedure finishes. -/
@@ -182,7 +231,7 @@ private def procedure (ctx : Context) (id : DeclId) (args : List Expr) (origin :
     Result (Context × List (DeclId × ReadValue) × List Behavior.Statement) := do
   if ctx.calls.contains id then
     errorAt origin .unsupported "recursive procedures require dynamic call frames"
-  let program := ctx.design.program
+  let program := ctx.kernel.design.program
   let body ← Concurrent.procedureBody program id
   let .subprogram owner := body.owner | errorAt origin .invalidCore "expected a procedure body"
   let .callable signature ← Behavior.binding program.behavior.library owner
@@ -194,11 +243,11 @@ private def procedure (ctx : Context) (id : DeclId) (args : List Expr) (origin :
   for formal in signature.parameters, actual in args do
     let some key := formal.declaration | errorAt origin .invalidCore "unnamed procedure formal"
     if formal.class_ == .signal then
-      nested := {nested with aliases := (key, ← signalId ctx actual) :: nested.aliases}
+      nested := {nested with aliases := (key, ← selection ctx actual) :: nested.aliases}
     else if formal.class_ == .constant && formal.mode == .in_ then
       inputs := (key, ← expression ctx 1024 actual) :: inputs
     else
-      errorAt origin .unsupported "expected a scalar signal or constant input parameter"
+      errorAt origin .unsupported "expected a signal or constant input parameter"
   return (nested, inputs.reverse, body.statements)
 
 /-- Compile statement sequences without unrolling loops or evaluating actuals early. -/
@@ -216,10 +265,14 @@ private def statements (ctx : Context) :
       | .branch condition yes no =>
         code := code.push (.branch (← expression ctx 1024 condition)
           (← statements ctx fuel yes) (← statements ctx fuel no))
-      | .wait signals none timeout =>
-        let ids ← signals.mapM (signalId ctx)
-        code := code.push (.suspend ids.eraseDups (← timeout.mapM (delay ctx)))
-      | .wait .. => errorAt stmt.origin .unsupported "conditional waits require condition monitoring"
+      | .wait signals condition timeout =>
+        let library := ctx.kernel.design.program.behavior.library
+        let watched := if signals.isEmpty then
+            condition.toList.flatMap (Concurrent.expressionSignals library 1024)
+          else signals
+        let ids ← sensitivity ctx watched
+        let test ← condition.mapM (expression ctx 1024)
+        code := code.push (.suspend ids.eraseDups test (← timeout.mapM (delay ctx)))
       | .loop_ _ scheme nested =>
         let inner := match scheme with
           | .for_ id _ => {ctx with loopParameters := id :: ctx.loopParameters}
@@ -245,12 +298,12 @@ private def statements (ctx : Context) :
 
 /-- Infer the sensitivity of an explicit `process(all)`, including signal reads
 inside loops and called procedure bodies. Signal formals resolve in the callee. -/
-private def readSet (ctx : Context) : Nat → List Behavior.Statement → Result (List ObjectId)
+private def readSet (ctx : Context) : Nat → List Behavior.Statement → Result (List Nat)
   | 0, _ => errorAt {} .unsupported "sensitivity analysis exceeds depth limit"
   | fuel + 1, body => do
-    let library := ctx.design.program.behavior.library
+    let library := ctx.kernel.design.program.behavior.library
     let reads (expressions : List Expr) :=
-      (expressions.flatMap (Concurrent.expressionSignals library 1024)).mapM (signalId ctx)
+      sensitivity ctx (expressions.flatMap (Concurrent.expressionSignals library 1024))
     let mut ids := []
     for stmt in body do
       match stmt.node with
@@ -272,23 +325,24 @@ private def readSet (ctx : Context) : Nat → List Behavior.Statement → Result
         ids := (← reads (rejection ++ elements.filterMap (·.after))) ++ ids
       | _ => pure ()
       if let .explicit signals := Concurrent.equivalentSensitivity library stmt none then
-        ids := (← signals.mapM (signalId ctx)) ++ ids
+        ids := (← sensitivity ctx signals) ++ ids
     return ids.eraseDups
 
 /-- A sensitized process ends with an implicit wait. An unsensitized process
 instead suspends at the waits in its own body or in called procedures. -/
-def prepareProcess (design : Concurrent.Design) (pid : ProcessId) : Result ProcessState := do
+def prepareProcess (kernel : Kernel) (pid : ProcessId) : Result ProcessState := do
+  let design := kernel.design
   let some process := design.processes[pid.index]? | errorAt {} .invalidCore "unknown process"
   let program := design.program.behavior
-  let ctx : Context := {design, pid, owner := process.owner}
+  let ctx : Context := {kernel, pid, owner := process.owner}
   let compileBody (origin : Origin) (body : List Behavior.Statement) : Result ProcessState := do
     if process.postponed then errorAt origin .unsupported "postponed processes are pending"
     let code ← statements ctx 1024 body
     let ids ← match process.sensitivity with
-      | .explicit signals => signals.mapM (signalId ctx)
+      | .explicit signals => sensitivity ctx signals
       | .all => readSet ctx 1024 body
       | .absent => return {origin, body := code}
-    return {origin, body := code ++ [.suspend ids.eraseDups none]}
+    return {origin, body := code ++ [.suspend ids.eraseDups none none]}
   match process.code with
   | .body scope =>
     let some body := program.bodies.find? (·.scope == scope)
@@ -300,8 +354,8 @@ def prepareProcess (design : Concurrent.Design) (pid : ProcessId) : Result Proce
   | .association _ target actual =>
     let .explicit signals := process.sensitivity
       | errorAt target.origin .invalidCore "missing association sensitivity"
-    let inputs ← signals.mapM (signalId {ctx with owner := actual.owner})
+    let inputs ← sensitivity {ctx with owner := actual.owner} signals
     let assign ← assignment ctx target .transport [{value := actual.expression}] actual.owner
-    return {origin := target.origin, body := [assign, .suspend inputs.eraseDups none]}
+    return {origin := target.origin, body := [assign, .suspend inputs.eraseDups none none]}
 
 end LeanVHDL.Simulation
