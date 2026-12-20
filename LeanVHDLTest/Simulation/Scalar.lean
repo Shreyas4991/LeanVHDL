@@ -76,11 +76,14 @@ bench.clk     0     1      0        0
 #guard_msgs in
 #trace_vhdl Examples.Clock.source (unit := ticks)
 
+set_option linter.style.emptyLine false in
 /-- The terminal and Infoview use the same labels and effective values.
 A process ending in a wait on a signal resumes when that signal changes. -/
 private def display : IO Unit := do
   let source := [vhdl|
-    entity bench is end;
+    entity bench is
+    end entity;
+
     architecture sim of bench is
       type phase is (cold, warm);
       signal status : phase := cold;
@@ -129,10 +132,13 @@ private def chain : IO Unit := do
   checkBits trace "bench.c" [(0, 0), (3, 1)]
   discard (rejects .deltaLimit (Simulation.run checked {maxDeltas := 2}))
 
+set_option linter.style.emptyLine false in
 /-- The order of concurrent statements must not expose a partially updated net. -/
 private def simultaneous : IO Unit := do
   let checked ← elaborate ([vhdl|
-    entity bench is end;
+    entity bench is
+    end entity;
+
     architecture sim of bench is
       signal a, b, same, both : bit;
     begin
@@ -151,11 +157,14 @@ private def simultaneous : IO Unit := do
   checkBits trace "bench.both" [(0, 0), (2, 1)]
   ensure (trace.events.size == 3 && trace.lastDelta == 2) "simultaneous events were serialized"
 
+set_option linter.style.emptyLine false in
 /-- Consecutive writes replace the pending transaction. A signal read by the
 same process still returns its previous value until the next delta. -/
 private def sequential : IO Unit := do
   let checked ← elaborate ([vhdl|
-    entity bench is end;
+    entity bench is
+    end entity;
+
     architecture sim of bench is
       signal a, b, c : bit;
     begin
@@ -169,7 +178,9 @@ private def sequential : IO Unit := do
   checkBits trace "bench.c" [(0, 0), (1, 1)]
   ensure (trace.lastDelta == 1) "same-value transaction triggered a process"
   let stable ← elaborate ([vhdl|
-    entity bench is end;
+    entity bench is
+    end entity;
+
     architecture sim of bench is signal x : bit; begin x <= x; end;
   |])
   let quiet ← must (Simulation.run stable {maxDeltas := 1})
@@ -233,11 +244,14 @@ private def clock : IO Unit := do
     "stop at zero skipped initialization deltas"
   discard (rejects .executionLimit (Simulation.run checked {maxSteps := 8}))
 
+set_option linter.style.emptyLine false in
 /-- Transport assignments retain earlier updates and replace the projected
 suffix. A process resuming at the same time observes the updated signal. -/
 private def transactions : IO Unit := do
   let checked ← elaborate ([vhdl|
-    entity bench is end;
+    entity bench is
+    end entity;
+
     architecture sim of bench is signal x, y : bit; begin
       process begin
         x <= transport '1' after 5 ps, '0' after 9 ps, '1' after 11 ps;
@@ -254,11 +268,14 @@ private def transactions : IO Unit := do
   ensure (trace.timeFs == 8000 && trace.completion == .quiescent)
     "cancelled transaction advanced time"
 
+set_option linter.style.emptyLine false in
 /-- An early event cancels the previous timeout. A transport assignment
 propagates a short pulse while default inertial delay rejects it. -/
 private def pulse : IO Unit := do
   let checked ← elaborate ([vhdl|
-    entity bench is end;
+    entity bench is
+    end entity;
+
     architecture sim of bench is signal x, passed, filtered, seen : bit; begin
       x <= transport '1' after 1 ns, '0' after 2 ns;
       passed <= transport x after 3 ns;
@@ -279,11 +296,14 @@ private def pulse : IO Unit := do
     times "filtered" == some [(0, 0)] && times "seen" == some [(0, 0), (1000000, 1)])
     "unexpected pulse propagation or wait sensitivity"
 
+set_option linter.style.emptyLine false in
 /-- Loop parameters and value arguments survive a wait. The signal argument
 remains a reference to its caller's driver. -/
 private def frames : IO Unit := do
   let checked ← elaborate ([vhdl|
-    entity bench is end;
+    entity bench is
+    end entity;
+
     architecture sim of bench is
       signal x : integer range 0 to 4 := 0;
       procedure emit(signal output : out integer; n : integer) is
@@ -304,26 +324,35 @@ private def frames : IO Unit := do
   ensure (trace.events.map (·.value) == #[.number 3, .number 2, .number 1] &&
     trace.events.map (·.timeFs) == #[1, 2, 3]) "lost loop or call frame across a wait"
 
+set_option linter.style.emptyLine false in
 /-- Bound feedback, repeated timeouts, execution without suspension and subtype errors. -/
 private def diagnostics : IO Unit := do
   let oscillator ← elaborate ([vhdl|
-    entity bench is end;
+    entity bench is
+    end entity;
+
     architecture sim of bench is signal x : bit; begin x <= not x; end;
   |])
   let error ← rejects .deltaLimit (Simulation.run oscillator {maxDeltas := 7})
   ensure (error.path == "bench.x" && error.message.contains "7") "missing oscillation context"
   let waiting ← elaborate ([vhdl|
-    entity bench is end;
+    entity bench is
+    end entity;
+
     architecture sim of bench is begin process begin wait for 0 ns; end process; end;
   |])
   discard (rejects .deltaLimit (Simulation.run waiting {maxDeltas := 4}))
   let spin ← elaborate ([vhdl|
-    entity bench is end;
+    entity bench is
+    end entity;
+
     architecture sim of bench is begin process begin loop null; end loop; end process; end;
   |])
   discard (rejects .executionLimit (Simulation.run spin {maxStatements := 12}))
   let conditional ← elaborate ([vhdl|
-    entity bench is end;
+    entity bench is
+    end entity;
+
     architecture sim of bench is signal x : bit; begin
       process begin wait until x = '1'; end process;
     end;
@@ -332,7 +361,9 @@ private def diagnostics : IO Unit := do
   ensure (waiting.completion == .quiescent && waiting.events.isEmpty)
     "a conditional wait without events must stay suspended"
   let overflow ← elaborate ([vhdl|
-    entity bench is end;
+    entity bench is
+    end entity;
+
     architecture sim of bench is
       signal x : integer range 0 to 1 := 0;
     begin

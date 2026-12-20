@@ -15,13 +15,16 @@ The first output bit is the sum. The second is the carry.
 
 namespace LeanVHDLTest.Examples.HalfAdder
 
+set_option linter.style.emptyLine false in
 /-- A combinational half adder expressed directly in VHDL-2008. -/
 vhdl source where
   library ieee;
   use ieee.std_logic_1164.all;
+
   entity half_adder is
     port (a, b : in std_logic; sum, carry : out std_logic);
   end entity;
+
   architecture rtl of half_adder is
   begin
     sum <= a xor b;

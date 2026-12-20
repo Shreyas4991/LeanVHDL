@@ -80,7 +80,7 @@ private def navigation : IO Unit := do
   let some mirror := trace.signal? "mirror" | throw (IO.userError "missing clock copy")
   let some x := doc.location? clk | throw (IO.userError "missing clock location")
   let some y := doc.location? mirror | throw (IO.userError "missing copy location")
-  ensure (x.range.start.line == line + 3 && x.range.start.character == 11 &&
+  ensure (x.range.start.line == line + 5 && x.range.start.character == 11 &&
     x.range.end.character == 14 && y.range.start.character == 16 &&
     y.range.end.character == 22) "expected the individual identifiers in the declaration"
   let text := "α🕒 clk"

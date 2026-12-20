@@ -51,12 +51,25 @@ private def reject (source : String) (code : ErrorCode) (top : TopLevel := {enti
 
 /-- Construct a small entity with configurable declarations, statements and ports. -/
 private def unit (declarations body : String) (ports : String := "a : in bit; q : out bit") : String :=
-  "library ieee; use ieee.std_logic_1164.all; use ieee.numeric_std.all;\n" ++
-  s!"entity t is port ({ports}); end entity t;\narchitecture rtl of t is\n{declarations}\nbegin\n{body}\nend architecture rtl;"
+  s!"library ieee; use ieee.std_logic_1164.all; use ieee.numeric_std.all;
+
+entity t is
+  port ({ports});
+end entity t;
+
+architecture rtl of t is
+{declarations}
+begin
+{body}
+end architecture rtl;"
 
 /-- Reusable leaf entity for hierarchy and association tests. -/
 private def cell :=
-  "entity cell is port(a : in bit := '1'; q : out bit); end; architecture rtl of cell is begin q <= a; end;\n"
+  "entity cell is
+  port(a : in bit := '1'; q : out bit);
+end;
+
+architecture rtl of cell is begin q <= a; end;\n\n"
 
 /-- Instantiate the leaf with the supplied association list. -/
 private def hierarchical (mapping : String) : String :=
@@ -89,7 +102,7 @@ private def positiveFixtures : IO Unit := do
   discard (accept (hierarchical "q => q, a => a"))
   discard (accept (hierarchical "a => open, q => q"))
   discard (accept (hierarchical "q => open"))
-  let multiple := unit "" "q <= a;" ++ "\narchitecture alternative of t is begin q <= not a; end;"
+  let multiple := unit "" "q <= a;" ++ "\n\narchitecture alternative of t is begin q <= not a; end;"
   discard (accept multiple {entity := "t", architecture := some "alternative"})
   discard (accept (unit "" "q <= ieee.std_logic_1164.\"not\"(a);" "a : in std_logic; q : out std_logic"))
 
@@ -131,8 +144,9 @@ private def negativeFixtures : IO Unit := do
   reject (cell ++ unit "component cell is port(a : in boolean; q : out bit); end component;"
     "u: cell port map(a, q);") .invalidBinding
   reject (unit "" "u: entity work.t port map(a, q);") .recursiveHierarchy
-  reject (unit "" "q <= a;" ++ "\narchitecture alternative of t is begin q <= not a; end;") .ambiguous
-  reject ((unit "" "q <= a;").replace "entity t is port" "entity t is generic(n : integer := 1); port") .unsupported
+  reject (unit "" "q <= a;" ++ "\n\narchitecture alternative of t is begin q <= not a; end;") .ambiguous
+  reject ((unit "" "q <= a;").replace "  port (" "  generic(n : integer := 1);\n  port (")
+    .unsupported
 
 /-- Verify that structural validation detects corrupted designs. -/
 private def mutationTests (d : Design) : IO Unit := do

@@ -36,9 +36,16 @@ import LeanVHDL
 
 open LeanVHDL
 
+set_option linter.style.emptyLine false in
 vhdl source where
-entity inverter is port (x : in bit; y : out bit); end;
-architecture rtl of inverter is begin y <= not x; end;
+  entity inverter is
+    port (x : in bit; y : out bit);
+  end entity;
+
+  architecture rtl of inverter is
+  begin
+    y <= not x;
+  end architecture;
 end vhdl
 
 #eval_vhdl source "1"  -- prints 0

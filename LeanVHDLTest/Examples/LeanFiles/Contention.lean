@@ -16,11 +16,15 @@ at 8 ns its value returns to high impedance (Z).
 
 namespace LeanVHDLTest.Examples.Contention
 
+set_option linter.style.emptyLine false in
 /-- Two independent drivers and the resolved signal they drive. -/
 vhdl source where
   library ieee;
   use ieee.std_logic_1164.all;
-  entity bench is end;
+
+  entity bench is
+  end entity;
+
   architecture sim of bench is
     signal a, b, wire : std_logic := 'Z';
   begin

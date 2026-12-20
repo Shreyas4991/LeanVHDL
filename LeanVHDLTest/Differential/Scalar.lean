@@ -23,7 +23,10 @@ open LeanVHDL.ResolvedCore
 vhdl testbench where
 library ieee; use ieee.std_logic_1164.all;
 use std.textio.all;
-entity scalar_check is end;
+
+entity scalar_check is
+end entity;
+
 architecture test of scalar_check is begin
 process
   variable l : line;

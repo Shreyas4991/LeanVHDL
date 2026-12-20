@@ -19,7 +19,12 @@ namespace LeanVHDLTest.Differential.Declarations
 /-- Place local declarations in a process with a symbolic generic bound. -/
 private def declaration (label : String) (expected : Expectation) (decls : String) : Fixture :=
   {label, expected, source :=
-    "entity t is generic(n : positive := 4); end; architecture a of t is " ++
+    "
+    entity t is
+      generic(n : positive := 4);
+    end;
+
+    architecture a of t is " ++
     "begin stimulus : process " ++ decls ++ " begin wait; end process; end;"}
 
 /-- Positive and negative fixtures in stable reporting order. -/

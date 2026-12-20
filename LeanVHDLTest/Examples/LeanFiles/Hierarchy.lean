@@ -16,11 +16,21 @@ declaration, while their paths and effective values distinguish the instances.
 
 namespace LeanVHDLTest.Examples.Hierarchy
 
+set_option linter.style.emptyLine false in
 /-- A direct port connection and a port driven by a dynamic expression. -/
 vhdl source where
-  entity leaf is port (x : in bit; y : out bit); end;
-  architecture rtl of leaf is begin y <= x; end;
-  entity bench is end;
+  entity leaf is
+    port (x : in bit; y : out bit);
+  end entity;
+
+  architecture rtl of leaf is
+  begin
+    y <= x;
+  end architecture;
+
+  entity bench is
+  end entity;
+
   architecture sim of bench is
     signal a, b, c : bit;
   begin

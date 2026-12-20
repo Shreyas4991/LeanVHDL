@@ -26,7 +26,8 @@ Named command blocks construct a `CST.Tree` definition without a term quotation.
 
 ```lean
 vhdl design where
-  entity example is end entity example;
+  entity example is
+  end entity example;
 end vhdl
 ```
 

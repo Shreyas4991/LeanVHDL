@@ -22,7 +22,9 @@ open LeanVHDL.ResolvedCore
 
 /-- A design with no explicit library or use clauses. -/
 vhdl consumer where
-entity sink is port (x : in BIT); end;
+  entity sink is
+    port (x : in BIT);
+  end entity;
 end vhdl
 
 /-- Report index diagnostics without losing the source or error code. -/
@@ -185,7 +187,10 @@ private def checkCatalog : IO Unit := do
 /-- Exercise positional and named arguments, package selection and default arguments. -/
 vhdl textConsumer where
   use std.textio.all;
-  entity reader is end;
+
+  entity reader is
+  end entity;
+
   architecture test of reader is
   begin
     process

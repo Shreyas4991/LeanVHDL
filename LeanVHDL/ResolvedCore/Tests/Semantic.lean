@@ -43,8 +43,16 @@ private def file (text : String) (library : String := "work") : IO SourceFile :=
 
 /-- Place the fixture in an architecture with a known declaration context. -/
 private def design (declarations : String) : String :=
-  "library ieee; use ieee.std_logic_1164.all; entity t is generic(n : positive := 4); end;\n" ++
-  s!"architecture a of t is {declarations}\nbegin end;"
+  s!"library ieee; use ieee.std_logic_1164.all;
+
+entity t is
+  generic(n : positive := 4);
+end;
+
+architecture a of t is
+  {declarations}
+begin
+end;"
 
 /-- Analyze declarations in the shared test architecture. -/
 private def analyze (declarations : String) : IO Semantic.Library := do
@@ -240,7 +248,12 @@ private def numericAndConstraints : IO Unit := do
 private def completionsAndPackages : IO Unit := do
   let package ← file "package p is type t is (a,b); function f(x : t) return t; end;
     package body p is function f(x : t) return t is begin return x; end; end;" "devices"
-  let consumer ← file "library devices; use devices.p.all; entity t is end;
+  let consumer ← file "
+    library devices; use devices.p.all;
+
+    entity t is
+    end;
+
     architecture a of t is constant value : devices.p.t := b; begin end;"
   let library ← must (Semantic.analyzeFiles [consumer,package])
   ensure (library.names.declarations.any (·.completionOf.isSome)) "package body signature was not linked to its declaration"

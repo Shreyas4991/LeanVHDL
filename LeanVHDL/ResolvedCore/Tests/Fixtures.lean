@@ -31,7 +31,10 @@ package body counters is
     return x + 1;
   end function;
 end package body;
-entity counter is end;
+
+entity counter is
+end entity;
+
 architecture sim of counter is
 begin
   process
@@ -48,7 +51,10 @@ end vhdl
 def scopes : List SourceFile := [{name := "counter.vhd", tree := scopeDesign}]
 
 vhdl typeDesign where
-entity frame is generic (size : positive := 8); end;
+entity frame is
+  generic (size : positive := 8);
+end entity;
+
 architecture rtl of frame is
   subtype payload is bit_vector(size - 1 downto 0);
   type packet is record
@@ -64,7 +70,9 @@ end vhdl
 def types : List SourceFile := [{name := "frame.vhd", tree := typeDesign}]
 
 vhdl benchDesign where
-entity bench is end;
+entity bench is
+end entity;
+
 architecture sim of bench is
   signal trigger : bit := '0';
   procedure toggle(signal line : out bit; value : bit) is
@@ -87,13 +95,19 @@ end vhdl
 def bench : List SourceFile := [{name := "bench.vhd", tree := benchDesign}]
 
 vhdl laneDesign where
-entity buffer_cell is port (d : in bit; q : out bit); end;
+entity buffer_cell is
+  port (d : in bit; q : out bit);
+end entity;
+
 architecture direct of buffer_cell is begin q <= d; end;
+
 architecture delayed of buffer_cell is begin q <= d after 3 ns; end;
+
 entity bank is
   generic (n : positive := 3);
   port (x : in bit_vector(1 to n); y : out bit_vector(1 to n));
 end;
+
 architecture rtl of bank is
 begin
   rows : for i in 1 to n generate

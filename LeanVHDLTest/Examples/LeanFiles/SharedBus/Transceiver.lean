@@ -16,10 +16,12 @@ with other transceivers. The two processes share a bidirectional port.
 
 namespace LeanVHDLTest.Examples.SharedBus
 
+set_option linter.style.emptyLine false in
 /-- A reusable device with registered drive and readback on opposite clock edges. -/
 vhdl transceiver where
   library ieee;
   use ieee.std_logic_1164.all;
+
   entity transceiver is
     port (
       clk, enable : in std_logic;
@@ -28,6 +30,7 @@ vhdl transceiver where
       sampled : out std_logic_vector(3 downto 0)
     );
   end entity;
+
   architecture rtl of transceiver is
   begin
     process begin

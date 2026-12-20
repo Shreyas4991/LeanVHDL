@@ -134,7 +134,12 @@ private def unitTests : IO Unit := do
     " "devices"
   let consumer ← sourceFile "main.vhdl" "
     library devices; context devices.imports;
-    entity main is generic(n : positive := 2); port(a : in bit; q : out bit); end;
+
+    entity main is
+      generic(n : positive := 2);
+      port(a : in bit; q : out bit);
+    end;
+
     architecture rtl of main is
       constant first, second : integer := n;
       component cell is generic(k : positive := n); port(d : in bit); end component;
@@ -184,15 +189,31 @@ private def unitTests : IO Unit := do
     {site with visibleAt := ⟨⟨9999⟩, 0⟩})}.validate)
   let reversed ← must (indexFiles [package, consumer])
   ensure (reversed.units.size == index.units.size) "unit dependency indexing depends on file order"
-  let sameName ← sourceFile "other.vhdl" "entity main is end; architecture rtl of main is begin end;" "another_library"
+  let sameName ← sourceFile "other.vhdl" "
+    entity main is
+    end;
+
+    architecture rtl of main is begin end;" "another_library"
   let multi ← must (indexFiles [consumer, sameName, package])
   ensure ((multi.units.toList.filter (·.kind == .entity)).length == 2) "equal names in different libraries collided"
-  let anotherEntity ← sourceFile "second.vhdl" "entity second_entity is end; architecture rtl of second_entity is begin end;"
+  let anotherEntity ← sourceFile "second.vhdl" "
+    entity second_entity is
+    end;
+
+    architecture rtl of second_entity is begin end;"
   let multiple ← must (indexFiles [consumer, anotherEntity, package])
   ensure ((multiple.units.toList.filter (·.kind == .architecture)).length == 2) "architecture names were incorrectly global"
-  let bad ← sourceFile "bad.vhdl" "entity x is end; architecture rtl of absent is begin end;"
+  let bad ← sourceFile "bad.vhdl" "
+    entity x is
+    end;
+
+    architecture rtl of absent is begin end;"
   expectError .unresolvedName (indexFiles [bad])
-  let duplicate ← sourceFile "dup.vhdl" "entity x is end; package X is end;"
+  let duplicate ← sourceFile "dup.vhdl" "
+    entity x is
+    end;
+
+    package X is end;"
   expectError .duplicate (indexFiles [duplicate])
   let cycle ← sourceFile "cycle.vhdl" "
     use work.b.all; package a is end;
@@ -202,17 +223,28 @@ private def unitTests : IO Unit := do
     context a is library contexts; context contexts.b; end;
     context b is library contexts; context contexts.a; end;" "contexts"
   expectError .cyclicDependency (indexFiles [contextCycle])
-  let missingImport ← sourceFile "missing.vhdl" "use devices.defs.all; entity x is end;"
+  let missingImport ← sourceFile "missing.vhdl" "
+    use devices.defs.all;
+
+    entity x is
+    end;"
   expectError .unresolvedName (indexFiles [missingImport, package])
   let clauseIsolation ← sourceFile "isolation.vhdl" "
-    library ieee; use ieee.std_logic_1164.all; entity one is end;
-    entity two is end;"
+    library ieee; use ieee.std_logic_1164.all;
+
+    entity one is
+      end;  entity two is
+    end;"
   let isolated ← must (indexFiles [clauseIsolation])
   let some two := isolated.units.find? (fun unit => isolated.names.declarations[unit.declaration.index]!.name.key == (ident "two").key)
     | throw (IO.userError "missing second entity")
   ensure ((← must (isolated.names.lookup (isolated.names.point two.scope) (ident "std_logic"))).isEmpty)
     "context clause leaked into the next primary unit"
-  let operators ← sourceFile "operators.vhdl" "library ieee; use ieee.std_logic_1164.all; entity ops is end;"
+  let operators ← sourceFile "operators.vhdl" "
+    library ieee; use ieee.std_logic_1164.all;
+
+    entity ops is
+    end;"
   let ops ← must (indexFiles [operators])
   let scope := ops.units[0]!.scope
   let functions ← must (ops.names.lookup (ops.names.point scope) (.operatorSymbol "and"))
@@ -223,11 +255,20 @@ private def unitTests : IO Unit := do
   let _ ← lookup ops scope "ns"
   let literals ← must (ops.names.lookup (ops.names.point scope) (.characterLiteral '1'))
   ensure (literals.length == 3) "character, bit, and IEEE logic enumeration overloads were conflated"
-  let badMember ← sourceFile "bad_member.vhdl" "use std.standard.no_such_member; entity x is end;"
+  let badMember ← sourceFile "bad_member.vhdl" "
+    use std.standard.no_such_member;
+
+    entity x is
+    end;"
   expectError .unresolvedName (indexFiles [badMember])
 
 private def scalarIntegration : IO Unit := do
-  let file ← sourceFile "simple.vhdl" "entity t is port(a : in bit; q : out bit); end; architecture rtl of t is begin q <= a; end;"
+  let file ← sourceFile "simple.vhdl" "
+    entity t is
+      port (a : in bit; q : out bit);
+    end;
+
+    architecture rtl of t is begin q <= a; end;"
   let analysis ← must (analyze [file])
   ensure (analysis.unitIndex.units.size == 2) "scalar analysis bypasses general declaration indexing"
   let first ← must (elaborateAnalyzed analysis {entity := "t"})

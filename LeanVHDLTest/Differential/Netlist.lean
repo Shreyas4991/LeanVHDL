@@ -60,9 +60,16 @@ private structure Circuit where
 /-- Small combinational examples, including designs with no external inputs. -/
 private def circuits : List Circuit := [
   ⟨"output_default_0_0", [vhdl|
-    entity leaf is port (o : out bit := '0'); end;
+    entity leaf is
+      port (o : out bit := '0');
+    end entity;
+
     architecture rtl of leaf is begin end;
-    entity t is port (q : out bit); end;
+
+    entity t is
+      port (q : out bit);
+    end entity;
+
     architecture rtl of t is
       signal x : bit := '0';
     begin
@@ -71,9 +78,16 @@ private def circuits : List Circuit := [
     end;
   |], [], [("q", .bit)]⟩,
   ⟨"output_default_0_1", [vhdl|
-    entity leaf is port (o : out bit := '0'); end;
+    entity leaf is
+      port (o : out bit := '0');
+    end entity;
+
     architecture rtl of leaf is begin end;
-    entity t is port (q : out bit); end;
+
+    entity t is
+      port (q : out bit);
+    end entity;
+
     architecture rtl of t is
       signal x : bit := '1';
     begin
@@ -82,9 +96,16 @@ private def circuits : List Circuit := [
     end;
   |], [], [("q", .bit)]⟩,
   ⟨"output_default_1_0", [vhdl|
-    entity leaf is port (o : out bit := '1'); end;
+    entity leaf is
+      port (o : out bit := '1');
+    end entity;
+
     architecture rtl of leaf is begin end;
-    entity t is port (q : out bit); end;
+
+    entity t is
+      port (q : out bit);
+    end entity;
+
     architecture rtl of t is
       signal x : bit := '0';
     begin
@@ -93,9 +114,16 @@ private def circuits : List Circuit := [
     end;
   |], [], [("q", .bit)]⟩,
   ⟨"output_default_1_1", [vhdl|
-    entity leaf is port (o : out bit := '1'); end;
+    entity leaf is
+      port (o : out bit := '1');
+    end entity;
+
     architecture rtl of leaf is begin end;
-    entity t is port (q : out bit); end;
+
+    entity t is
+      port (q : out bit);
+    end entity;
+
     architecture rtl of t is
       signal x : bit := '1';
     begin
@@ -104,9 +132,16 @@ private def circuits : List Circuit := [
     end;
   |], [], [("q", .bit)]⟩,
   ⟨"individual_output_defaults", [vhdl|
-    entity leaf is port (o : out bit_vector(1 downto 0) := "10"); end;
+    entity leaf is
+      port (o : out bit_vector(1 downto 0) := "10");
+    end entity;
+
     architecture rtl of leaf is begin end;
-    entity t is port (q, r : out bit); end;
+
+    entity t is
+      port (q, r : out bit);
+    end entity;
+
     architecture rtl of t is
       signal x : bit := '0';
       signal y : bit := '1';
@@ -117,7 +152,10 @@ private def circuits : List Circuit := [
     end;
   |], [], [("q", .bit), ("r", .bit)]⟩,
   ⟨"and_not", [vhdl|
-    entity t is port (a, b : in bit; q : out bit); end;
+    entity t is
+      port (a, b : in bit; q : out bit);
+    end entity;
+
     architecture rtl of t is
       signal x : bit;
     begin
@@ -128,13 +166,20 @@ private def circuits : List Circuit := [
   ⟨"ieee_operators", [vhdl|
     library ieee;
     use ieee.std_logic_1164.all;
-    entity t is port (a, b : in std_logic; q : out std_logic); end;
+
+    entity t is
+      port (a, b : in std_logic; q : out std_logic);
+    end entity;
+
     architecture rtl of t is begin
       q <= not ((a nand b) xor (a xnor (a nor b)));
     end;
   |], [("a", .logic), ("b", .logic)], [("q", .logic)]⟩,
   ⟨"mux", [vhdl|
-    entity t is port (a, b : in bit; sel : in boolean; q : out bit); end;
+    entity t is
+      port (a, b : in bit; sel : in boolean; q : out bit);
+    end entity;
+
     architecture rtl of t is begin
       process(all) begin
         if sel then q <= a; else q <= b; end if;
@@ -142,11 +187,18 @@ private def circuits : List Circuit := [
     end;
   |], [("a", .bit), ("b", .bit), ("sel", .boolean)], [("q", .bit)]⟩,
   ⟨"named_hierarchy", [vhdl|
-    entity unusual is port (A : in bit; Q : out bit); end;
+    entity unusual is
+      port (A : in bit; Q : out bit);
+    end entity;
+
     architecture impl of unusual is begin
       Q <= not A;
     end;
-    entity t is port (a, b : in bit; q : out bit); end;
+
+    entity t is
+      port (a, b : in bit; q : out bit);
+    end entity;
+
     architecture rtl of t is
       signal x : bit;
     begin
@@ -155,50 +207,81 @@ private def circuits : List Circuit := [
     end;
   |], [("a", .bit), ("b", .bit)], [("q", .bit)]⟩,
   ⟨"array_positions", [vhdl|
-    entity t is port (a : in bit_vector(1 downto 0); q : out bit_vector(1 downto 0)); end;
+    entity t is
+      port (a : in bit_vector(1 downto 0); q : out bit_vector(1 downto 0));
+    end entity;
+
     architecture rtl of t is begin
       q(0) <= not a(1);
       q(1) <= a(0);
     end;
   |], [("a", .vector 2)], [("q", .vector 2)]⟩,
   ⟨"generic_constant", [vhdl|
-    entity t is generic (N : positive := 3); port (q : out boolean); end;
+    entity t is
+      generic (N : positive := 3);
+      port (q : out boolean);
+    end entity;
+
     architecture rtl of t is begin
       q <= (N=3);
     end;
   |], [], [("q", .boolean)]⟩,
   ⟨"constant_actual", [vhdl|
-    entity leaf is port (a : in bit; q : out bit); end;
+    entity leaf is
+      port (a : in bit; q : out bit);
+    end entity;
+
     architecture rtl of leaf is begin
       q <= a;
     end;
-    entity t is port (q : out bit); end;
+
+    entity t is
+      port (q : out bit);
+    end entity;
+
     architecture rtl of t is begin
       u : entity work.leaf(rtl) port map (a => '1', q => q);
     end;
   |], [], [("q", .bit)]⟩,
   ⟨"transport_annotation", [vhdl|
-    entity t is port (a : in bit; q : out bit); end;
+    entity t is
+      port (a : in bit; q : out bit);
+    end entity;
+
     architecture rtl of t is begin
       q <= transport not a after 2 ns;
     end;
   |], [("a", .bit)], [("q", .bit)]⟩,
   ⟨"expression_actual", [vhdl|
-    entity leaf is port (A : in bit; Q : out bit); end;
+    entity leaf is
+      port (A : in bit; Q : out bit);
+    end entity;
+
     architecture rtl of leaf is begin
       Q <= not A;
     end;
-    entity t is port (a, b : in bit; q : out bit); end;
+
+    entity t is
+      port (a, b : in bit; q : out bit);
+    end entity;
+
     architecture rtl of t is begin
       u : entity work.leaf(rtl) port map (A => a and b, Q => q);
     end;
   |], [("a", .bit), ("b", .bit)], [("q", .bit)]⟩,
   ⟨"array_constant_actual", [vhdl|
-    entity leaf is port (A : in bit_vector(1 downto 0); Q : out bit); end;
+    entity leaf is
+      port (A : in bit_vector(1 downto 0); Q : out bit);
+    end entity;
+
     architecture rtl of leaf is begin
       Q <= A(1) xor A(0);
     end;
-    entity t is port (q : out bit); end;
+
+    entity t is
+      port (q : out bit);
+    end entity;
+
     architecture rtl of t is begin
       u : entity work.leaf(rtl) port map (A => "10", Q => q);
     end;
@@ -234,7 +317,10 @@ private def testbench (c : Circuit) (inputs : List String) : String :=
   let declarations := signals.map fun (name, kind) => s!"signal {name}:{kind.vhdl};"
   let ports := signals.map fun (name, _) => s!"{name}=>{name}"
   s!"library ieee; use ieee.std_logic_1164.all;
-entity tb is end;
+
+entity tb is
+end entity;
+
 architecture test of tb is
 {String.intercalate "\n" declarations}
 function digit(x:bit) return character is begin

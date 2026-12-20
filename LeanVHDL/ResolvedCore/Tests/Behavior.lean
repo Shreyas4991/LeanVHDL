@@ -38,7 +38,12 @@ private def file (source : String) : IO SourceFile := do
 
 /-- Place the fixture in an architecture with a known declaration context. -/
 private def design (declarations body : String) (sensitivity : String := "") : String :=
-  "entity t is port(i : in bit; q : out bit); end; architecture a of t is signal clock : bit := '0'; " ++
+  "
+  entity t is
+    port (i : in bit; q : out bit);
+  end;
+
+  architecture a of t is signal clock : bit := '0'; " ++
   s!"begin stimulus : process {sensitivity} {declarations} begin {body} end process; end;"
 
 /-- Require a checked program for a process with the supplied declarations and body. -/
@@ -150,7 +155,11 @@ private def rejections : IO Unit := do
 /-- Check sequential statements, suspension rules and malformed bodies. -/
 def run : IO Unit := do
   let _ ← must (Behavior.analyzeFiles Fixtures.bench)
-  let postponed ← file "entity t is end; architecture a of t is begin p : postponed process begin wait; end postponed process p; end;"
+  let postponed ← file "
+    entity t is
+    end;
+
+    architecture a of t is begin p : postponed process begin wait; end postponed process p; end;"
   let postponed ← must (Behavior.analyzeFiles [postponed])
   ensure (postponed.program.bodies.any (fun body => match body.owner with | .process_ true _ => true | _ => false)) "postponed process metadata was lost"
   let result ← sequential

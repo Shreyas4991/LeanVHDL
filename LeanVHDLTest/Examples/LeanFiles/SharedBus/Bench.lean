@@ -17,11 +17,15 @@ the second at 35 ns. The final falling edge samples four floating lines.
 
 namespace LeanVHDLTest.Examples.SharedBus
 
+set_option linter.style.emptyLine false in
 /-- Drive two instances of the imported entity from the same clock. -/
 vhdl bench where
   library ieee;
   use ieee.std_logic_1164.all;
-  entity bench is end;
+
+  entity bench is
+  end entity;
+
   architecture sim of bench is
     signal clk : std_logic := '0';
     signal enable_a : std_logic := '1';

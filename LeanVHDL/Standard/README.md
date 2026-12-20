@@ -68,7 +68,9 @@ import LeanVHDL
 open LeanVHDL.ResolvedCore
 
 vhdl sink where
-  entity sink is port (x : in bit); end;
+  entity sink is
+    port (x : in bit);
+  end entity;
 end vhdl
 
 def sinkIndex : Result Units.Index :=

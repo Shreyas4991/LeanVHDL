@@ -53,9 +53,17 @@ private def reject (text reason : String) : IO Unit := do
 
 /-- Check hierarchy routing, array order, generic specialization and conditional logic. -/
 private def connections : IO Unit := do
-  let p := (← compile "entity odd_name is port(A:in bit;Q:out bit);end;
+  let p := (← compile "
+    entity odd_name is
+      port (A:in bit;Q:out bit);
+    end;
+
     architecture impl of odd_name is begin Q<=not A;end;
-    entity t is port(a,b:in bit;q:out bit);end;
+
+    entity t is
+      port (a,b:in bit;q:out bit);
+    end;
+
     architecture rtl of t is signal x:bit;begin
       u:entity work.odd_name(impl) port map(Q=>x,A=>b); q<=x nand a;end;").program
   for a in [false,true] do
@@ -63,8 +71,11 @@ private def connections : IO Unit := do
       let values := p.eval (fun i => if i.val == 0 then a else b)
       ensure ((List.finRange p.outputs.size).all (fun i => values i == !(!b && a)))
         "named/reordered hierarchy port maps changed logic"
-  let p := (← compile "entity t is port(a:in bit_vector(1 downto 0);
-    q:out bit_vector(1 downto 0));end;
+  let p := (← compile "
+    entity t is
+      port (a:in bit_vector(1 downto 0); q:out bit_vector(1 downto 0));
+    end;
+
     architecture rtl of t is begin q(0)<=not a(1);q(1)<=a(0);end;").program
   for a in [false,true] do
     for b in [false,true] do
@@ -72,11 +83,20 @@ private def connections : IO Unit := do
       ensure ((List.finRange p.outputs.size).all
         (fun i => values i == (if i.val == 0 then b else !a)))
         "array ordinal routing changed VHDL index order"
-  let p := (← compile "entity t is generic(N:positive:=3);port(q:out boolean);end;
+  let p := (← compile "
+    entity t is
+      generic(N:positive:=3);
+      port(q:out boolean);
+    end;
+
     architecture rtl of t is begin q <= (N = 3);end;").program
   ensure ((List.finRange p.outputs.size).all (fun i => p.eval (fun _ => false) i))
     "generic constant expression was not specialized"
-  let p := (← compile "entity t is port(a,b:in bit;sel:in boolean;q:out bit);end;
+  let p := (← compile "
+    entity t is
+      port (a,b:in bit;sel:in boolean;q:out bit);
+    end;
+
     architecture rtl of t is begin process(all) begin
       if sel then q<=a;else q<=b;end if;end process;end;").program
   for a in [false,true] do
@@ -86,62 +106,156 @@ private def connections : IO Unit := do
         ensure ((List.finRange p.outputs.size).all (fun i => values i == (if sel then a else b)))
           "conditional process changed mux logic"
 
+set_option linter.style.emptyLine false in
 /-- Exercise both polarities, individual associations and nested implicit defaults. -/
 private def portDefaults : IO Unit := do
   for child in ["0","1"] do
     for parent in ["0","1"] do
-      let p := (← compile s!"entity leaf is port(o:out bit:='{child}');end;
+      let p := (← compile s!"
+        entity leaf is
+          port (o:out bit:='{child}');
+        end;
+
         architecture rtl of leaf is begin end;
-        entity t is port(q:out bit);end;
+
+        entity t is
+          port (q:out bit);
+        end;
+
         architecture rtl of t is signal x:bit:='{parent}';begin
           u:entity work.leaf port map(o=>x);q<=x;end;").program
       let some i := p.named? "t.x" | throw (IO.userError "missing parent signal")
       ensure (p.nets[i].source.info.path == "t.u.o") "connected output lost its source"
       ensure (p.seeds.lookup i == some (child == "1")) "wrong output default"
-  let p := (← compile "entity child is port(o:out bit_vector(1 downto 0):=\"10\");end;
+  let p := (← compile "
+    entity child is
+      port (o:out bit_vector(1 downto 0):=\"10\");
+    end;
+
     architecture rtl of child is begin end;
-    entity t is port(q,r:out bit);end;architecture rtl of t is
+
+    entity t is
+      port (q,r:out bit);
+    end;
+
+    architecture rtl of t is
       signal x:bit:='0';signal y:bit:='1';begin
       u:entity work.child port map(o(0)=>y,o(1)=>x);q<=x;r<=y;end;").program
   ensure ((List.finRange p.outputs.size).map (p.eval (fun _ => false)) == [true,false])
     "individual associations overwrote output defaults"
-  let p := (← compile "entity child is port(o:out bit);end;
+  let p := (← compile "
+    entity child is
+      port (o:out bit);
+    end;
+
     architecture rtl of child is begin end;
-    entity mid is port(o:out bit:='1');end;architecture rtl of mid is begin
+
+    entity mid is
+      port (o:out bit:='1');
+    end;
+
+    architecture rtl of mid is begin
       u:entity work.child port map(o);end;
-    entity t is port(q:out bit:='1');end;architecture rtl of t is begin
+
+    entity t is
+      port (q:out bit:='1');
+    end;
+
+    architecture rtl of t is begin
       m:entity work.mid port map(q);end;").program
   ensure (p.seeds.map Prod.snd == [false]) "nested output lost its subtype default"
 
 /-- Check that extraction diagnoses unsupported state and resolution requirements. -/
 private def unsupported : IO Unit := do
-  reject "library ieee;use ieee.std_logic_1164.all;
-    entity child is port(o:out std_logic:='0');end;architecture rtl of child is begin end;
-    library ieee;use ieee.std_logic_1164.all;entity t is port(q:out std_logic);end;
+  reject "
+    library ieee; use ieee.std_logic_1164.all;
+
+    entity child is
+      port (o:out std_logic:='0');
+    end;
+
+    architecture rtl of child is begin end;
+
+    library ieee; use ieee.std_logic_1164.all;
+
+    entity t is
+      port (q:out std_logic);
+    end;
+
     architecture rtl of t is begin u:entity work.child port map(q);q<='1';end;" "multiple drivers"
-  reject "entity t is port(a,en:in bit;q:out bit);end;architecture rtl of t is begin
+  reject "
+    entity t is
+      port (a,en:in bit;q:out bit);
+    end;
+
+    architecture rtl of t is begin
     process(a,en) begin if en='1' then q<=a;end if;end process;end;" "process must"
-  reject "entity t is port(a,b:in bit;q:out bit);end;architecture rtl of t is begin
+  reject "
+    entity t is
+      port (a,b:in bit;q:out bit);
+    end;
+
+    architecture rtl of t is begin
     process(a) begin q<=a and b;end process;end;" "sensitivity"
-  reject "entity t is port(q:out bit);end;architecture rtl of t is begin
+  reject "
+    entity t is
+      port (q:out bit);
+    end;
+
+    architecture rtl of t is begin
     q<=not q after 1 ns;end;" "cycle"
-  reject "library ieee;use ieee.std_logic_1164.all;entity t is port(q:out std_logic);end;
+  reject "
+    library ieee; use ieee.std_logic_1164.all;
+
+    entity t is
+      port (q:out std_logic);
+    end;
+
     architecture rtl of t is begin q<='0';q<='1';end;" "multiple drivers"
-  reject "library ieee;use ieee.std_logic_1164.all;entity t is port(q:out std_logic);end;
+  reject "
+    library ieee; use ieee.std_logic_1164.all;
+
+    entity t is
+      port (q:out std_logic);
+    end;
+
     architecture rtl of t is begin q<='X';end;" "two-state"
-  reject "entity t is port(q:out bit);end;architecture rtl of t is begin
+  reject "
+    entity t is
+      port (q:out bit);
+    end;
+
+    architecture rtl of t is begin
     process begin q<='1';wait for 1 ns;end process;end;" "process must"
-  reject "entity t is port(q:out bit);end;architecture rtl of t is begin
+  reject "
+    entity t is
+      port (q:out bit);
+    end;
+
+    architecture rtl of t is begin
     q<='0', '1' after 1 ns;end;" "unsupported process"
-  reject "entity t is port(a:in bit;q:out bit);end;architecture rtl of t is
+  reject "
+    entity t is
+      port (a:in bit;q:out bit);
+    end;
+
+    architecture rtl of t is
     subtype only_high is bit range '1' to '1';begin q<=only_high'(a);end;" "subtype"
-  reject "entity t is port(a:in bit;q:out bit);end;architecture rtl of t is begin
+  reject "
+    entity t is
+      port (a:in bit;q:out bit);
+    end;
+
+    architecture rtl of t is begin
     process(a) variable remembered:bit;begin q<=a;end process;end;" "stateful object"
 
 /-- Read a split design through the public API and check vector order and validation. -/
 private def fileEvaluation : IO Unit := do
   IO.FS.withTempFile fun entityFile entityPath => do
-    entityFile.putStrLn "entity pair is port(a,b: in bit; x,y: out bit); end;"
+    entityFile.putStrLn "
+      entity pair is
+        port (a,b: in bit; x,y: out bit);
+      end;"
     entityFile.flush
     IO.FS.withTempFile fun archFile archPath => do
       archFile.putStrLn "architecture rtl of pair is begin x <= b; y <= a; end;"
@@ -155,7 +269,11 @@ private def fileEvaluation : IO Unit := do
 
 /-- Check executable Boolean values as well as structural extraction invariants. -/
 def run : IO Unit := do
-  let p := (← compile "entity t is port(a,b:in bit;q:out bit);end;
+  let p := (← compile "
+    entity t is
+      port (a,b:in bit;q:out bit);
+    end;
+
     architecture rtl of t is signal x:bit;begin x<=a and b;q<=not x;end;").program
   ensure (p.gates.length == 2) "Boolean equations did not become two gates"
   for a in [false,true] do

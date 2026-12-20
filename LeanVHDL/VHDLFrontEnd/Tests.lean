@@ -71,7 +71,10 @@ private def librarySyntax : IO Unit := do
     rejected .declaration source
   rejected .expression "new string'("
   rejected .expression "and"
-  rejected .design "entity t is port(package p is new work.template generic map (<>)); end;"
+  rejected .design "
+    entity t is
+      port(package p is new work.template generic map (<>));
+    end;"
 
 /-- Multibyte characters count by byte both before and inside the selected text. -/
 private def sourceSpans : IO Unit := do
@@ -129,7 +132,10 @@ def unitTests : IO Unit := do
     rejected .expression source
   for source in ["signal a : bit", "signal a : bit;;", "signal a, : bit;"] do
     rejected .declaration source
-  rejected .design "entity x is port (a : in bit;); end entity;"
+  rejected .design "
+    entity x is
+      port (a : in bit;);
+    end entity;"
   rejected .concurrent "Q <= A after;"
   rejected .concurrent "p: process(all) begin Q <= A;"
   for source in ["\"unterminated", "\\unterminated", "x__y", "x_", "1e+"] do
@@ -142,7 +148,8 @@ def quotedExpression : Tree := [vhdl_expr| A + B |]
 
 def quotedComments : Tree := [vhdl|
 -- Keep this leading comment.
-ENTITY sample IS END ENTITY sample; -- and this trailing comment
+ENTITY sample IS
+END ENTITY sample; -- and this trailing comment
 |]
 #guard quotedComments.source.startsWith "\n-- Keep this leading comment."
 
@@ -178,20 +185,25 @@ def afterCommand : Nat := 42
 #guard (commandExample.source.splitOn "This comment belongs to Lean.").length == 1
 
 vhdl indentedExample where
-  ENTITY another IS END ENTITY another;
+  ENTITY another IS
+  END ENTITY another;
   end vhdl
 #guard (indentedExample.find .entityDecl).length == 1
 
 open Lean Elab Command in
 run_cmd do
-  match Parser.runParserCategory (← getEnv) `command
-      "vhdl invalid whereentity e is end entity e;\nend vhdl" with
+  let design := "entity e is
+end entity e;"
+  let missing := "vhdl missing where\n" ++ design
+  let invalid := "vhdl invalid where" ++ design ++ "\nend vhdl"
+  match Parser.runParserCategory (← getEnv) `command invalid with
   | .ok _ => throwError "accepted 'where' without a lexical boundary"
   | .error _ => pure ()
-  for source in [
-      "vhdl missing where\nentity e is end entity e;",
-      "vhdl missing where\nentity e is end entity e;\nend vhdl_name",
-      "vhdl missing where\nentity vhdl is end vhdl;\n-- end vhdl"] do
+  for source in [missing, missing ++ "\nend vhdl_name",
+      "vhdl missing where
+        entity vhdl is
+        end vhdl;
+        -- end vhdl"] do
     match Parser.runParserCategory (← getEnv) `command source with
     | .ok _ => throwError "accepted a command block without its terminator"
     | .error message =>
@@ -202,11 +214,15 @@ open Lean Elab Command Term Meta PrettyPrinter in
 run_cmd liftTermElabM do
   for (fragment, source) in [
       (Fragment.expression, " A + B * C "),
-      (.design, "-- " ++ String.ofList (List.replicate 4100 'é') ++ "\nentity e is end;"),
+      (.design, "-- " ++ String.ofList (List.replicate 4100 'é') ++ "
+        entity e is
+        end;"),
       (.declaration, " signal x : bit; "),
       (.sequential, " report \"|]\"; "),
       (.concurrent, " Q <= not A after 20 ps; "),
-      (.design, "-- retained\nENTITY e IS END ENTITY e;\n")] do
+      (.design, "-- retained
+        ENTITY e IS
+        END ENTITY e;\n")] do
     let e ← elaborateSource fragment source
     let prettySyntax ← PrettyPrinter.delab e
     let rendered := (← PrettyPrinter.ppTerm prettySyntax).pretty

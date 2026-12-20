@@ -17,11 +17,15 @@ and both indicators go high. The observer samples once per nanosecond.
 
 namespace LeanVHDLTest.Examples.Handoff
 
+set_option linter.style.emptyLine false in
 /-- Two drivers and a timed observer of the wire's activity and events. -/
 vhdl source where
   library ieee;
   use ieee.std_logic_1164.all;
-  entity bench is end;
+
+  entity bench is
+  end entity;
+
   architecture sim of bench is
     signal wire : std_logic := 'Z';
     signal activity, changed : boolean := false;

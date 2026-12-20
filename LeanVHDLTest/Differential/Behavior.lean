@@ -21,7 +21,12 @@ namespace LeanVHDLTest.Differential.Behavior
 private def processCase (label : String) (expected : Expectation)
     (sensitivity decls statements : String) : Fixture :=
   {label, expected, source :=
-    "entity t is port(i : in bit; q : out bit); end; architecture a of t is begin " ++
+    "
+    entity t is
+      port (i : in bit; q : out bit);
+    end;
+
+    architecture a of t is begin " ++
     s!"process {sensitivity} {decls} begin {statements} end process; end;"}
 
 /-- Positive and negative fixtures in stable reporting order. -/
