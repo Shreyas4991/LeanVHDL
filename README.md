@@ -112,8 +112,11 @@ waveform controls and terminal commands. If you’re curious about how the
 simulator works, follow [a design from source to waveform](CompilationPipeline.md)
 or read about [where LeanVHDL and GHDL differ](VHDL2008StandardVsGHDL.md).
 
+## History
+This project extracts the VHDL implementation I embedded in my Circlean and Asynclean projects. These projects began years ago and used a monadic style way of representing circuits. Two months ago, when Astra became competent and I had just submitted my thesis, I got astra to embed the VHDL standard in lean. Mapping it to the limited RTL subset that my (as of then non-slop) verification repo supported was too painful so I abandoned it. But now I have extracted the slop parts of that repo using Astra 6.3 and cleaned it up. This repository does not contain my verification code. It simply embeds VHDL into lean. Unlike the previous attempt we are entirely independent of GHDL now and GHDL is only necessary for some tests to compare our implementation with it. GHDL also differs in some places from the VHDL 2008 standard. In these places we pick the standard over GHDL implementation choices.
+
 ## License
 
-Extracted from CircleanN. LeanVHDL is licensed under [GPL-3.0-only](LICENSE).
+Extracted from CircleanN and Asynclean. LeanVHDL is licensed under [GPL-3.0-only](LICENSE).
 See [source provenance and licenses](LeanVHDL/Standard/README.md#source-provenance-and-licenses)
 for the bundled VHDL files.
