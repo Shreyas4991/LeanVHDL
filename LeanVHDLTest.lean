@@ -55,6 +55,7 @@ import LeanVHDLTest.Simulation.Sequential
 import LeanVHDLTest.Simulation.Termination
 import LeanVHDLTest.Simulation.Time
 import LeanVHDLTest.Simulation.Viewer
+import LeanVHDLTest.Standard.Bootstrap
 import LeanVHDLTest.Standard.Index
 import LeanVHDLTest.Standard.Sources
 import LeanVHDLTest.Suites.Native

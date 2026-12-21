@@ -26,7 +26,17 @@ def elaborateProgram (program : Program) (top : Top) (limits : Limits := {}) : R
   let drivers ← discoverDrivers design
   checkDesign {design with drivers}
 
-def elaborateFiles (files : List SourceFile) (top : Top) (limits : Limits := {}) : Result CheckedDesign := do
-  elaborateProgram (← analyzeFiles files) top limits
+/-- Analyze and elaborate a previously indexed design. This preserves the package
+environment chosen by `indexFiles` or `indexStandardFiles` and the original source IDs. -/
+def elaborateIndex (index : Units.Index) (top : Top) (limits : Limits := {}) :
+    Result CheckedDesign := do
+  let library ← Semantic.analyzeIndex index
+  let checked ← Behavior.analyzeLibrary library
+  elaborateProgram (← analyzeBehavior checked.program) top limits
+
+/-- Index ordinary design files against the built-in interfaces and elaborate the top. -/
+def elaborateFiles (files : List SourceFile) (top : Top) (limits : Limits := {}) :
+    Result CheckedDesign := do
+  elaborateIndex (← indexFiles files) top limits
 
 end LeanVHDL.ResolvedCore.Semantic.Concurrent

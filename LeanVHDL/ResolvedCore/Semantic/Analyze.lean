@@ -299,18 +299,23 @@ private partial def resolveType (id : DeclId) : AnalyzeM Binding := do
     let literals := (View.directTokens enumeration).filterMap fun t =>
       if [.identifier, .extendedIdentifier, .character].contains t.kind then some (Names.Designator.ofToken t) else none
     setShape tid (.enumeration literals)
-    for (literal, position) in literals.zipIdx do
-      let library ← lib
-      let members := library.index.declarations.toList.filter fun candidate =>
-        (candidate.tree == source.tree) && (library.names.declarations[candidate.declaration.index]?).any (fun decl =>
-          decl.kind == .enumerationLiteral && decl.name.key == literal.key)
-      for member in members do
-        if (← lib).bindings[member.declaration.index]?.bind (fun x => x) |>.isNone then
-          let env ← (← lib).names.bindProfile member.declaration {result := some tid}
-          modifyLibrary fun library => {library with names := env}
-          setBinding member.declaration (.enumeration tid position)
-          modify fun state => {state with resolved := member.declaration :: state.resolved}
-          break
+    -- The index records literals in source order. Collect them once, especially
+    -- for CHARACTER, whose declaration contains all 256 literals.
+    let library ← lib
+    let members := library.index.declarations.toList.filter fun candidate =>
+      (library.names.declarations[candidate.declaration.index]?).any (fun member =>
+        member.kind == .enumerationLiteral && member.scope == d.scope) &&
+      candidate.tree == source.tree
+    unless members.length == literals.length do
+      fail d.origin .invalidCore "enumeration member count differs from the declaration"
+    for ((member, literal), position) in (members.zip literals).zipIdx do
+      let decl ← declaration member.declaration
+      unless literal.key == decl.name.key do
+        fail decl.origin .invalidCore "enumeration members are out of declaration order"
+      let env ← (← lib).names.bindProfile member.declaration {result := some tid}
+      modifyLibrary fun library => {library with names := env}
+      setBinding member.declaration (.enumeration tid position)
+      modify fun state => {state with resolved := member.declaration :: state.resolved}
   else if let some array := View.child? .arrayType source.tree then
     let mut indices := []
     let mut ranges := []
@@ -366,7 +371,8 @@ private partial def resolveType (id : DeclId) : AnalyzeM Binding := do
       setShape tid (.physical [])
       let library ← lib
       let unitSites := library.index.declarations.toList.filter fun candidate =>
-        candidate.tree == physical && (library.names.declarations[candidate.declaration.index]?).any (·.kind == .physicalUnit)
+        (library.names.declarations[candidate.declaration.index]?).any (fun unit =>
+          unit.kind == .physicalUnit && unit.scope == d.scope) && candidate.tree == physical
       let definitions := View.children .expression physical
       let mut units := []
       for (unit, position) in unitSites.zipIdx do
@@ -381,12 +387,20 @@ private partial def resolveType (id : DeclId) : AnalyzeM Binding := do
         modify fun state => {state with resolved := unit.declaration :: state.resolved}
         units := units ++ [PhysicalUnit.mk unit.declaration scale]
       setShape tid (.physical units)
-      setFirstConstraint tid (.scalar (← resolveRange source.visibleAt rangeTree (some Builtin.integer)))
+      -- The generated STANDARD snapshot spells TIME bounds in fs. Only this
+      -- predefined type can refer to its own primary unit in the range.
+      let bounds ← if tid == Builtin.time then do
+          let some primary := units.head? | fail d.origin .invalidCore "TIME has no primary unit"
+          let fs ← declaration primary.declaration
+          resolveRange ⟨fs.scope, fs.ordinal + 1⟩ rangeTree (some tid)
+        else resolveRange source.visibleAt rangeTree (some Builtin.integer)
+      setFirstConstraint tid (.scalar bounds)
     else
       let preliminary ← resolveRange source.visibleAt rangeTree none
       let category := if preliminary.left.type == Builtin.universalReal || (← shape preliminary.left.type) == .real then TypeShape.real else .integer
       if !numeric (← lib) preliminary.left.type then fail d.origin .typeMismatch "numeric type bounds are not numeric"
-      setShape tid category
+      if tid != Builtin.universalInteger && tid != Builtin.universalReal then
+        setShape tid category
       setFirstConstraint tid (.scalar preliminary)
   else fail d.origin .unsupported "incomplete or unsupported type definition"
   return .subtype sid
@@ -602,8 +616,9 @@ private partial def resolveImplicit (implicitOp : Units.ImplicitOperator) : Anal
     else if ["*", "/"].contains implicitOp.operator then enabled := isNumeric
     else if ["and", "or", "nand", "nor", "xor", "xnor", "not"].contains implicitOp.operator then
       let library ← lib
-      enabled := arrayElement.any (fun sid => (library.subtypes[sid.index]?).any (fun s =>
-        [Builtin.boolean, Builtin.bit, Builtin.logic].contains s.base))
+      enabled := [Builtin.boolean, Builtin.bit].contains type ||
+        arrayElement.any (fun sid => (library.subtypes[sid.index]?).any (fun s =>
+          [Builtin.boolean, Builtin.bit, Builtin.logic].contains s.base))
     else if implicitOp.operator == "&" then
       enabled := match kind with | .array indices _ => indices.length == 1 | _ => false
   | .exponent => enabled := isNumeric; args := [owner, integer]

@@ -96,10 +96,13 @@ private def checkConsumer (files : List SourceFile) (standardPos : Nat) : IO Uni
   let decl ← must (env.getDeclaration bit)
   ensure (decl.kind == .type_ && decl.scope == pkg.scope && decl.origin.source == standardPos &&
     decl.origin.span.isSome) "BIT did not come from the quoted package"
-  let .error [diagnostic] := Semantic.analyzeIndex index
-    | throw (IO.userError "expected a diagnostic at the quoted STANDARD declaration")
-  ensure (diagnostic.code == .unsupported && diagnostic.origin == pkg.origin)
-    "semantic bootstrap did not report the quoted package location"
+  let library ← must (Semantic.analyzeIndex index)
+  let some (.object input) := library.bindings[port.index]?.join
+    | throw (IO.userError "consumer input has no object binding")
+  let subtype := library.subtypes[input.subtype.index]!
+  ensure (subtype.base == Semantic.Builtin.bit &&
+    library.types[subtype.base.index]!.declaration == some bit)
+    "the typed input lost the identity of the quoted BIT declaration"
 
 /-- A package body supplied first must link to its real primary and retain
 the implicit STANDARD dependency. -/
@@ -176,6 +179,12 @@ private def checkCatalog : IO Unit := do
       ensure (link.owner == (← primary index "float_generic_pkg").declaration)
         "formal package attached to the wrong unit"
     ensure (index.pending.contains (.specializePackage link)) "lost pending package map"
+  let .error [diagnostic] := Semantic.analyzeIndex index
+    | throw (IO.userError "expected a pending generic package specialization")
+  let link ← must (index.names.getDeclaration index.packageLinks[0]!.declaration)
+  ensure (diagnostic.code == .unsupported && diagnostic.origin == link.origin &&
+    diagnostic.message.contains "generic package specialization")
+    "the catalog failed before reaching its pending generic package"
   let pkg ← primary index "textio"
   let ids ← must (index.names.selectMember pkg.declaration (ident "BREAD"))
   ensure (ids.length == 2) "TEXTIO must export both BREAD overloads"

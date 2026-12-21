@@ -62,7 +62,9 @@ The type checker reports pending specialization at the source declaration.
 The ordinary `indexFiles` path installs built-in package interfaces for the
 semantic analyzer. [`indexStandardFiles`](../Standard/README.md#indexing-the-quoted-standard-package)
 builds a separate declaration index from the quoted STD.STANDARD package and
-other supplied units. It keeps type-dependent work pending.
+other supplied units. `Semantic.analyzeIndex` checks the declarations in
+either index. `Semantic.Concurrent.elaborateIndex` preserves the selected
+package environment when elaborating a top entity.
 
 The [test fixtures](../../LeanVHDLTest/ResolvedCore/Fixtures.lean) include a package body,
 nested scopes and a waiting process.

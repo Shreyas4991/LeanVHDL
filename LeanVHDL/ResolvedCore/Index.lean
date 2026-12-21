@@ -175,11 +175,21 @@ private def addImplicitOperators (scope : ScopeId) (owner : DeclId) (tree : CST.
   let equalOnly := ["=", "/="]
   let numeric := (View.child? .rangeType tree).isSome
   let array := (View.child? .arrayType tree).isSome
-  let scalar := (View.child? .enumerationType tree).isSome || numeric
+  let enumeration := (View.child? .enumerationType tree).isSome
+  let scalar := enumeration || numeric
   let comparable := scalar || array || (View.child? .recordType tree).isSome || (View.child? .accessType tree).isSome
   let mut specs : List (String × Nat × Units.ImplicitLayout) := []
   if comparable then
     specs := (if scalar || array then comparison else equalOnly).map (fun op => (op, 2, .comparison))
+  -- Only STANDARD.BIT and STANDARD.BOOLEAN have predefined scalar logic.
+  -- A local enumeration with either spelling keeps the usual comparisons.
+  let mut scalarLogic := false
+  if enumeration then
+    let env ← names
+    let decl ← env.getDeclaration owner
+    if ["id:bit", "id:boolean"].contains decl.name.key then
+      let (_, standard) ← (← get).index.standardDeclarations
+      scalarLogic := (← env.getDeclaration standard).memberScope == some scope
   if numeric then
     specs := specs ++ ["+", "-", "*", "/", "mod", "rem"].map (fun op => (op, 2, .same)) ++
       ["+", "-", "abs"].map (fun op => (op, 1, .same)) ++ [("**", 2, .exponent)]
@@ -187,8 +197,11 @@ private def addImplicitOperators (scope : ScopeId) (owner : DeclId) (tree : CST.
       specs := specs ++ [("*", 2, layout)]
     specs := specs ++ [("/", 2, .integerRight), ("/", 2, .realRight), ("/", 2, .ratio)]
   if array then
-    specs := specs ++ [("&", 2, .same), ("&", 2, .elementLeft), ("&", 2, .elementRight), ("&", 2, .elementPair)] ++
-      ["and", "or", "nand", "nor", "xor", "xnor"].map (fun op => (op, 2, .same)) ++ [("not", 1, .same)]
+    specs := specs ++ [("&", 2, .same), ("&", 2, .elementLeft), ("&", 2, .elementRight),
+      ("&", 2, .elementPair)]
+  if array || scalarLogic then
+    specs := specs ++ ["and", "or", "nand", "nor", "xor", "xnor"].map
+      (fun op => (op, 2, .same)) ++ [("not", 1, .same)]
   for (operator, arity, layout) in specs do
     let id ← declare scope (.operatorSymbol operator) .function_ (← (← names).getDeclaration owner).origin
     modify fun state => {state with index := {state.index with implicitOperators := state.index.implicitOperators.push {declaration := id, owner, operator, arity, layout}}}
@@ -547,7 +560,7 @@ def indexFiles (files : List SourceFile) : Result Units.Index :=
 /-- Index the embedded standard library and its consumers without installing synthetic
 packages. The input must include the quoted STANDARD tree in STD. Its file name and
 position are immaterial. The resulting index records source declarations and pending
-profiles and bodies, and is not yet a typed standard environment. -/
+profiles and bodies. Use `Semantic.analyzeIndex` to check the declarations. -/
 def indexStandardFiles (files : List SourceFile) : Result Units.Index :=
   UnitIndex.run files .quoted
 

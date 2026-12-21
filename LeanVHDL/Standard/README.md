@@ -78,6 +78,9 @@ def sinkIndex : Result Units.Index :=
   indexStandardFiles [
     {name := "sink", tree := sink},
     {name := "standard", library := "std", tree := Standard.STD.standard}]
+
+def typedSink : Result Semantic.Library := do
+  Semantic.analyzeIndex (← sinkIndex)
 ```
 
 This index contains a single source declaration for STD.STANDARD. At the port,
@@ -85,9 +88,16 @@ This index contains a single source declaration for STD.STANDARD. At the port,
 interfaces in this mode come from the supplied source units. Missing packages
 must be supplied explicitly.
 
-Use `indexFiles` for ordinary user designs. It retains the built-in interfaces
-required by `Semantic.analyzeIndex`. Type checking a quoted STANDARD index
-currently reports an unsupported operation at the package declaration.
+`Semantic.analyzeIndex` binds the predefined types to the declarations in
+the quotation. `Semantic.Concurrent.elaborateIndex` carries that choice
+through elaboration. The [clock test](../../LeanVHDLTest/Standard/Bootstrap.lean)
+runs the resulting design with `Simulation.run` and checks both clock edges
+and the delta cycles of the second signal.
+
+Ordinary designs still use `indexFiles` and the built-in package interfaces.
+The quoted path requires an explicit set of source units. It supports the
+tested STANDARD declarations and operations. Some predefined services,
+including the execution of the quoted `NOW` declaration, remain pending.
 
 `indexStandardFiles Standard.sources` indexes all 29 embedded units. The index
 includes 14 package declarations, 11 bodies, two package instances and two

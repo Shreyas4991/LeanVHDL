@@ -42,6 +42,22 @@ operations. Import `LeanVHDL.Standard.Sources` to access the quoted designs
 directly. Parsing and indexing a package does not imply that every operation
 in its body can run in the simulator.
 
+### Checking the embedded STANDARD
+
+The editor commands and CLI still use the built-in package interfaces.
+To select the embedded declarations explicitly, pass `Standard.STD.standard`
+in library `std` alongside the design to `indexStandardFiles`. Then call
+`Semantic.analyzeIndex` to inspect the typed library, or
+`Semantic.Concurrent.elaborateIndex` followed by `Simulation.run` to run it.
+See the [source example](LeanVHDL/Standard/README.md#indexing-the-quoted-standard-package)
+and the [clock regression](LeanVHDLTest/Standard/Bootstrap.lean).
+
+The embedded snapshot declares a signed 32-bit INTEGER and a signed 64-bit
+TIME in femtoseconds. The native suite checks their bounds, the REAL range
+as exact decimal rationals, the index subtypes of STRING and BIT_VECTOR,
+and all eight unit scales. These checks cover this snapshot. Execution of
+every predefined operation and package body is still pending.
+
 ### Including an existing VHDL file
 
 Use `#include_vhdl counter.vhdl` to define `counter` in the current Lean

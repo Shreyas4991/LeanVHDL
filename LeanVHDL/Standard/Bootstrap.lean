@@ -16,23 +16,59 @@ import LeanVHDL.ResolvedCore.Semantic.Model
 It assigns the predefined types their shapes and bounds, connects logic subtypes to their
 resolver, and installs bindings for built-in declarations.
 
-The resulting library retains the source units whose bodies still need analysis.
-Indexes built entirely from quotations need a separate mapping from source types
-to predefined type identities before this analysis can run.
+For a source index, the package scope determines which declarations receive the
+predefined identities. The ordinary declaration analyzer then fills in their
+literals, ranges, physical units and array bounds from the quotation.
 -/
 
 namespace LeanVHDL.ResolvedCore.Semantic
 
+/-- A locally static numeric literal with its original source location. -/
 def numberExpr (type : TypeId) (number : Rat) (origin : Origin := {}) : Expr :=
   {type, term := .literal (.number number), staticness := .local, origin}
 
-/-- Populate the predefined type tables for an index with built-in interfaces.
-Reject source-only indexes before assigning a second identity to a predefined type. -/
+/-- The analyzer and evaluator share these nominal IDs. Other types in the
+quotation get ordinary fresh IDs when the analyzer reserves source declarations. -/
+private def standardTypes : List (String × TypeId) := [
+  ("boolean", Builtin.boolean), ("bit", Builtin.bit), ("character", Builtin.character),
+  ("severity_level", Builtin.severity), ("universal_integer", Builtin.universalInteger),
+  ("universal_real", Builtin.universalReal), ("integer", Builtin.integer),
+  ("real", Builtin.real), ("time", Builtin.time), ("string", Builtin.string),
+  ("bit_vector", Builtin.bitVector)]
+
+/-- Reserve the predefined type slots for the actual members of STD.STANDARD.
+The bindings remain pending, just like reservations for user-defined types. -/
+private def reserveStandard (library : Library) (standard : DeclId) : Result Library := do
+  let pkg ← library.names.getDeclaration standard
+  let some file := library.index.sources[pkg.origin.source]?
+    | errorAt pkg.origin .invalidCore "missing source for STD.STANDARD"
+  unless file.tree == Standard.STD.standard && file.library.toLower == "std" do
+    errorAt pkg.origin .invalidCore "expected the embedded STD.STANDARD declaration"
+  let mut result := library
+  for (name, tid) in standardTypes do
+    let [id] ← library.names.selectMember standard (.identifier (.basic name))
+      | errorAt pkg.origin .invalidCore s!"expected one STD.STANDARD.{name} declaration"
+    let decl ← library.names.getDeclaration id
+    unless decl.kind == .type_ && decl.origin.source == pkg.origin.source do
+      errorAt decl.origin .invalidCore s!"expected a type declaration for STD.STANDARD.{name}"
+    let nominal := library.types[tid.index]!
+    let sid := nominal.firstSubtype
+    -- Literal resolution needs both universal categories before the analyzer
+    -- has reached their range declarations. Other shapes come from the source.
+    let shape := if [Builtin.universalInteger, Builtin.universalReal].contains tid then
+        nominal.shape
+      else TypeShape.incomplete
+    result := {result with
+      bindings := result.bindings.set! id.index (some (.subtype sid))
+      subtypes := result.subtypes.modify sid.index fun sub => {sub with declaration := some id}
+      types := result.types.modify tid.index fun ty =>
+        {ty with name := decl.name.spelling, declaration := some id, shape}}
+  return result
+
+/-- Initialize the semantic tables for built-in interfaces or a quoted STANDARD.
+Only built-in indexes need synthetic bindings for literals, operators and IEEE resolution. -/
 def bootstrapStandard (index : Units.Index) : Result Library := do
   let (_, standard) ← index.standardDeclarations
-  unless index.externalPackages.contains standard do
-    let decl ← index.names.getDeclaration standard
-    errorAt decl.origin .unsupported "semantic analysis of quoted STD.STANDARD is not implemented"
   let names := index.names
   let enumerated (items : List String) := TypeShape.enumeration (items.map (fun s => Names.Designator.identifier (.basic s)))
   let shapes : Array TypeShape := #[
@@ -50,6 +86,8 @@ def bootstrapStandard (index : Units.Index) : Result Library := do
     left := numberExpr Builtin.integer (Rat.ofInt left), right := numberExpr Builtin.integer (Rat.ofInt right), direction := .to}
   library := {library with subtypes := library.subtypes.push {base := Builtin.integer, constraint := intRange 0 2147483647}}
   library := {library with subtypes := library.subtypes.push {base := Builtin.integer, constraint := intRange 1 2147483647}}
+  if !index.externalPackages.contains standard then
+    return ← reserveStandard library standard
   let resolved := names.declarations.toList.zipIdx.find? (fun (d,_) => d.name.key == "id:resolved" && d.kind == .function_)
   let some (_, resolver) := resolved | errorAt {} .invalidCore "bootstrap lacks IEEE resolution function"
   library := {library with subtypes := library.subtypes.push {base := Builtin.logic, resolution := some (.function_ ⟨resolver⟩)}}
@@ -60,14 +98,16 @@ def bootstrapStandard (index : Units.Index) : Result Library := do
   for (d, position) in names.declarations.toList.zipIdx do
     let id : DeclId := ⟨position⟩
     if index.declarations.any (·.declaration == id) || index.implicitOperators.any (·.declaration == id) then continue
-    let sid : Option SubtypeId := match d.name.key with
-      | "id:boolean" => some ⟨0⟩ | "id:bit" => some ⟨1⟩ | "id:std_ulogic" => some ⟨2⟩
-      | "id:integer" => some ⟨3⟩ | "id:time" => some ⟨4⟩ | "id:std_ulogic_vector" => some ⟨5⟩
-      | "id:character" => some ⟨6⟩ | "id:real" => some ⟨7⟩ | "id:string" => some ⟨8⟩
-      | "id:bit_vector" => some ⟨9⟩ | "id:severity_level" => some ⟨10⟩
-      | "id:natural" => some ⟨13⟩ | "id:positive" => some ⟨14⟩ | "id:std_logic" => some ⟨15⟩
-      | "id:std_logic_vector" => some ⟨16⟩ | _ => none
     if [.type_, .subtype_].contains d.kind then
+      let sid : Option SubtypeId := match d.name.key with
+        | "id:std_ulogic" => some ⟨2⟩
+        | "id:std_ulogic_vector" => some ⟨5⟩
+        | "id:natural" => some ⟨13⟩
+        | "id:positive" => some ⟨14⟩
+        | "id:std_logic" => some ⟨15⟩
+        | "id:std_logic_vector" => some ⟨16⟩
+        | _ => (standardTypes.lookup d.name.spelling.toLower).map fun tid =>
+            library.types[tid.index]!.firstSubtype
       let some sid := sid | errorAt d.origin .unsupported "unmodeled bootstrap type"
       library := {library with bindings := library.bindings.set! position (some (.subtype sid))}
       library := {library with subtypes := library.subtypes.modify sid.index (fun s => {s with declaration := some id})}

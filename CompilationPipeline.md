@@ -299,9 +299,15 @@ on prior analysis. The index represents one batch of files.
 
 Ordinary analysis installs the [built-in package interfaces](LeanVHDL/Standard/README.md).
 The separate `indexStandardFiles` path indexes quoted standard units and
-expects the quoted STANDARD declaration in STD. The standard-source tests
-exercise this second path. Successful indexing of all 29 sources says
-nothing about executing every package body.
+expects the quoted STANDARD declaration in STD. Both paths feed
+[`Semantic.Concurrent.elaborateIndex`](LeanVHDL/ResolvedCore/Semantic/Concurrent/API.lean).
+It passes the chosen index through declaration analysis, behavioral analysis
+and concurrent analysis before instantiating the top. It never reindexes the
+design with a different set of packages.
+
+The [catalog test](LeanVHDLTest/Standard/Index.lean) checks that all 29
+units index successfully. Passing that entire index to semantic analysis
+currently stops at a pending generic package specialization.
 
 ### Decide which declaration a reference sees
 
@@ -347,6 +353,27 @@ choose between the two variables.
 [`Semantic.analyzeIndex`](LeanVHDL/ResolvedCore/Semantic/Analyze.lean)
 validates the index, bootstraps the library, resolves declarations and
 runs [`validateLibrary`](LeanVHDL/ResolvedCore/Semantic/Validate.lean).
+For the embedded STANDARD, [bootstrap](LeanVHDL/Standard/Bootstrap.lean)
+selects declarations through the member scope of the STD library’s STANDARD
+package. For example, the `BIT` declaration gets the evaluator’s existing
+`Builtin.bit` ID. Its declaration and first subtype point back to the original
+source. A type called `BIT` in `WORK.STANDARD` receives a fresh ID. The
+indexer adds the scalar logic operators only for `BIT` and `BOOLEAN` in
+the predefined package.
+
+Reservation leaves type definitions pending. The analyzer binds enumeration
+literals in declaration order within the owning scope, resolves array index
+subtypes and evaluates physical units in sequence. Two details of the
+embedded snapshot affect this order.
+
+* Literal resolution needs the universal integer and real types while reading
+  their own range declarations. The analyzer preserves their universal
+  categories when it attaches the source bounds.
+* The generated `TIME` range uses `fs` before the declaration of that unit.
+  For this type alone, the analyzer resolves the bounds at the visibility
+  point immediately after the primary unit. User-defined physical types keep
+  the normal pre-declaration visibility point.
+
 The [semantic model](LeanVHDL/ResolvedCore/Semantic/Model.lean) separates
 the following information.
 

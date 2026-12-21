@@ -86,7 +86,12 @@ def numericRatio? (text : String) : Option (Int × Int) := do
       if !suffix.isEmpty && !(suffix.startsWith "e" || suffix.startsWith "E") then none else pure ()
       some (base, mantissa, exponent)
     | _ => none
-  let exponent ← (exponentText.replace "_" "").toInt?
+  let (negative, magnitude) := match exponentText.toList with
+    | '+' :: rest => (false, String.ofList rest)
+    | '-' :: rest => (true, String.ofList rest)
+    | _ => (false, exponentText)
+  let power ← digits 10 magnitude
+  let exponent := if negative then -power else power
   if exponent.natAbs > 1000 then none else pure ()
   let (whole, fraction) ← match mantissa.splitOn "." with
     | [whole] => some (whole, "")
