@@ -11,7 +11,7 @@
     {"ghdl": "Completed 9", "lean": "Completed 9", "notes": "All 14 messages matched.", "suite": "exploratory", "test": "test_string"},
     {"ghdl": "Completed 10", "lean": "Completed 10", "notes": "All 11 messages matched.", "suite": "exploratory", "test": "test_bminmax"},
     {"ghdl": "Completed 46", "lean": "Completed 46", "notes": "All 59 messages matched.", "suite": "exploratory", "test": "test_minmax"},
-    {"ghdl": "Completed 167", "lean": "Failure", "notes": "42000000 fs. odd high Z to_ostring ZZZZZ.Z /= XZ.Z", "suite": "exploratory", "test": "test_fixed"},
+    {"ghdl": "Completed 167", "lean": "Blocked", "notes": "test_fixed:4001:29: numeric operand requires bounds — usc := resize (arg => usc & \"000\",", "suite": "exploratory", "test": "test_fixed"},
     {"ghdl": "Completed 68", "lean": "Blocked", "notes": "test_fixed3:3386:7: unknown source declaration — file_open (status        => file_status,", "suite": "exploratory", "test": "test_fixed3"},
     {"ghdl": "Completed 23", "lean": "Completed 23", "notes": "All 32 messages matched.", "suite": "exploratory", "test": "test_fixed3 (groups 1–23 without fileio)"}
   ]

@@ -25,6 +25,6 @@ The adapter replaces VUnit dispatch. Each row describes a full bench or a labele
 | test_string | Completed 9 | Completed 9 | All 14 messages matched. | — |
 | test_bminmax | Completed 10 | Completed 10 | All 11 messages matched. | — |
 | test_minmax | Completed 46 | Completed 46 | All 59 messages matched. | — |
-| test_fixed | Failure | Completed 167 | 42000000 fs. odd high Z to_ostring ZZZZZ.Z /= XZ.Z | — |
+| test_fixed | Blocked | Completed 167 | test_fixed:4001:29: numeric operand requires bounds — usc := resize (arg =&gt; usc &amp; "000", | — |
 | test_fixed3 | Blocked | Completed 68 | test_fixed3:3386:7: unknown source declaration — file_open (status&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;=&gt; file_status, | — |
 | test_fixed3 (groups 1–23 without fileio) | Completed 23 | Completed 23 | All 32 messages matched. | — |

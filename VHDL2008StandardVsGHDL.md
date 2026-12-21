@@ -748,6 +748,15 @@ That function pads a leading partial group with `Z` when its first bit is
 and hexadecimal should give `ZZ.Z`. A group containing both `Z` and
 zero still gives `X`.
 
+The rerun passed the formatting checks and stopped in group 107 of
+167. The original expression `resize(arg => usc & "000", ...)`
+concatenates a two-bit `ufixed` and three literal bits. The process
+[evaluator](LeanVHDL/Simulation/Process.lean#L555) excludes `&` from
+the numeric result path. The next call receives the elements without
+the array bounds needed to interpret their scale. This is a LeanVHDL
+simulation gap. GHDL reaches the last group. The [coverage report](tests/IEEE/exploratory.md)
+records the full bench as blocked.
+
 The [alias and slice cases](LeanVHDLTest/Simulation/Arrays.lean) check
 the index mapping independently. Both tools also completed groups 3
 and 4 of `test_fixed3` in isolation, using the original signed and
