@@ -74,6 +74,7 @@ distinct from the older scalar API in [ResolvedCore](LeanVHDL/ResolvedCore/READM
 | --- | --- | --- |
 | [`#trace_vhdl`](LeanVHDL/Widgets/Waveform.lean) | `Widgets.showDesign` → `LeanVHDL.trace` → `Simulation.runFiles` | A trace rendered in the Infoview and as a terminal table |
 | [`#eval_vhdl`](LeanVHDL/Evaluate.lean) | `LeanVHDL.evaluate` → `Netlist.compileSources` → `Program.evalBits` | The output bits for one binary input vector |
+| [`leanvhdl simulate`](Main.lean) | `SourceFile.read` → `Concurrent.analyzeFiles` → `Concurrent.elaborateProgram` → `Simulation.run` | A timed trace, optional JSON and VCD, and a process exit code |
 | [`leanvhdl eval`](Main.lean) | `Netlist.compilePaths` reads files, then uses the same netlist operations | Settled output bits on standard output |
 | [`Concurrent.elaborateFiles`](LeanVHDL/ResolvedCore/Semantic/Concurrent/API.lean) | `analyzeFiles` → `elaborateProgram` | A checked hierarchy for inspection, simulation or extraction |
 
@@ -264,6 +265,16 @@ entity, creates instances and allocates objects. Successfully defining
 5. The CLI uses [`SourceFile.read`](LeanVHDL/ResolvedCore/Source.lean) to
    decode and parse designs at run time. Both paths now have a tree, a source
    name and a logical library, which defaults to `work`.
+
+The timed CLI calls the same stages as `Simulation.runFiles` separately
+so it can identify a failure during analysis, elaboration or execution.
+The CLI accepts the top explicitly. File order assigns source indices
+and determines which declarations are visible to later units. The same
+checked hierarchy supplies the scheduler with objects, processes and drivers.
+Only [the executable](Main.lean) converts a completed trace into a
+[shell status](ImplementationNotes.md#simulation-exit-codes). A failed
+assertion can end a run with a usable trace. A compiler diagnostic or
+exhausted execution budget returns an error before export.
 
 For named blocks and includes, Lean records the source location after the
 definition is accepted. Source metadata is used for navigation. Simulation
@@ -895,6 +906,7 @@ There are three different kinds of evidence in this pipeline.
 | A parent output lags by a delta or reads the wrong vector element | Port routes, source counts and left-to-right leaf positions | [Clocked](LeanVHDLTest/Simulation/Clocked.lean) |
 | A pulse disappears or an assignment cancels another source's transaction | Driver index, projection cutoff and already committed values | [Delay](LeanVHDLTest/Simulation/Delay.lean) |
 | A process wakes twice or misses an attribute expiry | Event versus activity, deadlines and postponed readiness | [Scheduling](LeanVHDLTest/Simulation/Scheduling.lean) |
+| File simulation and embedded simulation disagree | Input order, selected top, time and severity limits, source offsets and exit policy | [Command line](LeanVHDLTest/Simulation/CommandLine.lean) |
 | A correct trace looks wrong in the Infoview | Sparse events, visible instants, units and source mapping | [Viewer](LeanVHDLTest/Simulation/Viewer.lean) |
 | Combinational evaluation accepts an unsupported circuit | Dependency order, drivers, aliases and available outputs | [Netlist](LeanVHDLTest/CircuitIR/Netlist.lean) |
 

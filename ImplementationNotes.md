@@ -87,6 +87,63 @@ This command supports the [combinational subset](LeanVHDL/CircuitIR/Netlist/READ
 It does not schedule events, execute clocked testbenches or produce waveforms.
 Errors go to standard error and return a nonzero exit status.
 
+## Timed simulation from the terminal
+
+Run the [three-edge counter](LeanVHDLTest/Examples/VHDLfiles/finish.vhdl)
+from the repository root. The first run finishes at 25 ns Δ1 with a count
+of three. The second stops at 12.5 ns with a count of one.
+
+```sh
+bench=LeanVHDLTest/Examples/VHDLfiles/finish.vhdl
+lake exe leanvhdl simulate bench "$bench"
+lake exe leanvhdl simulate bench "$bench" --until 12.5ns
+```
+
+After `lake build`, scripts can use `.lake/build/bin/leanvhdl` directly.
+Pass the top entity first, then one or more files in analysis order.
+Options can appear among the filenames. Use `--` before filenames that
+begin with a dash. All files belong to `work`.
+
+```sh
+.lake/build/bin/leanvhdl simulate bench "$bench" --json counter.json --vcd counter.vcd
+.lake/build/bin/leanvhdl simulate bench "$bench" --stop-severity error --json -
+```
+
+| Option | Effect |
+| --- | --- |
+| `--until TIME` | Include every delta through this physical time unless the simulation terminates earlier. A free-running clock otherwise runs into the scheduler's step limit. |
+| `--stop-severity LEVEL` | Stop at or above `note`, `warning`, `error` or `failure`. The default is `failure`. Use `none` to record all messages and continue. |
+| `--json PATH` | Save the [full trace](#full-json-result) with messages, status and source spans. |
+| `--vcd PATH` | Save [settled signal values](#settled-vcd) for an external waveform viewer. |
+
+Times require an explicit VHDL unit. Both `12.5ns` and `"12.5 ns"` are
+valid. The decimal value must represent a whole number of femtoseconds.
+The time limit leaves the existing simulation safety bounds in place.
+
+By default, the command prints a waveform table, messages and the reason
+the run ended. Set one output path to `-` to send only that format to
+standard output. Diagnostics go to standard error. The CLI creates new
+files and refuses to overwrite an existing path. When both exports are
+requested, JSON is written first and remains available if VCD export fails.
+
+### Simulation exit codes
+
+| Status | Meaning |
+| --- | --- |
+| `0` | Quiescence, requested time limit or explicit termination with omitted or zero status, with no error or failure messages |
+| `1` | A severity threshold stopped the run, an error or failure was recorded, or the requested nonzero status is outside 1–255 |
+| `2` | Invalid command arguments |
+| `3` | Input, parsing, analysis, elaboration or simulation failed before producing a trace |
+| `4` | An output could not be rendered or written |
+| `1` through `255` from STD.ENV | An explicit nonzero status in this range passes through unchanged after successful output |
+
+The explicit nonzero code takes precedence over recorded assertion errors.
+`finish(0)` cannot erase an earlier failure. Even with `--stop-severity none`,
+such a run returns `1`. The full signed argument remains in JSON. Application
+codes can coincide with CLI error codes, so inspect `completion.request` for
+the testbench's decision. A failure reported by the testbench still produces
+a trace. A rejected design produces a diagnostic without opening export files.
+
 ## Timed simulation
 
 [`LeanVHDL.trace`](LeanVHDL/Evaluate.lean) passes the design to
@@ -536,7 +593,11 @@ pushes and pull requests using the pinned [Lean toolchain](lean-toolchain)
 and [dependency manifest](lake-manifest.json).
 
 The native suite covers parsing through elaboration, netlist evaluation,
-timed simulation, waveform data, embedded designs and file inclusion. A
+timed simulation, waveform data, embedded designs and file inclusion.
+The test executable depends on the CLI so `lake test` also exercises the
+compiled command on a fresh checkout. The [command-line suite](LeanVHDLTest/Simulation/CommandLine.lean)
+compares the quoted, included and external counter runs. Native CI also
+runs the checked-in VHDL file through Lake and checks both export files. A
 successful run exits with status zero and ends with checks for all 29
 bundled STD and IEEE sources. For a local review that treats warnings as
 errors, run both commands with `--wfail`.
@@ -601,6 +662,7 @@ use the corresponding function.
 | --- | --- | --- |
 | [Time](LeanVHDLTest/Simulation/Time.lean) | `LeanVHDLTest.TimeTests.run` | Unit conversions and exact durations |
 | [Scalar](LeanVHDLTest/Simulation/Scalar.lean) | `LeanVHDLTest.SimulationTests.run` | Timed assignments, deltas, waits, loops and procedures |
+| [CommandLine](LeanVHDLTest/Simulation/CommandLine.lean) | `LeanVHDLTest.CommandLineTests.run` | Clocked file simulation, command status, source parity and streamed or saved traces. Run `lake build leanvhdl` first when testing this suite alone. |
 | [Clocked](LeanVHDLTest/Simulation/Clocked.lean) | `LeanVHDLTest.ClockedTests.run` | Clock edges, signal history and resolution |
 | [Delay](LeanVHDLTest/Simulation/Delay.lean) | `LeanVHDLTest.DelayTests.run` | Pulse rejection, cancellation and driver queues |
 | [Scheduling](LeanVHDLTest/Simulation/Scheduling.lean) | `LeanVHDLTest.SchedulingTests.run` | Attribute timers, postponed execution and diagnostics |

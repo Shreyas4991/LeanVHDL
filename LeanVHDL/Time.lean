@@ -106,6 +106,22 @@ def ofRat? (amount : Rat) (unit : TimeUnit) : Option Duration := do
   guard (fs.num ≥ 0 && fs.den == 1)
   return ⟨fs.num.toNat⟩
 
+/-- Read a decimal duration such as `12.5ns` or `12.5 ns`. Require an explicit
+VHDL unit and a whole number of femtoseconds. No floating-point conversion
+or silent rounding occurs, even for large durations. -/
+def parse? (text : String) : Option Duration := do
+  let input := text.trimAscii
+  let digits := (input.takeWhile fun c => c.isDigit || c == '.').toString
+  let suffix := (input.drop digits.length).trimAscii
+  let unit ← TimeUnit.parse? suffix.toString
+  match digits.splitOn "." with
+  | [whole] => return of (← whole.toNat?) unit
+  | [whole, fraction] =>
+    let n ← whole.toNat?
+    let part ← fraction.toNat?
+    ofRat? ((n : Rat) + (part : Rat) / 10 ^ fraction.length) unit
+  | _ => none
+
 /-- Express an interval in the requested unit, preserving fractional parts. -/
 def inUnit (duration : Duration) (unit : TimeUnit) : Rat :=
   TimeUnit.convert duration.timeFs .fs unit

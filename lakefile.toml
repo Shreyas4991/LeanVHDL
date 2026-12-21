@@ -22,7 +22,7 @@ rev = "v4.37.1"
 
 [[lean_lib]]
 name = "LeanVHDLTest"
-needs = ["halfAdder"]
+needs = ["halfAdder", "finishBench"]
 
 [[lean_lib]]
 name = "LeanVHDL"
@@ -31,6 +31,9 @@ name = "LeanVHDL"
 name = "halfAdder"
 path = "LeanVHDLTest/Examples/VHDLfiles/half_adder.vhdl"
 
+[[input_file]]
+name = "finishBench"
+path = "LeanVHDLTest/Examples/VHDLfiles/finish.vhdl"
 
 [[lean_exe]]
 name = "leanvhdl"
@@ -39,6 +42,7 @@ root = "Main"
 [[lean_exe]]
 name = "leanvhdl_tests"
 root = "TestDrivers.All"
+needs = ["leanvhdl:exe"]
 
 [[lean_exe]]
 name = "frontend_tests"

@@ -23,6 +23,12 @@ private def ensure (condition : Bool) (message : String) : IO Unit :=
 
 /-- Exercise all ordered unit pairs, including nonterminating decimal ratios. -/
 def run : IO Unit := do
+  ensure (Duration.parse? "12.5ns" == some (.of 12500 .ps) &&
+    Duration.parse? " 0.001 PS " == some (.of 1 .fs) &&
+    Duration.parse? "9007199254740993fs" == some ⟨9007199254740993⟩)
+    "duration text lost precision"
+  for invalid in ["", "-1ns", "ns", "1.2.3ns", ".5ns", "1.ns", "5", "1.1fs", "1ms!"] do
+    ensure (Duration.parse? invalid).isNone s!"invalid duration accepted: {invalid}"
   let units := TimeUnit.all
   ensure (units.map TimeUnit.symbol == ["fs", "ps", "ns", "us", "ms", "sec", "min", "hr"])
     "wrong standard time units"

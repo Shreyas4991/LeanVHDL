@@ -44,6 +44,7 @@ import LeanVHDLTest.ResolvedCore.Names
 import LeanVHDLTest.ResolvedCore.Scalar
 import LeanVHDLTest.ResolvedCore.Semantic
 import LeanVHDLTest.Simulation.Clocked
+import LeanVHDLTest.Simulation.CommandLine
 import LeanVHDLTest.Simulation.Comparison
 import LeanVHDLTest.Simulation.Delay
 import LeanVHDLTest.Simulation.Export

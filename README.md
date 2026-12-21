@@ -22,14 +22,12 @@ in the terminal.
 ```sh
 lake build
 ```
+Open the examples in the  [Examples folder](LeanVHDLTest/Examples/LeanFiles/) and place your cursor on the `#trace_vhdl` commands to see the simulations.
 
-Open [Clock.lean](LeanVHDLTest/Examples/LeanFiles/Clock.lean) and place your
-cursor on the first `#trace_vhdl` command. You should see two signals in the
-Infoview, `clk` and `mirror`.
 
 ## Simulate your first circuit
 
-Let’s take a closer look at how the clock works. Copy this example into a
+Let’s take a closer look at how the [clock example](LeanVHDLTest/Examples/LeanFiles/Clock.lean) works. Copy this example into a
 new Lean file in the project and place your cursor on `#trace_vhdl`.
 
 ```lean

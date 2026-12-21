@@ -5,27 +5,180 @@ Authors: LeanVHDL Contributors
 -/
 
 import LeanVHDL.CircuitIR.Netlist.Evaluate
+import LeanVHDL.Simulation
+import LeanVHDL.Widgets.Waveform
 
 /-!
 # LeanVHDL command line
 
-The `eval` command evaluates a combinational design from one or more files. It prints a
-single binary vector on success and exits with an error for invalid inputs or designs
-outside the supported subset.
+`eval` evaluates a combinational design for one input vector. `simulate` runs
+a timed testbench from one or more files, prints the waveform and optionally
+saves VCD and JSON. Both commands analyze files in the order supplied.
+
+Only this executable translates testbench outcomes into process exit codes.
+A failed check still produces a trace. A rejected design never produces one.
 -/
 
-/-- Evaluate a top entity with a binary vector in flattened input port order. -/
-def main (args : List String) : IO UInt32 := do
+open LeanVHDL LeanVHDL.ResolvedCore
+
+/-- Command syntax and supported output destinations. -/
+private def usage : String := "usage:
+  leanvhdl eval TOP BITS FILE [FILE ...]
+  leanvhdl simulate TOP [OPTIONS] FILE [FILE ...]
+
+Simulation options:
+  --until TIME           Include all updates through TIME, e.g. 12.5ns
+  --stop-severity LEVEL  note, warning, error, failure (default), or none
+  --vcd PATH             Save settled values to a new VCD file
+  --json PATH            Save the full run to a new JSON file
+  --                     Treat all remaining arguments as filenames
+
+Use - for one output path to stream that format instead of the terminal table."
+
+/-- File order determines visibility and source indices in exported results. -/
+private structure Options where
+  /-- Native scheduler limits and diagnostic policy. -/
+  limits : Simulation.Limits := {}
+  /-- Input paths in dependency order. -/
+  inputs : Array System.FilePath := #[]
+  /-- Optional settled waveform destination. A dash selects standard output. -/
+  vcd : Option String := none
+  /-- Optional full trace destination. A dash selects standard output. -/
+  json : Option String := none
+
+/-- `none` continues after reports and failed assertions, preserving every message. -/
+private def parseSeverity (level : String) : Except String (Option Simulation.Severity) :=
+  match level.toLower with
+  | "note" => .ok (some .note)
+  | "warning" => .ok (some .warning)
+  | "error" => .ok (some .error)
+  | "failure" => .ok (some .failure)
+  | "none" => .ok none
+  | _ => .error s!"unknown severity '{level}'"
+
+/-- Accept options before or after files. Reject ambiguous invocations before
+opening any input or output, including two formats on standard output. -/
+private def parseOptions (args : List String) : Except String Options := do
+  let mut options : Options := {}
+  let mut seen := []
+  let mut positional := false
+  let mut pending : Option String := none
+  for arg in args do
+    if let some flag := pending then
+      if arg.isEmpty || arg.startsWith "--" then throw s!"missing value for {flag}"
+      match flag with
+      | "--until" =>
+        let some t := Duration.parse? arg
+          | throw s!"invalid duration '{arg}', expected whole femtoseconds, e.g. 12.5ns"
+        options := {options with limits.untilFs := some t.timeFs}
+      | "--stop-severity" =>
+        options := {options with limits.stopSeverity := ← parseSeverity arg}
+      | "--json" => options := {options with json := some arg}
+      | _ => options := {options with vcd := some arg}
+      pending := none
+    else if positional || !arg.startsWith "-" then
+      options := {options with inputs := options.inputs.push arg}
+    else if arg == "--" then
+      positional := true
+    else
+      unless ["--until", "--stop-severity", "--vcd", "--json"].contains arg do
+        throw s!"unknown simulation option '{arg}'"
+      if seen.contains arg then throw s!"duplicate option {arg}"
+      seen := arg :: seen
+      pending := some arg
+  if let some flag := pending then throw s!"missing value for {flag}"
+  if options.inputs.isEmpty then throw "expected at least one VHDL file"
+  if options.vcd.isSome && options.vcd == options.json then
+    throw "VCD and JSON must have different destinations"
+  return options
+
+/-- Preserve portable nonzero statuses. A failed check cannot be cleared by
+a later `finish(0)`. Out-of-range statuses must never wrap around to success. -/
+private def exitCode (trace : Simulation.Trace) : UInt32 := Id.run do
+  if let some status := trace.completion.exitRequest?.bind (·.status) then
+    if status != 0 then
+      return if 0 < status && status ≤ 255 then status.toNat.toUInt32 else 1
+  if trace.hasErrors || trace.completion == .severityLimit then return 1
+  return 0
+
+/-- Run the same stages as `Simulation.runFiles`, attaching the failing
+stage and original file locations to diagnostics at the CLI boundary. -/
+private def simulate (files : List SourceFile) (top : String) (limits : Simulation.Limits) :
+    Except String Simulation.Trace := do
+  let describe := fun (stage : String) (errors : Diagnostics) =>
+    let reason := if errors.any (·.code == .unsupported) then " (unsupported)" else ""
+    s!"{stage}{reason}: {SourceFile.formatDiagnostics files top errors}"
+  let program ← (Semantic.Concurrent.analyzeFiles files).mapError (describe "analysis")
+  let checked ← (Semantic.Concurrent.elaborateProgram program {entity := top}).mapError
+    (describe "elaboration")
+  (Simulation.run checked limits).mapError (describe "simulation")
+
+/-- Use the same text view as `#trace_vhdl`. The last file supplies the
+main source document and the rest supply earlier source indices. -/
+private def printTable (files : List SourceFile) (trace : Simulation.Trace) : IO Unit := do
+  let docs ← files.toArray.mapM fun file => do
+    let path ← IO.FS.realPath file.name
+    return some (Widgets.SourceDocument.ofTree file.tree (System.Uri.pathToUri path) ⟨0, 0⟩)
+  let wave ← IO.ofExcept (Widgets.Waveform.ofTrace trace (doc := docs.back?.join)
+    (imports := docs.pop))
+  IO.println wave.toText
+  if wave.messages.isEmpty && wave.exitSite.isNone then IO.println wave.status
+
+/-- Exclusive creation prevents a mistyped output path from truncating a source. -/
+private def writeOutput (path text : String) : IO Unit := do
+  if path == "-" then
+    IO.print text
+  else
+    IO.FS.withFile path .writeNew fun handle => do
+      handle.putStr text
+      handle.flush
+
+/-- Keep machine-readable standard output free of tables and progress text.
+A test failure still exports its trace for inspection in CI. -/
+private def runSimulation (top : String) (options : Options) : IO UInt32 := do
+  let files ← try
+    options.inputs.toList.mapM fun path => SourceFile.read path
+  catch e =>
+    IO.eprintln s!"input: {e}"
+    return 3
+  let trace ← match simulate files top options.limits with
+    | .ok trace => pure trace
+    | .error message =>
+      IO.eprintln message
+      return 3
   try
-    match args with
-    | "eval" :: top :: bits :: file :: rest =>
+    if options.json != some "-" && options.vcd != some "-" then printTable files trace
+    if let some path := options.json then writeOutput path trace.jsonText
+    if let some path := options.vcd then writeOutput path (← IO.ofExcept trace.toVcd)
+    return exitCode trace
+  catch e =>
+    IO.eprintln s!"output: {e}"
+    return 4
+
+/-- Select the combinational or timed path. Usage errors return status two. -/
+def main (args : List String) : IO UInt32 := do
+  match args with
+  | ["--help"] | ["simulate", "--help"] =>
+    IO.println usage
+    return 0
+  | "eval" :: top :: bits :: file :: rest =>
+    try
       let paths := (file :: rest).map System.FilePath.mk
-      let checked ← LeanVHDL.CircuitIR.Netlist.compilePaths paths {entity := top}
+      let checked ← CircuitIR.Netlist.compilePaths paths {entity := top}
       IO.println (← IO.ofExcept (checked.program.evalBits bits))
       return 0
-    | _ =>
-      IO.eprintln "usage: leanvhdl eval TOP BITS FILE [FILE ...]"
+    catch error =>
+      IO.eprintln error
+      return 1
+  | "simulate" :: top :: rest =>
+    if top.isEmpty || top.startsWith "-" then
+      IO.eprintln s!"expected a top entity after simulate\n{usage}"
       return 2
-  catch error =>
-    IO.eprintln error
-    return 1
+    match parseOptions rest with
+    | .ok options => runSimulation top options
+    | .error message =>
+      IO.eprintln s!"{message}\n{usage}"
+      return 2
+  | _ =>
+    IO.eprintln usage
+    return 2

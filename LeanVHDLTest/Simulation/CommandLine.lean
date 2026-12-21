@@ -1,0 +1,181 @@
+/-
+Copyright (c) 2026 LeanVHDL Contributors. All rights reserved.
+SPDX-License-Identifier: GPL-3.0-only
+Authors: LeanVHDL Contributors
+-/
+
+import LeanVHDLTest.Examples.LeanFiles.Verification.Finish
+import LeanVHDLTest.Examples.LeanFiles.Verification.Sampling
+import LeanVHDLTest.Examples.LeanFiles.Verification.Stop
+
+/-!
+# Headless simulation regression tests
+
+These tests run the compiled LeanVHDL executable and inspect its output and
+process status. The clocked counter runs three ways, as an embedded design,
+as an included file and as an external file. Additional runs exercise failure
+reporting, file order, severity policy and protection of existing files.
+-/
+
+namespace LeanVHDLTest.CommandLineTests
+
+open LeanVHDL LeanVHDL.Simulation Examples.Verification System
+
+/-- External counterpart of the embedded three-edge counter. -/
+#include_vhdl "../Examples/VHDLfiles/finish.vhdl" as counter
+
+/-- State the property that failed, including the actual CLI output on status errors. -/
+private def ensure (condition : Bool) (message : String) : IO Unit :=
+  unless condition do throw (IO.userError message)
+
+/-- The CLI is a sibling of the native test driver. Also allow running the
+suite directly from Lean at the project root after `lake build`. -/
+private def executable : IO FilePath := do
+  let sibling := ((← IO.appPath).withFileName "leanvhdl").withExtension FilePath.exeExtension
+  if ← sibling.pathExists then return sibling
+  return (FilePath.mk ".lake/build/bin/leanvhdl").withExtension FilePath.exeExtension
+
+/-- Capture both streams separately. No shell is involved, including for paths with spaces. -/
+private def invoke (args : Array String) (status : UInt32) : IO IO.Process.Output := do
+  let result ← IO.Process.output {cmd := (← executable).toString, args}
+  ensure (result.exitCode == status)
+    s!"{args} returned {result.exitCode}, expected {status}\n{result.stdout}\n{result.stderr}"
+  return result
+
+/-- The two sources have different indentation and file headers. Ignore only
+their byte spans when comparing the embedded and included traces. -/
+private def withoutSpans (trace : Trace) : Trace :=
+  let completion := match trace.completion with
+    | .finished call => Completion.finished {call with origin.span := none}
+    | other => other
+  {trace with
+    signals := trace.signals.map fun s => {s with origin.span := none}
+    messages := trace.messages.map fun m => {m with origin.span := none}
+    completion}
+
+/-- Check every event and message across all three entry points. The two
+file-based paths must agree byte for byte, including the source spans. -/
+private def counterRun (dir : FilePath) : IO Unit := do
+  let embedded ← IO.ofExcept (LeanVHDL.trace Finish.source)
+  let included ← IO.ofExcept (LeanVHDL.trace counter)
+  ensure (withoutSpans embedded == withoutSpans included)
+    "the embedded and included counters produced different traces"
+  let file := dir / "clocked counter.vhdl"
+  let vcd := dir / "counter.vcd"
+  let json := dir / "counter.json"
+  IO.FS.writeFile file counter.source
+  let usage ← invoke #["simulate", "--json", "-", file.toString] 2
+  ensure (usage.stderr.contains "top entity") "a flag was accepted as the top"
+  let result ← invoke #["simulate", "bench", "--vcd", vcd.toString, file.toString,
+    "--json", json.toString] 0
+  ensure (result.stderr.isEmpty && result.stdout.contains "25 ns Δ1" &&
+    result.stdout.contains "std.env.finish(0)" && result.stdout.contains "clocked counter.vhdl:")
+    "missing terminal completion, source location or delta"
+  ensure ((← IO.FS.readFile json) == included.jsonText &&
+    (← IO.FS.readFile vcd) == (← IO.ofExcept included.toVcd))
+    "CLI export differs from the included run"
+  let early ← IO.ofExcept (LeanVHDL.trace counter (limits := .untilTime (.of 12500 .ps)))
+  let partialRun ← invoke #["simulate", "bench", file.toString, "--until", "12.5ns",
+    "--json", "-"] 0
+  ensure (early.completion == .timeLimit && partialRun.stdout == early.jsonText)
+    "fractional stop time or streamed JSON changed the observation window"
+  let edge ← invoke #["simulate", "bench", "--until", "25ns", "--vcd", "-", file.toString] 0
+  ensure (edge.stdout == (← IO.ofExcept embedded.toVcd)) "lost the final delta at the bound"
+  let collision ← invoke #["simulate", "bench", file.toString, "--json", file.toString] 4
+  ensure (collision.stderr.contains "output:" && (← IO.FS.readFile file) == counter.source)
+    "CLI overwrote its input"
+
+/-- Input order determines package visibility. Warnings fail the run only
+when explicitly selected as the stopping threshold. -/
+private def packageRun (dir : FilePath) : IO Unit := do
+  let pkg := dir / "checks.vhd"
+  let bench := dir / "sampling.vhdl"
+  IO.FS.writeFile pkg Sampling.checks.source
+  IO.FS.writeFile bench Sampling.bench.source
+  let args := #["simulate", "bench", pkg.toString, bench.toString]
+  let normal ← invoke args 0
+  ensure (normal.stdout.contains "checks.vhd:" && normal.stdout.contains "sampling.vhdl:" &&
+    normal.stdout.contains "Second sample") "lost package and caller locations"
+  let strict ← invoke (args ++ #["--stop-severity", "warning"]) 1
+  ensure (strict.stdout.contains "Stopped on severity" && !strict.stdout.contains "Second sample")
+    "warning threshold failed to end the run"
+  let missing ← invoke #["simulate", "bench", bench.toString] 3
+  ensure (missing.stderr.contains "analysis:" && missing.stdout.isEmpty)
+    "missing package produced no analysis diagnostic"
+
+set_option linter.style.emptyLine false in
+/-- Continuing after a failure must never allow a later successful FINISH
+to turn the run green. An explicit nonzero status reaches the shell. -/
+private def failures (dir : FilePath) : IO Unit := do
+  let failing := [vhdl|
+    entity bench is
+    end entity;
+
+    architecture sim of bench is
+    begin
+      process begin
+        assert false report "wrong count" severity failure;
+        std.env.finish(0);
+        wait;
+      end process;
+    end architecture;
+  |]
+  let file := dir / "outcome.vhdl"
+  let args := #["simulate", "bench", file.toString]
+  IO.FS.writeFile file failing.source
+  let failed ← invoke args 1
+  ensure (failed.stdout.contains "[failure]" && failed.stdout.contains "wrong count" &&
+    failed.stdout.contains "Stopped on severity") "assertion diagnostic missing"
+  let result ← invoke (args ++ #["--stop-severity", "none", "--json", "-"]) 1
+  let expected ← IO.ofExcept (LeanVHDL.trace failing (limits := {stopSeverity := none}))
+  ensure (result.stdout == expected.jsonText && expected.completion.exitRequest?.isSome)
+    "lost the failed check or subsequent FINISH"
+  IO.FS.writeFile file Stop.source.source
+  let stop ← invoke args 7
+  ensure (stop.stdout.contains "std.env.stop(7)") "lost explicit status"
+  for code in ["-1", "256"] do
+    IO.FS.writeFile file (Stop.source.source.replace "await_response(7)" s!"await_response({code})")
+    let bounded ← invoke args 1
+    ensure (bounded.stdout.contains s!"std.env.stop({code})") "nonportable status lost"
+
+set_option linter.style.emptyLine false in
+/-- Rejected designs produce diagnostics on stderr and no export files. -/
+private def rejection (dir : FilePath) : IO Unit := do
+  let unsupported := [vhdl|
+    entity bench is
+    end entity;
+
+    architecture sim of bench is
+      signal text : string(1 to 3) := "abc";
+    begin
+    end architecture;
+  |]
+  let file := dir / "unsupported.vhdl"
+  let output := dir / "rejected.json"
+  IO.FS.writeFile file unsupported.source
+  let args := #["simulate", "bench", file.toString, "--json", output.toString]
+  let rejected ← invoke args 3
+  ensure (rejected.stdout.isEmpty && rejected.stderr.contains "simulation (unsupported)" &&
+    rejected.stderr.contains "unsupported.vhdl:" && !(← output.pathExists))
+    "unsupported signal produced an artifact or lost its diagnostic"
+  let wrongTop ← invoke #["simulate", "missing", file.toString] 3
+  ensure (wrongTop.stderr.contains "elaboration:") "missing top has no elaboration diagnostic"
+  IO.FS.writeFile file "entity"
+  let malformed ← invoke args 3
+  ensure (malformed.stderr.contains "input:" && malformed.stderr.contains "unsupported.vhdl:")
+    "malformed design has no parse diagnostic"
+  for flags in #[#["--until", "0.1fs"], #["--until", "1ns", "--until", "2ns"],
+      #["--stop-severity", "bad"], #["--invalid"], #["--vcd", "-", "--json", "-"],
+      #["--json"]] do
+    let bad ← invoke (#["simulate", "bench", file.toString] ++ flags) 2
+    ensure (bad.stderr.contains "usage:" && bad.stdout.isEmpty) "expected usage on stderr"
+
+/-- Run the public executable against temporary files and verify its exit contract. -/
+def run : IO Unit := IO.FS.withTempDir fun dir => do
+  counterRun dir
+  packageRun dir
+  failures dir
+  rejection dir
+  IO.println "CLI simulation tests passed for source parity, exports, diagnostics and exit codes."
+
+end LeanVHDLTest.CommandLineTests
