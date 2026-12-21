@@ -5,6 +5,7 @@ Authors: LeanVHDL Contributors
 -/
 
 import LeanVHDL.Evaluate
+import LeanVHDL.Widgets.Export
 import LeanVHDL.Widgets.Navigation
 import LeanVHDL.Widgets.Viewer
 import ProofWidgets.Component.Basic
@@ -52,6 +53,8 @@ structure Row where
   hierarchy : Array String
   /-- Exact identifier to reveal when the source document is known. -/
   location : Option Lean.Lsp.Location
+  /-- Declared indices for expanding bit and logic vectors in the viewer. -/
+  vectorRange : Option VectorRange := none
   /-- Draw a two-level waveform for the literals 0 and 1. -/
   binary : Bool
   /-- Initial sample followed by effective changes in delta order. -/
@@ -209,6 +212,7 @@ def Waveform.ofTrace (result : Trace) (name : Option String := none)
       path := signal.path
       name := signal.name
       hierarchy := signal.hierarchy
+      vectorRange := signal.vectorRange
       location := documents[signal.origin.source]?.join.bind
         (·.location? signal signal.origin.source)
       binary := signal.literals == #["0", "1"] && signal.type.template != Builtin.bitVector
@@ -266,9 +270,18 @@ def Waveform.toText (wave : Waveform) : String := Id.run do
     | some e => s!"{e.time} Δ{e.delta}  {e.path}  {wave.status}  ({e.site})"
   return String.intercalate "\n" (wave.table :: lines ++ [ending])
 
+/-- The widget receives just the requested rows and a reference to the full run.
+File serialization happens only after a click in the export toolbar. -/
+structure WaveformProps where
+  /-- Display state and samples for the selected signals. -/
+  wave : Waveform
+  /-- Server-side trace, independent of filters or display preferences. -/
+  source : Lean.Server.WithRpcRef Trace
+  deriving Lean.Server.RpcEncodable
+
 /-- Interactive signal plots with a shared viewport, two cursors and a hierarchy browser. -/
 @[widget_module]
-def waveform : ProofWidgets.Component Waveform where
+def waveform : ProofWidgets.Component WaveformProps where
   javascript := viewerScript
 
 /-- Log one interactive message with a plain-text alternative for headless Lean. -/
@@ -276,10 +289,15 @@ def showTrace (result : Except String Trace) (name : Option String)
     (deltas : Option Bool) (unit : Option TimeUnit := none)
     (doc : Option SourceDocument := none)
     (imports : Array (Option SourceDocument) := #[]) : Lean.CoreM Unit := do
-  let wave ← match result.bind (Waveform.ofTrace · name deltas unit true doc imports) with
+  let trace ← match result with
+    | .ok trace => pure trace
+    | .error message => throwError "{message}"
+  let wave ← match Waveform.ofTrace trace name deltas unit true doc imports with
     | .ok wave => pure wave
     | .error message => throwError "{message}"
-  let widget ← Lean.Widget.WidgetInstance.ofHash waveform.javascriptHash (pure (Lean.toJson wave))
+  let props : WaveformProps := {wave, source := ← Lean.Server.WithRpcRef.mk trace}
+  let widget ← Lean.Widget.WidgetInstance.ofHash waveform.javascriptHash
+    (Lean.Server.rpcEncode props)
   Lean.logInfo (.ofWidget widget (Lean.toMessageData wave.toText))
 
 /-- Evaluate the design once and attach editor locations independently of the trace. -/
@@ -336,6 +354,10 @@ change it in the Infoview without rerunning the simulation. Auto selects the
 largest unit that keeps all times integral. Timed runs show settled values
 by default. Use `(deltas := true)` to inspect every update at a given time.
 Zero-time designs display delta cycles by default.
+
+Use **Save VCD** for settled values or **Save JSON** for the full delta trace.
+Both export all signals to a new file beside the Lean document. Viewing a
+waveform alone never writes a file.
 
 Reports and failed assertions appear below the signals. Simulation stops at
 `failure` by default. Use `(stopSeverity := some .error)` to stop on errors

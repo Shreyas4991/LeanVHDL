@@ -4,7 +4,9 @@ SPDX-License-Identifier: GPL-3.0-only
 Authors: LeanVHDL Contributors
 -/
 
+import LeanVHDL.Simulation.Json
 import LeanVHDL.Simulation.Scheduler
+import LeanVHDL.Simulation.Vcd
 
 /-!
 # Timed VHDL simulation
@@ -13,6 +15,7 @@ Simulate a checked hierarchy with `run`, or elaborate a list of quoted or extern
 sources with `runFiles`. The scheduler advances to the earliest transaction or
 timeout, preserving delta cycles within each physical time. Use `start` and
 `step` to inspect individual updates or set `Limits.untilFs` for a bounded run.
+Export the result with `Trace.toVcd` for settled signals or `Trace.toJson` for all deltas.
 -/
 
 namespace LeanVHDL.Simulation

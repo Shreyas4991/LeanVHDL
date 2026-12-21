@@ -112,8 +112,13 @@ def prepareNetwork (design : Concurrent.Design) (maxStatements : Nat) :
         | literal => literal.spelling
       | _ => #[]
     let path := design.instances[obj.owner.index]!.path ++ "." ++ decl.name.spelling
+    let vectorRange : Option VectorRange := do
+      let bounds ← obj.subtype.indices.head?
+      let left ← rank? bounds.left
+      let right ← rank? bounds.right
+      return {left, right, ascending := bounds.direction == .to}
     signals := signals.push {
-      object := ⟨i⟩, name := decl.name.spelling, path, literals
+      object := ⟨i⟩, name := decl.name.spelling, path, literals, vectorRange
       hierarchy := hierarchy design obj.owner
       type := obj.subtype.type, initial, origin := decl.origin}
   return (← connect {design, offsets, routes, maxStatements}, signals)

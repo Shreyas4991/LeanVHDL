@@ -799,6 +799,34 @@ to the corresponding input design and translates source offsets to editor
 UTF-16 positions. A named design can come from another Lean module.
 Without source location information the signal can still be displayed.
 
+### From an elaborated vector to an exported trace
+
+[Network preparation](LeanVHDL/Simulation/Network.lean) copies the index
+range from the elaborated subtype of each vector object. Two instances
+can share a declaration and still have different bounds. Each effective
+word follows declaration order. In the viewer, offset zero is the left
+index. The next offset advances by one for `to` and retreats by one for
+`downto`. Expanding a bus projects only the bits in the visible window.
+A bit gets a new sample only when its own literal changes.
+
+The widget keeps two views of the run. The display payload contains the
+requested rows. A Lean server reference retains the complete `Trace`.
+The [export handler](LeanVHDL/Widgets/Export.lean) receives that reference
+and a name and format from the third toolbar row. It has no scheduler
+state to advance or process frames to mutate. Filtering, zooming and
+source navigation leave the exported signal set and observation times intact.
+
+The [JSON encoder](LeanVHDL/Simulation/Json.lean) preserves object IDs and
+chronological arrays. The [VCD encoder](LeanVHDL/Simulation/Vcd.lean) keeps
+a pending value per changed object, seeded with initial values at time zero.
+It replaces that value on each delta. At the end of the physical time it
+encodes the last sample, compares it with the preceding four-state word and
+emits only differences. The last timestamp survives a quiet timeout or
+explicit stop. Neither encoder replays the design. The
+[export tests](LeanVHDLTest/Simulation/Export.lean) check both projections
+and the [format notes](ImplementationNotes.md#exporting-a-run) describe
+the exact values and file behavior.
+
 ### What a settled comparison can see
 
 The [optional timed suite](LeanVHDLTest/Differential/Timed.lean) consumes

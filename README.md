@@ -11,73 +11,28 @@ in the Lean Infoview with ProofWidgets. You can also load existing VHDL
 files and run tests from the terminal. The standard library sources are
 bundled with LeanVHDL. Building, simulating and testing require no GHDL installation.
 
-LeanVHDL supports a growing subset of VHDL-2008, including combinational
-circuits, clocked processes, hierarchical designs, shared `std_logic` buses,
-transport and inertial delays, signal attributes and postponed processes.
-Testbenches can use persistent process variables, `case` statements,
-procedures, nonrecursive pure functions, `assert` and `report`.
-Use `std.env.stop` or `std.env.finish` to end a run and inspect the
-final waveform and optional integer status in Lean.
-See the [implementation notes](ImplementationNotes.md#timed-simulation)
-for current limits.
+We’re working towards full VHDL-2008 support. You can already write and
+simulate circuits ranging from a [half adder](LeanVHDLTest/Examples/LeanFiles/HalfAdder.lean)
+to [two devices sharing a bus](LeanVHDLTest/Examples/LeanFiles/SharedBus/Bench.lean).
 
-## Set up
+## Getting started
 
-[Install Lean](https://lean-lang.org/install/) and open the repository root
-in VS Code with the Lean 4 extension. In the integrated terminal, run
+[Install Lean](https://lean-lang.org/install/) and the Lean 4 extension for
+VS Code. Open the LeanVHDL folder in VS Code and run the following command
+in the terminal.
 
 ```sh
 lake build
 ```
 
-The project pins its Lean version in [lean-toolchain](lean-toolchain).
-To see a waveform immediately, open
-[Clock.lean](LeanVHDLTest/Examples/LeanFiles/Clock.lean) and place the
-cursor on the first `#trace_vhdl` command.
+Open [Clock.lean](LeanVHDLTest/Examples/LeanFiles/Clock.lean) and place your
+cursor on the first `#trace_vhdl` command. You should see two signals in the
+Infoview, `clk` and `mirror`.
 
-### Use LeanVHDL in another Lean project
+## Simulate your first circuit
 
-Add the following to a sibling project's `lakefile.toml` and run `lake update LeanVHDL`.
-
-```toml
-[[require]]
-name = "LeanVHDL"
-path = "../LeanVHDL"
-```
-
-Use the same Lean toolchain in both projects. You can now put either
-example below in its own Lean file.
-
-## Evaluate a circuit
-
-```lean
-import LeanVHDL
-
-open LeanVHDL
-
-set_option linter.style.emptyLine false in
-vhdl source where
-  entity inverter is
-    port (
-      x : in bit;
-      y : out bit
-    );
-  end entity;
-
-  architecture rtl of inverter is
-  begin
-    y <= not x;
-  end architecture;
-end vhdl
-
-#eval_vhdl source "1"  -- prints 0
-```
-
-The inverter maps input `1` to output `0`. Try the
-[half adder](LeanVHDLTest/Examples/LeanFiles/HalfAdder.lean) for a circuit
-with multiple inputs and outputs.
-
-## Simulate a clock
+Here’s a shorter version of the same example. Copy it into a new Lean file
+in the project to simulate the first 20 ns.
 
 ```lean
 import LeanVHDL
@@ -98,15 +53,22 @@ end vhdl
 #trace_vhdl source (until := 20 ns)
 ```
 
-Place the cursor on `#trace_vhdl`. Click the rising edge at 5 ns and
-Shift-click the next one at 15 ns to measure the **10 ns period**.
-Choose **Expand Δ** at 5 ns to see `mirror` follow `clk` one update later at the
-same physical time. In a terminal, Lean displays the waveform as a table.
+The clock changes every 5 ns. To measure its period, click the rising edge
+at 5 ns and Shift-click the next one at 15 ns. The two cursors should be
+**10 ns** apart.
 
-## Use an existing VHDL file
+At first glance, `clk` and `mirror` look identical. Select 5 ns and click
+**Expand Δ**. You’ll see `clk` rise first and `mirror` follow one *delta
+cycle* later. Both updates happen at 5 ns. A delta cycle lets the simulator
+propagate a change through the circuit without advancing time.
 
-In a Lean file at the repository root, include the
-[half adder](LeanVHDLTest/Examples/VHDLfiles/half_adder.vhdl) and evaluate it.
+Try changing `after 5 ns` to `after 2 ns` and measure the period again.
+
+## Already have a VHDL file?
+
+Use `#include_vhdl` to bring it into Lean. For example, put this in a Lean
+file at the root of this repository to try the
+[half adder](LeanVHDLTest/Examples/VHDLfiles/half_adder.vhdl).
 
 ```lean
 import LeanVHDL
@@ -116,42 +78,40 @@ import LeanVHDL
 #eval_vhdl dut "11"
 ```
 
-The same combinational example runs from the terminal.
+Here `"11"` sets both inputs to `1`. The result is `01` because the half
+adder lists the sum first (`0`) and the carry second (`1`). Try `"10"` and
+see what changes.
 
-```sh
-lake exe leanvhdl eval half_adder 11 LeanVHDLTest/Examples/VHDLfiles/half_adder.vhdl
+## More examples
+
+- [Self-checking AND gate](LeanVHDLTest/Examples/LeanFiles/Verification/AndGate.lean) shows how to check a circuit’s output with `assert` and read reports below the waveform.
+- [Four-bit ALU](LeanVHDLTest/Examples/LeanFiles/Sequential/ALU/Bench.lean) shows how to use a VHDL package defined in [another Lean file](LeanVHDLTest/Examples/LeanFiles/Sequential/ALU/Operations.lean).
+- [Shared bus](LeanVHDLTest/Examples/LeanFiles/SharedBus/Export.lean) shows what happens when two devices drive different values. Expand the bus at 15 ns to find the two bits they disagree on.
+
+You can find the rest of the [Lean examples](LeanVHDLTest/Examples/LeanFiles)
+and [VHDL files](LeanVHDLTest/Examples/VHDLfiles) in the test library.
+
+## Using LeanVHDL in your own project
+
+If your project and LeanVHDL are in the same parent folder, add this to
+your project’s `lakefile.toml`.
+
+```toml
+[[require]]
+name = "LeanVHDL"
+path = "../LeanVHDL"
 ```
 
-Both print `01`. The sum is low and the carry is high.
-
-## Explore the examples
-
-Browse the [Lean examples](LeanVHDLTest/Examples/LeanFiles) and
-[VHDL files](LeanVHDLTest/Examples/VHDLfiles) in the test library.
-
-| Example | What to look for |
-| --- | --- |
-| [Self-checking AND gate](LeanVHDLTest/Examples/LeanFiles/Verification/AndGate.lean) | Check the output at 5 ns and 10 ns and read the reports below the waveform. |
-| [Clocked testbench](LeanVHDLTest/Examples/LeanFiles/Verification/Finish.lean) | Finish after checking three rising edges of a free-running clock. |
-| [Response timeout](LeanVHDLTest/Examples/LeanFiles/Verification/Stop.lean) | Stop inside a procedure at 3 ns and inspect the returned status. |
-| [Early sampling](LeanVHDLTest/Examples/LeanFiles/Verification/Sampling.lean) | Click the warning time to inspect the failed assertion, then advance one delta to see the corrected value. |
-| [Delta chain](LeanVHDLTest/Examples/LeanFiles/DeltaChain.lean) | Follow a change through three signals without advancing physical time. |
-| [Register](LeanVHDLTest/Examples/LeanFiles/Register.lean) | See which input values the register captures on rising clock edges. |
-| [Counter](LeanVHDLTest/Examples/LeanFiles/Sequential/Counter.lean) | Watch a procedure increment a process variable and the count wrap at 35 ns. |
-| [Request controller](LeanVHDLTest/Examples/LeanFiles/Sequential/Controller.lean) | Follow the state transitions in a function and measure the acknowledgement pulse. |
-| [Four-bit ALU](LeanVHDLTest/Examples/LeanFiles/Sequential/ALU/Bench.lean) | Try addition, XOR, AND and inversion from an [imported VHDL package](LeanVHDLTest/Examples/LeanFiles/Sequential/ALU/Operations.lean). |
-| [Hierarchy](LeanVHDLTest/Examples/LeanFiles/Hierarchy.lean) | Open **Signals** to compare two instances of one entity. |
-| [Contention](LeanVHDLTest/Examples/LeanFiles/Contention.lean) and [handoff](LeanVHDLTest/Examples/LeanFiles/Handoff.lean) | Compare conflicting drivers with a transfer that keeps the wire low. |
-| [Shared bus](LeanVHDLTest/Examples/LeanFiles/SharedBus/Bench.lean) | Instantiate an [imported transceiver](LeanVHDLTest/Examples/LeanFiles/SharedBus/Transceiver.lean) twice and inspect the bus at 20 ns. |
-| [Delay](LeanVHDLTest/Examples/LeanFiles/Delay/Inertial.lean) | Compare which pulses survive transport and inertial delay. |
-| [Signal attributes](LeanVHDLTest/Examples/LeanFiles/Scheduling/Attributes.lean) | Watch `'stable` and `'quiet` respond to a repeated write. |
-| [Postponed processes](LeanVHDLTest/Examples/LeanFiles/Scheduling/Postponed.lean) | Compare two observers sampling before and after the circuit settles. |
+Make sure both projects use the same [Lean version](lean-toolchain), then
+run `lake update LeanVHDL` in your project. You can now `import LeanVHDL`
+and try the clock example there.
 
 ## Further reading
 
-- [Implementation notes](ImplementationNotes.md) cover the Lean API, simulator and waveform controls.
-- [Building and testing](ImplementationNotes.md#building-and-testing) explains how to run the regression suites, check one design and compare results with GHDL.
-- [VHDL-2008 and GHDL](VHDL2008StandardVsGHDL.md) records the differences we found and the behavior LeanVHDL implements.
+See the [implementation notes](ImplementationNotes.md) for current limits,
+waveform controls and terminal commands. If you’re curious about how the
+simulator works, follow [a design from source to waveform](CompilationPipeline.md)
+or read about [where LeanVHDL and GHDL differ](VHDL2008StandardVsGHDL.md).
 
 ## License
 

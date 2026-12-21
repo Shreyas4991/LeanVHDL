@@ -62,6 +62,21 @@ For example, `Limits.untilTime (.of 100 .ns)` runs through 100 ns. -/
 def Limits.untilTime (stop : Duration) : Limits :=
   {untilFs := some stop.timeFs}
 
+/-- Declared indices of a bit or logic vector. Samples follow declaration order,
+so the leftmost character always belongs to `left`, even for ascending ranges. -/
+structure VectorRange where
+  /-- Index of the first element in a nonempty vector. -/
+  left : Int
+  /-- Index of the last element in a nonempty vector. -/
+  right : Int
+  /-- True for `to`, false for `downto`. Endpoints alone cannot identify null ranges. -/
+  ascending : Bool
+  deriving Repr, BEq, Inhabited, Lean.ToJson, Lean.FromJson
+
+/-- Number of elements, including both endpoints unless the range is null. -/
+def VectorRange.width (r : VectorRange) : Nat :=
+  (if r.ascending then r.right - r.left + 1 else r.left - r.right + 1).toNat
+
 /-- A trace channel corresponding to one signal or port. -/
 structure Signal where
   /-- Instance-specific object ID, also used in events. -/
@@ -76,6 +91,8 @@ structure Signal where
   path : String
   /-- Nominal type for interpreting numbers and enumeration positions. -/
   type : Concurrent.TypeIdentity
+  /-- Declared vector range after elaboration. Scalars have no index range. -/
+  vectorRange : Option VectorRange := none
   /-- Effective value before the first process activation. -/
   initial : Value
   /-- Declaration site for navigation and diagnostics. -/

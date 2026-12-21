@@ -8,16 +8,16 @@ Authors: LeanVHDL Contributors
 # Interactive waveform viewer
 
 The ProofWidgets component draws a window into a sparse simulation trace.
-Viewport, cursor, hierarchy and display settings live in the Infoview. Only
-source navigation calls the editor. Cursor positions refer to original trace
-indices so changing the time unit or expanding a delta preserves the selection.
+Viewport, cursor, hierarchy and display settings live in the Infoview. The
+editor handles navigation and explicit export requests. Cursor positions refer
+to original trace indices so changing the time unit or expanding a delta preserves the selection.
 -/
 
 namespace LeanVHDL.Widgets
 
 /-- React module supplied directly to Lean's widget loader, with no external build step. -/
 def viewerScript : String := r###"
-import { EditorContext } from '@leanprover/infoview'
+import { EditorContext, useRpcSession } from '@leanprover/infoview'
 import * as React from 'react'
 const h = React.createElement
 // Keep arithmetic exact even when the absolute time is above 2^53 fs.
@@ -241,7 +241,58 @@ function Messages({messages, time, jump, reveal}) {
       })))
 }
 
-function Viewer({rows, ticks, expanded, status, units, autoUnit, unit, messages, exitSite}) {
+// Only project bits in the mounted window. A change to a sibling bit
+// must not split an otherwise continuous run on this line.
+function bitRow(row, offset) {
+  const {left, ascending} = row.vectorRange
+  const index = left + (ascending ? offset : -offset)
+  const samples = []
+  let binary = true
+  for (const sample of row.samples) {
+    const value = sample.value[offset]
+    if (samples.length && samples[samples.length - 1].value === value) continue
+    samples.push({tick: sample.tick, value})
+    if (value !== '0' && value !== '1') binary = false
+  }
+  return {...row, path: row.path + '(' + index + ')', vectorRange: null, samples, binary}
+}
+
+// Save the server's original trace, independently of signal and delta filters.
+function ExportBar({source}) {
+  const rpc = useRpcSession()
+  const [stem, setStem] = React.useState('waveform')
+  const [busy, setBusy] = React.useState(false)
+  const [message, setMessage] = React.useState('')
+  const [failed, setFailed] = React.useState(false)
+  async function save(format) {
+    setBusy(true)
+    setFailed(false)
+    setMessage('Saving ' + format.toUpperCase() + '…')
+    try {
+      const path = await rpc.call('LeanVHDL.Widgets.saveTrace', {source, stem, format})
+      setMessage('Saved ' + path)
+    } catch (e) {
+      setFailed(true)
+      setMessage(e.message || String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const disabled = busy || !stem
+  return h('div', {style: bar, role: 'group', 'aria-label': 'Export full simulation'},
+    h('label', {style: flex}, 'Export',
+      h('input', {type: 'text', value: stem, disabled: busy, 'aria-label': 'Export file name',
+        title: 'Name without extension, saved beside this Lean file',
+        style: {...field, cursor: 'text', width: '10em', minWidth: 48},
+        onChange: e => { setStem(e.target.value); setMessage('') }})),
+    button('Save VCD', 'Save all signals at settled physical times', () => save('vcd'), disabled),
+    button('Save JSON', 'Save all deltas, signals and messages', () => save('json'), disabled),
+    message && h('span', {role: failed ? 'alert' : 'status',
+      style: {color: failed ? amber : ink, overflowWrap: 'anywhere'}}, message))
+}
+
+function Viewer({source, rows, ticks, expanded, status, units, autoUnit, unit,
+    messages, exitSite}) {
   const editor = React.useContext(EditorContext)
   const [error, setError] = React.useState('')
   const [choice, setChoice] = React.useState(unit)
@@ -412,14 +463,52 @@ function Viewer({rows, ticks, expanded, status, units, autoUnit, unit, messages,
         zeroTime && visible[i].open ? 'Δ' + ticks[visible[i].raw].delta :
           visible[i].open ? label.replace(' Δ', '\nΔ') : label)
     })))
-  function signal(id, i) {
-    const row = rows[id]
+  const [unfolded, setUnfolded] = React.useState(new Set())
+  function toggleVector(id) {
+    const next = new Set(unfolded)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    setUnfolded(next)
+  }
+  // Arrange mode moves a vector as a unit. The expanded rows reappear
+  // with their parent at its new position when ordering is complete.
+  const ends = React.useMemo(() => {
+    let count = 0
+    return order.map(id => {
+      const width = !arrange && unfolded.has(id) ? rows[id].samples[0].value.length : 0
+      count += 1 + width
+      return count
+    })
+  }, [order, unfolded, arrange, rows])
+  const total = ends.length ? ends[ends.length - 1] : 0
+  const first = clamp(Math.floor(scroll / rowHeight) - 2, 0, Math.max(0, total - 12))
+  const mounted = React.useMemo(() => {
+    const result = []
+    for (let k = first; k < Math.min(total, first + 15); k++) {
+      const i = lowerBound(ends.length, j => ends[j] > k)
+      const id = order[i]
+      const offset = k - (i ? ends[i - 1] : 0)
+      const row = offset ? bitRow(rows[id], offset - 1) : rows[id]
+      result.push({row, id, i, offset})
+    }
+    return result
+  }, [first, total, ends, order, rows])
+  function signal({row, id, i, offset}) {
+    const range = row.vectorRange
+    const bounds = range ? '(' + range.left + (range.ascending ? ' to ' : ' downto ') +
+      range.right + ')' : ''
+    const action = (unfolded.has(id) ? 'Collapse ' : 'Expand ') + row.path + bounds
     const show = row.location && editor
     const values = [ai, bi].filter(k => k !== null)
       .map(k => valueAt(row.samples, points[k].raw)).join(' / ')
-    return h('div', {key: id, style: {...flex, height: rowHeight, boxSizing: 'border-box',
-      borderBottom: line, fontFamily: mono}},
+    return h('div', {key: id + '/' + offset, style: {...flex, height: rowHeight,
+      boxSizing: 'border-box', borderBottom: line, fontFamily: mono}},
       h('div', {style: headStyle},
+        !arrange && range && row.samples[0].value.length > 0 &&
+          h('button', {type: 'button', title: action, 'aria-label': action,
+            'aria-expanded': unfolded.has(id), style: {...plain, color: accent},
+            onClick: () => toggleVector(id)}, unfolded.has(id) ? '▾' : '▸'),
+        offset > 0 && h('span', {style: {width: 12, flexShrink: 0}}),
         arrange && h('div', {style: {...flex, gap: 1}},
           button('↑', 'Move up ' + row.path, () => move(i, -1), i === 0),
           button('↓', 'Move down ' + row.path, () => move(i, 1), i === order.length - 1),
@@ -427,7 +516,7 @@ function Viewer({rows, ticks, expanded, status, units, autoUnit, unit, messages,
         h(show ? 'button' : 'span', {
           ...(show ? {type: 'button', onClick: () => reveal(row),
             'aria-label': 'Go to declaration of ' + row.path} : {}),
-          title: row.path + (show ? ' · Go to declaration' : ''),
+          title: row.path + bounds + (show ? ' · Go to declaration' : ''),
           style: {...(show ? plain : {}), ...clipped, textAlign: 'left', direction: 'rtl',
             flex: 1, color: show ? accent : ink}},
           h('bdi', {dir: 'ltr'}, row.path)),
@@ -436,18 +525,18 @@ function Viewer({rows, ticks, expanded, status, units, autoUnit, unit, messages,
         choose: (i, shift) => pick(start + i, shift || editB), describe})))
   }
   // Keep the number of mounted plots bounded when a hierarchy contains many signals.
-  const first = clamp(Math.floor(scroll / rowHeight) - 2, 0, Math.max(0, order.length - 12))
   const plots = order.length ? h('div', {style: {maxHeight: rowHeight * 10, overflowY: 'auto'},
     onScroll: e => setScroll(e.currentTarget.scrollTop)},
-    h('div', {style: {height: order.length * rowHeight}},
+    h('div', {style: {height: total * rowHeight}},
       h('div', {style: {transform: 'translateY(' + first * rowHeight + 'px)'}},
-        order.slice(first, first + 15).map((id, i) => signal(id, first + i)))))
+        mounted.map(signal))))
     : h('div', {style: bar}, rows.length ? 'Select signals in the browser.' : 'No signals',
       rows.length > 0 && button('Show all', 'Restore signals',
         () => setOrder(rows.map((_, i) => i))))
   return h('div', {style: {border: line, borderRadius: 6, color: ink, fontSize: '0.95em',
     margin: '5px 0', whiteSpace: 'normal', textAlign: 'left'}},
-    toolbar, showTree && h(SignalBrowser, {rows, order, setOrder}), measure, pan,
+    toolbar, measure, h(ExportBar, {source}),
+    showTree && h(SignalBrowser, {rows, order, setOrder}), pan,
     h('div', {style: {overflowX: 'auto'}},
       h('div', {style: {minWidth: headWidth + 246}}, ruler, plots)),
     messages.length > 0 && h(Messages, {key: messages.length, messages, time, jump,
@@ -465,10 +554,11 @@ function Viewer({rows, ticks, expanded, status, units, autoUnit, unit, messages,
 }
 
 // Discard UI state tied to the previous design when Lean replaces the trace.
-export default function Waveform(props) {
-  const key = JSON.stringify([props.rows.map(r => r.path), props.unit, props.expanded,
-    props.ticks.length, props.ticks[props.ticks.length - 1].timeFs])
-  return h(Viewer, {...props, key})
+export default function Waveform({wave, source}) {
+  const key = JSON.stringify([wave.rows.map(r => [r.path, r.vectorRange]),
+    wave.unit, wave.expanded,
+    wave.ticks.length, wave.ticks[wave.ticks.length - 1].timeFs])
+  return h(Viewer, {...wave, source, key})
 }
 "###
 

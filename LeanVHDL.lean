@@ -42,10 +42,12 @@ import LeanVHDL.Simulation.Bindings
 import LeanVHDL.Simulation.Execute
 import LeanVHDL.Simulation.History
 import LeanVHDL.Simulation.Implicit
+import LeanVHDL.Simulation.Json
 import LeanVHDL.Simulation.Network
 import LeanVHDL.Simulation.Process
 import LeanVHDL.Simulation.Projection
 import LeanVHDL.Simulation.Scheduler
+import LeanVHDL.Simulation.Vcd
 import LeanVHDL.Standard.Bootstrap
 import LeanVHDL.Standard.Builtins
 import LeanVHDL.Standard.Declarations
@@ -86,6 +88,7 @@ import LeanVHDL.VHDLFrontEnd.Packed
 import LeanVHDL.VHDLFrontEnd.Parser
 import LeanVHDL.VHDLFrontEnd.Syntax
 import LeanVHDL.VHDLFrontEnd.Unexpanders
+import LeanVHDL.Widgets.Export
 import LeanVHDL.Widgets.Navigation
 import LeanVHDL.Widgets.Viewer
 import LeanVHDL.Widgets.Waveform

@@ -414,6 +414,8 @@ update at that instant.
 | Propagation at one time | Select the 5 ns cursor and choose **Expand Δ**. Step from Δ0 to Δ1 to see the copy change. |
 | Longer runs | Use **+**, **−** and **Fit** to zoom. Pan with the slider or double arrows. |
 | Instances | Open **Signals** to filter by path and toggle individual signals or a whole instance. Use **Arrange** to move or hide rows. |
+| Vector bits | Use the triangle beside a vector. Hover over the name for its declared range. Each bit follows the same cursors as its parent. |
+| Saving results | In the third toolbar row, enter a name without an extension and choose **Save VCD** or **Save JSON**. |
 | Declarations | Click a linked signal name to reveal the original identifier in Lean or an included VHDL file. |
 
 The **Physical time** view spaces transitions by elapsed time. Expanding
@@ -450,6 +452,72 @@ bench.c   0   0   0   1
 Use `#trace_vhdl source "c"` to show one signal, or supply a full path such
 as `"bench.c"`. Both commands accept `(top := "bench")` after their arguments
 when the source contains multiple entities.
+
+## Exporting a run
+
+Open [SharedBus/Export.lean](LeanVHDLTest/Examples/LeanFiles/SharedBus/Export.lean)
+and place the cursor on `#trace_vhdl`. Expand `bench.lines` and step to 15 ns.
+The vector reads `1XX0`. Indices 2 and 1 have conflicting drivers. In the
+third row, replace `waveform` with `bus` and select **Save VCD** and **Save JSON**.
+Look for `bus.vcd` and `bus.json` beside `Export.lean`. Each contains the entire
+run, including signals outside the current selection and zoom window.
+
+The [save handler](LeanVHDL/Widgets/Export.lean) accepts a base name made
+of letters, digits, hyphens and underscores. The Lean server takes the
+directory from the document containing the command, even when the circuit
+comes from an imported module or an included VHDL file. It creates a new
+file only on request. The row shows the path or an error. If a file already
+exists, choose a different name. Changing the code, moving the cursor and
+building the project never trigger a save.
+
+### Settled VCD
+
+[`Trace.toVcd`](LeanVHDL/Simulation/Vcd.lean) returns `Except String String`.
+It writes a sample at zero after all initialization deltas, emits subsequent
+changes at integer femtosecond timestamps and includes the final observation
+even when the last statement changed no signal. It uses the last available
+delta if a run was interrupted. Each scope corresponds to an instance.
+Names that need escaping use `_v_` followed by decimal Unicode code points
+separated by underscores. JSON retains the original names.
+
+| Signal | VCD representation |
+| --- | --- |
+| Bit, boolean | One bit, with false encoded as zero |
+| IEEE logic | `0` and `L` become `0`, `1` and `H` become `1`, `Z` stays `Z`, and `U`, `W`, `-` and `X` become `X` |
+| Bit and logic vectors | One word in declaration order with the original `[left:right]` bounds |
+| Other enumerations | Unsigned position in declaration order, using enough bits for all literals |
+| Standard integer and time | Signed two's complement, 32 bits for integers and 64 bits for femtoseconds |
+
+VCD export reports an error for an empty signal set, null vectors, unsupported
+numeric types such as real, and values outside the selected width. JSON remains
+available in these cases. A pulse entirely inside one physical time can vanish
+from VCD. See the [17 fs example](LeanVHDLTest/Examples/LeanFiles/Scheduling/Glitch.lean).
+
+### Full JSON result
+
+[`Trace.toJson`](LeanVHDL/Simulation/Json.lean) and `Lean.toJson` produce the
+same version 1 document. Object identifiers belong to one run. Match each
+event's `object` to the corresponding signal, even if its array position differs.
+
+| Field | Contents |
+| --- | --- |
+| `signals` | Object ID, local and hierarchical names, original scope segments, declaration origin, type ID and owner, literal table, vector range and initial value |
+| `instants` | Every observed `timeFs` and `delta`, including silent wake-ups and the final bound |
+| `events` | Effective changes in simulation order with object, instant and value |
+| `messages` | Report or assertion, severity, text, instant, caller ID and path, source origin |
+| `completion` | `kind` and an optional `request` with STD.ENV call site, caller, instant and status. An omitted status is `null`, distinct from `0`. |
+| `hasErrors` | Whether any message reached error or failure, independent of the stop policy |
+
+Times use decimal strings. Exact numeric signal values use strings, including
+fractions. Enumeration values use zero-based positions in `literals`. A vector
+is an array of positions in declaration order. Start at `vectorRange.left` and
+increment if `ascending` is true or decrement otherwise. Origins contain a
+zero-based input index and an optional half-open UTF-8 byte span.
+
+For headless Lean programs, `trace.writeVcd path` and `trace.writeJson path`
+write to the caller's chosen paths. These IO functions replace existing files.
+The widget uses exclusive creation. Both interfaces render the same bytes
+and validate VCD before opening a file.
 
 ## Building and testing
 
@@ -536,6 +604,7 @@ use the corresponding function.
 | [Clocked](LeanVHDLTest/Simulation/Clocked.lean) | `LeanVHDLTest.ClockedTests.run` | Clock edges, signal history and resolution |
 | [Delay](LeanVHDLTest/Simulation/Delay.lean) | `LeanVHDLTest.DelayTests.run` | Pulse rejection, cancellation and driver queues |
 | [Scheduling](LeanVHDLTest/Simulation/Scheduling.lean) | `LeanVHDLTest.SchedulingTests.run` | Attribute timers, postponed execution and diagnostics |
+| [Export](LeanVHDLTest/Simulation/Export.lean) | `LeanVHDLTest.ExportTests.run` | Settled VCD histories, exact JSON, vector ranges and Infoview file creation |
 | [Comparison](LeanVHDLTest/Simulation/Comparison.lean) | `LeanVHDLTest.ComparisonTests.run` | Delta-only pulses, synthetic VCD data and timed comparison rules |
 | [Messages](LeanVHDLTest/Simulation/Messages.lean) | `LeanVHDLTest.MessageTests.run` | Assertions, reports, source locations, threshold stops and wait predicates |
 | [Termination](LeanVHDLTest/Simulation/Termination.lean) | `LeanVHDLTest.TerminationTests.run` | STD.ENV overloads, process isolation, pending events and final delta |
