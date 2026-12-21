@@ -35,6 +35,11 @@ jobs:
           build: "true"
           test: "true"
 
+      - name: Verify the native results and generated test reports
+        run: |
+          python3 -m unittest discover -s tools -p 'test_reports_test.py'
+          python3 tools/test_reports.py check --reuse
+
       - name: Simulate the external clocked counter
         run: |
           lake exe leanvhdl simulate bench LeanVHDLTest/Examples/VHDLfiles/finish.vhdl \
