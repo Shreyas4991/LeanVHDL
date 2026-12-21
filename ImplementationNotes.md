@@ -343,6 +343,24 @@ multiplies two signed four-bit operands, extends the eight-bit product
 and adds it to a ten-bit accumulator. Inspect `total` at 5, 15 and 25 ns.
 Its values are 18, −2 and −16.
 
+The [bit accumulator](LeanVHDLTest/Examples/LeanFiles/Arithmetic/BitAccumulator.lean)
+uses `library ieee; context ieee.ieee_bit_context;`. It adds 13, 5 and 3.
+The four-bit total changes to 13, 2 and 5. The carry is high from 15 to
+25 ns. The widget and VCD export preserve the range `3 downto 0`.
+
+| Package | Operand types | Example use |
+| --- | --- | --- |
+| `NUMERIC_STD` | Logic-based `SIGNED` and `UNSIGNED` | Arithmetic with unknowns and resolved signals |
+| `NUMERIC_BIT` | Two-valued `SIGNED` and `UNSIGNED` | Arithmetic on binary inputs |
+| `NUMERIC_STD_UNSIGNED` | `STD_ULOGIC_VECTOR` and its resolved subtype | Treat a logic vector as unsigned |
+| `NUMERIC_BIT_UNSIGNED` | `BIT_VECTOR` | Treat a bit vector as unsigned |
+
+The wrapper packages overload comparisons too. For example, importing
+`ieee.numeric_bit_unsigned.all` changes equality on `BIT_VECTOR` to
+unsigned numeric equality, which allows leading zeros. The two base
+packages declare different types. Qualify the names when using both
+in one design.
+
 The leftmost bit has the greatest weight. `signed(bits)` and `unsigned(bits)`
 reinterpret the same logic array. Use an explicit cast when changing
 interpretation. The result width comes from the operation before assignment.
@@ -360,7 +378,8 @@ interpretation. The result width comes from the operation before assignment.
 For example, `resize(to_signed(7, 4), 3)` returns `011`. Direct conversion
 with `to_signed(7, 3)` returns `111` and warns. Arithmetic on an unknown
 operand generally produces an all-X vector. `DIVMOD` reports severity
-`error` for a zero divisor. The default simulation continues with X bits.
+`error` for a zero divisor. The default simulation continues with X bits for
+`NUMERIC_STD` and zeros for `NUMERIC_BIT`. Both set `hasErrors`.
 Set `stopSeverity := some .error` to stop on that assertion.
 
 Binary, octal and hexadecimal TEXTIO operations accept numeric vectors.
@@ -953,6 +972,7 @@ use the corresponding function.
 | [Delay](LeanVHDLTest/Simulation/Delay.lean) | `LeanVHDLTest.DelayTests.run` | Pulse rejection, cancellation and driver queues |
 | [Scheduling](LeanVHDLTest/Simulation/Scheduling.lean) | `LeanVHDLTest.SchedulingTests.run` | Attribute timers, postponed execution and diagnostics |
 | [Numeric](LeanVHDLTest/Standard/Numeric.lean) | `LeanVHDLTest.StandardNumeric.run` | All 256 four-bit pairs, wide arithmetic, named associations, bounds, signed I/O and severity handling |
+| [Numeric families](LeanVHDLTest/Standard/NumericFamilies.lean) | `LeanVHDLTest.NumericFamilies.run` | Two-valued arithmetic, unsigned wrappers, context visibility, mixed-family rejection, diagnostics and the accumulator trace |
 | [IEEE logic](LeanVHDLTest/Standard/Logic.lean) | `LeanVHDLTest.StandardLogic.run` | All 81 ordered pairs, operators, edge detection, resolution, vector conversions and IEEE streams |
 | [TEXTIO](LeanVHDLTest/Standard/TextIO.lean) | `LeanVHDLTest.StandardTextIO.run` | Stream isolation, aliases, field conversion, failures and output order |
 | [Export](LeanVHDLTest/Simulation/Export.lean) | `LeanVHDLTest.ExportTests.run` | Settled VCD histories, exact JSON, vector ranges and Infoview file creation |
@@ -1039,7 +1059,7 @@ lake exe ghdl_tests
 | Command | Compared results |
 | --- | --- |
 | [`lake exe ghdl_tests scalar`](LeanVHDLTest/Differential/Scalar.lean) | IEEE 1164 truth tables and driver resolution |
-| [`lake exe ghdl_tests numeric`](LeanVHDLTest/Differential/Numeric.lean) | NUMERIC_STD results, named associations, stream records, warnings and errors |
+| [`lake exe ghdl_tests numeric`](LeanVHDLTest/Differential/Numeric.lean) | Both numeric families and unsigned wrappers, named associations, stream records, warnings and errors |
 | [`lake exe ghdl_tests audit`](LeanVHDLTest/Differential/Audit.lean) | Mixed widths, scalar overloads, all logic levels, shifts, array order, physical arithmetic, TEXTIO and attribute expiry |
 | [`lake exe ghdl_tests semantic`](LeanVHDLTest/Differential/Declarations.lean) | Acceptance of declarations |
 | [`lake exe ghdl_tests behavior`](LeanVHDLTest/Differential/Behavior.lean) | Acceptance of processes and subprograms |
@@ -1058,9 +1078,10 @@ distinguish expected errors from GHDL failures. Use
 waveforms in that example.
 
 The [boundary audit](VHDL2008StandardVsGHDL.md#boundary-audit) contains
-45 designs. It checks 15 small native examples, four timing controls,
-two null-vector probes and 24 generated sweeps. The 3,766 sweep records include 740 mixed-width
-pairs, 1,216 shifts and resizes, 765 scalar/vector pairs, 324 logic-state
+64 designs. It checks 15 small native examples, four timing controls,
+four null-vector probes and 41 generated sweeps. The 6,487 sweep records
+include 1,480 mixed-width pairs, 2,432 shifts and resizes, 1,530
+scalar/vector pairs, 324 logic-state
 pairs, 666 integer pairs and 55 physical scaling cases. Each record
 contains multiple results. Counts refer to records, so they do not
 measure language coverage.

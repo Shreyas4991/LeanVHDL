@@ -87,8 +87,8 @@ private def expected (a b : Int) : String :=
       binary 4 (x - quotient * y) ++ binary 4 modulo
 
 /-- Check each record in input order so the first failure names both operands. -/
-private def checkPairs : IO Unit := do
-  let trace ← IO.ofExcept (LeanVHDL.trace pairs)
+def checkPairs (source : VHDLFrontEnd.CST.Tree) : IO Unit := do
+  let trace ← IO.ofExcept (LeanVHDL.trace source)
   ensure (!trace.hasErrors && trace.outputLines.size == 256 && trace.timeFs == 16000000)
     "incomplete four-bit arithmetic trace"
   for a in [:16] do
@@ -387,7 +387,7 @@ private def checkPackage : IO Unit := do
 /-- Exercise the ordinary simulator, including the example used in Infoview. -/
 def run : IO Unit := do
   checkPackage
-  checkPairs
+  checkPairs pairs
   let tests ← IO.ofExcept (LeanVHDL.trace mixed)
   ensure (!tests.hasErrors && tests.messages.map (·.text) ==
     #["10001", "1101011", "1001", "0001", "1011", "1110", "111", "010"])

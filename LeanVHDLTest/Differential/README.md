@@ -16,7 +16,8 @@ for commands, fixture filters and the GitHub workflow. Lake builds the
 
 The [upstream commands](Upstream/README.md) inventory external sources,
 replay the Billowitch manifests and compare IEEE-SA numeric test cases.
-They require local checkouts and a new report path. The default comparison
+They require local checkouts. Inventory commands also need a new TSV
+path. `upstream ieee-unsigned` checks messages directly. The default comparison
 suite never downloads or reads these files.
 
 ## How the runner checks a design

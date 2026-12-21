@@ -318,7 +318,12 @@ TEXTIO declaration. The logic package needs it for its READ and WRITE
 overloads. Mentioning `STD_LOGIC_1164` adds its declaration and body in
 library IEEE. A use clause or a selected name still determines visibility.
 Mentioning `NUMERIC_STD` brings in that same dependency chain followed
-by both numeric units. STD.ENV still comes from Lean declarations.
+by both numeric units. `NUMERIC_BIT` depends on TEXTIO and the predefined
+`BIT` type. Each `_UNSIGNED` package adds its own numeric dependency.
+The `IEEE_BIT_CONTEXT` and `IEEE_STD_CONTEXT` references add the units
+needed by the corresponding quoted context. The empty VHDL-2008
+`STD_LOGIC_TEXTIO` compatibility package has its own identity.
+STD.ENV still comes from Lean declarations.
 
 For a custom set of packages, `indexStandardFiles` takes the quoted STANDARD
 declaration in STD and any other required packages explicitly. Both paths feed
@@ -486,6 +491,12 @@ declares two array types with the same element type, `STD_ULOGIC`.
 closely related logic arrays retains the element order. The target type
 determines how the next arithmetic operation interprets the bits.
 
+[NUMERIC_BIT](LeanVHDL/Standard/VHDL2008/IEEE/NumericBit.lean) adds two
+more array types. They use `BIT` and have no resolution function. The
+bootstrap reserves separate identities for all four types. An assignment
+between families needs an explicit element conversion. Equal widths and
+the spelling `UNSIGNED` cannot establish type compatibility.
+
 The analyzer uses the package's six explicit comparison operators in
 place of the implicit comparisons for these two array types. Otherwise
 equality would have duplicate profiles and ordinary array ordering would
@@ -495,11 +506,31 @@ association to its formal position and checks its subtype. The
 exercise that ordering with static and dynamic arguments.
 
 [NumericPackage](LeanVHDL/Standard/NumericPackage.lean) pairs the 250 public
-subprogram profiles with their completions, checks the list of private
+`NUMERIC_STD` subprogram profiles and the 236 `NUMERIC_BIT` profiles
+with their respective completions, checks the lists of private
 helpers and extracts the `STD_MATCH` table. The library validator checks
 the body link, declaration scope and supported function signatures.
 [NumericStd](LeanVHDL/Standard/NumericStd.lean) implements the algorithms in
 Lean. This specialized path does not interpret the private VHDL statements.
+A declaration in a user library with the same spelling cannot acquire
+these operations. The index checks the original quoted units and the
+body's link to its primary declaration.
+
+A `BIT` enumeration uses positions 0 and 1. The same positions in
+`STD_ULOGIC` denote `U` and `X`. The evaluator maps binary elements to the
+logic positions for `0` and `1` at entry and requires binary elements on
+return. It leaves integer parameters unchanged. Matching relations on
+`BIT` call the ordinary numeric comparison and return a `BIT`. This matters
+when an integer operand requires more bits than the vector.
+
+The [BIT_VECTOR](LeanVHDL/Standard/VHDL2008/IEEE/NumericBitUnsigned.lean)
+and [STD_ULOGIC_VECTOR](LeanVHDL/Standard/VHDL2008/IEEE/NumericStdUnsigned.lean)
+packages take the ordinary VHDL subprogram path. For example, with
+`NUMERIC_BIT_UNSIGNED` visible, the explicit `=` on `BIT_VECTOR` hides
+the use-visible implicit homograph under [§12.4(b)](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=205).
+The wrapper converts both vectors to `NUMERIC_BIT.UNSIGNED` and calls
+the numeric comparison. Thus `"0101"` and `"101"` compare equal. Without
+the import the predefined array comparison sees unequal lengths.
 
 Three execution paths call the same evaluator. Constant folding uses values
 available during analysis. Elaboration supplies generic values, actual
@@ -507,7 +538,11 @@ index ranges and bounds for open constants. The process compiler reads
 signals from the current snapshot and variables from the current activation.
 The leftmost bit has the greatest weight in either array direction.
 `FIND_LEFTMOST` and `FIND_RIGHTMOST` translate storage positions back to
-the declared indices. For arithmetic results the usual bounds are
+the declared indices. In a wrapper, an unconstrained formal inherits
+the actual range from its call frame. The type conversion can change
+the array's type while preserving that range. Searching `"1101"` at
+`7 downto 4` for the leftmost one returns 7. A new arithmetic value
+of the same width would start at 3. For arithmetic results the usual bounds are
 `length - 1 downto 0`. The null result uses `0 downto 1`.
 
 The evaluator converts binary operands to exact Lean integers and encodes
@@ -515,9 +550,11 @@ the result at the package-defined width before assignment. Structural
 operations such as `RESIZE` preserve individual logic levels. A numeric
 operation that issues a diagnostic returns it with its value. During
 simulation the process records the message and checks the severity limit
-before using that value. This lets a caller stop on a division error or
-continue with unknown bits, as the [embedded DIVMOD](LeanVHDL/Standard/VHDL2008/IEEE/NumericStd.lean#L1887)
-specifies.
+before using that value. If the run continues after division by zero,
+[NUMERIC_STD](LeanVHDL/Standard/VHDL2008/IEEE/NumericStd.lean#L1887)
+supplies unknown bits and
+[NUMERIC_BIT](LeanVHDL/Standard/VHDL2008/IEEE/NumericBit.lean)
+supplies zero bits. Both traces retain the error.
 
 ### Preserve the selected arithmetic overload
 

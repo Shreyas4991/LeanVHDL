@@ -106,8 +106,8 @@ private def groupSize (name : String) : Nat :=
   else 1
 
 /-- Read a fixed-width vector, allowing separators between digits. Reject
-nonzero bits that would be discarded at the left of the first digit. -/
-private def vector (name : String) (width : Nat) (source : List Char) :
+padding that does not extend the retained sign bit or unsigned zero. -/
+private def vector (name : String) (width : Nat) (source : List Char) (signed : Bool) :
     Option (Value × List Char) := do
   let size := groupSize name
   let count := (width + size - 1) / size
@@ -122,7 +122,8 @@ private def vector (name : String) (width : Nat) (source : List Char) :
     for j in [:size] do
       bits := Value.enumeration ((digit >>> (size - j - 1)) % 2) :: bits
   let extra := bits.drop width
-  guard (extra.all (· == .enumeration 0))
+  let padding := if signed then bits[width - 1]?.getD (.enumeration 0) else .enumeration 0
+  guard (extra.all (· == padding))
   return (.array (bits.take width).reverse, rest)
 
 /-- READ on a logic vector accepts all nine symbols. In octal and hex,
@@ -164,11 +165,12 @@ def parseField (name : String) (type : TypeId) (initial : Value) (text : String)
   let input := raw.dropWhile blank
   if type == Builtin.character then
     return (.enumeration (← raw.head?).toNat, String.ofList (raw.drop 1), 0)
-  if type == Builtin.string || type == Builtin.bitVector then
+  let binary := type == Builtin.bitVector || Builtin.bitNumeric type
+  if type == Builtin.string || binary then
     let .array items := initial | none
-    if type == Builtin.bitVector then
+    if binary then
       if items.isEmpty then return (initial, text, 0)
-      let (bits, rest) ← vector name items.length input
+      let (bits, rest) ← vector name items.length input (type == Builtin.bitSigned)
       return (bits, String.ofList rest, 0)
     if name == "sread" then
       let token := (input.take items.length).takeWhile (!blank ·)
@@ -274,7 +276,11 @@ def formatField (name : String) (type : TypeId) (value : Value) (extra : List Va
     if type == Builtin.bit then return toString n
     if type == Builtin.character then return String.singleton (Char.ofNat n)
   | .array bits =>
-    if type == Builtin.bitVector then return vectorText name bits
+    if type == Builtin.bitVector || Builtin.bitNumeric type then
+      let size := groupSize name
+      let count := (size - bits.length % size) % size
+      let sign := if type == Builtin.bitSigned then bits.head?.getD (.enumeration 0) else .enumeration 0
+      return vectorText name (List.replicate count sign ++ bits)
     if type == Builtin.string then return ← lineText value origin
   | .number n =>
     if type == Builtin.integer then return toString n.num

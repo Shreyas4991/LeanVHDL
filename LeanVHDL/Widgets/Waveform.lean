@@ -224,7 +224,7 @@ def Waveform.ofTrace (result : Trace) (name : Option String := none)
       vectorRange := signal.vectorRange
       location := documents[signal.origin.source]?.join.bind
         (·.location? signal signal.origin.source)
-      binary := signal.literals == #["0", "1"] && signal.type.template != Builtin.bitVector
+      binary := signal.literals == #["0", "1"] && signal.vectorRange.isNone
       samples := #[{tick := 0, value := label signal signal.initial}] }
   for event in result.events do
     if let some i := indices.get? event.object.index then

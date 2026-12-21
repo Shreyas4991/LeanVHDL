@@ -5,10 +5,10 @@ Authors: LeanVHDL Contributors
 -/
 
 import LeanVHDLTest.Differential.Ghdl
-import LeanVHDLTest.Standard.Numeric
+import LeanVHDLTest.Standard.NumericFamilies
 
 /-!
-# Comparing IEEE.NUMERIC_STD with GHDL
+# Comparing IEEE numeric packages with GHDL
 
 The native suite supplies all the embedded testbenches. This runner compares
 their TEXTIO records, reports and warnings with a separate simulation.
@@ -92,8 +92,9 @@ def compareBench (version label : String) (source : VHDLFrontEnd.CST.Tree)
   let log := analysisLines ++ runLines.filter (fun line =>
     !(line.contains ":warning: " && analysisLines.contains line))
   let diagnostics := log.filterMap fun line => do
-    let [_, text] := line.splitOn "NUMERIC_STD." | none
-    return "NUMERIC_STD." ++ text.trimAscii.toString
+    let packageName := if line.contains "NUMERIC_BIT." then "NUMERIC_BIT." else "NUMERIC_STD."
+    let [_, text] := line.splitOn packageName | none
+    return packageName ++ text.trimAscii.toString
   let messages := lean.messages.toList.filterMap fun m =>
     if m.severity != .note then some m.text else none
   checkRows label messages.mergeSort diagnostics.mergeSort
@@ -102,11 +103,17 @@ def compareBench (version label : String) (source : VHDLFrontEnd.CST.Tree)
 /-- Compare the arithmetic, boundary, I/O and static evaluation fixtures. -/
 def run (version : String) : IO Unit := do
   compareBench version "pairs" pairs
+  compareBench version "bitPairs" (← NumericFamilies.bitPairs) (rowCount := some 256)
+  for (label, bench) in NumericFamilies.benches do compareBench version label bench
+  withDesign "mixedFamilies" NumericFamilies.mixedFamilies.source fun dir => do
+    if ← accepted (← analyze dir) then
+      throw (IO.userError "GHDL accepted incompatible numeric vector types")
   compareBench version "mixed" mixed
   compareBench version "constants" constants
   compareBench version "wide" wide
   compareBench version "streams" streams ["FD 10101 1D"]
   compareBench version "multiply-accumulate" Examples.MultiplyAccumulate.source
+  compareBench version "bitZeroDivisor" (← NumericFamilies.bitZeroDivisor) (expectedErrors := 3)
   compareBench version "zeroDivisor" zeroDivisor (expectedErrors := 3)
   withDesign "mixedTypes" mixedTypes.source fun dir => do
     let .error [bad] := Simulation.runFiles [{name := "mixedTypes", tree := mixedTypes}] {entity := "bench"}

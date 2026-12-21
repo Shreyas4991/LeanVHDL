@@ -329,6 +329,11 @@ def validateLibrary (library : Library) : Result Unit := do
     require ((← library.names.getDeclaration pkg).memberScope == some scope &&
       library.index.units.any (fun unit => unit.kind == .packageBody &&
         library.index.isNumericBody unit.origin.source unit.primary)) "invalid numeric body link"
+  if let some scope := library.numericBitScope then
+    let some pkg := library.index.numericBitPackage? | errorAt {} .invalidCore "missing NUMERIC_BIT"
+    require ((← library.names.getDeclaration pkg).memberScope == some scope &&
+      library.index.units.any (fun unit => unit.kind == .packageBody &&
+        library.index.isNumericBitBody unit.origin.source unit.primary)) "invalid NUMERIC_BIT body link"
   require (library.bindings.size == library.names.declarations.size) "binding table size mismatch"
   for n in [:library.types.size] do
     let type := library.types[n]!
@@ -417,6 +422,7 @@ def validateLibrary (library : Library) : Result Unit := do
         if let some op := signature.primitive then
           let implicit := library.index.implicitOperators.any (·.declaration.index == n)
           require (implicit || library.logicScope == some d.scope || library.numericScope == some d.scope ||
+            library.numericBitScope == some d.scope ||
             !library.index.declarations.any (·.declaration.index == n)) "user function has a primitive body" d.origin
           let spelling := match d.name with | .operatorSymbol op => op | .identifier i => i.key | _ => ""
           require (op == spelling) "primitive binding differs from its declaration name" d.origin

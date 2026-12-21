@@ -14,8 +14,10 @@ import LeanVHDLTest.Differential.Timed
 import LeanVHDLTest.Differential.Upstream.Execution
 import LeanVHDLTest.Differential.Upstream.IEEE
 import LeanVHDLTest.Differential.Upstream.Inventory
+import LeanVHDLTest.Differential.Upstream.Unsigned
 import LeanVHDLTest.Differential.Upstream.Vests
 import LeanVHDLTest.Differential.Vcd
+import LeanVHDLTest.Examples.LeanFiles.Arithmetic.BitAccumulator
 import LeanVHDLTest.Examples.LeanFiles.Arithmetic.MultiplyAccumulate
 import LeanVHDLTest.Examples.LeanFiles.Arrays.GrayCode
 import LeanVHDLTest.Examples.LeanFiles.Arrays.Scratchpad
@@ -83,6 +85,7 @@ import LeanVHDLTest.Standard.Conformance
 import LeanVHDLTest.Standard.Index
 import LeanVHDLTest.Standard.Logic
 import LeanVHDLTest.Standard.Numeric
+import LeanVHDLTest.Standard.NumericFamilies
 import LeanVHDLTest.Standard.Sources
 import LeanVHDLTest.Standard.TextIO
 import LeanVHDLTest.Suites.Native

@@ -10,10 +10,7 @@ License v3.0. See LICENSE in the project root for the full license text.
 import LeanVHDL.ResolvedCore.Units
 import LeanVHDL.ResolvedCore.Generics
 import LeanVHDL.Standard.Declarations
-import LeanVHDL.Standard.VHDL2008.STD.Standard
-import LeanVHDL.Standard.VHDL2008.STD.TextIO
-import LeanVHDL.Standard.VHDL2008.IEEE.StdLogic1164
-import LeanVHDL.Standard.VHDL2008.IEEE.NumericStd
+import LeanVHDL.Standard.Sources
 import LeanVHDL.ResolvedCore.SourceView
 
 /-!
@@ -49,6 +46,10 @@ def Units.Index.logicPackage? (index : Units.Index) : Option DeclId :=
 def Units.Index.numericPackage? (index : Units.Index) : Option DeclId :=
   index.ieeePackage? "numeric_std" Standard.IEEE.numericStd
 
+/-- Only the original NUMERIC_BIT declaration owns the two BIT-based vector IDs. -/
+def Units.Index.numericBitPackage? (index : Units.Index) : Option DeclId :=
+  index.ieeePackage? "numeric_bit" Standard.IEEE.numericBit
+
 /-- Recognize a specialized body only when it completes the quoted declaration. -/
 private def Units.Index.ieeeBody (index : Units.Index) (source : Nat)
     (primary packageId : Option DeclId) (tree : CST.Tree) : Bool :=
@@ -62,6 +63,10 @@ def Units.Index.isLogicBody (index : Units.Index) (source : Nat) (primary : Opti
 /-- The original numeric body supplies the profiles for vector arithmetic. -/
 def Units.Index.isNumericBody (index : Units.Index) (source : Nat) (primary : Option DeclId) : Bool :=
   index.ieeeBody source primary index.numericPackage? Standard.IEEE.numericStdBody
+
+/-- Check the NUMERIC_BIT body and the identity of its primary unit. -/
+def Units.Index.isNumericBitBody (index : Units.Index) (source : Nat) (primary : Option DeclId) : Bool :=
+  index.ieeeBody source primary index.numericBitPackage? Standard.IEEE.numericBitBody
 
 /-- Resolve the STD library and its unique STANDARD package by declaration identity.
 Both the indexer and semantic bootstrap use these IDs to distinguish STANDARD from
@@ -229,15 +234,26 @@ private def addImplicitOperators (scope : ScopeId) (owner : DeclId) (tree : CST.
   -- implicit TO_STRING declared alongside the two logic types.
   let index := (← get).index
   let ownerDecl ← index.names.getDeclaration owner
-  let numericArray := ["id:unresolved_signed", "id:unresolved_unsigned"].contains ownerDecl.name.key &&
+  let bitArray := ["id:signed", "id:unsigned"].contains ownerDecl.name.key &&
+    index.numericBitPackage?.any (fun id => index.names.declarations[id.index]?.any (·.memberScope == some scope))
+  let numericArray := bitArray || ["id:unresolved_signed", "id:unresolved_unsigned"].contains ownerDecl.name.key &&
     index.numericPackage?.any (fun id => index.names.declarations[id.index]?.any (·.memberScope == some scope))
   let logic := ["id:std_ulogic", "id:std_ulogic_vector"].contains ownerDecl.name.key &&
     index.logicPackage?.any (fun id => index.names.declarations[id.index]?.any (·.memberScope == some scope))
-  if logic || numericArray then
-    let id ← declare scope (.identifier (.basic "to_string")) .function_ ownerDecl.origin
+  let standardBit ← if ["id:bit", "id:bit_vector"].contains ownerDecl.name.key then do
+      let (_, standard) ← index.standardDeclarations
+      pure ((← index.names.getDeclaration standard).memberScope == some scope)
+    else pure false
+  let conversions := if standardBit && ownerDecl.name.key == "id:bit_vector" then
+      ["to_string", "to_hstring", "to_ostring", "to_bstring", "to_binary_string",
+       "to_hex_string", "to_octal_string"]
+    else if logic || numericArray || standardBit then ["to_string"]
+    else []
+  for operator in conversions do
+    let id ← declare scope (.identifier (.basic operator)) .function_ ownerDecl.origin
     modify fun state => {state with index := {state.index with
       implicitOperators := state.index.implicitOperators.push {
-        declaration := id, owner, operator := "to_string", arity := 1, layout := .toString}}}
+        declaration := id, owner, operator, arity := 1, layout := .toString}}}
   let comparison := ["=", "/=", "<", "<=", ">", ">="]
   let equalOnly := ["=", "/="]
   let numeric := (View.child? .rangeType tree).isSome
@@ -246,7 +262,7 @@ private def addImplicitOperators (scope : ScopeId) (owner : DeclId) (tree : CST.
   let scalar := enumeration || numeric
   let comparable := tree.kind? == some .interfaceType || scalar || array || (View.child? .recordType tree).isSome || (View.child? .accessType tree).isSome
   let mut specs : List (String × Nat × Units.ImplicitLayout) := []
-  -- NUMERIC_STD explicitly replaces all six array comparisons.
+  -- Both numeric packages explicitly replace all six array comparisons.
   if comparable && !numericArray then
     specs := (if scalar || array then comparison else equalOnly).map (fun op => (op, 2, .comparison))
   -- Only STANDARD.BIT and STANDARD.BOOLEAN have predefined scalar logic.
@@ -269,7 +285,7 @@ private def addImplicitOperators (scope : ScopeId) (owner : DeclId) (tree : CST.
   if array then
     specs := specs ++ [("&", 2, .same), ("&", 2, .elementLeft), ("&", 2, .elementRight),
       ("&", 2, .elementPair)]
-  if array || scalarLogic then
+  if (array && !bitArray) || scalarLogic then
     specs := specs ++ ["and", "or", "nand", "nor", "xor", "xnor"].map
       (fun op => (op, 2, .same)) ++ [("not", 1, .same)]
   for (operator, arity, layout) in specs do
@@ -350,7 +366,8 @@ private partial def indexUnit (declaration : DeclId) (stack : List DeclId) :
     contextScope := ((← names).scopes[scope.index]!).parent.getD contextScope
     dependencies := dependencies ++ imports
   else if header.kind == .packageBody && (index.isLogicBody header.origin.source header.primary ||
-      index.isNumericBody header.origin.source header.primary) then
+      index.isNumericBody header.origin.source header.primary ||
+      index.isNumericBitBody header.origin.source header.primary) then
     modify fun state => {state with index := {state.index with
       regions := state.index.regions.push {scope, tree := header.tree}}}
   else if header.kind == .packageInstance || header.kind == .context_ then
@@ -1012,17 +1029,28 @@ end UnitIndex
 /-- Append the predefined package so source IDs in the user's list remain stable.
 The indexer follows dependencies before analyzing each consumer. -/
 def indexFiles (files : List SourceFile) (rootMap : Option Units.RootMap := none) : Result Units.Index := do
-  let standard : SourceFile := ⟨"std/v08/standard.vhdl", Standard.STD.standard, "std"⟩
-  let textIO : SourceFile := ⟨"std/v08/textio.vhdl", Standard.STD.textIO, "std"⟩
-  let logic : SourceFile := ⟨"ieee2008/std_logic_1164.vhdl", Standard.IEEE.stdLogic1164, "ieee"⟩
-  let body : SourceFile := ⟨"ieee2008/std_logic_1164-body.vhdl", Standard.IEEE.stdLogic1164Body, "ieee"⟩
-  let numeric : SourceFile := ⟨"ieee2008/numeric_std.vhdl", Standard.IEEE.numericStd, "ieee"⟩
-  let arithmetic : SourceFile := ⟨"ieee2008/numeric_std-body.vhdl", Standard.IEEE.numericStdBody, "ieee"⟩
-  let mentions := fun name => files.any fun file => file.tree.tokens.any (·.canonical == name)
-  -- The IEEE interface imports TEXTIO for its LINE parameters.
-  let packages := if mentions "numeric_std" then [standard, textIO, logic, body, numeric, arithmetic]
-    else if mentions "std_logic_1164" then [standard, textIO, logic, body]
-    else if mentions "textio" then [standard, textIO] else [standard]
+  let tokens := files.flatMap fun file => file.tree.tokens.map (·.canonical)
+  let bitContext := tokens.contains "ieee_bit_context"
+  let stdContext := tokens.contains "ieee_std_context"
+  let bitUnsigned := tokens.contains "numeric_bit_unsigned"
+  let stdUnsigned := tokens.contains "numeric_std_unsigned"
+  let bit := bitContext || bitUnsigned || tokens.contains "numeric_bit"
+  let numeric := stdContext || stdUnsigned || tokens.contains "numeric_std"
+  let logic := numeric || tokens.contains "std_logic_1164"
+  -- Preserve the catalog order and import only the dependencies of referenced
+  -- packages. The unsigned wrapper bodies import their own arithmetic package.
+  let packages := Standard.sources.filter fun file => match file.name with
+    | "std/v08/standard.vhdl" => true
+    | "std/v08/textio.vhdl" => bit || logic || tokens.contains "textio"
+    | "ieee2008/std_logic_1164.vhdl" | "ieee2008/std_logic_1164-body.vhdl" => logic
+    | "ieee2008/std_logic_textio.vhdl" => tokens.contains "std_logic_textio"
+    | "ieee2008/numeric_std.vhdl" | "ieee2008/numeric_std-body.vhdl" => numeric
+    | "ieee2008/numeric_bit.vhdl" | "ieee2008/numeric_bit-body.vhdl" => bit
+    | "ieee2008/numeric_bit_unsigned.vhdl" | "ieee2008/numeric_bit_unsigned-body.vhdl" => bitUnsigned
+    | "ieee2008/numeric_std_unsigned.vhdl" | "ieee2008/numeric_std_unsigned-body.vhdl" => stdUnsigned
+    | "ieee2008/ieee_bit_context.vhdl" => bitContext
+    | "ieee2008/ieee_std_context.vhdl" => stdContext
+    | _ => false
   UnitIndex.run (files ++ packages) .builtin rootMap
 
 /-- Index the embedded standard library and its consumers without installing synthetic

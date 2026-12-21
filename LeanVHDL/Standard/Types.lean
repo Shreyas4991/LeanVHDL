@@ -66,11 +66,23 @@ def unsigned : TypeId := ⟨13⟩
 /-- The nominal UNRESOLVED_SIGNED array type of IEEE.NUMERIC_STD. -/
 def signed : TypeId := ⟨14⟩
 
-/-- Both numeric types use the STD_ULOGIC enumeration for each bit. -/
-def numericVector (type : TypeId) : Bool := type == unsigned || type == signed
+/-- The nominal UNSIGNED array type of IEEE.NUMERIC_BIT. -/
+def bitUnsigned : TypeId := ⟨15⟩
 
-/-- A one-dimensional logic array with or without a numeric interpretation. -/
-def logicArray (type : TypeId) : Bool := type == logicVector || numericVector type
+/-- The nominal SIGNED array type of IEEE.NUMERIC_BIT. -/
+def bitSigned : TypeId := ⟨16⟩
+
+/-- Numeric vectors whose elements are two-valued STANDARD.BIT. -/
+def bitNumeric (type : TypeId) : Bool := type == bitUnsigned || type == bitSigned
+
+/-- Signed and unsigned vectors from either numeric package. -/
+def numericVector (type : TypeId) : Bool := type == unsigned || type == signed || bitNumeric type
+
+/-- One-dimensional vectors with nine-valued STD_ULOGIC elements. -/
+def logicArray (type : TypeId) : Bool := type == logicVector || type == unsigned || type == signed
+
+/-- A packed vector for waveform display and VCD emission. -/
+def packedVector (type : TypeId) : Bool := type == bitVector || bitNumeric type || logicArray type
 
 end Builtin
 

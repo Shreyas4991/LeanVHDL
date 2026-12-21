@@ -312,7 +312,18 @@ private partial def visibleNames (point : Names.Point) (name : Names.Designator)
     AnalyzeM (List DeclId) := do
   for id in ← (← lib).names.potentialCandidates point name do
     if (← declaration id).signature == .pending then discard (resolveDecl id)
-  liftM ((← lib).names.lookup point name)
+  let library ← lib
+  let ids ← library.names.lookup point name
+  if ids.length < 2 then return ids
+  -- §12.4(b). Lexical hiding has already run. Among use-visible
+  -- homographs an explicit declaration hides the implicit one. For
+  -- example, NUMERIC_BIT_UNSIGNED replaces BIT_VECTOR's positional "=".
+  let implicit := fun id => library.index.implicitOperators.any (·.declaration == id)
+  let explicit := ids.filter fun id => !implicit id
+  return ids.filter fun id =>
+    !implicit id || !explicit.any fun other =>
+      Names.homographs library.names.declarations[id.index]!
+        library.names.declarations[other.index]! id other == some true
 
 /-- Apply visibility to the alias spelling first. From here on calls and references
 use the original declaration, even if its own spelling is hidden at the use site. -/
@@ -998,7 +1009,8 @@ private partial def resolveCallable (id : DeclId) : AnalyzeM Binding := do
   if let .operatorSymbol _ := d.name then
     unless d.name.acceptsAlias (if function then .function_ else .procedure) parameters.length do
       fail d.origin .typeMismatch "invalid operator symbol or parameter count"
-  let primitive := if (library.logicScope == some d.scope || library.numericScope == some d.scope) && d.kind == .function_ then
+  let primitive := if (library.logicScope == some d.scope || library.numericScope == some d.scope ||
+      library.numericBitScope == some d.scope) && d.kind == .function_ then
       match d.name with
       | .operatorSymbol op => some op
       | .identifier name => some name.key
@@ -1066,7 +1078,9 @@ private partial def resolveImplicit (implicitOp : Units.ImplicitOperator) : Anal
     let d ← declaration implicitOp.declaration
     modifyLibrary fun library => {library with names := {library.names with declarations := library.names.declarations.set! implicitOp.declaration.index {d with signature := .disabled}}}
     return .callable {parameters := [], result := none, primitive := some implicitOp.operator}
-  let parameters := args.map fun sid => {subtype := sid, class_ := ObjectClass.constant : Formal}
+  let name := if implicitOp.layout == .toString then some (Names.Designator.identifier (.basic "value"))
+    else none
+  let parameters := args.map fun sid => {subtype := sid, class_ := ObjectClass.constant, name : Formal}
   let signature : Callable := {parameters, result := some result, primitive := some implicitOp.operator}
   bindProfile implicitOp.declaration signature
   return .callable signature

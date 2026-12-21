@@ -34,6 +34,7 @@ import LeanVHDLTest.Standard.Index
 import LeanVHDLTest.Standard.Logic
 import LeanVHDLTest.Standard.Conformance
 import LeanVHDLTest.Standard.Numeric
+import LeanVHDLTest.Standard.NumericFamilies
 import LeanVHDLTest.Standard.Sources
 import LeanVHDLTest.Standard.TextIO
 import LeanVHDLTest.Upstream.Analysis
@@ -83,6 +84,7 @@ def run : IO Unit := do
   StandardTextIO.run
   StandardLogic.run
   StandardNumeric.run
+  NumericFamilies.run
   Conformance.run
   Upstream.Analysis.run
   Upstream.Grammar.run

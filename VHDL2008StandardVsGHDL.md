@@ -152,8 +152,8 @@ places can supply `DIGITS` explicitly.
 Run `lake exe ghdl_tests audit` to reproduce these results. The
 [native regressions](LeanVHDLTest/Standard/Conformance.lean) check the
 expected output without GHDL. The [comparison driver](LeanVHDLTest/Differential/Audit.lean)
-also runs controls and operand sweeps. On GHDL 6.0.0 the 45 designs
-produce 3,830 identical records, 28 different records, a bounds
+also runs controls and operand sweeps. On GHDL 6.0.0 the 64 designs
+produce 6,553 identical records, 28 different records, a bounds
 failure before `remWide` can write its result and the `booleanPrefix`
 [parser rejection](#decisions-from-reduced-cases).
 Several rows can expose the same defect.
@@ -217,6 +217,13 @@ equivalent return values for optimized implementations. Here the body
 never returns, so we explicitly choose the result described by A.30.
 The audit tests dividends 1 through 15 in the normal sweep and isolates
 the failing operation for a wider dividend.
+
+The [NUMERIC_BIT A.30 body](LeanVHDL/Standard/VHDL2008/IEEE/NumericBit.lean#L2371)
+resizes the remainder to the temporary's length before assignment. The
+BIT sweep therefore includes `j rem a` for dividends 16 and 17 and
+all 15 nonzero four-bit divisors. Both simulators agree on all 30 rows.
+The full two-valued extension adds 2,721 sweep records and two null
+operand probes. All 2,723 matched GHDL, including the diagnostics.
 
 ### LeanVHDL defects corrected during the audit
 
@@ -599,19 +606,46 @@ generic package does not show that the simulator can instantiate it.
 
 ### IEEE-SA package tests
 
-Both parsers accepted all 39 files in the testbench directory. We ran
-the five `NUMERIC_STD` benches using the [standalone adapter](LeanVHDLTest/Differential/Upstream/IEEE.lean).
-The other 31 benches and three support files received syntax checks only.
-The IEEE-SA snapshot contains working group materials from 2019.
+Both parsers accepted all 39 files in the [IEEE-SA snapshot](https://github.com/ieee-sa/IEEE-1076-Packages/tree/586ebeb9c3fcefd1ac9a07ce749d0e01e678503e/testbench).
+These are 2019 working group tests. We exercised 13 benches with the
+[standalone adapters](LeanVHDLTest/Differential/Upstream/README.md).
+The other 23 benches and three support files received syntax checks only.
 
 | Experiment | Configurations | Both completed | Same expected warning stopped both | Blocked before execution |
 | --- | ---: | ---: | ---: | ---: |
-| Original test statements | 271 | 111 | 60 | 100 |
-| Separate legal length probe for the blocked cases | 100 | 61 | 39 | 0 |
+| `NUMERIC_STD` original statements | 271 | 111 | 60 | 100 |
+| `NUMERIC_STD` separate length probe | 100 | 61 | 39 | 0 |
+| `NUMERIC_BIT` original statements | 187 | 77 | 26 | 84 |
+| `NUMERIC_BIT` separate length probe | 84 | 53 | 31 | 0 |
 
-All 100 blocked configurations contain the direct length prefix above.
-The second row repeats those cases using a typed formal. It does not add
-100 independent tests. The original runs still record the diagnostic.
+All 184 blocked configurations contain the direct length prefix above.
+The length probes repeat only those cases, using a typed formal. Both
+tools reject the original statements. LeanVHDL still labels the prefix
+unsupported. Keep those results distinct from a successful simulation.
+
+The [unsigned vector benches](LeanVHDLTest/Differential/Upstream/Unsigned.lean)
+use the typed formal throughout. The original workers run in source
+order under a local selector. Each row matched in physical time,
+statement kind, severity, text and order. The note count includes a
+marker per case and a final completion marker.
+
+| Bench | Cases | Notes | Warnings | Errors |
+| --- | ---: | ---: | ---: | ---: |
+| `test_nbuns` | 18 | 19 | 13 | 0 |
+| `test_nuns` | 43 | 44 | 29 | 4 |
+| `test_nuns_su` | 43 | 44 | 29 | 4 |
+
+### Numeric package decisions
+
+The [native fixtures](LeanVHDLTest/Standard/NumericFamilies.lean) cover
+these cases independently of the external source tree.
+
+| Case | What determines the result | GHDL 6.0.0 | LeanVHDL decision |
+| --- | --- | --- | --- |
+| `BIT_VECTOR` values `"0101"` and `"101"` | [§12.4(b)](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=205) gives the explicit use-visible homograph precedence over the implicit one. | Unequal by default, equal with `NUMERIC_BIT_UNSIGNED`. | ✓ Select the explicit wrapper only when visible. |
+| `find_leftmost` on `"1101"` at `7 downto 4` | The wrapper converts an unconstrained array. The search returns an index into the actual range. | 7 for both wrappers. | ✓ Preserve the actual bounds. The initial Lean implementation returned 3 after rebasing the vector. |
+| Continue after division, `rem` or `mod` by zero | The [BIT body](LeanVHDL/Standard/VHDL2008/IEEE/NumericBit.lean) and [logic body](LeanVHDL/Standard/VHDL2008/IEEE/NumericStd.lean) differ in the value available after the error. | Three assertion errors per bench. Results `0000` and `XXXX` respectively. | ✓ Retain each error and the corresponding result unless the severity limit stops the run. |
+| Ordered matching with `'-'` | The comparison in `NUMERIC_STD` reports an error for each of `?>`, `?>=`, `?<` and `?<=`. | Four errors per logic bench. | ✓ Compare all four reports and check completion at the failure threshold. |
 
 ## Comparing hierarchy listings
 

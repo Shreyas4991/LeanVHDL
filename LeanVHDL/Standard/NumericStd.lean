@@ -9,7 +9,7 @@ import LeanVHDL.Standard.NumericPackage
 /-!
 # Signed and unsigned vector arithmetic
 
-NUMERIC_STD interprets the leftmost element as the most significant bit
+NUMERIC_STD and NUMERIC_BIT interpret the leftmost element as the most significant bit
 regardless of the array direction. The evaluator keeps logic levels for
 structural operations such as RESIZE. Arithmetic first removes strength,
 then uses exact integers and encodes the result at the width specified
@@ -319,10 +319,10 @@ private def arithmetic (op : String) (signed : Bool) (args : List Value) :
     return {value := .array bits, message := some s!"NUMERIC_STD.\"{op}\": {what} Truncated"}
   return {value := .array (encode width n), message := conversionWarning}
 
-/-- Execute the selected overload with operands in formal parameter order. -/
-def evaluate (op : String) (input result : TypeId) (args : List Value)
-    (bounds : Option Indexing := none) : Except String Outcome := do
-  let signed := input == Builtin.signed || result == Builtin.signed
+/-- Arithmetic on normalized elements. Widths, bit significance and
+signedness are independent of the original enumeration encoding. -/
+private def compute (op : String) (signed : Bool) (result : TypeId) (args : List Value)
+    (bounds : Option Indexing) : Except String Outcome := do
   match op, args with
   | "to_signed", [n, size] | "to_unsigned", [n, size] => convert signed (← number n) (← width size)
   | "to_integer", [.array xs] => toInteger signed xs
@@ -344,5 +344,45 @@ def evaluate (op : String) (input result : TypeId) (args : List Value)
       let some value := logicOperation op signed result args | throw "invalid vector operands"
       return {value}
     arithmetic op signed args
+
+/-- BIT uses positions 0 and 1, which denote U and X in STD_ULOGIC.
+Translate only scalar and vector operands. Integer arguments retain their values. -/
+private def liftBit (value : Value) : Except String Value := do
+  match value with
+  | .enumeration 0 => return bit .zero
+  | .enumeration 1 => return bit .one
+  | _ => throw "invalid NUMERIC_BIT element"
+
+/-- Require a binary result before returning to STANDARD.BIT. -/
+private def lowerBit (value : Value) : Except String Value := do
+  match ← level value with
+  | .zero => return .enumeration 0
+  | .one => return .enumeration 1
+  | _ => throw "nonbinary NUMERIC_BIT result"
+
+/-- Execute a numeric overload. NUMERIC_BIT matching operators call their
+ordinary relations, including the full-width comparison of integer operands.
+Their BIT result shares the enumeration positions of BOOLEAN. -/
+def evaluate (op : String) (input result : TypeId) (args : List Value)
+    (bounds : Option Indexing := none) : Except String Outcome := do
+  let twoState := Builtin.bitNumeric input || Builtin.bitNumeric result
+  let signed := [Builtin.signed, Builtin.bitSigned].any fun t => input == t || result == t
+  if !twoState then return ← compute op signed result args bounds
+  let operands ← args.mapM fun arg => do
+    match arg with
+    | .array xs => return Value.array (← xs.mapM liftBit)
+    | .number _ => return arg
+    | _ => liftBit arg
+  let matching := op.startsWith "?"
+  let operation := if matching then (op.drop 1).toString else op
+  let outcome ← compute operation signed result operands bounds
+  let value ← if Builtin.bitNumeric result then do
+      let .array xs := outcome.value | throw "expected a NUMERIC_BIT vector"
+      -- The embedded DIVMOD body returns zeroes after its error assertion.
+      if outcome.kind == .assertionError then pure (.array (List.replicate xs.length (.enumeration 0)))
+      else pure (.array (← xs.mapM lowerBit))
+    else if result == Builtin.bit && !matching then lowerBit outcome.value
+    else pure outcome.value
+  return {outcome with value, message := outcome.message.map (·.replace "NUMERIC_STD." "NUMERIC_BIT.")}
 
 end LeanVHDL.ResolvedCore.Semantic.Numeric

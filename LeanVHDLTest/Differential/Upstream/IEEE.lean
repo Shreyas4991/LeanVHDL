@@ -7,9 +7,9 @@ Authors: LeanVHDL Contributors
 import LeanVHDLTest.Differential.Upstream.Execution
 
 /-!
-# Comparing IEEE-SA NUMERIC_STD test cases
+# Comparing IEEE-SA NUMERIC_STD and NUMERIC_BIT test cases
 
-The five upstream benches use a VUnit loop to select one named branch.
+The two sets of five upstream benches use a VUnit loop to select one named branch.
 This adapter keeps the declarations and selected VHDL branch intact,
 replacing only the runner with a completion report. It checks the
 installed IEEE package against LeanVHDL's implementation. No VUnit
@@ -35,7 +35,7 @@ private structure NumericTest where
 
 /-- Interpret the fixed dispatch structure of the published benches. Refuse
 a changed layout instead of silently ignoring tests or truncating a loop. -/
-private def branches (path : FilePath) (expected : Nat) : IO (List NumericTest) := do
+private def branches (path : FilePath) (expected : Nat) (bit : Bool) : IO (List NumericTest) := do
   let source := (← SourceFile.readText path).replace "\r\n" "\n"
   let top := path.fileStem.getD ""
   let malformed := IO.userError s!"unexpected IEEE testbench layout in {path}"
@@ -43,12 +43,19 @@ private def branches (path : FilePath) (expected : Nat) : IO (List NumericTest) 
   let [declarations, dispatch] := architecture.splitOn "test_runner_setup(runner, runner_cfg);"
     | throw malformed
   let [_, body] := dispatch.splitOn "while test_suite loop" | throw malformed
+  -- The final branch of numeric_bit_tb2 is indented two spaces less.
+  let body := if top == "numeric_bit_tb2" then
+      (body.replace "\n    elsif run(" "\n      elsif run(").replace
+        "\n    end if;\n  end loop;" "\n      end if;\n    end loop;"
+    else body
   let [cases, _] := body.splitOn "      end if;\n    end loop;" | throw malformed
   let mut entries := #[]
   for branch in (((cases.replace "      elsif run(\"" "      if run(\"").splitOn
       "      if run(\"").drop 1) do
     let [title, statements] := branch.splitOn "\") then\n" | throw malformed
-    let design := s!"library ieee; use ieee.numeric_std.all; use ieee.std_logic_1164.all;
+    let imports := if bit then "use ieee.numeric_bit.all;"
+      else "use ieee.numeric_std.all; use ieee.std_logic_1164.all;"
+    let design := s!"library ieee; {imports}
 
 entity {top} is
 end entity;
@@ -90,34 +97,41 @@ private def lengthFunctions := "
 /-- Adapt only the upstream assertions that take LENGTH directly on a
 call. Keep object attributes, operations, test data and assertion levels
 unchanged. This supplemental experiment has its own report. -/
-private def lengthCase (test : NumericTest) : IO (Option NumericTest) := do
-  unless test.design.contains ")'length" do return none
+def adaptLengthAssertions (title design : String) : IO String := do
   let mut lines := #[]
-  for line in test.design.splitOn "\n" do
+  for line in design.splitOn "\n" do
     if line.contains ")'length" then
       let [before, after] := line.splitOn ")'length"
-        | throw (IO.userError s!"unexpected LENGTH assertion in {test.title}")
+        | throw (IO.userError s!"unexpected LENGTH assertion in {title}")
       let [indent, call] := before.splitOn "assert "
-        | throw (IO.userError s!"unexpected LENGTH prefix in {test.title}")
+        | throw (IO.userError s!"unexpected LENGTH prefix in {title}")
       unless indent.trimAscii.isEmpty && after.startsWith " = 0" do
-        throw (IO.userError s!"unexpected LENGTH comparison in {test.title}")
+        throw (IO.userError s!"unexpected LENGTH comparison in {title}")
       lines := lines.push (indent ++ "assert vector_length(" ++ call ++ "))" ++ after)
     else lines := lines.push line
+  return String.intercalate "\n" lines.toList
+
+/-- Add typed bounds queries only to the benches containing affected calls. -/
+private def lengthCase (test : NumericTest) : IO (Option NumericTest) := do
+  unless test.design.contains ")'length" do return none
   let header := s!"architecture t1 of {test.top} is"
-  let design := (String.intercalate "\n" lines.toList).replace header (header ++ lengthFunctions)
+  let design := (← adaptLengthAssertions test.title test.design).replace header (header ++ lengthFunctions)
   return some {test with design}
 
 /-- Run every named test at the assertion levels selected by upstream run.py.
 In the supplemental run, repeat only the affected LENGTH tests. -/
-def ieee (root report : FilePath) (adaptLength := false) : IO Unit := do
+def ieee (root report : FilePath) (adaptLength := false) (bit := false) : IO Unit := do
   let dir ← IO.FS.realPath root
   let mut tests := []
-  for i in [1:6], count in [84, 10, 73, 90, 14] do
-    tests := tests ++ (← branches (dir / s!"numeric_std_tb{i}.vhdl") count)
+  let family := if bit then "numeric_bit" else "numeric_std"
+  let counts := if bit then [50, 10, 39, 74, 14] else [84, 10, 73, 90, 14]
+  for i in [1:6], count in counts do
+    tests := tests ++ (← branches (dir / s!"{family}_tb{i}.vhdl") count bit)
   if adaptLength then
     tests ← tests.filterMapM lengthCase
-    unless tests.length == 100 do
-      throw (IO.userError s!"expected 100 affected LENGTH configurations, found {tests.length}")
+    let expected := if bit then 84 else 100
+    unless tests.length == expected do
+      throw (IO.userError s!"expected {expected} affected LENGTH configurations, found {tests.length}")
   inventory tests report columns checkNumeric 4
 
 end LeanVHDLTest.Differential.Upstream

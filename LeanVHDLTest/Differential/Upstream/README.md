@@ -7,7 +7,8 @@ SPDX-License-Identifier: GPL-3.0-only
 # Comparing external test suites
 
 The upstream driver records what each compiler did with each input. A
-successful command means it wrote the inventory. Check the rows before
+successful TSV command means it wrote the inventory. The `ieee-unsigned`
+command compares messages directly and fails on a difference. Check the rows before
 drawing conclusions about agreement. The [comparison ledger](../../../VHDL2008StandardVsGHDL.md#upstream-test-suites)
 explains the findings. The [native tests](../../Upstream) keep small
 regressions runnable without GHDL or either source tree.
@@ -37,6 +38,9 @@ runner=.lake/build/bin/ghdl_tests
 "$runner" upstream syntax "$ieee_src/testbench" "$out/ieee-syntax.tsv"
 "$runner" upstream ieee "$ieee_src/testbench" "$out/ieee.tsv"
 "$runner" upstream ieee-length "$ieee_src/testbench" "$out/ieee-length.tsv"
+"$runner" upstream ieee-bit "$ieee_src/testbench" "$out/ieee-bit.tsv"
+"$runner" upstream ieee-bit-length "$ieee_src/testbench" "$out/ieee-bit-length.tsv"
+"$runner" upstream ieee-unsigned "$ieee_src/testbench"
 ```
 
 The report path must be new. Each TSV has one header line. To group the
@@ -71,21 +75,29 @@ Rerun an unexpected rejection without those options before treating it
 as a language legality rule. The [small analysis cases](../../Upstream/Analysis.lean)
 run with the same policy in `lake test` and `lake exe ghdl_tests`.
 
-[IEEE](IEEE.lean) extracts each of the 172 named `run` branches in
-`numeric_std_tb1` through `numeric_std_tb5`. It keeps the declarations
-and test statements, replaces VUnit dispatch with a standalone process,
-and appends a completion report and wait. It checks the expected number
-of configurations per file. The 99 warning cases run twice with different
-stopping levels, following `testbench/run.py`. Each simulator uses its
-own implementation of the package. This checks the observed behavior of
-LeanVHDL's numeric operations against GHDL's installed IEEE library.
+[IEEE](IEEE.lean) extracts 172 named branches from `numeric_std_tb1`
+through `numeric_std_tb5` and 130 from the corresponding `numeric_bit`
+files. It keeps declarations and test statements and replaces VUnit
+dispatch with a standalone process. A completion report precedes the
+final wait. The driver checks the number of configurations per file.
+Following `testbench/run.py`, 99 STD and 57 BIT warning cases run twice
+at different stopping levels. Each simulator uses its own package.
 
-The separate `ieee-length` experiment repeats only the 100 configurations
-containing `assert f(...)'length = 0`. It replaces that expression with
-`vector_length(f(...)) = 0`. Two overloads accept unconstrained `signed`
-and `unsigned` parameters and return the formal object's length. The
-original report stays intact. The other 31 IEEE benches and three support
-files are included in the syntax inventory only.
+The separate `ieee-length` and `ieee-bit-length` runs repeat only the 100
+and 84 configurations containing `assert f(...)'length = 0`. They replace
+that expression with `vector_length(f(...)) = 0`. Overloads accept
+unconstrained `signed` and `unsigned` parameters and return the formal
+object's length. Keep the two original reports for comparison.
+
+[Unsigned](Unsigned.lean) runs the 104 active cases from `test_nbuns`,
+`test_nuns` and `test_nuns_su`. Each bench runs once with a selector
+instead of VUnit. Tests start one nanosecond apart and wait for the
+original workers to finish. The same length adaptation uses `bit_vector`
+or `std_ulogic_vector`. These runs allow five million statements per
+activation for the nested loops. The driver checks case order and
+completion, then compares every message, including the four expected
+error reports per logic bench. The remaining 23 benches and three
+support files receive syntax checks only.
 
 [Execution](Execution.lean) keeps a short diagnostic for each tool.
 A `witness` requires a successful exit and the expected note, either

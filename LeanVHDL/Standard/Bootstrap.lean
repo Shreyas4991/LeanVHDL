@@ -67,7 +67,8 @@ def bootstrapStandard (index : Units.Index) : Result Library := do
     .incomplete, .incomplete, .enumeration (Logic.all.map (fun l => .characterLiteral l.toChar)),
     .incomplete, .incomplete, .array [⟨3⟩] ⟨2⟩, .incomplete, .incomplete,
     .incomplete, .incomplete, .incomplete, .universalInteger, .universalReal,
-    .array [⟨3⟩] ⟨2⟩, .array [⟨3⟩] ⟨2⟩]
+    .array [⟨3⟩] ⟨2⟩, .array [⟨3⟩] ⟨2⟩,
+    .array [⟨3⟩] ⟨1⟩, .array [⟨3⟩] ⟨1⟩]
   let mut library : Library := {
     index, names, types := shapes.mapIdx (fun index shape => {shape, firstSubtype := ⟨index⟩, baseSubtype := ⟨index⟩}),
     subtypes := (List.range shapes.size).toArray.map (fun index => {base := ⟨index⟩}),
@@ -95,6 +96,14 @@ def bootstrapStandard (index : Units.Index) : Result Library := do
         pendingBodies := library.pendingBodies.filter (·.index != body)}
     library := ← reserveTypes library numeric
       [("unresolved_unsigned", Builtin.unsigned), ("unresolved_signed", Builtin.signed)]
+  if let some numeric := index.numericBitPackage? then
+    if let some body := index.units.findIdx? (fun unit => unit.kind == .packageBody &&
+        index.isNumericBitBody unit.origin.source unit.primary) then
+      library := {library with
+        numericBitScope := (← names.getDeclaration numeric).memberScope
+        pendingBodies := library.pendingBodies.filter (·.index != body)}
+    library := ← reserveTypes library numeric
+      [("unsigned", Builtin.bitUnsigned), ("signed", Builtin.bitSigned)]
   for (d, position) in names.declarations.toList.zipIdx do
     let id : DeclId := ⟨position⟩
     if index.declarations.any (·.declaration == id) || index.implicitOperators.any (·.declaration == id) then continue

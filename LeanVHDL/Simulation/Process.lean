@@ -52,21 +52,28 @@ private def readSignal (ctx : Context) (expr : Expr) : Compile ReadValue := do
 /-- Evaluate a predefined operator. BIT and BOOLEAN have short-circuit
 semantics for AND, NAND, OR and NOR (VHDL-2008 §9.2.2). -/
 private def operation (library : Library) (op : String) (domain result : TypeId)
-    (args : List ReadValue) (origin : Origin) (bounds : Option Numeric.Indexing) :
+    (args : List ReadOperand) (origin : Origin) :
     ReadValue := fun values locals => do
-  let operands ← match args with
+  let inputs ← match args with
     | [left, right] => do
       let x ← left values locals
       if domain == Builtin.bit || domain == Builtin.boolean then
-        if (x == boolValue false && (op == "and" || op == "nand")) ||
-            (x == boolValue true && (op == "or" || op == "nor")) then
+        if (x.value == boolValue false && (op == "and" || op == "nand")) ||
+            (x.value == boolValue true && (op == "or" || op == "nor")) then
           pure [x, x]
         else pure [x, ← right values locals]
       else pure [x, ← right values locals]
     | _ => args.mapM (· values locals)
+  let operands := inputs.map (·.value)
   if Numeric.handles op domain result then
+    -- A wrapper can convert an unconstrained formal. The actual index
+    -- bounds then exist only in the current call frame.
+    let bounds : Option Numeric.Indexing := do
+      let first ← inputs.head?
+      let range ← first.indices.head?
+      return {left := ← rank? range.left, ascending := range.direction == .to}
     match Numeric.evaluate op domain result operands bounds with
-    | .error message => errorAt origin .invalidLiteral s!"NUMERIC_STD.{op}: {message}"
+    | .error message => errorAt origin .invalidLiteral s!"{Numeric.packageName domain result}.{op}: {message}"
     | .ok outcome =>
       if let some message := outcome.message then
         recordMessage values.now (if outcome.kind == .reportError then .report else .assertion)
@@ -406,16 +413,7 @@ private def plainExpression (compile : CompileOperand) (ctx : Context) (e : Expr
         if let .array (_ :: _ :: _) _ := library.types[domain.index]!.shape then
           let [left, right] := arguments | errorAt e.origin .invalidCore "expected two operands"
           return matrixEquality op (← compile ctx left) (← compile ctx right) e.origin
-      let args ← arguments.mapM (read ctx)
-      let mut bounds := none
-      if ["find_leftmost", "find_rightmost"].contains op then
-        if let some arg := arguments.head? then
-          let actual := (valueBounds? ctx arg).orElse fun _ =>
-            (Concurrent.inferExpressionSubtype design owner arg).toOption
-          if let some range := actual.bind (·.indices.head?) then
-            if let some left := rank? range.left then
-              bounds := some ({left, ascending := range.direction == .to} : Numeric.Indexing)
-      return operation library op domain e.type args e.origin bounds
+      return operation library op domain e.type (← arguments.mapM (compile ctx)) e.origin
     | _ => errorAt e.origin .unsupported "unsupported simulation expression"
 
 /-- An array or record association is evaluated once per covered position.
@@ -514,6 +512,14 @@ private def expression (ctx : Context) : Nat → Expr → Compile ReadOperand
         return fun snapshot locals => do
           return {value := ← get snapshot locals, indices := view.subtype.indices}
     let get ← plainExpression compile ctx e
+    if Builtin.numericVector e.type then
+      if let .call (.declaration id) _ := e.term then
+        if let .callable signature ← Behavior.binding library id then
+          if let some op := signature.primitive.filter (· != "&") then
+            return fun snapshot locals => do
+              let value ← get snapshot locals
+              let .array xs := value | errorAt e.origin .invalidCore "expected a numeric vector"
+              return {value, indices := [Concurrent.numericBounds op xs.length]}
     let indices := if library.types[e.type.index]!.shape matches .array .. then
         ((Concurrent.inferExpressionSubtype design ctx.owner e).toOption.map (·.indices)).getD []
       else []

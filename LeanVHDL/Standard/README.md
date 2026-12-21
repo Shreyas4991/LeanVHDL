@@ -15,7 +15,7 @@ clients use the same type IDs, values and operators as the analyzer.
 | [Sources](Sources.lean) | Parsed STD and IEEE quotations with logical libraries and original file names |
 | [LogicTables](LogicTables.lean) | Body profile checks, lookup tables, reductions and edge predicates from the IEEE quotation |
 | [LogicOperations](LogicOperations.lean) | Scalar and vector operations, conversions and formatting |
-| [NumericPackage](NumericPackage.lean) | Public NUMERIC_STD profiles, linked completions and the STD_MATCH table |
+| [NumericPackage](NumericPackage.lean) | Public NUMERIC_STD and NUMERIC_BIT profiles, linked completions and the STD_MATCH table |
 | [NumericStd](NumericStd.lean) | Signed and unsigned arithmetic, comparisons, shifts, conversions and resizing |
 | [StdLogic1164](StdLogic1164.lean) | Nine-valued logic, edge detection and resolution |
 | [Builtins](Builtins.lean) and [Scalar](Scalar.lean) | Primitive identifiers, scalar types, subtype bounds, exact time units, overloaded signatures and evaluation |
@@ -124,6 +124,13 @@ dependencies. [The numeric suite](../../LeanVHDLTest/Standard/Numeric.lean)
 checks all 256 pairs of four-bit vectors in both signed and unsigned
 arithmetic. See [the numeric execution notes](../../ImplementationNotes.md#signed-and-unsigned-arithmetic)
 for result widths and diagnostic behavior.
+
+[The two-valued suite](../../LeanVHDLTest/Standard/NumericFamilies.lean)
+repeats the operand sweep with `NUMERIC_BIT`. The two `_UNSIGNED`
+packages run their quoted VHDL bodies on plain vectors. Their calls
+delegate to `NUMERIC_BIT` or `NUMERIC_STD`. The
+[bit accumulator](../../LeanVHDLTest/Examples/LeanFiles/Arithmetic/BitAccumulator.lean)
+imports the IEEE bit context and displays a carry in the waveform.
 
 `indexStandardFiles Standard.sources` indexes all 29 embedded units. The index
 includes 14 package declarations, 11 bodies, two package instances and two

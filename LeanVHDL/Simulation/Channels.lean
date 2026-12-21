@@ -63,7 +63,7 @@ def signalParts (library : Library) (origin : Origin) :
             suffix := "." ++ name ++ part.suffix,
             positions := i :: part.positions}
     | .array indices _ =>
-      if type == Builtin.bitVector || Builtin.logicArray type then
+      if Builtin.packedVector type then
         let [range] := subtype.indices | errorAt origin .invalidCore "missing vector bounds"
         let some left := rank? range.left | errorAt origin .invalidCore "missing left bound"
         let some right := rank? range.right | errorAt origin .invalidCore "missing right bound"

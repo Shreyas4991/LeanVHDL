@@ -86,10 +86,13 @@ private def compareCase (version : String) (test : Case) : IO Unit := do
 /-- Emit one delimited record per operand tuple so a width change cannot
 be masked by the adjacent result. Each outer iteration advances time. -/
 private def sweep (version label : String) (count : Nat) (declarations loops : String)
-    (fields : List String) (expectedErrors : Nat := 0) : IO Unit := do
+    (fields : List String) (expectedErrors : Nat := 0) (bit : Bool := false) : IO Unit := do
   let writes := String.intercalate "\n        write(row, string'(\"|\"));\n"
     (fields.map fun value => s!"        write(row, {value});")
-  let tree ← parseBench s!"library ieee; use ieee.std_logic_1164.all; use ieee.numeric_std.all; use std.textio.all;
+  let packages := if bit then "use ieee.numeric_bit.all;"
+    else "use ieee.std_logic_1164.all; use ieee.numeric_std.all;"
+  let label := if bit then "bit-" ++ label else label
+  let tree ← parseBench s!"library ieee; {packages} use std.textio.all;
 
 entity bench is
 end entity;
@@ -113,7 +116,7 @@ end architecture;"
 
 /-- Cross every pair of bit patterns except a zero divisor. Use opposite
 directions and include one-bit signed operands. -/
-private def mixedWidths (version kind : String) (m n : Nat) : IO Unit := do
+private def mixedWidths (version kind : String) (m n : Nat) (bit : Bool) : IO Unit := do
   let left := 2 ^ m
   let right := 2 ^ n - 1
   sweep version s!"{kind}-{m}x{n}" (left * right)
@@ -124,21 +127,21 @@ private def mixedWidths (version kind : String) (m n : Nat) : IO Unit := do
       for j in 1 to {right} loop
         b := {kind}(to_unsigned(j, {n}));"
     ["a + b", "a - b", "a * b", "a / b", "a mod b", "a rem b", "minimum(a,b)",
-     "maximum(a,b)", "a < b", "a = b", "a ?= b", "a ?> b"]
+     "maximum(a,b)", "a < b", "a = b", "a ?= b", "a ?> b"] (bit := bit)
 
 /-- Exercise counts on both sides of zero, including counts beyond the width. -/
-private def shifts (version kind : String) : IO Unit :=
+private def shifts (version kind : String) (bit : Bool) : IO Unit :=
   sweep version (kind ++ "-shifts") (32 * 19) s!"variable a : {kind}(1 to 5);"
     s!"for i in 0 to 31 loop
       a := {kind}(to_unsigned(i, 5));
       for j in -9 to 9 loop"
     ["a sll j", "a srl j", "a sla j", "a sra j", "a rol j", "a ror j",
-     "resize(a, abs j)", "shift_left(a, abs j)", "shift_right(a, abs j)"]
+     "resize(a, abs j)", "shift_left(a, abs j)", "shift_right(a, abs j)"] (bit := bit)
 
 /-- Compare scalar overloads in both operand orders. Split the wide unsigned
 range so the isolated A.30 bounds failure cannot hide other comparisons. -/
-private def scalars (version kind : String) (lo hi : Int) : IO Unit := do
-  let remainder := if kind == "unsigned" && lo > 15 then [] else ["j rem a"]
+private def scalars (version kind : String) (lo hi : Int) (bit : Bool) : IO Unit := do
+  let remainder := if !bit && kind == "unsigned" && lo > 15 then [] else ["j rem a"]
   sweep version s!"{kind}-scalar-{lo}-{hi}" (15 * (hi - lo + 1).toNat)
     s!"variable a : {kind}(3 downto 0);"
     s!"for i in 1 to 15 loop
@@ -146,7 +149,7 @@ private def scalars (version kind : String) (lo hi : Int) : IO Unit := do
       for j in {lo} to {hi} loop"
     (["a + j", "a - j", "j - a", "j * a", "a / j", "j / a", "a mod j",
       "j mod a", "a rem j"] ++ remainder ++ ["a < j", "j >= a", "a = j",
-      "minimum(a, j)", "maximum(j, a)"])
+      "minimum(a, j)", "maximum(j, a)"]) (bit := bit)
 
 /-- Place all nine logic states into otherwise nonzero operands. This distinguishes
 weak binary inputs from metavalues and exercises both ordinary and matching relations. -/
@@ -171,8 +174,12 @@ private def levels (version kind : String) : IO Unit := do
 
 /-- The package distinguishes the diagnostic for null operands from that
 for unknown levels. Compare both the results and every warning. -/
-private def nullOperands (version kind : String) : IO Unit := do
-  let tree ← parseBench s!"library ieee; use ieee.std_logic_1164.all; use ieee.numeric_std.all; use std.textio.all;
+private def nullOperands (version kind : String) (bit : Bool) : IO Unit := do
+  let packages := if bit then "use ieee.numeric_bit.all;"
+    else "use ieee.std_logic_1164.all; use ieee.numeric_std.all;"
+  let matchCall := if bit then "" else "write(row, std_match(a,b));"
+  let normalize := if bit then "" else "write(row, to_01(a));"
+  let tree ← parseBench s!"library ieee; {packages} use std.textio.all;
 
 entity bench is
 end entity;
@@ -184,7 +191,7 @@ begin
     variable a : {kind}(0 downto 1);
     variable b : {kind}(1 downto 0) := \"01\";
   begin
-    write(row, std_match(a,b));
+    {matchCall}
     write(row, a = b);
     write(row, a /= b);
     write(row, a < b);
@@ -195,13 +202,14 @@ begin
     write(row, a ?/= b);
     write(row, a ?> b);
     write(row, a ?<= b);
-    write(row, to_01(a));
+    {normalize}
     write(row, to_integer(a));
     writeline(output, row);
     wait;
   end process;
 end architecture;"
-  Numeric.compareBench version (kind ++ "-null") tree (rowCount := some 1)
+  let label := if bit then "bit-" ++ kind else kind
+  Numeric.compareBench version (label ++ "-null") tree (rowCount := some 1)
 
 /-- Check the reduced tc1735 assertion. Only the known parser rejection
 is accepted as a difference. A fixed compiler must produce one note. -/
@@ -356,14 +364,15 @@ def run (version : String) : IO Unit := do
     for repeated in [false, true] do
       Numeric.compareBench version s!"expiry-{time}-{repeated}" (← expiry repeated time)
         (rowCount := some 7)
-  for kind in ["signed", "unsigned"] do
-    for (m, n) in [(2,5), (5,2), (3,4), (1,3), (4,1)] do mixedWidths version kind m n
-    shifts version kind
-    nullOperands version kind
-    levels version kind
-    scalars version kind 1 15
-    scalars version kind 16 17
-  scalars version "signed" (-17) (-1)
+  for bit in [true, false] do
+    for kind in ["signed", "unsigned"] do
+      for (m, n) in [(2,5), (5,2), (3,4), (1,3), (4,1)] do mixedWidths version kind m n bit
+      shifts version kind bit
+      nullOperands version kind bit
+      unless bit do levels version kind
+      scalars version kind 1 15 bit
+      scalars version kind 16 17 bit
+    scalars version "signed" (-17) (-1) bit
   levels version "std_logic_vector"
   sweep version "resolution" 81
     "variable states : std_ulogic_vector(1 to 9) := \"UX01ZWLH-\";

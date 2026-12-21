@@ -22,6 +22,14 @@ subset of pure functions.
 
 namespace LeanVHDL.ResolvedCore.Semantic.Concurrent
 
+/-- Bounds of an unconstrained numeric result, shared by elaboration and
+runtime calls. The strength conversions delegate to STD_LOGIC_1164. -/
+def numericBounds (op : String) (size : Nat) : Bounds :=
+  if ["to_x01", "to_x01z", "to_ux01"].contains op then
+    {left := .number 1, right := .number size, direction := .to}
+  else if size == 0 then {left := .number 0, right := .number 1, direction := .downto}
+  else {left := .number (size - 1), right := .number 0, direction := .downto}
+
 /-- Look up a lexical object first. Only library package scopes are shared
 across entity boundaries, even when sibling instances use the same code. -/
 def findObject (design : Design) (owner : InstanceId) (declaration : DeclId) : Option ObjectId := Id.run do
@@ -231,7 +239,7 @@ private partial def eval (context : EvaluationContext) (expression : Expr) : Eva
             if outcome.kind != .warning then
               fail expression.origin (outcome.message.getD "numeric evaluation error")
             return outcome.value
-          | .error message => fail expression.origin s!"NUMERIC_STD.{op}: {message}"
+          | .error message => fail expression.origin s!"{Numeric.packageName domain expression.type}.{op}: {message}"
         let some result := evalOperation library op domain expression.type values
           | fail expression.origin "history-dependent or invalid operation in elaboration expression"
         return result
@@ -365,21 +373,15 @@ private partial def expressionSubtype (context : EvaluationContext) (expression 
       return {subtype with indices := (← expressionSubtype context arg).indices}
     if let .qualify _ arg := expression.term then
       return {subtype with indices := (← expressionSubtype context arg).indices}
-  if subtype.indices.isEmpty && Builtin.logicArray expression.type then
+  if subtype.indices.isEmpty && Builtin.numericVector expression.type then
     -- Infer bounds for objects declared with an open numeric subtype.
     -- The strength conversions delegate to STD_LOGIC_1164's 1-based arrays.
     if let .call (.declaration id) _ := expression.term then
       if let .callable signature ← Behavior.binding library id then
         if let some op := signature.primitive then
-          if Builtin.numericVector expression.type && op != "&" then
+          if op != "&" then
             let .array xs ← eval context expression | fail expression.origin "expected a numeric vector"
-            let size := xs.length
-            let range : Bounds :=
-              if ["to_x01", "to_x01z", "to_ux01"].contains op then
-                {left := .number 1, right := .number size, direction := .to}
-              else if size == 0 then {left := .number 0, right := .number 1, direction := .downto}
-              else {left := .number (size - 1), right := .number 0, direction := .downto}
-            return {subtype with indices := [range]}
+            return {subtype with indices := [numericBounds op xs.length]}
   -- A resolver receives an anonymous vector in the index subtype's direction.
   if subtype.indices.isEmpty then
     if let .literal (.array values) := expression.term then

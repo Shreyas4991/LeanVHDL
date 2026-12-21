@@ -151,6 +151,13 @@ private def arrayOrder : List Value → List Value → Option Ordering
 /-- Pure predefined operations; history-dependent operations intentionally have no static value. -/
 def evalOperation (library : Library) (operator : String) (domain result : TypeId)
     (values : List Value) : Option Value := do
+  if [Builtin.bit, Builtin.bitVector].contains domain && result == Builtin.string then
+    let name := match operator with
+      | "to_hex_string" => "to_hstring"
+      | "to_octal_string" => "to_ostring"
+      | "to_binary_string" | "to_bstring" => "to_string"
+      | _ => operator
+    return ← IEEE.evaluate name domain result values
   if Numeric.handles operator domain result then
     let outcome ← (Numeric.evaluate operator domain result values).toOption
     guard (outcome.kind == .warning)
@@ -245,7 +252,8 @@ def textIOName? (library : Library) (id : DeclId) : Option String := do
   let decl ← library.names.declarations[id.index]?
   let .identifier (.basic name) := decl.name | none
   if decl.kind == .procedure && (library.logicScope == some decl.scope ||
-      library.numericScope == some decl.scope) then
+      library.numericScope == some decl.scope ||
+      library.numericBitScope == some decl.scope) then
     return name.toLower
   let pkg ← library.index.units.find? (fun u => u.scope == decl.scope && u.kind == .package_)
   let file ← library.index.sources[pkg.origin.source]?
@@ -261,6 +269,11 @@ def nativeProcedure (library : Library) (id : DeclId) : Bool :=
 
 def primitiveSignature (library : Library) (op : String) (args : List TypeId) (result : TypeId) : Bool := Id.run do
   if op == "??" && args == [Builtin.bit] && result == Builtin.boolean then return true
+  if result == Builtin.string then
+    if op == "to_string" && args == [Builtin.bit] then return true
+    if args == [Builtin.bitVector] && ["to_string", "to_hstring", "to_ostring",
+        "to_bstring", "to_binary_string", "to_hex_string", "to_octal_string"].contains op then
+      return true
   if Numeric.signature op args result || IEEE.signature op args result then return true
   let same := args.all (· == result)
   let numericResult := numeric library result
