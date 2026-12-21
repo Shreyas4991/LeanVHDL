@@ -12,6 +12,7 @@ import LeanVHDL
 Each rising edge increments a two-bit count. The procedure updates its
 variable argument before the process schedules the new output. Expand
 35 ns to see the count wrap from three to zero and the carry rise.
+Drag along `carry` from 35 ns to 45 ns to measure the 10 ns pulse.
 -/
 
 namespace LeanVHDLTest.Examples.Sequential.Counter

@@ -535,7 +535,7 @@ update at that instant.
 
 | To inspect | Use |
 | --- | --- |
-| Clock period | Click the first rising edge at 5 ns, then Shift-click the next at 15 ns. The A and B cursors measure 10 ns. |
+| Clock period | Drag across the signal or ruler from 5 ns to 15 ns. The shaded interval shows **Δt 10 ns**. Clear it with **×**. |
 | One update | Select A or B and use the single arrows to step. The value column follows both cursors. |
 | Propagation at one time | Select the 5 ns cursor and choose **Expand Δ**. Step from Δ0 to Δ1 to see the copy change. |
 | Longer runs | Use **+**, **−** and **Fit** to zoom. Pan with the slider or double arrows. |
@@ -543,6 +543,12 @@ update at that instant.
 | Vector bits | Use the triangle beside a vector. Hover over the name for its declared range. Each bit follows the same cursors as its parent. |
 | Saving results | In the third toolbar row, enter a name without an extension and choose **Save VCD** or **Save JSON**. |
 | Declarations | Click a linked signal name to reveal the original identifier in Lean or an included VHDL file. |
+
+Both cursors snap to the nearest simulated instant. To place them separately,
+click the start, then Shift-click the end. You can also choose **Set B** before
+clicking the end. Select **A** or **B** to reposition that cursor. When both
+points are at the same physical time, the readout also shows the number of
+delta cycles between them.
 
 The **Physical time** view spaces transitions by elapsed time. Expanding
 deltas switches the axis to **Update order**, with equal spacing between

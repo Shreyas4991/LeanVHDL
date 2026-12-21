@@ -9,7 +9,7 @@ const {examples, WaveformView} = window.LeanVHDL
 const examplesRoot = 'https://github.com/Shreyas4991/LeanVHDL/blob/main/LeanVHDLTest/Examples/LeanFiles/'
 const root = ReactDOM.createRoot(document.querySelector('#wave'))
 const hints = {
-  clock: 'Select 5 ns, choose + B, then select 15 ns to measure the period.',
+  clock: 'Drag from 5 ns to 15 ns on the clock to measure one period.',
   register: 'Expand 5 ns to see q capture the input one delta after the rising edge.',
   counter: 'At 35 ns the counter wraps to zero and carry rises.',
   delay: 'Compare shifted and filtered at 6 ns. Only the transport delay passes the first pulse.'

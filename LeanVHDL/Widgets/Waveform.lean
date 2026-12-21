@@ -375,9 +375,13 @@ or `(stopSeverity := none)` to keep recording through every severity.
 `std.env.stop` and `std.env.finish` end the run independently of this setting.
 The footer shows the call and its optional status.
 
-Click the plot to position cursor A. Shift-click to measure an interval with
-cursor B. Use Expand Δ at a cursor to inspect the updates at that time. The
-Signals browser filters by instance or path. Arrange reorders or hides rows.
+Drag across a signal or the time ruler to measure an interval. A and B
+snap to simulated instants. The shaded region shows the selection and Δt
+gives its duration. You can also click to place A, then Shift-click to set
+B. Select either cursor to adjust it with the arrows. Use × to clear B.
+
+Use Expand Δ at a cursor to inspect the updates at that time. The Signals
+browser filters by instance or path. Arrange reorders or hides rows.
 Click a linked signal name to reveal the declaration in the editor.
 
 For a design split across Lean modules, import the modules and list their

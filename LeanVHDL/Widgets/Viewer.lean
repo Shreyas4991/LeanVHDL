@@ -173,25 +173,17 @@ function SignalBrowser({rows, order, setOrder}) {
 }
 
 const rowHeight = 42
+const trackStyle = {cursor: 'crosshair', userSelect: 'none', touchAction: 'pan-y'}
 
 // Even a full-trace view uses one SVG path per binary signal. No DOM node
 // is allocated per event. Numeric labels are limited to readable intervals.
-function Plot({row, visible, x, marks, cursors, choose, describe}) {
+function Plot({row, visible, x, marks, cursors, gestures, nearest, describe}) {
   const runs = React.useMemo(() => segments(row.samples, visible), [row.samples, visible])
-  const target = e => {
-    const box = e.currentTarget.getBoundingClientRect()
-    const pos = clamp((e.clientX - box.left) * 100 / box.width, 0, 100)
-    const right = lowerBound(visible.length, i => x(i) >= pos)
-    if (right === 0) return 0
-    if (right === visible.length) return right - 1
-    return pos - x(right - 1) <= x(right) - pos ? right - 1 : right
-  }
   const d = row.binary ? runs.map(({i, value}, j) =>
     (j ? 'H' + x(i) + 'V' : 'M0 ') + (value === '1' ? 9 : 32)).join(' ') + ' H100' : ''
-  return h('div', {style: {position: 'relative', height: rowHeight, cursor: 'crosshair'},
-    onClick: e => choose(target(e), e.shiftKey),
+  return h('div', {...gestures, style: {position: 'relative', height: rowHeight, ...trackStyle},
     onMouseMove: e => {
-      const p = visible[target(e)]
+      const p = visible[nearest(e)]
       e.currentTarget.title = row.path + ' · ' + describe(p) + ' = ' + valueAt(row.samples, p.raw)
     }},
     h('svg', {width: '100%', height: rowHeight, viewBox: '0 0 100 42',
@@ -337,6 +329,56 @@ function Viewer({editor, saveTrace, destination, rows, ticks, expanded, status,
     setEditB(useB)
     if (pos < start || pos > end) center(pos)
   }
+  // The ruler and every signal share the same coordinates. Search actual
+  // tick positions because physical times can be spaced unevenly.
+  function nearest(e) {
+    const box = e.currentTarget.getBoundingClientRect()
+    const pos = clamp((e.clientX - box.left) * 100 / box.width, 0, 100)
+    const right = lowerBound(count, i => x(i) >= pos)
+    if (!right) return 0
+    if (right === count) return count - 1
+    return pos - x(right - 1) <= x(right) - pos ? right - 1 : right
+  }
+  // A ruler label can extend well to one side of its tick.
+  function target(e) {
+    const label = e.target.closest('[data-point]')
+    return label ? Number(label.dataset.point) : nearest(e)
+  }
+  const drag = React.useRef(null)
+  function measureTo(e) {
+    const gesture = drag.current
+    if (!gesture || gesture.id !== e.pointerId) return
+    if (!gesture.moved && Math.abs(e.clientX - gesture.left) < 3) return
+    gesture.moved = true
+    setA(gesture.raw)
+    setB(visible[nearest(e)].raw)
+    setEditB(true)
+  }
+  const gestures = {
+    onPointerDown(e) {
+      if (e.button !== 0 || !e.isPrimary) return
+      drag.current = {id: e.pointerId, left: e.clientX, raw: visible[target(e)].raw, moved: false}
+      // Keep tracking the endpoint when the pointer leaves the original row.
+      const surface = e.target.closest('[data-point]') || e.currentTarget
+      if (e.isTrusted) surface.setPointerCapture(e.pointerId)
+    },
+    onPointerMove: measureTo,
+    onPointerUp(e) {
+      measureTo(e)
+      if (drag.current?.id === e.pointerId) drag.current.id = null
+    },
+    onPointerCancel() { drag.current = null },
+    onLostPointerCapture(e) {
+      if (drag.current?.id === e.pointerId) drag.current = null
+    },
+    onClick(e) {
+      // A browser click follows pointerup. It must not move either endpoint
+      // again. Keyboard activation of a ruler button has no pointerdown.
+      const moved = drag.current?.moved
+      drag.current = null
+      if (!moved || !e.detail) pick(start + target(e), e.shiftKey || editB)
+    }
+  }
   function zoom(n) {
     const width = clamp(n, Math.min(2, points.length), points.length)
     setSize(width)
@@ -407,12 +449,14 @@ function Viewer({editor, saveTrace, destination, rows, ticks, expanded, status,
   const measure = h('div', {style: bar},
     button('A  ' + describe(points[ai]), 'Select cursor A',
       () => { setEditB(false); center(ai) }, false, !editB),
-    button(bi === null ? '+ B' : 'B  ' + describe(points[bi]), 'Select cursor B', () => {
+    button(bi === null ? 'Set B' : 'B  ' + describe(points[bi]),
+      bi === null ? 'Set the interval end with the next click' : 'Select cursor B', () => {
       if (bi === null) pick(ai, true)
       else { setEditB(true); center(bi) }
     }, false, editB),
+    bi === null && h('span', {style: {opacity: 0.8}}, 'Drag to measure'),
     bi !== null && button('×', 'Remove cursor B', () => { setB(null); setEditB(false) }),
-    bi !== null && h('strong', {style: {fontFamily: mono}, 'aria-label': 'Cursor interval'},
+    bi !== null && h('strong', {style: {fontFamily: mono}, 'aria-label': 'Cursor interval', 'aria-live': 'polite'},
       'Δt ' + time(difference < 0n ? -difference : difference) +
         (!difference && deltaGap ? ' · ' + deltaGap + ' Δ' : '')),
     h('div', {style: {...flex, marginLeft: 'auto'}},
@@ -426,15 +470,24 @@ function Viewer({editor, saveTrace, destination, rows, ticks, expanded, status,
       style: {accentColor: accent, flex: 1, minWidth: 48, width: 0},
       onChange: e => setOffset(Number(e.target.value))}),
     button('»', 'Pan right', () => setOffset(Math.min(limit, start + page)), start === limit))
+  // Clip the highlight to the viewport even when one endpoint is offscreen.
+  const cursorX = i => i < start ? 0 : i > end ? 100 : x(i - start)
   const cursors = [ai, bi].map((i, j) => {
     if (i === null || i < start || i > end) return null
     return h('span', {key: j, style: {position: 'absolute', pointerEvents: 'none',
-      left: x(i - start) + '%', top: 0, bottom: 0, opacity: 0.9,
+      left: cursorX(i) + '%', top: 0, bottom: 0, opacity: 0.9,
       borderLeft: j ? '2px dashed ' + amber : '1px solid currentColor'}})
   })
+  if (bi !== null) {
+    const left = cursorX(Math.min(ai, bi)), right = cursorX(Math.max(ai, bi))
+    cursors.unshift(h('span', {key: 'interval', style: {position: 'absolute',
+      pointerEvents: 'none', left: left + '%', width: (right - left) + '%',
+      top: 0, bottom: 0, background: accent, opacity: 0.12}}))
+  }
   const longest = React.useMemo(() =>
     rows.reduce((n, row) => Math.max(n, row.path.length), 0), [rows])
-  const headWidth = clamp(longest * 8 + (arrange ? 100 : bi === null ? 38 : 65),
+  // Reserve both value columns so adding B cannot shift the plot under the pointer.
+  const headWidth = clamp(longest * 8 + (arrange ? 100 : 65),
     arrange ? 190 : 130, 255)
   const plotStyle = {flex: 1, position: 'relative', margin: '0 12px'}
   const headStyle = {...flex, width: headWidth, boxSizing: 'border-box', padding: '0 7px',
@@ -447,12 +500,12 @@ function Viewer({editor, saveTrace, destination, rows, ticks, expanded, status,
   const ruler = h('div', {style: {...flex, height: 34, borderBottom: line}},
     h('div', {style: headStyle}, 'Signal',
       h('span', {style: {marginLeft: 'auto'}}, bi === null ? 'A' : 'A / B')),
-    h('div', {style: {...plotStyle, height: '100%'}}, marks.map(i => {
+    h('div', {...gestures, style: {...plotStyle, height: '100%', ...trackStyle}}, marks.map(i => {
       const label = describe(visible[i])
       const first = i === 0, last = i === count - 1
       const align = first ? 0 : last ? -100 : -50
       return h('button', {key: i, type: 'button', title: label, 'aria-label': label,
-        onClick: e => pick(start + i, e.shiftKey || editB),
+        'data-point': i,
         style: {...plain, ...clipped, position: 'absolute', whiteSpace: 'pre',
           left: x(i) + '%', transform: 'translateX(' + align + '%)', top: 0,
           height: '100%', maxWidth: count < 3 ? '50%' : '23%', fontSize: '0.9em'}},
@@ -518,7 +571,7 @@ function Viewer({editor, saveTrace, destination, rows, ticks, expanded, status,
           h('bdi', {dir: 'ltr'}, row.path)),
         !arrange && h('strong', {style: {...clipped, maxWidth: '52%'}, title: values}, values)),
       h('div', {style: plotStyle}, h(Plot, {row, visible, x, marks, cursors,
-        choose: (i, shift) => pick(start + i, shift || editB), describe})))
+        gestures, nearest, describe})))
   }
   // Keep the number of mounted plots bounded when a hierarchy contains many signals.
   const plots = order.length ? h('div', {style: {maxHeight: rowHeight * 10, overflowY: 'auto'},
