@@ -20,11 +20,18 @@ open System LeanVHDL.ResolvedCore
 
 /-- Run one comparison command. Drain both pipes concurrently so a long diagnostic or
 hierarchy listing cannot block the child while the parent waits for completion. -/
-def command (cmd : String) (dir : FilePath) (args : Array String) (timeoutMs : Nat) :
-    IO IO.Process.Output := do
-  let child ← IO.Process.spawn {
+def command (cmd : String) (dir : FilePath) (args : Array String) (timeoutMs : Nat)
+    (input : String := "") : IO IO.Process.Output := do
+  let config : IO.Process.SpawnArgs := {
     cmd, args, cwd := some dir, stdin := .null, stdout := .piped,
     stderr := .piped, setsid := true }
+  let child ← if input.isEmpty then IO.Process.spawn config else do
+    -- Supply one short TEXTIO record and close the pipe before waiting for EOF.
+    let child ← IO.Process.spawn {config with stdin := .piped}
+    let (stream, child) ← child.takeStdin
+    stream.putStr input
+    stream.flush
+    pure child
   let stdout ← IO.asTask child.stdout.readToEnd .dedicated
   let stderr ← IO.asTask child.stderr.readToEnd .dedicated
   let deadline := (← IO.monoMsNow) + timeoutMs

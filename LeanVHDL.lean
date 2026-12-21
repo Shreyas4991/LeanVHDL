@@ -54,6 +54,8 @@ import LeanVHDL.Standard.Builtins
 import LeanVHDL.Standard.Declarations
 import LeanVHDL.Standard.LogicOperations
 import LeanVHDL.Standard.LogicTables
+import LeanVHDL.Standard.NumericPackage
+import LeanVHDL.Standard.NumericStd
 import LeanVHDL.Standard.Operations
 import LeanVHDL.Standard.Scalar
 import LeanVHDL.Standard.Sources

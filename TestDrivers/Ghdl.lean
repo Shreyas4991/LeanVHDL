@@ -18,7 +18,7 @@ open LeanVHDLTest.Differential
 
 /-- Command syntax printed for help and invalid invocations. -/
 private def usage : String :=
-  "usage: lake exe ghdl_tests [scalar|semantic|behavior|netlist|timed [--filter TEXT]|" ++
+  "usage: lake exe ghdl_tests [scalar|numeric|semantic|behavior|netlist|timed [--filter TEXT]|" ++
   "concurrent [--filter TEXT] [--jobs N]]"
 
 /-- Parse hierarchy options before starting any external tools. -/
@@ -35,6 +35,7 @@ private def concurrentArgs : List String → String → Nat → Except String (I
 private def selectSuite : List String → Except String (String → IO Unit)
   | [] => .ok LeanVHDLTest.Differential.run
   | ["scalar"] => .ok (fun _ => Scalar.run)
+  | ["numeric"] => .ok Numeric.run
   | ["semantic"] => .ok (fun _ => Declarations.run)
   | ["behavior"] => .ok (fun _ => Behavior.run)
   | ["netlist"] => .ok (fun _ => Netlist.run)

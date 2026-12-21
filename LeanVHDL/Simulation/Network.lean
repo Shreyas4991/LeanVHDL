@@ -112,7 +112,7 @@ def prepareNetwork (design : Concurrent.Design) (maxStatements : Nat) :
     if obj.class_ != .signal then continue
     let decl ← library.names.getDeclaration obj.declaration
     let type := obj.subtype.type.template
-    unless scalar library type || type == Builtin.logicVector || type == Builtin.bitVector do
+    unless scalar library type || Builtin.logicArray type || type == Builtin.bitVector do
       errorAt decl.origin .unsupported "expected a scalar, bit vector or logic vector signal"
     let resolve ← bindResolver design obj.owner obj.subtype decl.origin
     let some initial := values[i]!

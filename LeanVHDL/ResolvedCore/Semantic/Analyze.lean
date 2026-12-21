@@ -112,7 +112,8 @@ private def expectType (point : Names.Point) (tree : CST.Tree) (expected : Optio
       | .primitive name => pure (some name)
       | .declaration id => match (← lib).bindings[id.index]?.join with
         | some (.callable c) => pure c.primitive | _ => pure none
-    if operator.any (fun op => ["/", "mod", "rem"].contains op) then
+    -- Numeric vector division reports a DIVMOD assertion at evaluation time.
+    if !Builtin.numericVector expression.type && operator.any (fun op => ["/", "mod", "rem"].contains op) then
       if let some rhs := args[1]? then
         if staticValue (← lib) rhs == some (.number 0) then fail origin .invalidLiteral "division by zero in a static denominator"
   if let some sid := expected then
@@ -618,7 +619,7 @@ private partial def resolveCallable (id : DeclId) : AnalyzeM Binding := do
   let result ← if d.kind == .procedure then pure none else do
     let resultTree ← View.required d.origin.source .subtypeIndication source.tree
     pure (some (← resolveSubtype source.visibleAt resultTree))
-  let primitive := if library.logicScope == some d.scope && d.kind == .function_ then
+  let primitive := if (library.logicScope == some d.scope || library.numericScope == some d.scope) && d.kind == .function_ then
       match d.name with
       | .operatorSymbol op => some op
       | .identifier name => some name.key
@@ -853,6 +854,18 @@ private partial def resolveCall (point : Names.Point) (tree : CST.Tree) (name : 
     (arguments : List CST.Tree) (expected : Option SubtypeId) : AnalyzeM Expr := do
   let origin ← originAt point tree
   let expectedType ← expected.mapM (fun sid => do return (← subtype sid).base)
+  -- The magnitude of INTEGER'LOW can exceed INTEGER'HIGH by one.
+  -- Apply unary minus in UNIVERSAL_INTEGER before checking that boundary.
+  -- Leave representable magnitudes to ordinary operator lookup.
+  if expectedType == some Builtin.integer && name == .operatorSymbol "-" then
+    if let [arg] := arguments then
+      if let [token] := arg.tokens then
+        if token.kind == .numeric && !token.text.contains '.' then
+          let literal ← resolveLiteral point arg none
+          if let .literal (.number n) := literal.term then
+            let integer ← subtype (← first Builtin.integer)
+            if !valueFits (← lib) integer (.number n) && valueFits (← lib) integer (.number (-n)) then
+              return {numberExpr Builtin.integer (-n) origin with subtype := expected}
   let isComparison := match name with | .operatorSymbol op => ["=", "/=", "<", "<=", ">", ">="].contains op | _ => false
   if expected.isNone || (isComparison && (expectedType) == some Builtin.boolean) then
     if let .operatorSymbol op := name then

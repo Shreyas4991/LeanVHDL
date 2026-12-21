@@ -15,6 +15,8 @@ clients use the same type IDs, values and operators as the analyzer.
 | [Sources](Sources.lean) | Parsed STD and IEEE quotations with logical libraries and original file names |
 | [LogicTables](LogicTables.lean) | Body profile checks, lookup tables, reductions and edge predicates from the IEEE quotation |
 | [LogicOperations](LogicOperations.lean) | Scalar and vector operations, conversions and formatting |
+| [NumericPackage](NumericPackage.lean) | Public NUMERIC_STD profiles, linked completions and the STD_MATCH table |
+| [NumericStd](NumericStd.lean) | Signed and unsigned arithmetic, comparisons, shifts, conversions and resizing |
 | [StdLogic1164](StdLogic1164.lean) | Nine-valued logic, edge detection and resolution |
 | [Builtins](Builtins.lean) and [Scalar](Scalar.lean) | Primitive identifiers, scalar types, subtype bounds, exact time units, overloaded signatures and evaluation |
 | [Types](Types.lean) and [Declarations](Declarations.lean) | Semantic type IDs, package scopes, declarations and operator profiles |
@@ -22,9 +24,9 @@ clients use the same type IDs, values and operators as the analyzer.
 | [Operations](Operations.lean) | Predefined operations, vector logic, arithmetic, signature checks and native service identification |
 
 The timed simulator implements both overloads of `std.env.stop` and `std.env.finish`
-[in Lean](../../ImplementationNotes.md#explicit-termination). `ieee.numeric_std`
-remains an interface-only package. The port covers the existing subset of
-VHDL-2008.
+[in Lean](../../ImplementationNotes.md#explicit-termination). The
+[numeric example](../../LeanVHDLTest/Examples/LeanFiles/Arithmetic/MultiplyAccumulate.lean)
+uses `ieee.numeric_std` to accumulate signed products.
 
 ## Quoted VHDL-2008 designs
 
@@ -116,6 +118,12 @@ checks profiles and extracts executable tables from the body. Specialized
 Lean routines supply vector loops, conversions, signal history and I/O.
 [The logic suite](../../LeanVHDLTest/Standard/Logic.lean) checks every ordered
 pair of logic states against independent expectations.
+
+Mentioning `NUMERIC_STD` adds the numeric declaration and body after those
+dependencies. [The numeric suite](../../LeanVHDLTest/Standard/Numeric.lean)
+checks all 256 pairs of four-bit vectors in both signed and unsigned
+arithmetic. See [the numeric execution notes](../../ImplementationNotes.md#signed-and-unsigned-arithmetic)
+for result widths and diagnostic behavior.
 
 `indexStandardFiles Standard.sources` indexes all 29 embedded units. The index
 includes 14 package declarations, 11 bodies, two package instances and two

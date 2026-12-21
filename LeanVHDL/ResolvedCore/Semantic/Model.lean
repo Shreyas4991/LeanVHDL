@@ -191,6 +191,8 @@ structure Library where
   bindings : Array (Option Binding) := #[]
   /-- Public scope of the exact IEEE interface when its compiled body is linked. -/
   logicScope : Option ScopeId := none
+  /-- Declaration scope linked to the embedded IEEE.NUMERIC_STD body. -/
+  numericScope : Option ScopeId := none
   /-- Declaration bodies/statements have not yet been analyzed by this pass. -/
   pendingBodies : List UnitId := []
   deriving Repr, Inhabited

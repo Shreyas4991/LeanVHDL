@@ -107,8 +107,8 @@ private def consumeField (read : CompileRead) (ctx : Context) (name : String)
     let setValue ← valueTarget snapshot locals
     let setStatus ← statusTarget.mapM (· snapshot locals)
     let text ← lineText (← load snapshot locals) origin
-    if value.type == Builtin.logic || value.type == Builtin.logicVector then
-      let (data, rest) := readLogic name initial text
+    if value.type == Builtin.logic || Builtin.logicArray value.type then
+      let (data, rest) := readLogic name initial text (value.type == Builtin.signed)
       let locals ← setValue (data.getD initial) locals
       let locals ← setLine (characters rest) locals
       if let some write := setStatus then

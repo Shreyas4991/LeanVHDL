@@ -25,6 +25,23 @@ The netlist suite checks all 38 binary input cases across 15 designs. A VHDL
 testbench samples each output ten nanoseconds after applying a vector.
 The test compares settled values only.
 
+## Numeric comparison rules
+
+Run `lake exe ghdl_tests numeric` to compare the
+[native benches](../Standard/Numeric.lean) with GHDL. The
+[runner](Numeric.lean) compares 256 arithmetic records, mixed-width
+reports, assertions, the signed accumulator and numeric TEXTIO. It checks
+that both analyzers reject implicit signed/unsigned mixing. The DIVMOD
+fixture runs to completion at the failure cutoff so the runner can compare
+the three severity errors and their X results.
+
+The runner compares warnings across analysis and simulation because GHDL
+folds some literal conversions early. It discards only identical compiler
+warning lines repeated by the second command. The two
+[static association probes](../../VHDL2008StandardVsGHDL.md#named-associations-in-signed-conversions)
+print the known 6.0.0 differences. Unexpected results and unrelated crashes
+fail the suite.
+
 ## Timed comparison rules
 
 The [timed suite](Timed.lean) uses the same Lean quotations as the native

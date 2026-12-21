@@ -303,7 +303,8 @@ a file mentions `TEXTIO` or `STD_LOGIC_1164`, the indexer also appends the
 TEXTIO declaration. The logic package needs it for its READ and WRITE
 overloads. Mentioning `STD_LOGIC_1164` adds its declaration and body in
 library IEEE. A use clause or a selected name still determines visibility.
-STD.ENV and the remaining placeholder interfaces come from Lean declarations.
+Mentioning `NUMERIC_STD` brings in that same dependency chain followed
+by both numeric units. STD.ENV still comes from Lean declarations.
 
 For a custom set of packages, `indexStandardFiles` takes the quoted STANDARD
 declaration in STD and any other required packages explicitly. Both paths feed
@@ -344,6 +345,48 @@ currently stops at a pending generic package specialization.
    signal history and line buffers. These routines implement the remaining
    body algorithms directly. The profile checks do not type-check every
    private statement or prove equivalence to the VHDL implementation.
+
+### Bind and execute numeric operations
+
+The [numeric interface](LeanVHDL/Standard/VHDL2008/IEEE/NumericStd.lean)
+declares two array types with the same element type, `STD_ULOGIC`.
+`UNRESOLVED_SIGNED` and `UNRESOLVED_UNSIGNED` have distinct nominal IDs.
+`SIGNED` and `UNSIGNED` select the IEEE resolver per element. A cast between
+closely related logic arrays retains the element order. The target type
+determines how the next arithmetic operation interprets the bits.
+
+The analyzer uses the package's six explicit comparison operators in
+place of the implicit comparisons for these two array types. Otherwise
+equality would have duplicate profiles and ordinary array ordering would
+ignore sign extension. Before evaluation, `resolveActuals` maps each named
+association to its formal position and checks its subtype. The
+[named-argument probes](VHDL2008StandardVsGHDL.md#named-associations-in-signed-conversions)
+exercise that ordering with static and dynamic arguments.
+
+[NumericPackage](LeanVHDL/Standard/NumericPackage.lean) pairs the 250 public
+subprogram profiles with their completions, checks the list of private
+helpers and extracts the `STD_MATCH` table. The library validator checks
+the body link, declaration scope and supported function signatures.
+[NumericStd](LeanVHDL/Standard/NumericStd.lean) implements the algorithms in
+Lean. This specialized path does not interpret the private VHDL statements.
+
+Three execution paths call the same evaluator. Constant folding uses values
+available during analysis. Elaboration supplies generic values, actual
+index ranges and bounds for open constants. The process compiler reads
+signals from the current snapshot and variables from the current activation.
+The leftmost bit has the greatest weight in either array direction.
+`FIND_LEFTMOST` and `FIND_RIGHTMOST` translate storage positions back to
+the declared indices. For arithmetic results the usual bounds are
+`length - 1 downto 0`. The null result uses `0 downto 1`.
+
+The evaluator converts binary operands to exact Lean integers and encodes
+the result at the package-defined width before assignment. Structural
+operations such as `RESIZE` preserve individual logic levels. A numeric
+operation that issues a diagnostic returns it with its value. During
+simulation the process records the message and checks the severity limit
+before using that value. This lets a caller stop on a division error or
+continue with unknown bits, as the [embedded DIVMOD](LeanVHDL/Standard/VHDL2008/IEEE/NumericStd.lean#L1887)
+specifies.
 
 ### Bind the predefined services
 

@@ -116,7 +116,21 @@ private partial def eval (context : EvaluationContext) (expression : Expr) : Eva
     | .declaration id =>
       let .callable callable ← Behavior.binding library id | fail expression.origin "callee is not a function"
       if let some op := callable.primitive then
-        let some result := evalOperation library op (args.head?.map (·.type) |>.getD expression.type) expression.type values
+        let domain := Numeric.domain (args.map (·.type)) expression.type
+        if Numeric.handles op domain expression.type then
+          let mut bounds := none
+          if ["find_leftmost", "find_rightmost"].contains op then
+            if let some arg := args.head? then
+              if let some range := (← expressionSubtype context arg).indices.head? then
+                if let some left := rank? range.left then
+                  bounds := some ({left, ascending := range.direction == .to} : Numeric.Indexing)
+          match Numeric.evaluate op domain expression.type values bounds with
+          | .ok outcome =>
+            if outcome.kind != .warning then
+              fail expression.origin (outcome.message.getD "numeric evaluation error")
+            return outcome.value
+          | .error message => fail expression.origin s!"NUMERIC_STD.{op}: {message}"
+        let some result := evalOperation library op domain expression.type values
           | fail expression.origin "history-dependent or invalid operation in elaboration expression"
         return result
       if !callable.pure_ then fail expression.origin "impure elaboration function evaluation is not implemented"
@@ -238,6 +252,26 @@ private partial def expressionSubtype (context : EvaluationContext) (expression 
   let library := context.design.program.behavior.library
   let sid := expression.subtype.getD (library.types[expression.type.index]!).firstSubtype
   let subtype ← concrete context sid none
+  if subtype.indices.isEmpty && Builtin.logicArray expression.type then
+    -- A cast without an explicit constraint preserves the operand range.
+    if let .convert _ arg := expression.term then
+      return {subtype with indices := (← expressionSubtype context arg).indices}
+    if let .qualify _ arg := expression.term then
+      return {subtype with indices := (← expressionSubtype context arg).indices}
+    -- Infer bounds for objects declared with an open numeric subtype.
+    -- The strength conversions delegate to STD_LOGIC_1164's 1-based arrays.
+    if let .call (.declaration id) _ := expression.term then
+      if let .callable signature ← Behavior.binding library id then
+        if let some op := signature.primitive then
+          if Builtin.numericVector expression.type && op != "&" then
+            let .array xs ← eval context expression | fail expression.origin "expected a numeric vector"
+            let size := xs.length
+            let range : Bounds :=
+              if ["to_x01", "to_x01z", "to_ux01"].contains op then
+                {left := .number 1, right := .number size, direction := .to}
+              else if size == 0 then {left := .number 0, right := .number 1, direction := .downto}
+              else {left := .number (size - 1), right := .number 0, direction := .downto}
+            return {subtype with indices := [range]}
   -- A resolver receives an anonymous vector in the index subtype's direction.
   if subtype.indices.isEmpty then
     if let .literal (.array values) := expression.term then

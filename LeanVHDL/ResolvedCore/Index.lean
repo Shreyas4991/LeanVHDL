@@ -12,6 +12,7 @@ import LeanVHDL.Standard.Declarations
 import LeanVHDL.Standard.VHDL2008.STD.Standard
 import LeanVHDL.Standard.VHDL2008.STD.TextIO
 import LeanVHDL.Standard.VHDL2008.IEEE.StdLogic1164
+import LeanVHDL.Standard.VHDL2008.IEEE.NumericStd
 import LeanVHDL.ResolvedCore.SourceView
 
 /-!
@@ -29,23 +30,37 @@ syntax and pending work for later stages.
 namespace LeanVHDL.ResolvedCore
 open VHDLFrontEnd
 
-/-- The embedded IEEE declaration alone owns the simulator's logic type IDs.
-A similarly named user package keeps its own nominal types and functions. -/
-def Units.Index.logicPackage? (index : Units.Index) : Option DeclId := do
+/-- Resolve an IEEE service by its library, designator and complete source tree. -/
+private def Units.Index.ieeePackage? (index : Units.Index) (name : String)
+    (tree : CST.Tree) : Option DeclId := do
   let ieee ← index.libraries.find? (·.name.key == "ieee")
-  let [pkg] ← (index.names.selectMember ieee.declaration
-    (.identifier (.basic "std_logic_1164"))).toOption | none
+  let [pkg] ← (index.names.selectMember ieee.declaration (.identifier (.basic name))).toOption | none
   let decl ← index.names.declarations[pkg.index]?
   let source ← index.sources[decl.origin.source]?
-  guard (source.library.toLower == "ieee" && source.tree == Standard.IEEE.stdLogic1164)
+  guard (source.library.toLower == "ieee" && source.tree == tree)
   return pkg
 
-/-- The dedicated IEEE compiler consumes the original body as a single unit.
-The full tree and its primary link remain available in the source index. -/
+/-- Only the embedded logic declaration owns the reserved logic type IDs. -/
+def Units.Index.logicPackage? (index : Units.Index) : Option DeclId :=
+  index.ieeePackage? "std_logic_1164" Standard.IEEE.stdLogic1164
+
+/-- Only the embedded numeric declaration owns the two numeric vector IDs. -/
+def Units.Index.numericPackage? (index : Units.Index) : Option DeclId :=
+  index.ieeePackage? "numeric_std" Standard.IEEE.numericStd
+
+/-- Recognize a specialized body only when it completes the quoted declaration. -/
+private def Units.Index.ieeeBody (index : Units.Index) (source : Nat)
+    (primary packageId : Option DeclId) (tree : CST.Tree) : Bool :=
+  primary.isSome && primary == packageId &&
+    index.sources[source]?.any (fun file => file.library.toLower == "ieee" && file.tree == tree)
+
+/-- The original logic body supplies the truth tables and clock predicates. -/
 def Units.Index.isLogicBody (index : Units.Index) (source : Nat) (primary : Option DeclId) : Bool :=
-  primary.isSome && primary == index.logicPackage? &&
-    index.sources[source]?.any (fun file => file.library.toLower == "ieee" &&
-      file.tree == Standard.IEEE.stdLogic1164Body)
+  index.ieeeBody source primary index.logicPackage? Standard.IEEE.stdLogic1164Body
+
+/-- The original numeric body supplies the profiles for vector arithmetic. -/
+def Units.Index.isNumericBody (index : Units.Index) (source : Nat) (primary : Option DeclId) : Bool :=
+  index.ieeeBody source primary index.numericPackage? Standard.IEEE.numericStdBody
 
 /-- Resolve the STD library and its unique STANDARD package by declaration identity.
 Both the indexer and semantic bootstrap use these IDs to distinguish STANDARD from
@@ -201,13 +216,15 @@ private def addImplicitOperators (scope : ScopeId) (owner : DeclId) (tree : CST.
   -- implicit TO_STRING declared alongside the two logic types.
   let index := (← get).index
   let ownerDecl ← index.names.getDeclaration owner
-  if ["id:std_ulogic", "id:std_ulogic_vector"].contains ownerDecl.name.key then
-    if let some pkg := index.logicPackage? then
-      if (← index.names.getDeclaration pkg).memberScope == some scope then
-        let id ← declare scope (.identifier (.basic "to_string")) .function_ ownerDecl.origin
-        modify fun state => {state with index := {state.index with
-          implicitOperators := state.index.implicitOperators.push {
-            declaration := id, owner, operator := "to_string", arity := 1, layout := .toString}}}
+  let numericArray := ["id:unresolved_signed", "id:unresolved_unsigned"].contains ownerDecl.name.key &&
+    index.numericPackage?.any (fun id => index.names.declarations[id.index]?.any (·.memberScope == some scope))
+  let logic := ["id:std_ulogic", "id:std_ulogic_vector"].contains ownerDecl.name.key &&
+    index.logicPackage?.any (fun id => index.names.declarations[id.index]?.any (·.memberScope == some scope))
+  if logic || numericArray then
+    let id ← declare scope (.identifier (.basic "to_string")) .function_ ownerDecl.origin
+    modify fun state => {state with index := {state.index with
+      implicitOperators := state.index.implicitOperators.push {
+        declaration := id, owner, operator := "to_string", arity := 1, layout := .toString}}}
   let comparison := ["=", "/=", "<", "<=", ">", ">="]
   let equalOnly := ["=", "/="]
   let numeric := (View.child? .rangeType tree).isSome
@@ -216,7 +233,8 @@ private def addImplicitOperators (scope : ScopeId) (owner : DeclId) (tree : CST.
   let scalar := enumeration || numeric
   let comparable := scalar || array || (View.child? .recordType tree).isSome || (View.child? .accessType tree).isSome
   let mut specs : List (String × Nat × Units.ImplicitLayout) := []
-  if comparable then
+  -- NUMERIC_STD explicitly replaces all six array comparisons.
+  if comparable && !numericArray then
     specs := (if scalar || array then comparison else equalOnly).map (fun op => (op, 2, .comparison))
   -- Only STANDARD.BIT and STANDARD.BOOLEAN have predefined scalar logic.
   -- A local enumeration with either spelling keeps the usual comparisons.
@@ -277,7 +295,9 @@ private partial def indexUnit (declaration : DeclId) (stack : List DeclId) :
   dependencies := dependencies ++ (← contextItems contextScope header.library header.origin.source header.context stack)
   let scope ← openRegion (scopeKind header.kind) contextScope
   setMembers declaration scope
-  if header.kind == .packageBody && (← get).index.isLogicBody header.origin.source header.primary then
+  let index := (← get).index
+  if header.kind == .packageBody && (index.isLogicBody header.origin.source header.primary ||
+      index.isNumericBody header.origin.source header.primary) then
     modify fun state => {state with index := {state.index with
       regions := state.index.regions.push {scope, tree := header.tree}}}
   else if header.kind == .packageInstance || header.kind == .context_ then
@@ -601,9 +621,12 @@ def indexFiles (files : List SourceFile) : Result Units.Index := do
   let textIO : SourceFile := ⟨"std/v08/textio.vhdl", Standard.STD.textIO, "std"⟩
   let logic : SourceFile := ⟨"ieee2008/std_logic_1164.vhdl", Standard.IEEE.stdLogic1164, "ieee"⟩
   let body : SourceFile := ⟨"ieee2008/std_logic_1164-body.vhdl", Standard.IEEE.stdLogic1164Body, "ieee"⟩
+  let numeric : SourceFile := ⟨"ieee2008/numeric_std.vhdl", Standard.IEEE.numericStd, "ieee"⟩
+  let arithmetic : SourceFile := ⟨"ieee2008/numeric_std-body.vhdl", Standard.IEEE.numericStdBody, "ieee"⟩
   let mentions := fun name => files.any fun file => file.tree.tokens.any (·.canonical == name)
   -- The IEEE interface imports TEXTIO for its LINE parameters.
-  let packages := if mentions "std_logic_1164" then [standard, textIO, logic, body]
+  let packages := if mentions "numeric_std" then [standard, textIO, logic, body, numeric, arithmetic]
+    else if mentions "std_logic_1164" then [standard, textIO, logic, body]
     else if mentions "textio" then [standard, textIO] else [standard]
   UnitIndex.run (files ++ packages) .builtin
 

@@ -97,7 +97,7 @@ private def vector (name : String) (width : Nat) (source : List Char) :
 X and Z each stand for a whole group. A separator must lie between digits.
 The IEEE procedures read characters individually, so even a failed read
 returns the suffix after the offending character. -/
-def readLogic (name : String) (initial : Value) (text : String) : Option Value × String := Id.run do
+def readLogic (name : String) (initial : Value) (text : String) (signed := false) : Option Value × String := Id.run do
   let size := groupSize name
   let width := match initial with | .array xs => xs.length | _ => 1
   let count := (width + size - 1) / size
@@ -116,7 +116,11 @@ def readLogic (name : String) (initial : Value) (text : String) : Option Value �
       if digit ≥ 2 ^ size then return (none, String.ofList rest)
       for j in [:size] do
         bits := (if digit.testBit (size - j - 1) then Logic.one else Logic.zero) :: bits
-  if (bits.drop width).contains .one then return (none, String.ofList rest)
+  let padding := bits.drop width
+  if signed then
+    let sign := bits[width - 1]?.getD .zero
+    if padding.any (· != sign) then return (none, String.ofList rest)
+  else if padding.contains .one then return (none, String.ofList rest)
   let result := (bits.take width).reverse.map fun state => Value.enumeration state.index
   let value := match initial with | .array _ => some (.array result) | _ => result.head?
   return (value, String.ofList rest)
@@ -232,12 +236,12 @@ def justify (text : String) (side width : Value) (limit : Nat) (origin : Origin)
 /-- Format the selected WRITE overload before applying its common FIELD argument. -/
 def formatField (name : String) (type : TypeId) (value : Value) (extra : List Value)
     (limit : Nat) (origin : Origin) : Result String := do
-  if type == Builtin.logic || type == Builtin.logicVector then
+  if type == Builtin.logic || Builtin.logicArray type then
     let op := match name with
       | "hwrite" => "to_hstring"
       | "owrite" => "to_ostring"
       | _ => "to_string"
-    let some chars := IEEE.evaluate op type Builtin.string [value]
+    let some chars := Numeric.logicOperation op (type == Builtin.signed) Builtin.string [value]
       | errorAt origin .typeMismatch "invalid logic field"
     return ← lineText chars origin
   match value with

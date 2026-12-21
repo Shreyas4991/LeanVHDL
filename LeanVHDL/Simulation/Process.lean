@@ -52,7 +52,8 @@ private def readSignal (ctx : Context) (expr : Expr) : Compile ReadValue := do
 /-- Evaluate a predefined operator. BIT and BOOLEAN have short-circuit
 semantics for AND, NAND, OR and NOR (VHDL-2008 §9.2.2). -/
 private def operation (library : Library) (op : String) (domain result : TypeId)
-    (args : List ReadValue) (origin : Origin) : ReadValue := fun values locals => do
+    (args : List ReadValue) (origin : Origin) (bounds : Option Numeric.Indexing) :
+    ReadValue := fun values locals => do
   let operands ← match args with
     | [left, right] => do
       let x ← left values locals
@@ -63,6 +64,14 @@ private def operation (library : Library) (op : String) (domain result : TypeId)
         else pure [x, ← right values locals]
       else pure [x, ← right values locals]
     | _ => args.mapM (· values locals)
+  if Numeric.handles op domain result then
+    match Numeric.evaluate op domain result operands bounds with
+    | .error message => errorAt origin .invalidLiteral s!"NUMERIC_STD.{op}: {message}"
+    | .ok outcome =>
+      if let some message := outcome.message then
+        recordMessage values.now (if outcome.kind == .reportError then .report else .assertion)
+          (if outcome.kind == .warning then .warning else .error) message origin
+      return outcome.value
   let some value := evalOperation library op domain result operands
     | errorAt origin .invalidLiteral s!"cannot evaluate operation '{op}'"
   return value
@@ -280,7 +289,7 @@ private def expression (ctx : Context) :
     let design := ctx.kernel.design
     let owner := ctx.owner
     let library := design.program.behavior.library
-    unless scalar library e.type || e.type == Builtin.logicVector ||
+    unless scalar library e.type || Builtin.logicArray e.type ||
         e.type == Builtin.bitVector || e.type == Builtin.string || isLine library e.type do
       errorAt e.origin .unsupported "expected a scalar or vector expression"
     match e.term with
@@ -396,7 +405,26 @@ private def expression (ctx : Context) :
           | errorAt e.origin .typeMismatch "expected a scalar clock signal"
         return edgeTest slot arg.type (op == "rising_edge") e.origin
       let args ← arguments.mapM (expression ctx fuel)
-      return operation library op (arguments.head?.map (·.type) |>.getD e.type) e.type args e.origin
+      let domain := Numeric.domain (arguments.map (·.type)) e.type
+      let mut bounds := none
+      if ["find_leftmost", "find_rightmost"].contains op then
+        if let some arg := arguments.head? then
+          let actual := ((denotedObject arg).bind (ctx.objects.lookup ·)).orElse fun _ =>
+            (Concurrent.inferExpressionSubtype design owner arg).toOption
+          if let some range := actual.bind (·.indices.head?) then
+            if let some left := rank? range.left then
+              bounds := some ({left, ascending := range.direction == .to} : Numeric.Indexing)
+      return operation library op domain e.type args e.origin bounds
+    | .convert target inner =>
+      unless Builtin.logicArray target && Builtin.logicArray inner.type do
+        errorAt e.origin .unsupported "simulation conversion requires closely related logic arrays"
+      -- The analyzer checked the element type. A cast preserves positional order.
+      let read ← expression ctx fuel inner
+      let subtype ← Concurrent.specialize design owner (e.subtype.getD library.types[target.index]!.firstSubtype)
+      return fun snapshot locals => do
+        let value ← read snapshot locals
+        if !subtype.indices.isEmpty then checkValue ctx subtype e.origin value
+        return value
     | .checkSubtype sid inner | .qualify sid inner =>
       let read ← expression ctx fuel inner
       let subtype ← Concurrent.specialize design owner sid

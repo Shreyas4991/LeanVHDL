@@ -20,19 +20,58 @@ initial type table built by `bootstrapStandard`.
 namespace LeanVHDL.ResolvedCore.Semantic
 
 namespace Builtin
+
+/-- Nominal type of `BOOLEAN`. -/
 def boolean : TypeId := ⟨0⟩
+
+/-- Nominal type of `BIT`. -/
 def bit : TypeId := ⟨1⟩
+
+/-- Nominal type of `STD_ULOGIC`. -/
 def logic : TypeId := ⟨2⟩
+
+/-- Nominal type of `INTEGER`. -/
 def integer : TypeId := ⟨3⟩
+
+/-- Nominal type of `TIME`. -/
 def time : TypeId := ⟨4⟩
+
+/-- Nominal type of `STD_ULOGIC_VECTOR`. -/
 def logicVector : TypeId := ⟨5⟩
+
+/-- Nominal type of `CHARACTER`. -/
 def character : TypeId := ⟨6⟩
+
+/-- Nominal type of `REAL`. -/
 def real : TypeId := ⟨7⟩
+
+/-- Nominal type of `STRING`. -/
 def string : TypeId := ⟨8⟩
+
+/-- Nominal type of `BIT_VECTOR`. -/
 def bitVector : TypeId := ⟨9⟩
+
+/-- Nominal type of `SEVERITY_LEVEL`. -/
 def severity : TypeId := ⟨10⟩
+
+/-- Nominal type of `UNIVERSAL_INTEGER`. -/
 def universalInteger : TypeId := ⟨11⟩
+
+/-- Nominal type of `UNIVERSAL_REAL`. -/
 def universalReal : TypeId := ⟨12⟩
+
+/-- The nominal UNRESOLVED_UNSIGNED array type of IEEE.NUMERIC_STD. -/
+def unsigned : TypeId := ⟨13⟩
+
+/-- The nominal UNRESOLVED_SIGNED array type of IEEE.NUMERIC_STD. -/
+def signed : TypeId := ⟨14⟩
+
+/-- Both numeric types use the STD_ULOGIC enumeration for each bit. -/
+def numericVector (type : TypeId) : Bool := type == unsigned || type == signed
+
+/-- A one-dimensional logic array with or without a numeric interpretation. -/
+def logicArray (type : TypeId) : Bool := type == logicVector || numericVector type
+
 end Builtin
 
 end LeanVHDL.ResolvedCore.Semantic

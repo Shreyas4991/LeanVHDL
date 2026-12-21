@@ -73,6 +73,63 @@ For the GHDL comparison, declare `variable u : std_ulogic := 'U'` in the
 process and use `to_ux01(u)`. Both runs then pass the assertions and
 produce the same 18 reports.
 
+In this revision the [static evaluator](https://github.com/ghdl/ghdl/blob/e589c698c/src/synth/synth-vhdl_eval.adb#L3155-L3166)
+handles vector `TO_UX01` overloads. The scalar overload reaches its
+[unhandled-function branch](https://github.com/ghdl/ghdl/blob/e589c698c/src/synth/synth-vhdl_eval.adb#L3640-L3645).
+A variable operand avoids that constant-folding path.
+
+## Named associations in signed conversions
+
+[IEEE 1076-2008 §6.5.7][lrm] associates each named actual with its formal.
+The selected [TO_SIGNED declaration](LeanVHDL/Standard/VHDL2008/IEEE/NumericStd.lean)
+takes `ARG : INTEGER` and `SIZE : NATURAL`. In GHDL 6.0.0 LLVM, reversing
+the named arguments swaps the value and width during constant folding.
+
+The [`namedOrder` bench](LeanVHDLTest/Standard/Numeric.lean#L289) runs the
+first four calls with `variable n : integer := 6`. The
+[`negativeOrder` bench](LeanVHDLTest/Standard/Numeric.lean#L310) isolates
+the last call so the compiler crash cannot hide the earlier results.
+
+| Call | VHDL-2008 | GHDL 6.0.0 LLVM | LeanVHDL decision |
+| --- | --- | --- | --- |
+| `to_signed(6, 4)` | 6 in four bits | `0110` | ✓ `0110` |
+| `to_signed(arg => 6, size => 4)` | 6 in four bits | `0110` | ✓ `0110` |
+| `to_signed(size => 4, arg => n)` | 6 in four bits | `0110` | ✓ `0110` |
+| `to_signed(size => 4, arg => 6)` | 6 in four bits | `000100` (4 in six bits) | ✓ `0110` |
+| `to_signed(size => 4, arg => -5)` | −5 in four bits | Analysis aborts with `CONSTRAINT_ERROR` at `synth-vhdl_eval.adb:642` | ✓ `1011` |
+
+### Why these results differ
+
+The static evaluator receives the two constant arguments in source order.
+The [GHDL dispatch for TO_SIGNED](https://github.com/ghdl/ghdl/blob/e589c698c/src/synth/synth-vhdl_eval.adb#L2976-L2979)
+uses its first parameter as the integer and the second as the width.
+With `SIZE` written first, the positive example therefore converts 4 to
+six bits. In the negative example the same reversal supplies −5 as
+the width. [Line 642](https://github.com/ghdl/ghdl/blob/e589c698c/src/synth/synth-vhdl_eval.adb#L637-L649)
+converts that width to the index type and fails before allocating a vector.
+
+Changing only `ARG` from the literal `6` to the variable `n` bypasses
+constant folding and restores the correct result. LeanVHDL's
+[resolveActuals](LeanVHDL/ResolvedCore/Semantic/Analyze.lean) places each
+actual into its formal slot before either evaluator sees the operands.
+
+Run `lake exe ghdl_tests numeric` to reproduce both cases. The runner
+checks LeanVHDL's values even when GHDL aborts. It recognizes only the
+observed four reports and the specific negative-width diagnostic on 6.0.0.
+A GHDL release that computes both values correctly passes normally.
+
+### Diagnostic timing
+
+The [streams bench](LeanVHDLTest/Standard/Numeric.lean) also converts 7 to
+three signed bits and 16 to four unsigned bits. Both implementations warn
+and return `111` and `0000`. GHDL folds these literal calls and warns
+during analysis. The LLVM backend repeats the same warnings at the same
+source positions during `--elab-run`. The runner counts each such compiler
+warning once and retains every runtime assertion. LeanVHDL executes the calls in the process at 0 fs and
+records the warnings at their source locations. The comparison checks the
+messages across both phases. Elaboration-only warnings have no simulation
+trace in LeanVHDL.
+
 ## TEXTIO and REAL arithmetic
 
 The [`realOutput` test](LeanVHDLTest/Standard/TextIO.lean) writes the sum
@@ -108,6 +165,7 @@ Run the native regressions with `lake test`. With GHDL installed, run the
 specific fixture.
 
 ```sh
+lake exe ghdl_tests numeric
 lake exe ghdl_tests concurrent
 lake exe ghdl_tests concurrent --filter "inertial input name"
 lake exe ghdl_tests timed

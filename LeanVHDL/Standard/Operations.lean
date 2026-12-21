@@ -7,7 +7,7 @@ This file is part of LeanVHDL and is licensed under the GNU General Public
 License v3.0. See LICENSE in the project root for the full license text.
 -/
 
-import LeanVHDL.Standard.LogicOperations
+import LeanVHDL.Standard.NumericStd
 
 /-!
 # Predefined operations on typed VHDL values
@@ -117,6 +117,10 @@ private def evalLogic (type : TypeId) (operator : String) (values : List Value) 
 /-- Pure predefined operations; history-dependent operations intentionally have no static value. -/
 def evalOperation (library : Library) (operator : String) (domain result : TypeId)
     (values : List Value) : Option Value := do
+  if Numeric.handles operator domain result then
+    let outcome ← (Numeric.evaluate operator domain result values).toOption
+    guard (outcome.kind == .warning)
+    return outcome.value
   if operator == "=" || operator == "/=" then
     let [a,b] := values | none
     return boolValue (if operator == "=" then a == b else a != b)
@@ -194,7 +198,8 @@ The scope and source checks exclude homonyms and user-defined package bodies. -/
 def textIOName? (library : Library) (id : DeclId) : Option String := do
   let decl ← library.names.declarations[id.index]?
   let .identifier (.basic name) := decl.name | none
-  if decl.kind == .procedure && library.logicScope == some decl.scope then
+  if decl.kind == .procedure && (library.logicScope == some decl.scope ||
+      library.numericScope == some decl.scope) then
     return name.toLower
   let pkg ← library.index.units.find? (fun u => u.scope == decl.scope && u.kind == .package_)
   let file ← library.index.sources[pkg.origin.source]?
@@ -209,7 +214,7 @@ def nativeProcedure (library : Library) (id : DeclId) : Bool :=
       (textIOName? library id).isSome)
 
 def primitiveSignature (library : Library) (op : String) (args : List TypeId) (result : TypeId) : Bool := Id.run do
-  if IEEE.signature op args result then return true
+  if Numeric.signature op args result || IEEE.signature op args result then return true
   let same := args.all (· == result)
   let numericResult := numeric library result
   let physical (id : TypeId) := match (library.types[id.index]?).map NominalType.shape with | some (.physical _) => true | _ => false

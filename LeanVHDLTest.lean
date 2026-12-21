@@ -7,9 +7,11 @@ import LeanVHDLTest.Differential.Hierarchy
 import LeanVHDLTest.Differential.HierarchyCases
 import LeanVHDLTest.Differential.Histories
 import LeanVHDLTest.Differential.Netlist
+import LeanVHDLTest.Differential.Numeric
 import LeanVHDLTest.Differential.Scalar
 import LeanVHDLTest.Differential.Timed
 import LeanVHDLTest.Differential.Vcd
+import LeanVHDLTest.Examples.LeanFiles.Arithmetic.MultiplyAccumulate
 import LeanVHDLTest.Examples.LeanFiles.Clock
 import LeanVHDLTest.Examples.LeanFiles.Contention
 import LeanVHDLTest.Examples.LeanFiles.Delay.Cancellation
@@ -60,6 +62,7 @@ import LeanVHDLTest.Simulation.Viewer
 import LeanVHDLTest.Standard.Bootstrap
 import LeanVHDLTest.Standard.Index
 import LeanVHDLTest.Standard.Logic
+import LeanVHDLTest.Standard.Numeric
 import LeanVHDLTest.Standard.Sources
 import LeanVHDLTest.Standard.TextIO
 import LeanVHDLTest.Suites.Native

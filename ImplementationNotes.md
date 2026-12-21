@@ -283,6 +283,45 @@ Default safety bounds are 1,000 deltas per physical time, 10,000 total updates
 and 10,000 instructions per process activation. Exceeding a safety bound reports
 an error. Configure them with `maxDeltas`, `maxSteps` and `maxStatements`.
 
+### Signed and unsigned arithmetic
+
+Use `library ieee; use ieee.std_logic_1164.all; use ieee.numeric_std.all;`
+in a VHDL quotation or a source file. The
+[multiply-accumulate example](LeanVHDLTest/Examples/LeanFiles/Arithmetic/MultiplyAccumulate.lean)
+multiplies two signed four-bit operands, extends the eight-bit product
+and adds it to a ten-bit accumulator. Inspect `total` at 5, 15 and 25 ns.
+Its values are 18, −2 and −16.
+
+The leftmost bit has the greatest weight. `signed(bits)` and `unsigned(bits)`
+reinterpret the same logic array. Use an explicit cast when changing
+interpretation. The result width comes from the operation before assignment.
+
+| Operation | Width and interpretation |
+| --- | --- |
+| Vector `+`, `-`, `minimum`, `maximum` | Larger operand width. Extend operands first. To keep a carry, widen an operand before addition. |
+| Vector `*` | Sum of operand widths. A scalar multiplier is first converted at the vector width. |
+| Vector `/`, `rem`, `mod` | Quotient uses dividend width. Remainder and modulus use divisor width. `rem` follows the dividend sign and `mod` the divisor sign. |
+| `resize` | The second argument specifies a width or supplies a vector of that length. Signed narrowing retains the original sign and the low bits. |
+| `to_unsigned`, `to_signed` | Keep the requested low bits. A nonzero width that cannot represent the argument produces a truncation warning. |
+| `to_integer` | Decode weak and strong binary levels. Return zero and warn for an empty vector or a metavalue. A result outside the embedded 32-bit INTEGER range is an error. |
+| `shift_right` and `srl` | On a signed input the function fills with the sign bit and `srl` fills with zeros. Rotations wrap at the operand width. |
+
+For example, `resize(to_signed(7, 4), 3)` returns `011`. Direct conversion
+with `to_signed(7, 3)` returns `111` and warns. Arithmetic on an unknown
+operand generally produces an all-X vector. `DIVMOD` reports severity
+`error` for a zero divisor. The default simulation continues with X bits.
+Set `stopSeverity := some .error` to stop on that assertion.
+
+Binary, octal and hexadecimal TEXTIO operations accept numeric vectors.
+Signed output pads the first group with the sign bit. Signed input checks
+that discarded padding agrees with the sign. Use `GOOD` to test a read.
+
+[The package evaluator](LeanVHDL/Standard/NumericStd.lean) bounds explicit
+integer size requests to 100,000 bits. Warnings are recorded during process
+execution. Constant evaluation outside a running process has no trace to
+receive warnings. See [the compilation pipeline](CompilationPipeline.md#bind-and-execute-numeric-operations)
+for type identity, range inference and specialized execution.
+
 ### Assertions and reports
 
 The [self-checking AND gate](LeanVHDLTest/Examples/LeanFiles/Verification/AndGate.lean)
@@ -639,7 +678,7 @@ separated by underscores. JSON retains the original names.
 | --- | --- |
 | Bit, boolean | One bit, with false encoded as zero |
 | IEEE logic | `0` and `L` become `0`, `1` and `H` become `1`, `Z` stays `Z`, and `U`, `W`, `-` and `X` become `X` |
-| Bit and logic vectors | One word in declaration order with the original `[left:right]` bounds |
+| Bit, logic and numeric vectors | One word in declaration order with the original `[left:right]` bounds |
 | Other enumerations | Unsigned position in declaration order, using enough bits for all literals |
 | Standard integer and time | Signed two's complement, 32 bits for integers and 64 bits for femtoseconds |
 
@@ -790,6 +829,7 @@ use the corresponding function.
 | [Clocked](LeanVHDLTest/Simulation/Clocked.lean) | `LeanVHDLTest.ClockedTests.run` | Clock edges, signal history and resolution |
 | [Delay](LeanVHDLTest/Simulation/Delay.lean) | `LeanVHDLTest.DelayTests.run` | Pulse rejection, cancellation and driver queues |
 | [Scheduling](LeanVHDLTest/Simulation/Scheduling.lean) | `LeanVHDLTest.SchedulingTests.run` | Attribute timers, postponed execution and diagnostics |
+| [Numeric](LeanVHDLTest/Standard/Numeric.lean) | `LeanVHDLTest.StandardNumeric.run` | All 256 four-bit pairs, wide arithmetic, named associations, bounds, signed I/O and severity handling |
 | [IEEE logic](LeanVHDLTest/Standard/Logic.lean) | `LeanVHDLTest.StandardLogic.run` | All 81 ordered pairs, operators, edge detection, resolution, vector conversions and IEEE streams |
 | [TEXTIO](LeanVHDLTest/Standard/TextIO.lean) | `LeanVHDLTest.StandardTextIO.run` | Stream isolation, aliases, field conversion, failures and output order |
 | [Export](LeanVHDLTest/Simulation/Export.lean) | `LeanVHDLTest.ExportTests.run` | Settled VCD histories, exact JSON, vector ranges and Infoview file creation |
@@ -841,7 +881,13 @@ applies to the external files. Omitting the path runs only the default suite.
 
 ### Optional GHDL comparisons
 
-With `ghdl` on PATH, run the six comparison suites together or select one.
+For each implementation checkpoint, run a live comparison against GHDL
+for the affected behavior. Reduce any mismatch to a fixture, identify its
+cause and record the results and decision in
+[VHDL2008StandardVsGHDL.md](VHDL2008StandardVsGHDL.md). The library,
+default build and native tests work without GHDL.
+
+With `ghdl` on PATH, run the seven comparison suites together or select one.
 The [comparison driver](TestDrivers/Ghdl.lean) prints the GHDL version and backend and
 returns a nonzero status for a missing tool, invalid arguments or a failed
 comparison.
@@ -853,6 +899,7 @@ lake exe ghdl_tests
 | Command | Compared results |
 | --- | --- |
 | [`lake exe ghdl_tests scalar`](LeanVHDLTest/Differential/Scalar.lean) | IEEE 1164 truth tables and driver resolution |
+| [`lake exe ghdl_tests numeric`](LeanVHDLTest/Differential/Numeric.lean) | NUMERIC_STD results, named associations, stream records, warnings and errors |
 | [`lake exe ghdl_tests semantic`](LeanVHDLTest/Differential/Declarations.lean) | Acceptance of declarations |
 | [`lake exe ghdl_tests behavior`](LeanVHDLTest/Differential/Behavior.lean) | Acceptance of processes and subprograms |
 | [`lake exe ghdl_tests concurrent`](LeanVHDLTest/Differential/Hierarchy.lean) | Acceptance and hierarchy counts |
@@ -883,6 +930,6 @@ The VCD file shows the last value at a physical time. At 17 fs the
 raises `pulse` in Δ1 and lowers it in Δ2. The settled history stays low.
 The native suite checks both changes independently of GHDL.
 
-To run all six suites on GitHub, select **Actions → GHDL comparisons → Run workflow**.
+To run all seven suites on GitHub, select **Actions → GHDL comparisons → Run workflow**.
 The [manual workflow](.github/workflows/ghdl.yml) installs GHDL 6.0.0
 with the mcode backend.

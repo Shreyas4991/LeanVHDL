@@ -55,12 +55,14 @@ def staticValue (library : Library) (expression : Expr) : Option Value :=
           if object.class_ != .constant then none else evaluate fuel (← object.initial)
         | _ => none
       | .call (.primitive operator) args =>
-        evalOperation library operator ((args.head?).map (·.type) |>.getD expression.type) expression.type
+        evalOperation library operator (Numeric.domain (args.map (·.type)) expression.type) expression.type
           (← args.mapM (evaluate fuel))
       | .call (.declaration id) args =>
         let some (.callable signature) := library.bindings[id.index]?.bind (fun x => x) | none
         let operator ← signature.primitive
-        evalOperation library operator ((args.head?).map (·.type) |>.getD expression.type) expression.type
+        -- A search needs the actual bounds, available during elaboration.
+        if ["find_leftmost", "find_rightmost"].contains operator then return ← none
+        evalOperation library operator (Numeric.domain (args.map (·.type)) expression.type) expression.type
           (← args.mapM (evaluate fuel))
       | .qualify _ value | .checkSubtype _ value => evaluate fuel value
       | .convert target value =>

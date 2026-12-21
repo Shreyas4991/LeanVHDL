@@ -61,7 +61,8 @@ The type checker reports pending specialization at the source declaration.
 
 The ordinary `indexFiles` path appends the embedded STD.STANDARD declaration,
 loads STD.TEXTIO when mentioned and adds the quoted IEEE.STD_LOGIC_1164
-declaration, body and TEXTIO dependency for designs using logic. [`indexStandardFiles`](../Standard/README.md#indexing-the-quoted-standard-package)
+declaration, body and TEXTIO dependency for designs using logic.
+Designs using IEEE.NUMERIC_STD also get its declaration and body. [`indexStandardFiles`](../Standard/README.md#indexing-the-quoted-standard-package)
 builds a separate declaration index from the quoted STD.STANDARD package and
 other supplied units. `Semantic.analyzeIndex` checks the declarations in
 either index. `Semantic.Concurrent.elaborateIndex` preserves the selected
@@ -158,8 +159,9 @@ explicit-length/signed bit strings, deferred constants, object alias views with
 explicit subtype indications, file opening interfaces,
 and remaining statement forms described below. Some named aggregates and
 attributes type-check without a constant value being available. The embedded
-STANDARD and STD_LOGIC_1164 declarations supply their interfaces. The
-NUMERIC_STD body is available as source and its arithmetic awaits execution.
+STANDARD, STD_LOGIC_1164 and NUMERIC_STD declarations supply their interfaces.
+[Numeric evaluation](../../CompilationPipeline.md#bind-and-execute-numeric-operations)
+uses the selected signed or unsigned type and the operands' actual widths.
 Real/physical constant arithmetic is exact rational analysis, not a floating-point
 or quantized physical-time simulator. Builtin integer/natural/positive use the
 current fixed bounds; user numeric base types do not model implementation-specific
@@ -274,9 +276,9 @@ Integers are mathematical Lean integers; `natural` and `positive` use explicit
 bounds through 2147483647. This is not a selectable machine-integer model.
 
 `std.standard` and the supported scalar part of `ieee.std_logic_1164` have explicit
-signatures and meanings. `ieee.numeric_std` is recognized as an interface-only
-import; its arithmetic exports are not implemented. The import is never treated
-as evidence that an unsupported operation exists.
+signatures and meanings. The small scalar elaborator recognizes the
+`ieee.numeric_std` import. Use the [timed simulator](../../ImplementationNotes.md#signed-and-unsigned-arithmetic)
+for numeric vectors and arithmetic.
 
 Arrays/vectors, generics/generates, user packages/subprograms/types, configurations,
 wait/loop/case statements, postponed/guarded/force/release assignments, and other
