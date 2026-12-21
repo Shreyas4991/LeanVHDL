@@ -80,7 +80,7 @@ private def width (value : Value) : Except String Nat := do
 
 /-- Interpret a strong or weak binary vector. A single metavalue invalidates
 the entire operand. Empty arrays are handled before arithmetic. -/
-private def decode (signed : Bool) (xs : List Value) : Option Int := do
+def decode (signed : Bool) (xs : List Value) : Option Int := do
   let mut result : Int := 0
   for x in xs do
     let state ← (level x).toOption
@@ -93,7 +93,7 @@ private def decode (signed : Bool) (xs : List Value) : Option Int := do
   return result
 
 /-- Encode the low bits modulo 2^size, including negative two's complement values. -/
-private def encode (size : Nat) (n : Int) : List Value := Id.run do
+def encode (size : Nat) (n : Int) : List Value := Id.run do
   let residue := (n % (2 ^ size : Int)).toNat
   let mut bits := []
   for i in [:size] do
@@ -130,7 +130,11 @@ private def toInteger (signed : Bool) (xs : List Value) : Except String Outcome 
     | let reason := if xs.isEmpty then "null" else "metavalue"
       return {value := integer 0, message := some s!"NUMERIC_STD.TO_INTEGER: {reason} detected, returning 0"}
   unless fits true 32 n do throw "TO_INTEGER result outside STANDARD.INTEGER"
-  return {value := integer n}
+  -- Both IEEE bodies evaluate -(XARG + 1) for negative numbers. The
+  -- positive addend does not fit in a one-bit SIGNED operand.
+  let message ← if signed && n < 0 && xs.length == 1 then
+      pure (← convert true 1 1).message else pure none
+  return {value := integer n, message}
 
 /-- Logical shifts always fill with zeros. SHIFT_RIGHT, SRA and reversed
 SLA replicate the sign bit on signed vectors. Rotations wrap at the width. -/

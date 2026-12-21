@@ -7,7 +7,7 @@ This file is part of LeanVHDL and is licensed under the GNU General Public
 License v3.0. See LICENSE in the project root for the full license text.
 -/
 
-import LeanVHDL.Standard.Operations
+import LeanVHDL.Standard.Fixed.Operations
 
 /-!
 # Static expression evaluation
@@ -77,6 +77,15 @@ def staticValue (library : Library) (expression : Expr) : Option Value :=
       | .call (.declaration id) args =>
         let some (.callable signature) := library.bindings[id.index]?.bind (fun x => x) | none
         let operator ← signature.primitive
+        -- Fixed-point operators require exponents and the enclosing package
+        -- instance. Folding the raw bits as an ordinary array loses both.
+        if library.fixedScopes.contains library.names.declarations[id.index]!.scope &&
+            operator != "&" then
+          if operator.endsWith "_high" || operator.endsWith "_low" then
+            let inputs ← args.mapM fun arg => do
+              return {type := arg.type, value := ← evaluate fuel arg : Fixed.Input}
+            return (← (Fixed.query operator inputs).toOption).value
+          none
         -- A search needs the actual bounds, available during elaboration.
         if ["find_leftmost", "find_rightmost"].contains operator then return ← none
         evalOperation library operator (operationDomain args expression.type) expression.type

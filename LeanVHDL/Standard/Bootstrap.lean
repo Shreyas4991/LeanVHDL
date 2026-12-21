@@ -104,6 +104,15 @@ def bootstrapStandard (index : Units.Index) : Result Library := do
         pendingBodies := library.pendingBodies.filter (·.index != body)}
     library := ← reserveTypes library numeric
       [("unsigned", Builtin.bitUnsigned), ("signed", Builtin.bitSigned)]
+  if let some template := index.fixedTemplate? then
+    if let some body := index.units.findIdx? (fun unit => unit.kind == .packageBody &&
+        index.isFixedBody unit.origin.source unit.primary) then
+      let instances := index.packageLinks.toList.filterMap fun link =>
+        if link.template == template && link.specialized then some link.declaration else none
+      library := {library with
+        fixedScopes := (template :: instances).filterMap fun id =>
+          names.declarations[id.index]?.bind (·.memberScope)
+        pendingBodies := library.pendingBodies.filter (·.index != body)}
   for (d, position) in names.declarations.toList.zipIdx do
     let id : DeclId := ⟨position⟩
     if index.declarations.any (·.declaration == id) || index.implicitOperators.any (·.declaration == id) then continue

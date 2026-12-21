@@ -68,6 +68,14 @@ def Units.Index.isNumericBody (index : Units.Index) (source : Nat) (primary : Op
 def Units.Index.isNumericBitBody (index : Units.Index) (source : Nat) (primary : Option DeclId) : Bool :=
   index.ieeeBody source primary index.numericBitPackage? Standard.IEEE.numericBitBody
 
+/-- The generic fixed-point declaration is the root of every native instance. -/
+def Units.Index.fixedTemplate? (index : Units.Index) : Option DeclId :=
+  index.ieeePackage? "fixed_generic_pkg" Standard.IEEE.fixedGenericPkg
+
+/-- Only the embedded completion of FIXED_GENERIC_PKG has a native implementation. -/
+def Units.Index.isFixedBody (index : Units.Index) (source : Nat) (primary : Option DeclId) : Bool :=
+  index.ieeeBody source primary index.fixedTemplate? Standard.IEEE.fixedGenericPkgBody
+
 /-- Resolve the STD library and its unique STANDARD package by declaration identity.
 Both the indexer and semantic bootstrap use these IDs to distinguish STANDARD from
 an identically named package in a different logical library. -/
@@ -236,7 +244,10 @@ private def addImplicitOperators (scope : ScopeId) (owner : DeclId) (tree : CST.
   let ownerDecl ← index.names.getDeclaration owner
   let bitArray := ["id:signed", "id:unsigned"].contains ownerDecl.name.key &&
     index.numericBitPackage?.any (fun id => index.names.declarations[id.index]?.any (·.memberScope == some scope))
-  let numericArray := bitArray || ["id:unresolved_signed", "id:unresolved_unsigned"].contains ownerDecl.name.key &&
+  let fixed := ["id:unresolved_ufixed", "id:unresolved_sfixed"].contains ownerDecl.name.key &&
+    index.fixedTemplate?.any fun id => index.names.declarations[id.index]?.any
+      (·.origin.source == ownerDecl.origin.source)
+  let numericArray := fixed || bitArray || ["id:unresolved_signed", "id:unresolved_unsigned"].contains ownerDecl.name.key &&
     index.numericPackage?.any (fun id => index.names.declarations[id.index]?.any (·.memberScope == some scope))
   let logic := ["id:std_ulogic", "id:std_ulogic_vector"].contains ownerDecl.name.key &&
     index.logicPackage?.any (fun id => index.names.declarations[id.index]?.any (·.memberScope == some scope))
@@ -247,7 +258,7 @@ private def addImplicitOperators (scope : ScopeId) (owner : DeclId) (tree : CST.
   let conversions := if standardBit && ownerDecl.name.key == "id:bit_vector" then
       ["to_string", "to_hstring", "to_ostring", "to_bstring", "to_binary_string",
        "to_hex_string", "to_octal_string"]
-    else if logic || numericArray || standardBit then ["to_string"]
+    else if logic || (numericArray && !fixed) || standardBit then ["to_string"]
     else []
   for operator in conversions do
     let id ← declare scope (.identifier (.basic operator)) .function_ ownerDecl.origin
@@ -323,7 +334,12 @@ private partial def indexUnit (declaration : DeclId) (stack : List DeclId) :
     let some standardScope := (← env.getDeclaration standard).memberScope
       | raise header.origin .invalidCore "missing STANDARD interface"
     setNames (← env.use contextScope (.all standardScope))
-  dependencies := dependencies ++ (← contextItems contextScope header.library header.origin.source header.context stack)
+  -- MATH_REAL is a private dependency of the reference body. Its
+  -- logarithms are unnecessary for exact binary scaling in Lean.
+  let fixedBody := header.kind == .packageBody &&
+    (← get).index.isFixedBody header.origin.source header.primary
+  unless fixedBody do
+    dependencies := dependencies ++ (← contextItems contextScope header.library header.origin.source header.context stack)
   let instantiate := header.kind == .packageInstance && (← get).specialize
   let mut contextScope := contextScope
   let mut scope := contextScope
@@ -365,7 +381,7 @@ private partial def indexUnit (declaration : DeclId) (stack : List DeclId) :
     scope := members
     contextScope := ((← names).scopes[scope.index]!).parent.getD contextScope
     dependencies := dependencies ++ imports
-  else if header.kind == .packageBody && (index.isLogicBody header.origin.source header.primary ||
+  else if header.kind == .packageBody && (fixedBody || index.isLogicBody header.origin.source header.primary ||
       index.isNumericBody header.origin.source header.primary ||
       index.isNumericBitBody header.origin.source header.primary) then
     modify fun state => {state with index := {state.index with
@@ -546,7 +562,7 @@ private partial def instantiatePackage (id : DeclId) (caller : Point) (source : 
     (Generics.contents template.tree) stack)
   let body := (state.headers.find? (·.primary == some link.template)).orElse fun _ =>
     (state.localPackages.find? (·.1.primary == some link.template)).map Prod.fst
-  if let some body := body then
+  if let some body := body.filter (fun b => !state.index.isFixedBody b.origin.source b.primary) then
     let context ← openRegion .context_ scope
     deps := deps ++ (← contextItems context template.library body.origin.source body.context stack)
     let privateScope ← openRegion .packageBody context
@@ -1035,7 +1051,8 @@ def indexFiles (files : List SourceFile) (rootMap : Option Units.RootMap := none
   let bitUnsigned := tokens.contains "numeric_bit_unsigned"
   let stdUnsigned := tokens.contains "numeric_std_unsigned"
   let bit := bitContext || bitUnsigned || tokens.contains "numeric_bit"
-  let numeric := stdContext || stdUnsigned || tokens.contains "numeric_std"
+  let fixed := tokens.contains "fixed_pkg" || tokens.contains "fixed_generic_pkg"
+  let numeric := fixed || stdContext || stdUnsigned || tokens.contains "numeric_std"
   let logic := numeric || tokens.contains "std_logic_1164"
   -- Preserve the catalog order and import only the dependencies of referenced
   -- packages. The unsigned wrapper bodies import their own arithmetic package.
@@ -1048,6 +1065,9 @@ def indexFiles (files : List SourceFile) (rootMap : Option Units.RootMap := none
     | "ieee2008/numeric_bit.vhdl" | "ieee2008/numeric_bit-body.vhdl" => bit
     | "ieee2008/numeric_bit_unsigned.vhdl" | "ieee2008/numeric_bit_unsigned-body.vhdl" => bitUnsigned
     | "ieee2008/numeric_std_unsigned.vhdl" | "ieee2008/numeric_std_unsigned-body.vhdl" => stdUnsigned
+    | "ieee2008/fixed_float_types.vhdl" => fixed || tokens.contains "fixed_float_types"
+    | "ieee2008/fixed_generic_pkg.vhdl" | "ieee2008/fixed_generic_pkg-body.vhdl" => fixed
+    | "ieee2008/fixed_pkg.vhdl" => tokens.contains "fixed_pkg"
     | "ieee2008/ieee_bit_context.vhdl" => bitContext
     | "ieee2008/ieee_std_context.vhdl" => stdContext
     | _ => false

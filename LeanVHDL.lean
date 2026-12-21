@@ -41,6 +41,7 @@ import LeanVHDL.Simulation.Basic
 import LeanVHDL.Simulation.Bindings
 import LeanVHDL.Simulation.Channels
 import LeanVHDL.Simulation.Execute
+import LeanVHDL.Simulation.Fixed
 import LeanVHDL.Simulation.History
 import LeanVHDL.Simulation.Implicit
 import LeanVHDL.Simulation.Json
@@ -54,7 +55,13 @@ import LeanVHDL.Simulation.TextIO.Compile
 import LeanVHDL.Simulation.Vcd
 import LeanVHDL.Standard.Bootstrap
 import LeanVHDL.Standard.Builtins
+import LeanVHDL.Standard.Decimal
 import LeanVHDL.Standard.Declarations
+import LeanVHDL.Standard.Fixed.Arithmetic
+import LeanVHDL.Standard.Fixed.Conversions
+import LeanVHDL.Standard.Fixed.Core
+import LeanVHDL.Standard.Fixed.Operations
+import LeanVHDL.Standard.Fixed.Text
 import LeanVHDL.Standard.LogicOperations
 import LeanVHDL.Standard.LogicTables
 import LeanVHDL.Standard.NumericPackage

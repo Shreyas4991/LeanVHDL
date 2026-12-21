@@ -185,6 +185,27 @@ def matchingDimensions (left right : List Bounds) (compareNull := false) : Bool 
   let b := right.map (·.length)
   a == b || (compareNull && a.contains (some 0) && b.contains (some 0))
 
+/-- Keep the binary exponents of a fixed-point operand at the evaluation boundary. -/
+def fixedInput (library : Library) (type : TypeId) (value : Value) (indices : List Bounds)
+    (origin : Origin) : Result Fixed.Input := do
+  if (Fixed.signed? library type).isNone then return {type, value}
+  let [range] := indices | errorAt origin .typeMismatch "fixed-point operand requires bounds"
+  let (some hi, some lo) := (rank? range.left, rank? range.right)
+    | errorAt origin .typeMismatch "invalid fixed-point bounds"
+  if range.direction != .downto then
+    errorAt origin .typeMismatch "fixed-point arithmetic requires a downto range"
+  return {type, value, format := some ⟨hi, lo⟩}
+
+/-- Fixed functions also return ordinary integer vectors and one-based strings. -/
+def fixedIndices (result : TypeId) (out : Fixed.Output) : List Bounds :=
+  match out.format, out.value with
+  | some f, _ => [{left := .number (Rat.ofInt f.hi), right := .number (Rat.ofInt f.lo),
+                   direction := .downto}]
+  | none, .array xs =>
+    if result == Builtin.string then [{left := .number 1, right := .number xs.length, direction := .to}]
+    else [numericBounds "" xs.length]
+  | _, _ => []
+
 private inductive Flow where
   | normal | return_ (expression : Expr) | next_ (loop : ScopeId) | exit_ (loop : ScopeId)
   deriving Inhabited
@@ -217,6 +238,8 @@ private partial def eval (context : EvaluationContext) (expression : Expr) : Eva
         if let some value := object.initial then return ← eval context value
     fail expression.origin "object has no elaboration-time value"
   | .call callee args =>
+    if let .declaration id := callee then
+      if let some result ← fixedCall context expression id args then return result.value
     let values ← args.mapM (eval context)
     match callee with
     | .primitive op =>
@@ -353,6 +376,31 @@ private partial def bounds (context : EvaluationContext) (range : DiscreteRange)
       direction := if direction == .to then .downto else .to
   return {left := ← eval context range.left, right := ← eval context range.right, direction}
 
+/-- Resolve nested fixed calls once, carrying their value and shape together. -/
+private partial def fixedCall (context : EvaluationContext) (e : Expr) (id : DeclId)
+    (args : List Expr) : EvalM (Option Fixed.Output) := do
+  let library := context.design.program.behavior.library
+  let some settings := Fixed.settings library id | return none
+  let .callable signature ← Behavior.binding library id | return none
+  let some op := signature.primitive.filter (· != "&") | return none
+  let generics ← settings.mapM (eval context)
+  let inputs ← args.mapM fun arg => do
+    if let .call (.declaration nested) children := arg.term then
+      if let some out ← fixedCall context arg nested children then
+        return ← liftM (fixedInput library arg.type out.value (fixedIndices arg.type out) arg.origin)
+    let value ← eval context arg
+    let indices ← if (Fixed.signed? library arg.type).isSome then do
+        pure (← expressionSubtype context arg).indices
+      else pure []
+    liftM (fixedInput library arg.type value indices arg.origin)
+  match Fixed.evaluate library op e.type inputs generics with
+  | .error message => fail e.origin s!"FIXED_GENERIC_PKG.{op}: {message}"
+  | .ok out =>
+    for (kind, message) in out.prior do
+      if kind != .warning then fail e.origin message
+    if out.kind != .warning then fail e.origin (out.message.getD "fixed-point conversion failed")
+    return some out
+
 private partial def expressionSubtype (context : EvaluationContext) (expression : Expr) : EvalM SubtypeInstance := do
   if let .checkSubtype _ value := expression.term then return ← expressionSubtype context value
   if let .reference id := expression.term then
@@ -365,6 +413,8 @@ private partial def expressionSubtype (context : EvaluationContext) (expression 
     if let .call (.declaration id) args := expression.term then
       if let .array .. := library.types[expression.type.index]!.shape then
         let .callable signature ← Behavior.binding library id | fail expression.origin "invalid call"
+        if let some out ← fixedCall context expression id args then
+          return {subtype with indices := fixedIndices expression.type out}
         if signature.pure_ && signature.primitive.isNone then
           let (result, frame) ← functionResult context id args (← args.mapM (eval context)) expression.origin
           return {subtype with indices := (← expressionSubtype frame result).indices}

@@ -17,6 +17,8 @@ clients use the same type IDs, values and operators as the analyzer.
 | [LogicOperations](LogicOperations.lean) | Scalar and vector operations, conversions and formatting |
 | [NumericPackage](NumericPackage.lean) | Public NUMERIC_STD and NUMERIC_BIT profiles, linked completions and the STD_MATCH table |
 | [NumericStd](NumericStd.lean) | Signed and unsigned arithmetic, comparisons, shifts, conversions and resizing |
+| [Fixed](Fixed/Operations.lean) | IEEE fixed-point instances, exponent ranges, exact arithmetic, rounding, saturation and text conversions |
+| [Decimal](Decimal.lean) | Decimal formatting shared by TEXTIO and numeric diagnostics |
 | [StdLogic1164](StdLogic1164.lean) | Nine-valued logic, edge detection and resolution |
 | [Builtins](Builtins.lean) and [Scalar](Scalar.lean) | Primitive identifiers, scalar types, subtype bounds, exact time units, overloaded signatures and evaluation |
 | [Types](Types.lean) and [Declarations](Declarations.lean) | Semantic type IDs, package scopes, declarations and operator profiles |
@@ -136,7 +138,10 @@ imports the IEEE bit context and displays a carry in the waveform.
 includes 14 package declarations, 11 bodies, two package instances and two
 contexts. The two overloads of `STD.TEXTIO.BREAD` have distinct declaration IDs.
 `FIXED_PKG`, `FLOAT_PKG` and the formal package of `FLOAT_GENERIC_PKG` retain
-their generic maps and template links for later specialization.
+their generic maps and template links. Designs using `FIXED_PKG` or
+instantiating `FIXED_GENERIC_PKG` execute [fixed-point arithmetic](../../ImplementationNotes.md#fixed-point-arithmetic)
+with the settings of that instance. The [gain stage](../../LeanVHDLTest/Examples/LeanFiles/Arithmetic/FixedGain.lean)
+shows both overflow policies on the same product.
 
 [The regression suite](../../LeanVHDLTest/Standard/Index.lean) checks the entire
 catalog in reverse order. A separate test checks calls to `BREAD` and `BWRITE`

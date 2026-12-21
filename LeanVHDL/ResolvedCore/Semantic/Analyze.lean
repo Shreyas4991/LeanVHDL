@@ -1010,7 +1010,7 @@ private partial def resolveCallable (id : DeclId) : AnalyzeM Binding := do
     unless d.name.acceptsAlias (if function then .function_ else .procedure) parameters.length do
       fail d.origin .typeMismatch "invalid operator symbol or parameter count"
   let primitive := if (library.logicScope == some d.scope || library.numericScope == some d.scope ||
-      library.numericBitScope == some d.scope) && d.kind == .function_ then
+      library.numericBitScope == some d.scope || library.fixedScopes.contains d.scope) && d.kind == .function_ then
       match d.name with
       | .operatorSymbol op => some op
       | .identifier name => some name.key
@@ -1418,6 +1418,11 @@ private partial def applyCandidates (point : Names.Point) (tree : CST.Tree) (can
   let expectedType ← expected.mapM fun sid => return (← subtype sid).base
   let mut successes : List (Expr × State) := []
   let mut errors : Diagnostics := []
+  -- Two predefined concatenation profiles share each left parameter.
+  -- Rechecking a long left-associated expression for both profiles at
+  -- every level costs exponential time. Reuse its resolution only within
+  -- this call, including the exact subtype table produced by that branch.
+  let mut leftOperands : List (SubtypeId × Except Diagnostics (Expr × State)) := []
   for id in candidates do
     set baseline
     let .callable signature ← resolveDecl id | continue
@@ -1442,7 +1447,25 @@ private partial def applyCandidates (point : Names.Point) (tree : CST.Tree) (can
         else pure false
         if !adapt && context.any (· != type) then
           fail origin .typeMismatch "call result has a different nominal type"
-        let args ← resolveActuals point signature actuals origin
+        let args ← if signature.primitive == some "&" && baseline.resolved.contains id &&
+            actuals.length == 2 && !(actuals.any (View.hasToken "=>")) then do
+          let [l, r] := signature.parameters | fail origin .invalidCore "invalid concatenation profile"
+          let [a, b] := actuals | fail origin .invalidCore "missing concatenation operand"
+          let left ← match leftOperands.lookup l.subtype with
+            | some cached => pure cached
+            | none => do
+              let attempt ← try
+                  let expr ← resolveExpr point a (some l.subtype)
+                  pure (Except.ok (expr, ← get))
+                catch e => pure (Except.error e)
+              leftOperands := (l.subtype, attempt) :: leftOperands
+              pure attempt
+          match left with
+          | .error e => throw e
+          | .ok (expr, state) =>
+            set state
+            pure [expr, ← resolveExpr point b (some r.subtype)]
+        else resolveActuals point signature actuals origin
         let joined := args.foldl (fun s e => s.join e.staticness) Staticness.local
         let staticness := if !signature.pure_ then Staticness.dynamic else if signature.primitive.isSome then joined else Staticness.global.join joined
         let expression : Expr := {type, subtype := some result, term := .call (.declaration id) args, staticness, origin}

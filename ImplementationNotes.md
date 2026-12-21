@@ -392,6 +392,39 @@ execution. Constant evaluation outside a running process has no trace to
 receive warnings. See [the compilation pipeline](CompilationPipeline.md#bind-and-execute-numeric-operations)
 for type identity, range inference and specialized execution.
 
+### Fixed-point arithmetic
+
+Open the [gain stage](LeanVHDLTest/Examples/LeanFiles/Arithmetic/FixedGain.lean)
+and place the cursor on `#trace_vhdl source`. The input and outputs are
+`sfixed(1 downto -2)`. Their four bits have weights −2, 1, ½ and ¼. The
+first input, 1.5, multiplied by 1.25 gives exactly 1.875 in
+`sfixed(3 downto -4)`. Rounding to the nearest quarter gives 2, outside
+the four-bit range. The saturated output reads `0111` (1.75) and the
+wrapped output reads `1000` (−2). The waveform and VCD retain the
+original indices. Use `to_string` in a VHDL report to see the binary point.
+
+`ieee.fixed_pkg` provides `sfixed` and `ufixed`. The default instance
+rounds ties to even, saturates on overflow and uses three guard bits.
+Import `ieee.fixed_float_types.all` for `fixed_wrap`, `fixed_saturate`,
+`fixed_round` and `fixed_truncate`. You can override a policy on the
+individual call or instantiate `ieee.fixed_generic_pkg`. Each instance
+declares distinct types. The [package tests](LeanVHDLTest/Standard/Fixed.lean)
+include a pair of instances with different defaults.
+
+Addition keeps a carry bit and multiplication keeps the full product.
+Use `resize` to change the binary point or drop high bits. A vector
+assignment of equal length copies elements by position. It does not
+rescale them. A raw logic vector passed to `to_sfixed` or `to_ufixed`
+supplies the bits, while a numeric vector supplies an integer.
+
+The [pipeline](CompilationPipeline.md#evaluate-fixed-point-expressions)
+explains how conversion, division, rounding and diagnostics work. The
+implementation limits widths, absolute indices and guard counts to
+100,000. Conversion to `INTEGER` checks the simulator's 32-bit range.
+Expressions that require the public `MATH_REAL` package remain unsupported.
+See the [comparison results](VHDL2008StandardVsGHDL.md#fixed-point-package-decisions)
+for external test coverage and the selected-name difference.
+
 ### Assertions and reports
 
 The [self-checking AND gate](LeanVHDLTest/Examples/LeanFiles/Verification/AndGate.lean)
@@ -813,7 +846,7 @@ separated by underscores. JSON retains the original names.
 | --- | --- |
 | Bit, boolean | One bit, with false encoded as zero |
 | IEEE logic | `0` and `L` become `0`, `1` and `H` become `1`, `Z` stays `Z`, and `U`, `W`, `-` and `X` become `X` |
-| Bit, logic and numeric vectors | One word in declaration order with the original `[left:right]` bounds |
+| Bit, logic, numeric and fixed-point vectors | One word in declaration order with the original `[left:right]` bounds |
 | Records and unpacked arrays | Separate channels for scalar fields and buses, labelled with declared indices |
 | Other enumerations | Unsigned position in declaration order, using enough bits for all literals |
 | Standard integer and time | Signed two's complement, 32 bits for integers and 64 bits for femtoseconds |
@@ -973,6 +1006,7 @@ use the corresponding function.
 | [Scheduling](LeanVHDLTest/Simulation/Scheduling.lean) | `LeanVHDLTest.SchedulingTests.run` | Attribute timers, postponed execution and diagnostics |
 | [Numeric](LeanVHDLTest/Standard/Numeric.lean) | `LeanVHDLTest.StandardNumeric.run` | All 256 four-bit pairs, wide arithmetic, named associations, bounds, signed I/O and severity handling |
 | [Numeric families](LeanVHDLTest/Standard/NumericFamilies.lean) | `LeanVHDLTest.NumericFamilies.run` | Two-valued arithmetic, unsigned wrappers, context visibility, mixed-family rejection, diagnostics and the accumulator trace |
+| [Fixed point](LeanVHDLTest/Standard/Fixed.lean) | `LeanVHDLTest.FixedTests.run` | Arithmetic, independent rounding checks, custom packages, diagnostics, TEXTIO, waveform and VCD |
 | [IEEE logic](LeanVHDLTest/Standard/Logic.lean) | `LeanVHDLTest.StandardLogic.run` | All 81 ordered pairs, operators, edge detection, resolution, vector conversions and IEEE streams |
 | [TEXTIO](LeanVHDLTest/Standard/TextIO.lean) | `LeanVHDLTest.StandardTextIO.run` | Stream isolation, aliases, field conversion, failures and output order |
 | [Export](LeanVHDLTest/Simulation/Export.lean) | `LeanVHDLTest.ExportTests.run` | Settled VCD histories, exact JSON, vector ranges and Infoview file creation |
@@ -1047,7 +1081,7 @@ cause and record the results and decision in
 [VHDL2008StandardVsGHDL.md](VHDL2008StandardVsGHDL.md). The library,
 default build and native tests work without GHDL.
 
-With `ghdl` on PATH, run the eight comparison suites together or select one.
+With `ghdl` on PATH, run the nine comparison suites together or select one.
 The [comparison driver](TestDrivers/Ghdl.lean) prints the GHDL version and backend and
 returns a nonzero status for a missing tool, invalid arguments or a failed
 comparison.
@@ -1060,6 +1094,7 @@ lake exe ghdl_tests
 | --- | --- |
 | [`lake exe ghdl_tests scalar`](LeanVHDLTest/Differential/Scalar.lean) | IEEE 1164 truth tables and driver resolution |
 | [`lake exe ghdl_tests numeric`](LeanVHDLTest/Differential/Numeric.lean) | Both numeric families and unsigned wrappers, named associations, stream records, warnings and errors |
+| [`lake exe ghdl_tests fixed`](LeanVHDLTest/Differential/Fixed.lean) | Signed and unsigned format sweeps, mixed operands, REAL conversions and nine-state logic |
 | [`lake exe ghdl_tests audit`](LeanVHDLTest/Differential/Audit.lean) | Mixed widths, scalar overloads, all logic levels, shifts, array order, physical arithmetic, TEXTIO and attribute expiry |
 | [`lake exe ghdl_tests semantic`](LeanVHDLTest/Differential/Declarations.lean) | Acceptance of declarations |
 | [`lake exe ghdl_tests behavior`](LeanVHDLTest/Differential/Behavior.lean) | Acceptance of processes and subprograms |
@@ -1110,6 +1145,6 @@ The VCD file shows the last value at a physical time. At 17 fs the
 raises `pulse` in Δ1 and lowers it in Δ2. The settled history stays low.
 The native suite checks both changes independently of GHDL.
 
-To run all eight suites on GitHub, select **Actions → GHDL comparisons → Run workflow**.
+To run all nine suites on GitHub, select **Actions → GHDL comparisons → Run workflow**.
 The [manual workflow](.github/workflows/ghdl.yml) installs GHDL 6.0.0
 with the mcode backend.

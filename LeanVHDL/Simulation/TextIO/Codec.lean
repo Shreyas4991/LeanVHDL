@@ -5,6 +5,7 @@ Authors: LeanVHDL Contributors
 -/
 
 import LeanVHDL.Simulation.Basic
+import LeanVHDL.Standard.Decimal
 
 /-!
 # Reading and formatting STD.TEXTIO fields
@@ -207,33 +208,6 @@ private def vectorText (name : String) (bits : List Value) : String := Id.run do
   if pos > 0 then result := "0123456789ABCDEF".toList[digit]! :: result
   return String.ofList result
 
-/-- Round once at the requested decimal place, retaining trailing zeros. -/
-private def fixed (n : Rat) (places : Nat) : String :=
-  let scale := 10 ^ places
-  let scaled := (n.num.natAbs * scale + n.den / 2) / n.den
-  let digits := toString (scaled % scale)
-  let padding := String.ofList (List.replicate (places - digits.length) '0')
-  (if n < 0 then "-" else "") ++ toString (scaled / scale) ++ "." ++ padding ++ digits
-
-/-- DIGITS = 0 selects a normalized mantissa. Keep up to 17 significant
-digits so decimal input at that precision survives a read and write.
-Rounding can carry into the next exponent. -/
-private def scientific (n : Rat) : String := Id.run do
-  if n == 0 then return "0.0"
-  let mut exp := Int.ofNat (toString n.num.natAbs).length - Int.ofNat (toString n.den).length
-  let scale : Rat := 10 ^ exp.natAbs
-  let mut mantissa := if exp < 0 then n * scale else n / scale
-  if -1 < mantissa && mantissa < 1 then
-    mantissa := mantissa * 10
-    exp := exp - 1
-  let mut text := fixed mantissa 16
-  if text.startsWith "10." || text.startsWith "-10." then
-    text := fixed (mantissa / 10) 16
-    exp := exp + 1
-  let trimmed := (text.dropEndWhile (· == '0')).toString
-  let suffix := if exp == 0 then "" else "e" ++ toString exp
-  return trimmed ++ (if trimmed.endsWith "." then "0" else "") ++ suffix
-
 /-- Extract decimal TIME digits while the current place is an integral
 number of femtoseconds. For minutes and hours this avoids emitting a
 fraction such as `61/60`, which TEXTIO.READ cannot parse as a time. -/
@@ -287,7 +261,7 @@ def formatField (name : String) (type : TypeId) (value : Value) (extra : List Va
     if let [.number arg] := extra then
       if type == Builtin.real then
         if arg < 0 || arg > limit then errorAt origin .invalidLiteral "TEXTIO DIGITS exceeds limit"
-        return if arg == 0 then scientific n else fixed n arg.num.toNat
+        return if arg == 0 then Decimal.scientific n else Decimal.fixed n arg.num.toNat
       if type == Builtin.time then
         let some unit := TimeUnit.all.find? (fun u => arg == u.scaleFs)
           | errorAt origin .invalidLiteral "expected a standard TIME unit"

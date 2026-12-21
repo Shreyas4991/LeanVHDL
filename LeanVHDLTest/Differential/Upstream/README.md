@@ -8,7 +8,7 @@ SPDX-License-Identifier: GPL-3.0-only
 
 The upstream driver records what each compiler did with each input. A
 successful TSV command means it wrote the inventory. The `ieee-unsigned`
-command compares messages directly and fails on a difference. Check the rows before
+and `ieee-fixed` commands compare messages directly and fail on a difference. Check the rows before
 drawing conclusions about agreement. The [comparison ledger](../../../VHDL2008StandardVsGHDL.md#upstream-test-suites)
 explains the findings. The [native tests](../../Upstream) keep small
 regressions runnable without GHDL or either source tree.
@@ -41,6 +41,7 @@ runner=.lake/build/bin/ghdl_tests
 "$runner" upstream ieee-bit "$ieee_src/testbench" "$out/ieee-bit.tsv"
 "$runner" upstream ieee-bit-length "$ieee_src/testbench" "$out/ieee-bit-length.tsv"
 "$runner" upstream ieee-unsigned "$ieee_src/testbench"
+"$runner" upstream ieee-fixed "$ieee_src/testbench"
 ```
 
 The report path must be new. Each TSV has one header line. To group the
@@ -96,8 +97,14 @@ original workers to finish. The same length adaptation uses `bit_vector`
 or `std_ulogic_vector`. These runs allow five million statements per
 activation for the nested loops. The driver checks case order and
 completion, then compares every message, including the four expected
-error reports per logic bench. The remaining 23 benches and three
-support files receive syntax checks only.
+error reports per logic bench.
+
+The `ieee-fixed` command uses the same worker selector for all three
+active groups of `test_fixed_nr`. It includes the upstream
+`fixed_noround_pkg.vhdl` instantiation and removes an unused
+`use ieee.math_real.all` clause. The arithmetic and assertions are
+unchanged. The other three fixed-point benches require `MATH_REAL`.
+See the [coverage limits](../../../VHDL2008StandardVsGHDL.md#ieee-sa-package-tests).
 
 [Execution](Execution.lean) keeps a short diagnostic for each tool.
 A `witness` requires a successful exit and the expected note, either

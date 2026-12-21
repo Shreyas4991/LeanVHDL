@@ -37,8 +37,7 @@ private inductive Encoding where
 the values observed during this particular run. -/
 private def encoding (signal : Signal) : Except String Encoding := do
   let type := signal.type.template
-  if Builtin.packedVector type then
-    let some r := signal.vectorRange | throw s!"{signal.path}: missing vector range"
+  if let some r := signal.vectorRange then
     if r.width == 0 then throw s!"{signal.path}: VCD cannot represent an empty vector"
     return .vector r
   if type == Builtin.bit || type == Builtin.logic || type == Builtin.boolean then

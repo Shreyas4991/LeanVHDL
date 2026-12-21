@@ -20,7 +20,7 @@ open LeanVHDLTest.Differential
 
 /-- Command syntax printed for help and invalid invocations. -/
 private def usage : String :=
-  "usage: lake exe ghdl_tests [scalar|numeric|audit|upstream ieee-unsigned ROOT|" ++
+  "usage: lake exe ghdl_tests [scalar|numeric|fixed|audit|upstream (ieee-unsigned|ieee-fixed) ROOT|" ++
   "upstream (syntax|vests|ieee|ieee-length|ieee-bit|ieee-bit-length) ROOT REPORT|" ++
   "semantic|behavior|netlist|timed [--filter TEXT]|" ++
   "concurrent [--filter TEXT] [--jobs N]]"
@@ -40,6 +40,7 @@ private def selectSuite : List String → Except String (String → IO Unit)
   | [] => .ok LeanVHDLTest.Differential.run
   | ["upstream", "syntax", root, report] => .ok (fun _ => Upstream.scan root report)
   | ["upstream", "vests", root, report] => .ok (fun _ => Upstream.vests root report)
+  | ["upstream", "ieee-fixed", root] => .ok (fun _ => Upstream.ieeeFixed root)
   | ["upstream", "ieee-unsigned", root] => .ok (fun _ => Upstream.ieeeUnsigned root)
   | ["upstream", "ieee", root, report] => .ok (fun _ => Upstream.ieee root report)
   | ["upstream", "ieee-bit", root, report] => .ok (fun _ => Upstream.ieee root report false true)
@@ -47,6 +48,7 @@ private def selectSuite : List String → Except String (String → IO Unit)
   | ["upstream", "ieee-length", root, report] => .ok (fun _ => Upstream.ieee root report true)
   | ["scalar"] => .ok (fun _ => Scalar.run)
   | ["numeric"] => .ok Numeric.run
+  | ["fixed"] => .ok FixedPoint.run
   | ["audit"] => .ok Audit.run
   | ["semantic"] => .ok (fun _ => Declarations.run)
   | ["behavior"] => .ok (fun _ => Behavior.run)

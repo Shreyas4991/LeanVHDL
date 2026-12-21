@@ -607,9 +607,10 @@ generic package does not show that the simulator can instantiate it.
 ### IEEE-SA package tests
 
 Both parsers accepted all 39 files in the [IEEE-SA snapshot](https://github.com/ieee-sa/IEEE-1076-Packages/tree/586ebeb9c3fcefd1ac9a07ce749d0e01e678503e/testbench).
-These are 2019 working group tests. We exercised 13 benches with the
+These are 2019 working group tests. We exercised 14 benches with the
 [standalone adapters](LeanVHDLTest/Differential/Upstream/README.md).
-The other 23 benches and three support files received syntax checks only.
+Three further fixed-point benches reached analysis. The other 19 benches
+and three support files received syntax checks only.
 
 | Experiment | Configurations | Both completed | Same expected warning stopped both | Blocked before execution |
 | --- | ---: | ---: | ---: | ---: |
@@ -635,6 +636,20 @@ marker per case and a final completion marker.
 | `test_nuns` | 43 | 44 | 29 | 4 |
 | `test_nuns_su` | 43 | 44 | 29 | 4 |
 
+The [fixed-point adapter](LeanVHDLTest/Differential/Upstream/Unsigned.lean)
+ran all three groups of `test_fixed_nr`, including the original wrapping
+and truncating package instance. Both tools produced the three case
+markers and the completion note. This run omits one unused `MATH_REAL`
+import and replaces the VUnit dispatcher.
+
+We also tried `test_fixed`, `test_fixed2` and `test_fixed3` with a local
+dispatcher. GHDL reached completion for the runs with 167, 95 and 68
+active cases respectively. LeanVHDL stopped at the `MATH_REAL` import.
+These are coverage gaps. The benches use declarations from that package,
+and removing the import also exposed unsupported uses of `'range` in
+conversions and a constrained alias. None of the three runs counts as
+a comparison pass.
+
 ### Numeric package decisions
 
 The [native fixtures](LeanVHDLTest/Standard/NumericFamilies.lean) cover
@@ -646,6 +661,28 @@ these cases independently of the external source tree.
 | `find_leftmost` on `"1101"` at `7 downto 4` | The wrapper converts an unconstrained array. The search returns an index into the actual range. | 7 for both wrappers. | ✓ Preserve the actual bounds. The initial Lean implementation returned 3 after rebasing the vector. |
 | Continue after division, `rem` or `mod` by zero | The [BIT body](LeanVHDL/Standard/VHDL2008/IEEE/NumericBit.lean) and [logic body](LeanVHDL/Standard/VHDL2008/IEEE/NumericStd.lean) differ in the value available after the error. | Three assertion errors per bench. Results `0000` and `XXXX` respectively. | ✓ Retain each error and the corresponding result unless the severity limit stops the run. |
 | Ordered matching with `'-'` | The comparison in `NUMERIC_STD` reports an error for each of `?>`, `?>=`, `?<` and `?<=`. | Four errors per logic bench. | ✓ Compare all four reports and check completion at the failure threshold. |
+
+### Fixed-point package decisions
+
+The [native tests](LeanVHDLTest/Standard/Fixed.lean) use an integer
+rounding model for 6,944 conversions. The [GHDL runner](LeanVHDLTest/Differential/Fixed.lean)
+compares 44,088 fields across 2,004 ordered operand pairs, 315
+mixed-operand results, 2,604 REAL conversions and 1,701 logic results.
+The scaled operands cover nine pairs of ranges for each signedness.
+The comparisons retain the binary point and include diagnostics.
+
+| Case | What determines the result | GHDL 6.0.0 | LeanVHDL decision |
+| --- | --- | --- | --- |
+| `narrow.to_string(narrow.resize(a, 2, 0))` | [§12.3](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=203) hides the implicit array homograph when the explicit function is declared. Selection cannot make the hidden declaration visible. | Analysis finds both `TO_STRING` declarations at lines 68 and 1275 of `fixed_generic_pkg.vhdl`. Four selected calls are ambiguous. | ✓ Select the explicit fixed-point function. Compare the same two instances through `to_string(narrow.to_slv(...))` as a control. |
+| `to_integer` of `"100"` at `−1 downto −3` with truncation | The [fixed body](LeanVHDL/Standard/VHDL2008/IEEE/FixedGenericPkg.lean#L4655) resizes to one signed bit. The [numeric body](LeanVHDL/Standard/VHDL2008/IEEE/NumericStd.lean#L4800) adds positive 1 at that width while converting −1. | Warns that `TO_SIGNED` truncated, then returns −1. | ✓ Preserve the nested warning. The first implementation decoded the integer directly and missed it. |
+| Saturating `resize` of `"1L01"` and `"H000"` from `1 downto −2` to `0 downto −1` | [RESIZE](LeanVHDL/Standard/VHDL2008/IEEE/FixedGenericPkg.lean#L4779) uses reductions over the discarded positions. Weak zeros and ones participate. | Signed `1.0` and unsigned `1.1` respectively. | ✓ Use the reduction semantics. Testing only for literal `0` and `1` preserved the wrong bits. |
+| Signed −1 modulo zero and reciprocal of zero, with both operands at `1 downto −2` | [MODULO](LeanVHDL/Standard/VHDL2008/IEEE/FixedGenericPkg.lean#L2304) resizes the signed remainder after the unsigned error. [RECIPROCAL](LeanVHDL/Standard/VHDL2008/IEEE/FixedGenericPkg.lean#L2139) drops a high bit from the saturated quotient. | Reports errors, then yields `10.00` and `1111.1` at the failure threshold. | ✓ Keep the distinct post-error values and stop earlier if the severity limit requires it. |
+| `ufixed` divided by REAL −0.5 | The [conversion](LeanVHDL/Standard/VHDL2008/IEEE/FixedGenericPkg.lean#L4028) reports a negative argument and yields zero before division. | Two error reports in evaluation order. | ✓ Keep both messages at the operation's simulation instant. |
+
+The selected-name exception is restricted to the four ambiguous calls
+and the two expected declarations on GHDL 6.0.0. Other analysis failures
+fail the comparison. If GHDL accepts the source, the driver compares the
+original reports as well as the control.
 
 ## Comparing hierarchy listings
 

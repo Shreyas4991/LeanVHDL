@@ -22,7 +22,7 @@ namespace LeanVHDL.ResolvedCore.Semantic.Numeric
 open VHDLFrontEnd Standard.IEEE
 
 /-- Compare formal lists including defaults, while ignoring case and whitespace. -/
-private def profile (tree : CST.Tree) : List String :=
+def profile (tree : CST.Tree) : List String :=
   (tree.children.takeWhile fun
     | .token t => t.canonical != "is" && t.text != ";"
     | _ => true).flatMap fun child => child.tokens.map (·.canonical)

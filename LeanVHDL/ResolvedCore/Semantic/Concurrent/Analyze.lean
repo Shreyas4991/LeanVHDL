@@ -647,7 +647,8 @@ private def checkCompletions (library : Library) : Result Unit := do
     if unit.kind != .packageBody then continue
     if index.isLogicBody unit.origin.source unit.primary ||
         index.isNumericBody unit.origin.source unit.primary ||
-        index.isNumericBitBody unit.origin.source unit.primary then continue
+        index.isNumericBitBody unit.origin.source unit.primary ||
+        index.isFixedBody unit.origin.source unit.primary then continue
     if let some primary := unit.primary then
       if let some region := (← library.names.getDeclaration primary).memberScope then
         completePackages := region :: completePackages

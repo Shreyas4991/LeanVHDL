@@ -7,7 +7,7 @@ Authors: LeanVHDL Contributors
 import LeanVHDL.Simulation.Bindings
 import LeanVHDL.Simulation.Execute
 import LeanVHDL.Simulation.Projection
-import LeanVHDL.Simulation.TextIO.Compile
+import LeanVHDL.Simulation.Fixed
 
 /-!
 # Compiling VHDL processes for simulation
@@ -249,6 +249,10 @@ private def statements (compile : CompileOperand) (ctx : Context) :
         code := code.push (.return_ (← value.mapM (compile ctx)))
       | .call id args =>
         let library := ctx.kernel.design.program.behavior.library
+        let decl := library.names.declarations[id.index]!
+        if library.fixedScopes.contains decl.scope then
+          code := code.push (← fixedProcedure compile ctx decl.name.spelling.toLower args stmt.origin)
+          continue
         if let some name := textIOName? library id then
           code := code.push (← TextIO.procedure read ctx name args stmt.origin)
           continue
@@ -296,6 +300,7 @@ private def scalarImage (library : Library) (type : TypeId) (value : Value) (ori
     | .integer, .number n => do
       unless n.den == 1 do errorAt origin .typeMismatch "nonintegral integer IMAGE argument"
       pure (toString n.num)
+    | .real, .number n => pure (Decimal.scientific n)
     | .physical _, .number n => do
       unless type == Builtin.time do
         errorAt origin .unsupported "IMAGE of a user-defined physical type"
@@ -455,6 +460,25 @@ private def expression (ctx : Context) : Nat → Expr → Compile ReadOperand
     | .aggregate items => return ← aggregate compile ctx e items
     | .call (.declaration id) arguments =>
       if let .callable signature ← Behavior.binding library id then
+        if let some op := signature.primitive.filter (· != "&") then
+          if let some settings := Fixed.settings library id then
+            let generics ← liftM (settings.mapM (Concurrent.evaluate design ctx.owner))
+            let inputs : List (Snapshot → Locals → Runtime Fixed.Input) ← arguments.mapM fun arg => do
+              let load ← compile ctx arg
+              return fun snapshot locals => do
+                let obj ← load snapshot locals
+                liftM (Concurrent.fixedInput library arg.type obj.value obj.indices arg.origin)
+            return fun snapshot locals => do
+              let actuals ← inputs.mapM (· snapshot locals)
+              match Fixed.evaluate library op e.type actuals generics with
+              | .error message => errorAt e.origin .invalidLiteral s!"FIXED_GENERIC_PKG.{op}: {message}"
+              | .ok out =>
+                for (kind, message) in out.prior ++ out.message.toList.map (out.kind, ·) do
+                  let message := if message.startsWith "NUMERIC_STD." then message
+                    else ":ieee:fixed_generic_pkg:" ++ message
+                  recordMessage snapshot.now (if kind == .reportError then .report else .assertion)
+                    (if kind == .warning then .warning else .error) message e.origin
+                return {value := out.value, indices := Concurrent.fixedIndices e.type out}
         if signature.primitive.isNone && !nativeProcedure library id &&
             (textIOName? library id).isNone && !isNow library id then
           let prepare ← prepareCall ctx id fun _ => do

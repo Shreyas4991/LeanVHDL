@@ -5,6 +5,7 @@ Authors: LeanVHDL Contributors
 -/
 
 import LeanVHDLTest.Differential.Scalar
+import LeanVHDLTest.Differential.Fixed
 import LeanVHDLTest.Differential.Audit
 import LeanVHDLTest.Differential.Declarations
 import LeanVHDLTest.Differential.Behavior
@@ -38,6 +39,7 @@ private def upstreamAnalysis : IO Unit := do
 def run (version : String) : IO Unit := do
   Scalar.run
   Numeric.run version
+  FixedPoint.run version
   Audit.run version
   Declarations.run
   Behavior.run

@@ -17,7 +17,7 @@ for commands, fixture filters and the GitHub workflow. Lake builds the
 The [upstream commands](Upstream/README.md) inventory external sources,
 replay the Billowitch manifests and compare IEEE-SA numeric test cases.
 They require local checkouts. Inventory commands also need a new TSV
-path. `upstream ieee-unsigned` checks messages directly. The default comparison
+path. `upstream ieee-unsigned` and `upstream ieee-fixed` check messages directly. The default comparison
 suite never downloads or reads these files.
 
 ## How the runner checks a design
@@ -51,6 +51,18 @@ exceptional designs, the usual checks apply.
 
 `lake exe ghdl_tests timed --filter "gray code"` compares both Gray code
 outputs and the changing address with the VCD from the same quoted design.
+
+## Fixed-point comparisons
+
+Run `lake exe ghdl_tests fixed` to compare the
+[fixed-point fixtures](../Standard/Fixed.lean) and generated designs.
+[The driver](Fixed.lean) enumerates 1,002 operand pairs per signedness,
+omitting zero divisors in the sweeps. Separate fixtures check zero divisors
+and continued execution. The driver also varies scalar operand order,
+guard count, rounding, overflow and all nine logic states. It compares
+the time, kind, severity, order and text of every message. The
+[selected-name exception](../../VHDL2008StandardVsGHDL.md#fixed-point-package-decisions)
+requires a specific analysis diagnostic and a second run using `TO_SLV`.
 
 ## Numeric comparison rules
 

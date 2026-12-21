@@ -323,6 +323,9 @@ by both numeric units. `NUMERIC_BIT` depends on TEXTIO and the predefined
 The `IEEE_BIT_CONTEXT` and `IEEE_STD_CONTEXT` references add the units
 needed by the corresponding quoted context. The empty VHDL-2008
 `STD_LOGIC_TEXTIO` compatibility package has its own identity.
+A reference to `FIXED_GENERIC_PKG` adds `FIXED_FLOAT_TYPES`, the numeric
+logic dependency chain and the quoted generic declaration and body.
+A reference to `FIXED_PKG` also adds the quoted default instantiation.
 STD.ENV still comes from Lean declarations.
 
 For a custom set of packages, `indexStandardFiles` takes the quoted STANDARD
@@ -555,6 +558,57 @@ before using that value. If the run continues after division by zero,
 supplies unknown bits and
 [NUMERIC_BIT](LeanVHDL/Standard/VHDL2008/IEEE/NumericBit.lean)
 supplies zero bits. Both traces retain the error.
+
+### Evaluate fixed-point expressions
+
+1. [Index](LeanVHDL/ResolvedCore/Index.lean) identifies the embedded
+   `IEEE.FIXED_GENERIC_PKG` declaration and its body by source identity.
+   The compiler uses the public declaration for overload resolution.
+   The private implementation imports `MATH_REAL`. The native implementation
+   supplies those bodies directly. This exception only applies to the
+   embedded pair. A user package of the same name receives ordinary analysis.
+   [The profile check](LeanVHDL/Standard/Fixed/Core.lean) pairs the 394
+   public subprograms with their completions and checks the remaining
+   private helpers separately.
+2. [Bootstrap](LeanVHDL/Standard/Bootstrap.lean) follows the package
+   specialization links and records the member scopes in `fixedScopes`.
+   Each specialization owns its two array declarations and four generic
+   constants. A call gets its signedness from the nominal type and its
+   default rounding, overflow, guard count and warning policy from the
+   selected instance. The identically spelled types of two instances
+   cannot silently mix. The explicit `TO_STRING` hides the implicit
+   array homograph, including in a selected name.
+3. [Instance evaluation](LeanVHDL/ResolvedCore/Semantic/Concurrent/Evaluate.lean)
+   and [process evaluation](LeanVHDL/Simulation/Process.lean) pass each
+   value and its actual indices to the same [evaluator](LeanVHDL/Standard/Fixed/Operations.lean).
+   An unconstrained formal obtains its bounds from its actual. Each nested
+   result carries its own indices to the next call. Folding a bare list of
+   bits at analysis time would lose the exponent. The analyzer can still
+   evaluate scalar high and low queries for static subtype bounds.
+4. [Arithmetic](LeanVHDL/Standard/Fixed/Arithmetic.lean) decodes a binary
+   array as an integer coefficient multiplied by `2^low`. Addition and
+   subtraction align at the smaller low index and reserve a carry above
+   the larger high index. A product has high index `h₁ + h₂ + 1` and low
+   index `l₁ + l₂`. The signed quotient spans `h₁ − l₂ + 1` down to
+   `l₁ − h₂`. The unsigned quotient spans `h₁ − l₂` down to `l₁ − h₂ − 1`.
+   `rem` takes the dividend sign. A nonzero `mod` takes the divisor sign.
+5. [Conversion](LeanVHDL/Standard/Fixed/Conversions.lean) uses exact
+   rational arithmetic. REAL conversion and division first discard bits
+   beyond the guard field toward zero. At the destination precision,
+   truncation drops low bits of the two's-complement word. Nearest-even
+   rounding increments above a half or at a half with an odd retained
+   coefficient. For example, with quantum ¼ and one guard bit, 9/64
+   first becomes ⅛ and then rounds to zero. Applying nearest rounding
+   directly to 9/64 would give ¼. Overflow may occur on this increment.
+   Saturation clamps the result and wrapping retains the low bits.
+6. Structural operations preserve logic states. `RESIZE` reduces
+   discarded bits with IEEE logic rules, so `L` and `H` can decide
+   saturation. Arithmetic on an unknown operand returns an unknown
+   vector of the computed width. Scalar conversion diagnostics precede
+   the enclosing operation's diagnostic. The process records each at
+   the call site and applies the configured severity limit.
+   [Procedure execution](LeanVHDL/Simulation/Fixed.lean) captures the
+   input operands before writing `ADD_CARRY` outputs or updating a line.
 
 ### Preserve the selected arithmetic overload
 
