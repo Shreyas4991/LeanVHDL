@@ -86,6 +86,17 @@ structure ImplicitOperator where
   layout : ImplicitLayout
   deriving Repr, BEq, Inhabited
 
+/-- The exact visibility point of a specification that decorates existing
+declarations without introducing a name of its own. -/
+structure AttributeSite where
+  /-- Declaration region and ordinal before the specification. -/
+  visibleAt : Names.Point
+  /-- Attribute designator, entity list, class and expression. -/
+  tree : CST.Tree
+  /-- Source file containing the specification. -/
+  source : Nat
+  deriving Repr, Inhabited
+
 structure ConfigurationSite where
   scope : ScopeId
   tree : CST.Tree
@@ -113,6 +124,8 @@ structure Index where
   regions : Array Region := #[]
   implicitOperators : Array ImplicitOperator := #[]
   configurationSites : Array ConfigurationSite := #[]
+  /-- User-defined attribute specifications in source order within each scope. -/
+  attributeSites : Array AttributeSite := #[]
   /-- Uninstantiated interfaces and instances, in dependency order. -/
   packageLinks : Array PackageLink := #[]
   /-- Interfaces supplied by the initial prelude; no source bodies are implied. -/
@@ -152,6 +165,11 @@ def Index.validate (index : Index) : Result Unit := do
     | some scope => .ok scope
     | none => .error [{code := .invalidCore, message := "invalid indexed region", origin := {}}]
   require ((index.units.toList.map (·.declaration)).eraseDups.length == index.units.size) "duplicate indexed units"
+  for attr in index.attributeSites do
+    discard (getScope attr.visibleAt.scope)
+    require (attr.tree.kind? == some .attributeDecl && attr.visibleAt.before ≤ index.names.nextOrdinal)
+      "invalid attribute specification site"
+    checkOrigin lengths {source := attr.source, span := attr.tree.span?}
   for library in index.libraries do
     let declaration ← index.names.getDeclaration library.declaration
     require (declaration.kind == .library && declaration.name.key == (Names.Designator.identifier library.name).key &&

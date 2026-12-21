@@ -38,7 +38,7 @@ from an exception in the runner. Analysis-only cases stop at binding. -/
 private def native (dir path : FilePath) (top marker severity : String) : IO Observation := do
   let exe ← simulator
   let result ← command exe.toString dir #["simulate", top, "--stop-severity", severity,
-    "--max-statements", "1000000", "--json", "-", path.toString] 60000
+    "--strict-bounds", "--max-statements", "1000000", "--json", "-", path.toString] 60000
   let log := result.stderr.trimAscii.toString
   if result.exitCode == 3 then
     for stage in ["input", "analysis", "elaboration", "simulation"] do

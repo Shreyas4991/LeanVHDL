@@ -195,6 +195,11 @@ structure Library where
   numericScope : Option ScopeId := none
   /-- Declaration bodies/statements have not yet been analyzed by this pass. -/
   pendingBodies : List UnitId := []
+  /-- Treat statically provable runtime bounds failures as analysis errors.
+  By default a check in a conditional branch runs only if execution reaches it. -/
+  strictBounds : Bool := false
+  /-- Subprograms whose bodies are supplied by a FOREIGN attribute. -/
+  foreignBodies : List DeclId := []
   deriving Repr, Inhabited
 
 end LeanVHDL.ResolvedCore.Semantic

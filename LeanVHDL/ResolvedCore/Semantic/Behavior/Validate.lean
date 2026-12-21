@@ -77,6 +77,8 @@ private def nonnegativeTime (library : Library) (expr : Expr) : Result Unit := d
 private def signalName (library : Library) (expr : Expr) : Result Unit := do
   validateExpression library 1024 expr
   if isImplicitSignal expr then return ()
+  if !staticName 1024 expr then
+    errorAt expr.origin .typeMismatch "a sensitivity list requires a static signal name"
   require ((← targetInfo library 1024 expr).1 == .signal) "sensitivity expression is not a signal name" expr.origin
 
 private def validateWaveform (library : Library) (target : Expr) (mode : DelayMode) (waveform : Waveform) : Result Unit := do
@@ -120,6 +122,8 @@ private def validateCall (library : Library) (id : DeclId) (args : List Expr) : 
   for (formal,arg) in signature.parameters.zip args do
     expression library (← subtype library formal.subtype).base arg
     if formal.class_ == .signal && formal.mode == .in_ && isImplicitSignal arg then continue
+    if formal.class_ == .signal && !staticName 1024 arg then
+      errorAt arg.origin .typeMismatch "a signal actual must be a static signal name"
     if [.signal, .variable, .file].contains formal.class_ then
       require ((← targetInfo library 1024 arg).1 == formal.class_) "procedure actual/formal object class mismatch" arg.origin
     if formal.mode != .in_ then checkTarget library formal.class_ arg
@@ -164,8 +168,8 @@ private def caseCoverage (library : Library) (selector : Expr) (alternatives : L
         let some value := staticValue library value | errorAt selector.origin .invalidCore "array case choice has no static value"
         require (!arrayValues.contains value) "duplicate array case choices" selector.origin
         arrayValues := value :: arrayValues
-  if others then return
   if !isDiscrete then
+    if others then return
     let some sid := selector.subtype | errorAt selector.origin .unsupported "array case requires constrained bounds"
     let .array [some range] := (← subtype library sid).constraint | errorAt selector.origin .unsupported "array case requires one constrained dimension"
     let some length := rangeLength library range | errorAt selector.origin .unsupported "array case bounds must be locally static"
@@ -180,15 +184,20 @@ private def caseCoverage (library : Library) (selector : Expr) (alternatives : L
   let context : Option Subtype ← selector.subtype.mapM (subtype library)
   let domain ← match context.map (fun (s : Subtype) => s.constraint) with
     | some (.scalar range) =>
+      if others && (range.left.staticness != .local || range.right.staticness != .local) then return
       let some a := staticValue library range.left >>= rank? | errorAt selector.origin .unsupported "case domain is not locally static"
       let some b := staticValue library range.right >>= rank? | errorAt selector.origin .unsupported "case domain is not locally static"
       pure (if range.direction == .to then (a,b) else (b,a))
     | _ =>
       match (library.types[selector.type.index]?).map NominalType.shape with
       | some (.enumeration literals) => pure ((0 : Int), (literals.length : Int)-1)
-      | _ => errorAt selector.origin .unsupported "case domain requires a constrained selector subtype or others"
-  require (intervals.all (fun (a,b) => domain.1 ≤ a && b ≤ domain.2) &&
-    intervals.foldl (fun size (a,b) => size + (b-a+1).toNat) 0 == (domain.2-domain.1+1).toNat) "case alternatives do not cover the selector subtype" selector.origin
+      | _ =>
+        if others then return
+        errorAt selector.origin .unsupported "case domain requires a constrained selector subtype or others"
+  unless intervals.all (fun (a,b) => domain.1 ≤ a && b ≤ domain.2) do
+    errorAt selector.origin .typeMismatch "case choice outside the selector subtype"
+  if others then return
+  require (intervals.foldl (fun size (a,b) => size + (b-a+1).toNat) 0 == (domain.2-domain.1+1).toNat) "case alternatives do not cover the selector subtype" selector.origin
 
 private def validateStatements (library : Library) : Nat → Context → List Statement → Result Unit
   | 0, _, _ => errorAt {} .invalidCore "statement exceeds validation depth"
@@ -220,9 +229,14 @@ private def validateStatements (library : Library) : Nat → Context → List St
         validateStatements library fuel context no
       | .case_ selector alternatives =>
         validateExpression library 1024 selector
-        require (discrete library selector.type || match (library.types[selector.type.index]?).map NominalType.shape with
-          | some (.array [_] element) => (library.subtypes[element.index]?).any (fun s => discrete library s.base)
-          | _ => false) "invalid case selector type" selector.origin
+        unless discrete library selector.type do
+          let some (.array [_] element) := (library.types[selector.type.index]?).map NominalType.shape
+            | errorAt selector.origin .typeMismatch "case requires a discrete type or a character array"
+          let base := (← subtype library element).base
+          let some (.enumeration literals) := (library.types[base.index]?).map NominalType.shape
+            | errorAt selector.origin .typeMismatch "case array elements must have a character type"
+          unless literals.any (fun literal => literal matches .characterLiteral _) do
+            errorAt selector.origin .typeMismatch "case array elements must have a character type"
         require (!alternatives.isEmpty) "case has no alternatives" statement.origin
         caseCoverage library selector alternatives
         for alternative in alternatives do
@@ -290,6 +304,31 @@ private def suspends (program : Program) : Nat → List DeclId → DeclId → Bo
     | none => true -- External/absent procedure bodies do not establish absence of waits.
     | some body => let effect := effects 1024 body.statements
                    effect.1 || effect.2.any (suspends program fuel (id :: visited))
+
+/-- A passive entity process has no signal assignments, even inside a
+nested branch or a procedure it calls. Visit each procedure at most once
+along a call path, including cycles between mutually recursive procedures. -/
+def checkPassive (program : Program) (statements : List Statement) : Result Unit := do
+  let rec visit : Nat → List DeclId → List Statement → Result Unit
+    | 0, _, _ => errorAt {} .unsupported "passive process check exceeds nesting limit"
+    | fuel+1, seen, block => do
+      for stmt in block do
+        match stmt.node with
+        | .assignSignal .. | .force .. | .release .. =>
+          errorAt stmt.origin .typeMismatch "an entity statement must be passive"
+        | .call id _ =>
+          unless seen.contains id || nativeProcedure program.library id do
+            let some body := program.bodyFor? id
+              | errorAt stmt.origin .unsupported "cannot verify passivity without the procedure body"
+            visit fuel (id :: seen) body.statements
+        | .branch _ yes no =>
+          visit fuel seen yes
+          visit fuel seen no
+        | .case_ _ alternatives =>
+          for alternative in alternatives do visit fuel seen alternative.statements
+        | .loop_ _ _ body => visit fuel seen body
+        | _ => pure ()
+  visit 1024 [] statements
 
 private def expressionReferences : Nat → Expr → List DeclId
   | 0, _ => []
@@ -377,6 +416,9 @@ def validateProgram (program : Program) : Result Unit := do
       | .process_ _ sensitivity =>
         require (scope.kind == .process_) "process body scope mismatch" body.origin
         if let .explicit signals := sensitivity then for signal in signals do signalName program.library signal
+        if let some parent := scope.parent then
+          if program.library.names.scopes[parent.index]!.kind == .entity then
+            checkPassive program body.statements
         pure ({scope := body.scope, waits := sensitivity == .absent} : Context)
       | .subprogram id =>
         let declaration ← program.library.names.getDeclaration id

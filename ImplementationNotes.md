@@ -195,6 +195,7 @@ begin with a dash. All files belong to `work`.
 | --- | --- |
 | `--input PATH` | Supply records for [STD.TEXTIO.INPUT](#textio-streams). |
 | `--until TIME` | Include every delta through this physical time unless the simulation terminates earlier. A free-running clock otherwise runs into the scheduler's step limit. |
+| `--strict-bounds` | Reject provable index, slice bound, array length and integer exponent failures during analysis, including in unreachable statements. Off by default. |
 | `--max-statements N` | Limit the instructions executed per process activation. The default is 10,000. Large self-checking loops may need more. |
 | `--stop-severity LEVEL` | Stop at or above `note`, `warning`, `error` or `failure`. The default is `failure`. Use `none` to record all messages and continue. |
 | `--json PATH` | Save the [full trace](#full-json-result) with messages, status and source spans. |
@@ -895,6 +896,12 @@ Its separate commands produce a row for each input or test configuration.
 Only the [reduced regressions](LeanVHDLTest/Upstream) run in `lake test`.
 The comparison [ledger](VHDL2008StandardVsGHDL.md#upstream-test-suites)
 records the decisions and remaining gaps.
+
+The full comparison command also runs the [analysis cases](LeanVHDLTest/Upstream/Analysis.lean)
+from `lake test` against GHDL. Both this group and the external replay use
+LeanVHDL's `--strict-bounds` policy and GHDL's `-Werror=runtime-error`.
+The [bounds example](CompilationPipeline.md#bounds-during-analysis-and-execution)
+explains when normal simulation defers a check until execution.
 
 For each implementation checkpoint, run a live comparison against GHDL
 for the affected behavior. Reduce any mismatch to a fixture, identify its

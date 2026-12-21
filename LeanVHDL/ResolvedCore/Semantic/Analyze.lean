@@ -104,6 +104,14 @@ private def arraySubtypeForLength (type : TypeId) (context : SubtypeId) (length 
 
 private def expectType (point : Names.Point) (tree : CST.Tree) (expected : Option SubtypeId) (expression : Expr) : AnalyzeM Expr := do
   let origin ← originAt point tree
+  -- Untyped integer operands and intermediate universal results have no
+  -- contextual subtype. Apply the implementation range from STANDARD
+  -- before a comparison can fold a large value to BOOLEAN (§9.5).
+  if expression.type == Builtin.universalInteger && expression.subtype.isNone then
+    if let some value := staticValue (← lib) expression then
+      let bounds ← subtype (← first Builtin.universalInteger)
+      unless valueFits (← lib) bounds value do
+        fail origin .invalidLiteral "universal integer exceeds the supported range"
   if let some sid := expression.subtype then
     if let some value := staticValue (← lib) expression then
       if !valueFits (← lib) (← subtype sid) value then fail origin .typeMismatch "static expression violates its result subtype"
@@ -184,7 +192,7 @@ private def bindProfile (id : DeclId) (signature : Callable) : AnalyzeM Unit := 
     setBinding id (.callable signature)
 
 /-- An access subelement makes a composite ineligible as a signal, constant,
-or file element. Stop at an access type so recursive links cannot cycle. -/
+attribute or file element. Stop at an access type so recursive links cannot cycle. -/
 private def containsAccess (library : Library) (root : SubtypeId) : Bool :=
   let rec visit : Nat → SubtypeId → Bool
     | 0, _ => false
@@ -953,6 +961,7 @@ private partial def resolveCall (point : Names.Point) (tree : CST.Tree) (name : 
             if !valueFits (← lib) integer (.number n) && valueFits (← lib) integer (.number (-n)) then
               return {numberExpr Builtin.integer (-n) origin with subtype := expected}
   let isComparison := match name with | .operatorSymbol op => ["=", "/=", "<", "<=", ">", ">="].contains op | _ => false
+  let mut literalErrors : Diagnostics := []
   if expected.isNone || (isComparison && (expectedType) == some Builtin.boolean) then
     if let .operatorSymbol op := name then
       if ["+", "-", "*", "/", "mod", "rem", "abs", "**", "=", "/=", "<", "<=", ">", ">="].contains op then
@@ -966,10 +975,15 @@ private partial def resolveCall (point : Names.Point) (tree : CST.Tree) (name : 
             else if !args.all (·.type == type) then fail origin .typeMismatch "mixed numeric categories require an explicit conversion"
             if ["mod", "rem"].contains op && type == Builtin.universalReal then fail origin .typeMismatch "mod/rem require integers"
             return {type := if isComparison then Builtin.boolean else type, term := .call (.primitive op) args, staticness := .local, origin}
-        catch _ => pure ()
+        catch errors => literalErrors := errors.filter (·.code == .invalidLiteral)
         set saved
   let candidates ← denotations (← visibleNames point name)
-  applyCandidates point tree candidates arguments expected origin
+  -- Try declared operators before reporting a failed universal interpretation.
+  -- Preserve the literal's source span if no overload explains the failure.
+  try applyCandidates point tree candidates arguments expected origin
+  catch errors =>
+    if !literalErrors.isEmpty && errors.all (·.code == .typeMismatch) then throw literalErrors
+    throw errors
 
 private partial def resolveActuals (point : Names.Point) (signature : Callable)
     (arguments : List CST.Tree) (origin : Origin) : AnalyzeM (List Expr) := do
@@ -998,6 +1012,8 @@ private partial def resolveActuals (point : Names.Point) (signature : Callable)
     let expression ← if let some actual := actual then resolveExpr point actual (some formal.subtype)
       else match formal.defaultValue with
         | some value => pure value | none => fail origin .typeMismatch "missing required actual parameter"
+    if formal.class_ == .signal && !isImplicitSignal expression && !staticName 1024 expression then
+      fail expression.origin .typeMismatch "a signal actual must be a static signal name"
     if formal.class_ == .signal && formal.mode == .in_ && isImplicitSignal expression then
       args := args ++ [expression]
       continue
@@ -1118,6 +1134,8 @@ private partial def resolveAggregate (point : Names.Point) (tree : CST.Tree) (ex
       named := named || isNamed
       let selected ← if isNamed then do
         if (View.children .choice association).any (fun c => View.hasToken "others" c) then
+          if (View.nodes association).length != 2 || association != associations.getLast! then
+            fail origin .typeMismatch "others must occur alone in the final record association"
           pure (fields.filter (fun (id,_) => !used.contains id))
         else
           let choiceTrees := expressions.dropLast
@@ -1192,6 +1210,8 @@ private partial def resolveAggregate (point : Names.Point) (tree : CST.Tree) (ex
             | .range range =>
               let some a := staticValue (← lib) range.left >>= rank? | fail origin .unsupported "aggregate range requires static overlap analysis"
               let some length := rangeLength (← lib) range | fail origin .unsupported "aggregate range requires static overlap analysis"
+              if length == 0 && (items.length != 1 || item.choices.length != 1) then
+                fail origin .typeMismatch "a null range must be the sole choice of an array aggregate"
               if length > 100000 then fail origin .unsupported "aggregate overlap analysis exceeds its explicit resource bound"
               pure ((List.range length).map fun (n : Nat) => if range.direction == .to then a+(n : Int) else a-(n : Int))
             | _ => fail origin .invalidCore "record field in array aggregate"
@@ -1335,6 +1355,127 @@ private partial def resolveProcedure (point : Names.Point) (tree : CST.Tree) : A
 
 end
 
+/-- The entity class in an attribute specification refers to the VHDL
+object class of a formal, including implicit port and generic classes. -/
+private def attributeClass (library : Library) (id : DeclId) : Option String := do
+  let d ← library.names.declarations[id.index]?
+  match d.kind with
+  | .entity => return "entity"
+  | .architecture => return "architecture"
+  | .configuration => return "configuration"
+  | .package_ => return "package"
+  | .function_ => return "function"
+  | .procedure => return "procedure"
+  | .type_ => return "type"
+  | .subtype_ => return "subtype"
+  | .component => return "component"
+  | .label => return "label"
+  | .physicalUnit => return "units"
+  | .enumerationLiteral => return "literal"
+  | .constant | .generic_ => return "constant"
+  | .signal | .port => return "signal"
+  | .variable | .sharedVariable => return "variable"
+  | .file => return "file"
+  | .parameter =>
+    let .object obj ← library.bindings[id.index]?.join | none
+    match obj.parameterClass with
+    | some .signal => return "signal"
+    | some .variable => return "variable"
+    | some .file => return "file"
+    | _ => return "constant"
+  | _ => none
+
+/-- Select only declarations from this immediate declarative part.
+Design units are identified by their own scope, since the declaration
+itself belongs to the enclosing library or secondary-unit namespace. -/
+private def attributeTargets (spec : Units.AttributeSite) (kind : String) :
+    AnalyzeM (List DeclId) := do
+  let point := spec.visibleAt
+  let origin := View.origin spec.source spec.tree
+  let library ← lib
+  let region := library.names.scopes[point.scope.index]!
+  let candidates := if ["entity", "architecture", "configuration", "package"].contains kind then
+      (library.index.units.toList.filter (·.scope == point.scope)).map (·.declaration)
+    else region.declarations
+  let candidates := candidates.filter fun id =>
+    let d := library.names.declarations[id.index]!
+    -- Statement labels are implicitly declared in the enclosing declarative
+    -- part even though their text occurs after BEGIN.
+    (d.kind == .label || d.ordinal < point.before) && d.completionOf.isNone && d.signature != .disabled &&
+      attributeClass library id == some kind
+  if View.hasToken "all" spec.tree || View.hasToken "others" spec.tree then return candidates
+  let mut targets := []
+  let nodes := View.nodes spec.tree
+  for (tag, i) in nodes.zipIdx do
+    if tag.kind? != some .name then continue
+    let [token] := tag.tokens | fail origin .typeMismatch "an attribute entity tag must be a simple designator"
+    let name := Names.Designator.ofToken token
+    -- An alias and its original designate the same entity for duplicate
+    -- checks. Resolve the spelling first, then enforce the original's scope.
+    let aliases := region.declarations.filter fun id =>
+      let d := library.names.declarations[id.index]!
+      d.ordinal < point.before && d.name.key == name.key && [.alias_, .overloadAlias].contains d.kind
+    let originals ← denotations aliases
+    let mut selected := candidates.filter fun id =>
+      library.names.declarations[id.index]!.name.key == name.key || originals.contains id
+    if let some signature := nodes[i+1]? then
+      if signature.kind? == some .signature then
+        let profile ← aliasProfile point signature
+        selected := selected.filter fun id => library.names.declarations[id.index]!.signature == .resolved profile
+    if selected.isEmpty then
+      fail (View.origin spec.source tag) .unresolvedName
+        s!"no earlier {kind} named '{name.spelling}' in this declarative part"
+    targets := targets ++ selected
+  return targets
+
+/-- Check each user attribute against its declared type. Coverage belongs
+to one attribute, class and region. OTHERS excludes earlier explicit
+associations, whereas ALL must not repeat any of them (LRM §7.2). -/
+private def checkAttributes : AnalyzeM Unit := do
+  let library ← lib
+  let mut marks := []
+  for source in library.index.declarations do
+    let d ← declaration source.declaration
+    if d.kind != .attribute_ then continue
+    let mark ← View.required d.origin.source .name source.tree
+    let sid ← resolveSubtype source.visibleAt (.node .subtypeIndication [mark])
+    if containsAccess (← lib) sid then
+      fail d.origin .typeMismatch "an attribute cannot have an access type or an access subelement"
+    if let .file _ ← shape (← subtype sid).base then
+      fail d.origin .typeMismatch "an attribute cannot have file type"
+    marks := (source.declaration, sid) :: marks
+  let mut covered := []
+  let mut closed := []
+  for spec in library.index.attributeSites do
+    let origin := View.origin spec.source spec.tree
+    let tokens := View.directTokens spec.tree
+    let some token := tokens[1]? | fail origin .invalidCore "missing attribute designator"
+    let name := Names.Designator.ofToken token
+    let [attr] ← visibleNames spec.visibleAt name
+      | fail origin .unresolvedName s!"attribute '{name.spelling}' is not uniquely visible"
+    let some (_, sid) := marks.find? (·.1 == attr)
+      | fail origin .typeMismatch s!"'{name.spelling}' does not denote an attribute"
+    let _ :: cls :: _ := tokens.dropWhile (·.text != ":")
+      | fail origin .invalidCore "missing attribute entity class"
+    let kind := cls.canonical
+    let key := (spec.visibleAt.scope, attr, kind)
+    if closed.contains key then fail origin .duplicate "attribute specification follows others or all"
+    let others := View.hasToken "others" spec.tree
+    if others || View.hasToken "all" spec.tree then closed := key :: closed
+    let targets ← attributeTargets spec kind
+    let value ← resolveExpr spec.visibleAt (← View.required spec.source .expression spec.tree) (some sid)
+    let foreign := name.key == "id:foreign" && some (← declaration attr).scope ==
+      (← declaration (← library.index.standardDeclarations).2).memberScope
+    if foreign || ["entity", "architecture", "configuration", "package"].contains kind then
+      if value.staticness != .local then fail origin .typeMismatch "attribute value must be locally static"
+    for target in targets do
+      if covered.contains (name.key, target) then
+        if others then continue
+        fail origin .duplicate "attribute already specified for this declaration"
+      covered := (name.key, target) :: covered
+      if foreign && ["function", "procedure"].contains kind then
+        modifyLibrary fun library => {library with foreignBodies := target :: library.foreignBodies}
+
 private def bootstrap (index : Units.Index) : Result Library := do
   let mut library ← bootstrapStandard index
   if let some link := index.packageLinks[0]? then
@@ -1378,6 +1519,7 @@ def analyzeIndex (index : Units.Index) : Result Library := do
           .alias_, .overloadAlias].contains d.kind then
         let _ ← resolveDecl ⟨id⟩
         pure ()
+    checkAttributes
   let (_, state) ← action.run {library, resolved := preResolved}
   validateLibrary state.library
   return state.library

@@ -287,19 +287,17 @@ exception to the native test expectations.
 
 ### Billowitch VESTs
 
-The run included 3,096 enabled manifest entries. The simulator used the
-2008 language rules even though these tests were written for VHDL-93.
-The last change concerned subprogram declarations. We replayed 333
-entries after that fix, including all sources with at least two subprogram
-keywords and all 15 expected simulation failures. Only the five lexical
-conformance outcomes changed. Counts below include those corrections.
-A success report cannot establish waveform equivalence.
+We replayed all 3,096 enabled entries under VHDL-2008 rules. The
+Billowitch manifests were written for VHDL-93. Compared with the prior
+audit, 46 outcomes changed. All were expected analysis errors that
+LeanVHDL previously accepted. A success report establishes that a test
+reached its checkpoint. It cannot establish waveform equivalence.
 
 | Group | Entries | Observation |
 | --- | ---: | --- |
 | Compliant, independent | 1,427 | 693 identical success reports. LeanVHDL alone reached the success report for `tc1735`. |
 | File producers and consumers | 182 | Analysis only. LeanVHDL reported unsupported constructs for all 182. GHDL accepted 177. |
-| Expected analysis error | 1,472 | 1,285 rejected by both, 108 unsupported in LeanVHDL and rejected by GHDL, 46 accepted only by LeanVHDL, 30 accepted by both, 3 accepted only by GHDL. |
+| Expected analysis error | 1,472 | 1,331 rejected by both, 108 unsupported in LeanVHDL and rejected by GHDL, 30 accepted by both, 3 accepted only by GHDL. No case accepted only by LeanVHDL. |
 | Expected simulation error | 15 | Both tools stopped in all cases. LeanVHDL stopped at analysis in one and elaboration in two. |
 
 For the independent compliant cases, 705 reached the success report only
@@ -312,36 +310,61 @@ object or subelement and rejects that form. The remaining cases need
 individual review. Eleven successful GHDL runs lacked the expected note,
 16 designs failed before execution in both tools, and GHDL aborted on `tc45`.
 
-The following table indexes all 46 analysis cases that reached native
-elaboration while GHDL rejected them. The diagnostics identify what to
-check next. They do not by themselves establish that analysis is the
-required phase for a check.
+#### The 46 analysis disagreements
 
-| Billowitch case numbers | Open issue |
-| --- | --- |
-| 184–186, 3088, 3094–3098, 3103–3108 | Attribute declarations, target classes, visibility, repeated specifications, value types and scope |
-| 793, 797 | Passive entity statements and assignments |
-| 1068, 1124, 1127, 1136, 1141–1144, 1416, 1481–1482 | Index and slice constraints, array lengths and case choice ranges |
-| 1202–1203, 1712, 2919 | Static names in sensitivity lists and signal associations |
-| 2059, 2405, 2447 | Character element types, association syntax and duplicate aggregate choices |
-| 2362, 2571 | Negative exponents on integer powers and integer literal limits |
-| 2931, 2934–2938, 2940 | Missing subprogram bodies or bodies in a different region |
-| 3028, 3031 | Ordering of primary and secondary units in one file |
+We compared the same 46 sources twice. With ordinary settings both
+tools rejected 41 during analysis. With `--strict-bounds` in LeanVHDL
+and `-Werror=runtime-error` in GHDL both rejected all 46. The
+[reduced regressions](LeanVHDLTest/Upstream/Analysis.lean) include legal
+controls for the new checks. Clause numbers refer to [IEEE Std 1076-2008][lrm].
 
-A second run without `-Werror=runtime-error` narrowed this group.
-GHDL still rejected 41. It accepted five with warnings, then stopped at
-a bound check during execution. LeanVHDL also diagnosed the violation
-at execution in `tc1068` and `tc1124`, and at elaboration in `tc2362`.
-In `tc1127` and `tc1416` unsupported composite expressions prevented
-the native simulation from reaching the bound check. The five differences
-in analysis outcome depend on the GHDL warning policy.
+| Billowitch case numbers | Cause and GHDL behavior | LeanVHDL decision |
+| --- | --- | --- |
+| 184–186, 3088, 3094–3098, 3103–3108 | §§6.7 and 7.2. The index used to skip specifications. GHDL checks the declared type, declaration order, class, immediate scope, coverage and value. | ✓ Resolve the attribute at the specification, check its value and track each target by declaration ID. Aliases refer to the same target. |
+| 793, 797 | §§3.2 and 11.3. GHDL rejects a driving process or a concurrent signal assignment in an entity. | ✓ Require passive entity statements. Inspect nested statements and called procedures even on dead paths. |
+| 1136, 1141–1144 | §8.5. GHDL rejects the wrong slice direction. | ✓ Check the prefix direction even for a null slice. |
+| 1202–1203, 1712, 2919 | §§4.2.2.3, 10.2 and 11.3. A variable index prevents static identification of a signal. | ✓ Require static names in sensitivity lists and for signal parameters. |
+| 1481–1482, 2059 | §10.9. Explicit choices exceed the selector subtype, or the selector is an array of Boolean values. | ✓ Check the choice domain even with `others`. The array form needs a one-dimensional array of characters. |
+| 2405, 2447 | §§9.3.3.2–3. One record choice combines `others` with a field. An array aggregate combines a null range with another choice. | ✓ Require `others` alone in the final record association and a null range as the array aggregate's sole choice. |
+| 2571 | §§5.2.3.1 and 9.5. GHDL rejects `2E26`. LeanVHDL had folded the equality using unbounded integers. | ✓ Check universal operands and results against the implementation range before folding the comparison. |
+| 2931, 2934–2938, 2940 | §§4.3 and 4.10. A subprogram is missing its body or a same-named body belongs to a different region. | ✓ Require a matching completion. A package specification can still be analyzed separately. |
+| 3028, 3031 | §13.5. A package or entity appears after a dependent unit in the same design file. | ✓ Check source positions even though the batch index visits dependencies first. |
+| 1068, 1124, 1127, 1416, 2362 | §§8.4–5, 9.2 and 10.6. GHDL warns about out-of-range indices or slice bounds, a length mismatch or a negative integer exponent. | ✓ Promote provable failures under the strict option. Keep execution-dependent checks in ordinary runs. |
 
-All 33 historical analyzer failures accepted by GHDL in 2008 mode were
-rejected with `--std=93c` in the same build. The three cases accepted only by GHDL (`tc789`, `tc2927`, `tc2993`)
-use nested package declarations. LeanVHDL reports that feature as
-unsupported. Several shared acceptances reflect changes since 1993,
-including readable `out` ports, the condition operator and conditional
-signal assignments inside processes.
+In `tc3104` the specification names a different entity and supplies a
+real value for an integer attribute. The two tools report different
+first errors. Separate controls exercise each cause. For `tc2571`, the
+signed 64-bit range is an implementation choice shared by our
+[embedded STANDARD](LeanVHDL/Standard/VHDL2008/STD/Standard.lean#L30)
+and the [GHDL literal scanner](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-scanner-scan_literal.adb#L295-L306).
+
+The five warning cases all stopped at a bounds check when run in GHDL
+without promotion. LeanVHDL diagnosed `tc1068` and `tc1124` during
+execution and `tc2362` at elaboration. Unsupported composite expressions
+in `tc1127` and `tc1416` still prevent ordinary native simulation from
+reaching the bound check. Early detection in strict mode covers the
+analysis result only. The [CLI test](LeanVHDLTest/Simulation/CommandLine.lean)
+keeps an unreachable bad index legal under the default policy.
+
+#### Historical negatives accepted under VHDL-2008
+
+We repeated all 33 GHDL acceptances with `--std=93c` and `--std=08`
+on the same compiler. Every case failed in the first mode and passed in
+the second. The table records analysis only. In particular, accepting a
+generic package does not show that the simulator can instantiate it.
+
+| Billowitch case numbers | [VHDL-2008][lrm] rule | LeanVHDL decision |
+| --- | --- | --- |
+| 101–109, 112, 1191, 1204, 1715 | §§6.5.2, 10.2 and 11.3. An `out` port can be read, used as an attribute prefix and included in a sensitivity list. The name in `tc1204` is a simple port name. | ✓ Accept all 13. |
+| 394, 396 | §5.3 permits an unconstrained array as an element of a record or another array. | ✓ Accept both type declarations. |
+| 766, 769, 771, 773, 775 | §6.5.6.3 allows the tested connections between `in`, `out`, `inout` and `buffer` ports. | ✓ Accept the five mode associations. |
+| 789, 2927, 2993 | §§3.2, 4.3 and 4.7 allow package declarations inside an entity, subprogram or package. | GHDL is correct. Nested packages are still unsupported in LeanVHDL. |
+| 957 | §§4.2.2 and 6.5.2 permit reading an `out` variable parameter. Dereferencing a null access value would be a separate execution error. | ✓ Accept the declaration and body. |
+| 1238, 1264, 1454, 1525, 1528 | §9.2.9 supplies a condition operator for `BIT`. | ✓ Accept the five conditions. |
+| 1701 | §10.5.3 allows a conditional signal assignment inside a process. | ✓ Accept the sequential statement. |
+| 2549 | §9.3.6 defines closely related arrays by dimensionality and related element types. The index types can differ. | ✓ Accept the conversion from integer to bit indices. |
+| 2971 | §4.5.2 permits unary and binary overloads of `and`. | ✓ Accept the one-parameter declaration. |
+| 2991 | §4.7 permits a generic clause on a package declaration. | ✓ Accept the package header. |
 
 ### IEEE-SA package tests
 

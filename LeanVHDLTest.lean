@@ -72,5 +72,6 @@ import LeanVHDLTest.Standard.Numeric
 import LeanVHDLTest.Standard.Sources
 import LeanVHDLTest.Standard.TextIO
 import LeanVHDLTest.Suites.Native
+import LeanVHDLTest.Upstream.Analysis
 import LeanVHDLTest.Upstream.Grammar
 import LeanVHDLTest.Upstream.Semantics

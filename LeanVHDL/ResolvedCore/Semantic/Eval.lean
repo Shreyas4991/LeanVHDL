@@ -22,6 +22,16 @@ depends on a later stage.
 
 namespace LeanVHDL.ResolvedCore.Semantic
 
+/-- A name whose selected leaves can be fixed before simulation begins. -/
+def staticName : Nat → Expr → Bool
+  | 0, _ => false
+  | fuel+1, expression => match expression.term with
+    | .reference _ => true
+    | .checkSubtype _ value | .field value _ => staticName fuel value
+    | .index value indices => staticName fuel value && indices.all (·.staticness != .dynamic)
+    | .slice value range => staticName fuel value && range.left.staticness != .dynamic && range.right.staticness != .dynamic
+    | _ => false
+
 /-- Root object of a name/view. Explicit qualification and conversion are values,
 so they do not satisfy signal/variable/file formal requirements. -/
 def denotedObject (expression : Expr) : Option DeclId :=

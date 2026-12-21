@@ -532,9 +532,47 @@ private partial def configurationRules (point : Names.Point) (owner : ScopeId) (
       configuredBlocks := configuredBlocks ++ nestedBlocks
   return (rules,configuredBlocks)
 
+/-- A design file is analyzed in source order. The index may arrange
+separate input files by dependency, but cannot move a primary unit or a
+package earlier within the same source. -/
+private def checkUnitOrder (index : Units.Index) : Result Unit := do
+  for unit in index.units do
+    for dependency in unit.dependencies do
+      let some target := index.units.find? (·.declaration == dependency) | continue
+      if unit.origin.source != target.origin.source then continue
+      if let (some owner, some prerequisite) := (unit.origin.span, target.origin.span) then
+        if prerequisite.start > owner.start then
+          errorAt unit.origin .unresolvedName "referenced library unit occurs later in this design file"
+
+/-- A package declaration can be analyzed separately from its body. Once
+the body is present, and for all local declarations, require a completion
+in the correct region. The index links declarations by identity, so a
+same-named subprogram in a nested block cannot serve as the body. -/
+private def checkCompletions (library : Library) : Result Unit := do
+  let index := library.index
+  let mut completePackages := []
+  for unit in index.units do
+    if unit.kind != .packageBody then continue
+    if index.isLogicBody unit.origin.source unit.primary ||
+        index.isNumericBody unit.origin.source unit.primary then continue
+    if let some primary := unit.primary then
+      if let some region := (← library.names.getDeclaration primary).memberScope then
+        completePackages := region :: completePackages
+  for site in index.declarations do
+    if site.tree.kind? != some .subprogramDecl then continue
+    let d ← library.names.getDeclaration site.declaration
+    unless [.function_, .procedure].contains d.kind do continue
+    if library.names.scopes[d.scope.index]!.kind == .package_ &&
+        !completePackages.contains d.scope then continue
+    if library.foreignBodies.contains site.declaration then continue
+    unless library.names.declarations.any (·.completionOf == some site.declaration) do
+      errorAt d.origin .invalidBinding s!"missing body for '{d.name.spelling}' in its declarative region"
+
 /-- All concurrent regions, including inactive generate alternatives, are checked. -/
 def analyzeBehavior (behavior : Behavior.Program) : Result Program := do
   Behavior.validateProgram behavior
+  checkUnitOrder behavior.library.index
+  checkCompletions behavior.library
   let action : Build (Array Region) := do
     let mut regions := #[]
     for region in behavior.library.index.regions do
@@ -542,6 +580,15 @@ def analyzeBehavior (behavior : Behavior.Program) : Result Program := do
         let source ← sourceFor (← get) region.scope
         let point := region.statementsAt.getD ((← get).names.point region.scope)
         let statements ← (View.nodes statements).mapM (analyzeStatement point source)
+        if behavior.library.names.scopes[region.scope.index]!.kind == .entity then
+          for statement in statements do
+            match statement.node with
+            | .process_ _ => pure () -- Checked with its sequential body.
+            | .equivalent stmt _ _ =>
+              match stmt.node with
+              | .assert_ .. | .call .. => Behavior.checkPassive behavior [stmt]
+              | _ => fail statement.origin .typeMismatch "illegal concurrent statement in an entity"
+            | _ => fail statement.origin .typeMismatch "structural statement in an entity"
         regions := regions.push {scope := region.scope, statements}
     return regions
   let (regions,library) ← action.run behavior.library
@@ -562,7 +609,14 @@ def analyzeBehavior (behavior : Behavior.Program) : Result Program := do
   let ((bindingRules,configurations),library) ← configure.run library
   return {behavior := {behavior with library}, regions,bindingRules,configurations}
 
-def analyzeFiles (files : List SourceFile) : Result Program := do
-  analyzeBehavior (← Behavior.analyzeFiles files).program
+/-- Analyze an entire design, optionally rejecting statically provable
+runtime bounds failures, including those inside unexecuted statements. -/
+def analyzeFilesWithBounds (files : List SourceFile) (strictBounds : Bool) : Result Program := do
+  let library ← Semantic.analyzeFiles files
+  analyzeBehavior (← Behavior.analyzeLibrary {library with strictBounds}).program
+
+/-- Analyze with runtime bounds checks at their normal execution points. -/
+def analyzeFiles (files : List SourceFile) : Result Program :=
+  analyzeFilesWithBounds files false
 
 end LeanVHDL.ResolvedCore.Semantic.Concurrent

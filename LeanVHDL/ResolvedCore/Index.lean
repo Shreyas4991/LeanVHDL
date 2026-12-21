@@ -494,7 +494,11 @@ private partial def indexDeclaration (scope : ScopeId) (library : DeclId) (sourc
       pure (if (View.child? .signature tree).isSome then .overloadAlias else .alias_)
     | some .attributeDecl =>
       -- Attribute specifications reference an existing name; they do not declare it.
-      if View.hasToken "of" tree then return [] else pure .attribute_
+      if View.hasToken "of" tree then
+        modify fun state => {state with index := {state.index with
+          attributeSites := state.index.attributeSites.push {tree, source, visibleAt := state.index.names.point scope}}}
+        return []
+      pure .attribute_
     | some .componentDecl => pure .component
     | some .subprogramDecl | some .subprogramBody =>
       pure (if View.hasToken "function" tree then .function_ else .procedure)

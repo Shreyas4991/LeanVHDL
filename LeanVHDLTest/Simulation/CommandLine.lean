@@ -181,15 +181,40 @@ private def rejection (dir : FilePath) : IO Unit := do
   let malformed ← invoke args 3
   ensure (malformed.stderr.contains "input:" && malformed.stderr.contains "unsupported.vhdl:")
     "malformed design has no parse diagnostic"
-  for flags in #[#["--max-statements", "0"], #["--max-statements", "abc"],
+  for flags in #[#["--strict-bounds", "--strict-bounds"], #["--max-statements", "0"], #["--max-statements", "abc"],
       #["--until", "0.1fs"], #["--until", "1ns", "--until", "2ns"],
       #["--stop-severity", "bad"], #["--invalid"], #["--vcd", "-", "--json", "-"],
       #["--json"]] do
     let bad ← invoke (#["simulate", "bench", file.toString] ++ flags) 2
     ensure (bad.stderr.contains "usage:" && bad.stdout.isEmpty) "expected usage on stderr"
 
+/-- A dead branch distinguishes optional early bounds diagnostics from
+checks required when the statement actually executes. -/
+private def boundsPolicy (dir : FilePath) : IO Unit := do
+  let file := dir / "bounds.vhdl"
+  IO.FS.writeFile file "entity bench is
+end entity;
+
+architecture sim of bench is
+begin
+  process
+    variable bits : bit_vector(1 to 3);
+  begin
+    if false then
+      bits(4) := '0';
+    end if;
+    wait;
+  end process;
+end architecture;"
+  let args := #["simulate", "bench", file.toString]
+  discard (invoke args 0)
+  let result ← invoke (args.push "--strict-bounds") 3
+  ensure (result.stderr.contains "analysis:" && result.stderr.contains "array index outside")
+    "strict bounds diagnostics lost their phase or cause"
+
 /-- Run the public executable against temporary files and verify its exit contract. -/
 def run : IO Unit := IO.FS.withTempDir fun dir => do
+  boundsPolicy dir
   counterRun dir
   textInput dir
   packageRun dir

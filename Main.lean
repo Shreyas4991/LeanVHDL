@@ -28,6 +28,7 @@ private def usage : String := "usage:
 
 Simulation options:
   --until TIME           Include all updates through TIME, e.g. 12.5ns
+  --strict-bounds        Reject statically provable runtime bounds failures during analysis
   --max-statements N     Process instruction budget per activation (default 10000)
   --stop-severity LEVEL  note, warning, error, failure (default), or none
   --input PATH           Supply records for STD.TEXTIO.INPUT
@@ -41,6 +42,8 @@ Use - for one output path to stream that format instead of the terminal table."
 private structure Options where
   /-- Native scheduler limits and diagnostic policy. -/
   limits : Simulation.Limits := {}
+  /-- Match a compiler run that promotes known bounds warnings to errors. -/
+  strictBounds : Bool := false
   /-- Input paths in dependency order. -/
   inputs : Array System.FilePath := #[]
   /-- Optional record source for STD.TEXTIO.INPUT. -/
@@ -90,11 +93,13 @@ private def parseOptions (args : List String) : Except String Options := do
     else if arg == "--" then
       positional := true
     else
-      unless ["--until", "--max-statements", "--stop-severity", "--input", "--vcd", "--json"].contains arg do
+      unless ["--strict-bounds", "--until", "--max-statements", "--stop-severity", "--input", "--vcd", "--json"].contains arg do
         throw s!"unknown simulation option '{arg}'"
       if seen.contains arg then throw s!"duplicate option {arg}"
       seen := arg :: seen
-      pending := some arg
+      if arg == "--strict-bounds" then
+        options := {options with strictBounds := true}
+      else pending := some arg
   if let some flag := pending then throw s!"missing value for {flag}"
   if options.inputs.isEmpty then throw "expected at least one VHDL file"
   if options.vcd.isSome && options.vcd == options.json then
@@ -112,12 +117,12 @@ private def exitCode (trace : Simulation.Trace) : UInt32 := Id.run do
 
 /-- Run the same stages as `Simulation.runFiles`, attaching the failing
 stage and original file locations to diagnostics at the CLI boundary. -/
-private def simulate (files : List SourceFile) (top : String) (limits : Simulation.Limits) :
+private def simulate (files : List SourceFile) (top : String) (limits : Simulation.Limits) (strictBounds : Bool) :
     Except String Simulation.Trace := do
   let describe := fun (stage : String) (errors : Diagnostics) =>
     let reason := if errors.any (·.code == .unsupported) then " (unsupported)" else ""
     s!"{stage}{reason}: {SourceFile.formatDiagnostics files top errors}"
-  let program ← (Semantic.Concurrent.analyzeFiles files).mapError (describe "analysis")
+  let program ← (Semantic.Concurrent.analyzeFilesWithBounds files strictBounds).mapError (describe "analysis")
   let checked ← (Semantic.Concurrent.elaborateProgram program {entity := top}).mapError
     (describe "elaboration")
   (Simulation.run checked limits).mapError (describe "simulation")
@@ -154,7 +159,7 @@ private def runSimulation (top : String) (options : Options) : IO UInt32 := do
   catch e =>
     IO.eprintln s!"input: {e}"
     return 3
-  let trace ← match simulate files top {options.limits with inputLines} with
+  let trace ← match simulate files top {options.limits with inputLines} options.strictBounds with
     | .ok trace => pure trace
     | .error message =>
       IO.eprintln message

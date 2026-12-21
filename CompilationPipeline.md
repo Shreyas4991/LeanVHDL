@@ -305,8 +305,11 @@ A secondary unit's context is nested under the primary unit's scope.
 This is how an architecture can refer to its entity's ports and a package
 body can refer to the public declarations. Each unit also has its own
 context for library bindings, imports and the implicit standard environment.
-A dependency-ordered index still retains source order for rules that depend
-on prior analysis. The index represents one batch of files.
+The index represents one batch of files. Within a single design file,
+`checkUnitOrder` compares each dependency's source span with the unit that
+needs it. This catches an architecture before its entity or a `use` clause
+before the package in the same file. Across files the batch still uses
+dependency order. Source IDs identify files for diagnostics.
 
 Ordinary analysis appends the [STANDARD quotation](LeanVHDL/Standard/README.md)
 after the input files. This keeps the original source numbers stable. If
@@ -633,12 +636,79 @@ has the same profile as separate parameter declarations. A body cannot
 switch between the two spellings. The parser retains that distinction
 even after the type checker has allocated one binding per parameter.
 
+A body records the declaration it completes in `completionOf`.
+[Concurrent analysis](LeanVHDL/ResolvedCore/Semantic/Concurrent/Analyze.lean)
+checks those IDs once all bodies in the batch are known. A body declared
+in a nested region cannot complete an outer declaration with the same
+name. A package specification can be analyzed alone. When the package
+body is supplied, the checker requires completions for its subprograms.
+The linked IEEE bodies and subprograms marked with `STANDARD.FOREIGN`
+have separate implementations.
+
+### Attribute specifications and declaration order
+
+The index records an [`AttributeSite`](LeanVHDL/ResolvedCore/Units.lean)
+for each specification. It keeps the original syntax, source ID and the
+scope and ordinal at which the specification occurred. The
+[analyzer](LeanVHDL/ResolvedCore/Semantic/Analyze.lean) can then check a
+specification after type resolution without making later ordinary
+declarations visible. A statement label belongs to the enclosing
+declarative part even though it is written after `begin`.
+
+For example, if `alias b is q` names a signal, a specification for `b`
+covers `q` as well. The analyzer resolves the alias to the declaration ID,
+checks the entity class and region, and checks the value against the
+declared attribute subtype. It records covered targets so `others` selects
+only the remainder. Neither `all` nor `others` allows another specification
+of the same attribute and class in that region. This pass validates
+specifications. Reading user-defined attribute values remains unsupported.
+
+### Signal names, passive processes and choices
+
+The [statement validator](LeanVHDL/ResolvedCore/Semantic/Behavior/Validate.lean)
+checks static names for sensitivity lists and signal parameters. In
+`wait on bus_value(i)`, a variable `i` could change which signal the name
+denotes. A static constant index identifies a fixed signal. The same
+predicate checks signal actuals during overload resolution and validation.
+
+An entity process must be passive. The checker visits both arms of a
+branch, loop bodies and every case alternative, including unreachable
+code. It follows calls by subprogram ID and stops revisiting a procedure
+already on that call path. An assignment hidden inside a procedure still
+makes the calling process active. An unavailable body prevents the checker
+from establishing passivity.
+
+For a discrete `case`, the validator compares explicit choice intervals
+with the locally static selector domain before accounting for `others`.
+This catches an out-of-range choice even with a default alternative.
+The array form requires one dimension and a character element type.
+
 For a one-dimensional array, a positional prefix can precede a final
 `others` association. Analysis checks the count and disallows mixing that
 prefix with explicit index choices. [Evaluation](LeanVHDL/ResolvedCore/Semantic/Concurrent/Evaluate.lean)
 starts at the declared left bound and fills the remaining positions.
 Thus `('1', others => '0')` sets the sign bit of a descending signed
 vector. The same code sets the first element of an ascending array.
+
+### Bounds during analysis and execution
+
+A slice direction that contradicts a known prefix direction is an error
+in ordinary analysis. Other checks depend on execution. For instance,
+an out-of-range index in an unreachable branch never selects an element.
+`Semantic.Concurrent.analyzeFilesWithBounds files true` enables the
+additional [bounds checks](LeanVHDL/ResolvedCore/Semantic/Validate.lean)
+used by the CLI's `--strict-bounds` mode. The validator uses the actual
+array constraint for known indices, checks the endpoints of non-null
+slices, compares known array lengths and checks integer exponents.
+Unknown bounds still require runtime checks. The ordinary entry point
+passes `false`. A [CLI regression](LeanVHDLTest/Simulation/CommandLine.lean)
+runs the same dead branch under both policies.
+
+Universal integer expressions use the range defined in the embedded
+`STANDARD`. The analyzer checks the operands before it can fold a
+comparison to a Boolean. If a universal interpretation fails it still
+tries declared operators. When none matches, a literal overflow keeps
+its source location.
 
 ## Instance construction and drivers
 

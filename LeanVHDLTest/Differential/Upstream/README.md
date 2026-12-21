@@ -64,9 +64,12 @@ These are historical VHDL-93 tests. Both tools use VHDL-2008 in this
 experiment. The 182 file producer/consumer cases need an ordered working
 directory, so the driver limits them to analysis. It also stops after
 analysis for the 1,472 expected analyzer errors. To check acceptance,
-LeanVHDL requests an absent top and GHDL uses `-s`. The GHDL analysis
-flags include `-Werror=runtime-error`. A deferred constraint check can
-therefore appear as an analysis disagreement.
+LeanVHDL requests an absent top and GHDL uses `-s`. The execution driver
+uses `--strict-bounds` in LeanVHDL and `-Werror=runtime-error` in GHDL.
+These settings promote provable runtime failures to analysis errors.
+Rerun an unexpected rejection without those options before treating it
+as a language legality rule. The [small analysis cases](../../Upstream/Analysis.lean)
+run with the same policy in `lake test` and `lake exe ghdl_tests`.
 
 [IEEE](IEEE.lean) extracts each of the 172 named `run` branches in
 `numeric_std_tb1` through `numeric_std_tb5`. It keeps the declarations

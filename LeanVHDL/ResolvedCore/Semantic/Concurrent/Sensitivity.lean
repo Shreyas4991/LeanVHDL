@@ -29,15 +29,8 @@ private def signalObject (library : Library) (expression : Expr) : Bool :=
     | some (.object object) => object.class_ == .signal || object.parameterClass == some .signal
     | _ => false
 
-/-- A name whose selected leaves can be fixed before simulation begins. -/
-def staticName : Nat → Expr → Bool
-  | 0, _ => false
-  | fuel+1, expression => match expression.term with
-    | .reference _ => true
-    | .checkSubtype _ value | .field value _ => staticName fuel value
-    | .index value indices => staticName fuel value && indices.all (·.staticness != .dynamic)
-    | .slice value range => staticName fuel value && range.left.staticness != .dynamic && range.right.staticness != .dynamic
-    | _ => false
+/-- Retain the public name for clients of the concurrent analyzer. -/
+abbrev staticName := Semantic.staticName
 
 /-- LRM 10.2: retain the longest static signal names, including selectors of a
 non-static name. Function bodies are not an implicit concurrent-call sensitivity. -/

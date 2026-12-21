@@ -76,6 +76,28 @@ private def validateResolution (library : Library) : Nat → TypeId → Resoluti
         let some (_,sid) := members.find? (fun (id,_) => id == field) | errorAt {} .invalidCore "resolved field not in record"
         validateResolution library fuel (← getSubtype library sid).base child
 
+/-- Retrieve dimensions without guessing an unconstrained formal's bounds. -/
+private def arrayRanges (library : Library) (expr : Expr) : List (Option DiscreteRange) :=
+  match (attributeSubtype library (.value expr)).map Subtype.constraint with
+  | some (.array ranges) => ranges
+  | _ => []
+
+/-- A statically known index can be checked against the actual array
+constraint, which may be narrower than the declared index subtype. -/
+private def checkIndex (library : Library) (bounds : DiscreteRange) (index : Expr) : Result Unit := do
+  if let some value := staticValue library index then
+    unless valueFits library {base := index.type, constraint := .scalar bounds} value do
+      errorAt index.origin .typeMismatch "static array index outside its bounds"
+
+/-- Strict analysis promotes a provable array length mismatch. An unknown
+length stays a runtime check, as do dimensions of unconstrained formals. -/
+private def checkLengths (library : Library) (target : Subtype) (value : Expr) : Result Unit := do
+  let .array ranges := target.constraint | return
+  for dest in ranges, src in arrayRanges library value do
+    if let (some a, some b) := (dest, src) then
+      if let (some m, some n) := (rangeLength library a, rangeLength library b) then
+        if m != n then errorAt value.origin .typeMismatch s!"array length {n} does not match target length {m}"
+
 /-- Reference and typing validation of resolved expressions, independent of source parsing. -/
 def validateExpression (library : Library) : Nat → Expr → Result Unit
   | 0, expr => errorAt expr.origin .invalidCore "expression exceeds validation depth"
@@ -100,6 +122,8 @@ def validateExpression (library : Library) : Nat → Expr → Result Unit
           require ((← getSubtype library formal.subtype).base == actual.type) "call actual/formal nominal type mismatch" actual.origin
           if formal.class_ == .signal && formal.mode == .in_ && isImplicitSignal actual then
             continue
+          if formal.class_ == .signal && !staticName 1024 actual then
+            errorAt actual.origin .typeMismatch "a signal actual must be a static signal name"
           if [.signal, .variable, .file].contains formal.class_ then
             let some id := denotedObject actual | errorAt actual.origin .invalidCore "signal actual is not a name"
             let .object object ← getBinding library id | errorAt actual.origin .invalidCore "signal actual is not an object"
@@ -108,6 +132,16 @@ def validateExpression (library : Library) : Nat → Expr → Result Unit
         require (["+", "-", "*", "/", "mod", "rem", "abs", "**", "=", "/=", "<", "<=", ">", ">="].contains op &&
           ([Builtin.universalInteger, Builtin.universalReal].contains expr.type || (expr.type == Builtin.boolean && ["=", "/=", "<", "<=", ">", ">="].contains op)) && !args.isEmpty && args.length ≤ 2 &&
           args.all (fun a => [Builtin.universalInteger, Builtin.universalReal].contains a.type)) "invalid universal primitive call" expr.origin
+      if library.strictBounds && integral library expr.type then
+        let op := match callee with
+          | .primitive op => some op
+          | .declaration id => match library.bindings[id.index]?.join with
+            | some (.callable sig) => sig.primitive
+            | _ => none
+        if op == some "**" then
+          if let some exponent := args[1]? then
+            if let some n := staticValue library exponent >>= rank? then
+              if n < 0 then errorAt exponent.origin .typeMismatch "integer exponent must be nonnegative"
       if let .primitive op := callee then
         require (primitiveSignature library op (args.map (·.type)) expr.type) "universal primitive signature mismatch" expr.origin
     | .dereference base =>
@@ -126,6 +160,9 @@ def validateExpression (library : Library) : Nat → Expr → Result Unit
       for (sid,index) in dimensions.zip indices do
         validateExpression library fuel index
         require ((← getSubtype library sid).base == index.type) "array index/type mismatch" index.origin
+      if library.strictBounds then
+        for bounds in arrayRanges library base, index in indices do
+          if let some range := bounds then checkIndex library range index
     | .slice base range =>
       validateExpression library fuel base
       let .array indices _ := (← getType library base.type).shape | errorAt expr.origin .invalidCore "slice of non-array"
@@ -133,6 +170,13 @@ def validateExpression (library : Library) : Nat → Expr → Result Unit
       validateExpression library fuel range.left
       validateExpression library fuel range.right
       require (range.left.type == range.right.type && range.left.type == (← getSubtype library indices[0]!).base) "slice bound/type mismatch" expr.origin
+      if let [some bounds] := arrayRanges library base then
+        if bounds.directionOf.isNone && range.directionOf.isNone && bounds.direction != range.direction then
+          errorAt expr.origin .typeMismatch "slice direction differs from the array direction"
+        -- The bounds of a null slice need not belong to the prefix range.
+        if library.strictBounds && (rangeLength library range).any (· > 0) then
+          checkIndex library bounds range.left
+          checkIndex library bounds range.right
     | .aggregate items =>
       match type.shape with
       | .record fields =>
@@ -159,7 +203,9 @@ def validateExpression (library : Library) : Nat → Expr → Result Unit
       | _ => errorAt expr.origin .invalidCore "aggregate has a scalar type"
     | .qualify sid value | .checkSubtype sid value =>
       validateExpression library fuel value
-      require ((← getSubtype library sid).base == expr.type && value.type == expr.type) "qualification/type mismatch" expr.origin
+      let target ← getSubtype library sid
+      require (target.base == expr.type && value.type == expr.type) "qualification/type mismatch" expr.origin
+      if library.strictBounds then checkLengths library target value
     | .convert target value =>
       validateExpression library fuel value
       require (target == expr.type) "conversion target mismatch" expr.origin
