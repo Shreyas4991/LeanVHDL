@@ -482,9 +482,24 @@ are allowed. A slice must follow its own prefix's direction. The
 [pipeline](CompilationPipeline.md#reading-and-updating-local-arrays)
 explains the representation and when checks run.
 
-This step leaves multidimensional aggregate construction, general
-runtime-dependent bounds, record field updates and composite signal
-routing for later work.
+### Local records
+
+The [packet buffer](LeanVHDLTest/Examples/LeanFiles/Records/PacketBuffer.lean)
+stores a header and payload at each of two addresses. At 25 ns,
+`slots(address).info.valid := '0'` clears one bit. The tag and payload
+still read back as 2 and `1010`. At 35 ns the second slot still has a
+valid entry.
+
+Local records support whole-value assignment, equality, positional and
+named aggregates, grouped choices, `others`, field reads and nested writes.
+Functions can return records. Procedures can receive records or selected
+fields. A write through an `out` parameter retains its original destination
+across a wait. The [pipeline](CompilationPipeline.md#record-fields-and-mixed-selections)
+explains how field identities and subtype checks survive these operations.
+
+The example exposes the fields through scalar and vector signals.
+General composite signal routing and display, multidimensional aggregate
+construction and runtime-dependent bounds remain open.
 
 ### Function execution
 
@@ -864,6 +879,7 @@ use the corresponding function.
 | [Comparison](LeanVHDLTest/Simulation/Comparison.lean) | `LeanVHDLTest.ComparisonTests.run` | Delta-only pulses, synthetic VCD data and timed comparison rules |
 | [Messages](LeanVHDLTest/Simulation/Messages.lean) | `LeanVHDLTest.MessageTests.run` | Assertions, reports, source locations, threshold stops and wait predicates |
 | [Termination](LeanVHDLTest/Simulation/Termination.lean) | `LeanVHDLTest.TerminationTests.run` | STD.ENV overloads, process isolation, pending events and final delta |
+| [Records](LeanVHDLTest/Simulation/Records.lean) | `LeanVHDLTest.RecordTests.run` | Record aggregates, fields, nested updates, subprogram calls and packet buffer readback |
 | [Arrays](LeanVHDLTest/Simulation/Arrays.lean) | `LeanVHDLTest.ArrayTests.run` | Matrix indexing, nested arrays, static slices, copy-back, bounds and scratchpad readback |
 | [Sequential](LeanVHDLTest/Simulation/Sequential.lean) | `LeanVHDLTest.SequentialTests.run` | Local state, case choices, functions, procedures, loops and copy-back |
 | [Viewer](LeanVHDLTest/Simulation/Viewer.lean) | `LeanVHDLTest.ViewerTests.run` | Cursors, hidden deltas, hierarchy and source locations |
@@ -947,11 +963,13 @@ lake exe ghdl_tests
 | [`lake exe ghdl_tests behavior`](LeanVHDLTest/Differential/Behavior.lean) | Acceptance of processes and subprograms |
 | [`lake exe ghdl_tests concurrent`](LeanVHDLTest/Differential/Hierarchy.lean) | Acceptance and hierarchy counts |
 | [`lake exe ghdl_tests netlist`](LeanVHDLTest/Differential/Netlist.lean) | Settled output vectors from the CLI and a GHDL testbench |
-| [`lake exe ghdl_tests timed`](LeanVHDLTest/Differential/Timed.lean) | Settled initial values and physical transitions on every signal in 16 testbenches |
+| [`lake exe ghdl_tests timed`](LeanVHDLTest/Differential/Timed.lean) | Settled initial values and physical transitions on every signal in 17 testbenches |
 
-The `audit` command runs 17 [local array simulations](LeanVHDLTest/Simulation/Arrays.lean)
-under the ordinary bounds policy. A negative case must reach execution.
-The `timed` command checks all five signals in the scratchpad against GHDL.
+The `audit` command runs 17 [array simulations](LeanVHDLTest/Simulation/Arrays.lean)
+and 24 [record cases](LeanVHDLTest/Simulation/Records.lean) with ordinary
+bounds checks. The record tests distinguish analysis errors from runtime
+failures. The `timed` command compares all five scratchpad signals and
+all eight packet buffer signals with GHDL.
 
 The [boundary audit](VHDL2008StandardVsGHDL.md#boundary-audit) contains
 45 designs. It checks 15 small native examples, four timing controls,

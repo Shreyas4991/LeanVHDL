@@ -244,7 +244,7 @@ private def statements (read : CompileRead) (ctx : Context) :
 has no constraint. Nonlocal bounds are specialized by the elaborator. -/
 private def boundAttribute (ctx : Context) (base : Expr) (name : String) (e : Expr) :
     Result Value := do
-  let some subtype := (denotedObject base).bind (ctx.objects.lookup ·)
+  let some subtype := valueBounds? ctx base
     | return ← Concurrent.evaluate ctx.kernel.design ctx.owner e
   let dimension ← match e.term with
     | .attribute_ _ _ [arg] =>
@@ -324,9 +324,10 @@ private def expression (ctx : Context) :
     let design := ctx.kernel.design
     let owner := ctx.owner
     let library := design.program.behavior.library
-    let arrayType := library.types[e.type.index]?.any fun t => t.shape matches .array ..
-    unless scalar library e.type || arrayType || isLine library e.type do
-      errorAt e.origin .unsupported "expected a scalar or array expression"
+    let shape := library.types[e.type.index]?.map NominalType.shape
+    let composite := shape.any fun t => t matches .array .. | .record ..
+    unless scalar library e.type || composite || isLine library e.type do
+      errorAt e.origin .unsupported "expected a scalar, array or record expression"
     match e.term with
     | .literal value => return fun _ _ => pure value
     | .reference id =>
@@ -350,14 +351,16 @@ private def expression (ctx : Context) :
         let value ← load snapshot locals
         if value == .null_ then errorAt e.origin .typeMismatch "dereference of a null LINE"
         return value
-    | .index base _ | .slice base _ =>
-      let some subtype := valueBounds? ctx base | return ← readSignal ctx e
+    | .field base _ | .index base _ | .slice base _ =>
+      if let some id := denotedObject base then
+        if let some (.object obj) := library.bindings[id.index]?.join then
+          if obj.parameterClass.getD obj.class_ == .signal then return ← readSignal ctx e
       let load ← expression ctx fuel base
-      let select ← arrayStep (fun c => expression c fuel) ctx subtype e
+      let select ← selectionStep (fun c => expression c fuel) ctx e
       return fun snapshot locals => do
-        let array ← load snapshot locals
+        let value ← load snapshot locals
         let step ← select snapshot locals
-        liftM <| step.select array e.origin
+        liftM <| step.select value e.origin
     | .attribute_ (.subtype _) "image" [arg] =>
       let read ← expression ctx fuel arg
       return fun snapshot locals => do
@@ -371,7 +374,7 @@ private def expression (ctx : Context) :
       -- A function result passed to an unconstrained formal can acquire
       -- its length only at run time. No direction or origin is needed.
       if name == "length" && ((base.term matches .dereference _) ||
-          ((denotedObject base).bind (ctx.objects.lookup ·)).any (·.indices.isEmpty)) then
+          (valueBounds? ctx base).any (·.indices.isEmpty)) then
         let load ← expression ctx fuel base
         return fun snapshot locals => do
           let .array items ← load snapshot locals
@@ -389,6 +392,15 @@ private def expression (ctx : Context) :
       let source ← observe ctx fuel base
       return ← historyAttribute source.slots source.assemble name e.origin
     | .aggregate items =>
+      -- Analysis orders record associations by field and expands each
+      -- choice. Evaluate the expression separately for each field (§9.3.3.2).
+      if let some (.record _) := shape then
+        let reads ← items.mapM (fun item => expression ctx fuel item.value)
+        let subtype ← Concurrent.specialize design owner (e.subtype.getD library.types[e.type.index]!.firstSubtype)
+        return fun snapshot locals => do
+          let value := Value.record (← reads.mapM (· snapshot locals))
+          checkValue ctx subtype e.origin value
+          return value
       if items.all (·.choices.isEmpty) then
         let reads ← items.mapM (fun item => expression ctx fuel item.value)
         return fun snapshot locals => do return .array (← reads.mapM (· snapshot locals))

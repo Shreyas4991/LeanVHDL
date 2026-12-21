@@ -36,7 +36,6 @@ import LeanVHDL.ResolvedCore.SourceView
 import LeanVHDL.ResolvedCore.Units
 import LeanVHDL.ResolvedCore.Validate
 import LeanVHDL.Simulation
-import LeanVHDL.Simulation.Arrays
 import LeanVHDL.Simulation.Basic
 import LeanVHDL.Simulation.Bindings
 import LeanVHDL.Simulation.Execute
@@ -47,6 +46,7 @@ import LeanVHDL.Simulation.Network
 import LeanVHDL.Simulation.Process
 import LeanVHDL.Simulation.Projection
 import LeanVHDL.Simulation.Scheduler
+import LeanVHDL.Simulation.Selections
 import LeanVHDL.Simulation.TextIO.Codec
 import LeanVHDL.Simulation.TextIO.Compile
 import LeanVHDL.Simulation.Vcd

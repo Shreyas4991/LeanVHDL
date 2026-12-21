@@ -4,7 +4,7 @@ SPDX-License-Identifier: GPL-3.0-only
 Authors: LeanVHDL Contributors
 -/
 
-import LeanVHDL.Simulation.Arrays
+import LeanVHDL.Simulation.Selections
 import LeanVHDL.Simulation.History
 
 /-!
@@ -133,8 +133,9 @@ def checkValue (ctx : Context) (subtype : Concurrent.SubtypeInstance) (origin : 
 uses the root object's bounds. A slice has its own range and an indexed
 array of arrays has the element subtype. Signal reads use live slots. -/
 def valueBounds? (ctx : Context) (base : Expr) : Option Concurrent.SubtypeInstance := do
-  let id ← denotedObject base
   let design := ctx.kernel.design
+  let some id := denotedObject base
+    | (Concurrent.inferExpressionSubtype design ctx.owner base).toOption
   if let some localType := ctx.objects.lookup id then
     if let .reference _ := base.term then return localType
   else
@@ -142,41 +143,46 @@ def valueBounds? (ctx : Context) (base : Expr) : Option Concurrent.SubtypeInstan
     guard ([ObjectClass.constant, .generic_].contains obj.class_)
   (Concurrent.inferExpressionSubtype design ctx.owner base).toOption
 
-/-- Bind an index expression once, then evaluate it whenever execution
-reaches this access. Slice endpoints are static, but a bounds error in
-an unexecuted statement must not stop ordinary simulation. -/
-def arrayStep (read : CompileRead) (ctx : Context) (source : Concurrent.SubtypeInstance)
-    (e : Expr) : Compile (Snapshot → Locals → Runtime ArrayStep) := do
+/-- Field positions depend only on the prefix type. Index values depend
+on the current activation. Even for a static slice, defer endpoint checks
+until execution reaches the access. -/
+def selectionStep (read : CompileRead) (ctx : Context) (e : Expr) :
+    Compile (Snapshot → Locals → Runtime SelectionStep) := do
   match e.term with
-  | .index _ indices =>
+  | .field base field =>
+    let step ← SelectionStep.recordField ctx.kernel.design.program.behavior.library base.type field e.origin
+    return fun _ _ => pure step
+  | .index base indices =>
+    let some source := valueBounds? ctx base
+      | errorAt base.origin .unsupported "array prefix has no concrete bounds"
     let readers ← indices.mapM fun index => do return (← read ctx index, index.origin)
     return fun snapshot locals => do
       let values ← readers.mapM fun (load, site) => do return (← load snapshot locals, site)
-      liftM <| ArrayStep.index source.indices values e.origin
-  | .slice _ range =>
+      liftM <| SelectionStep.index source.indices values e.origin
+  | .slice base range =>
+    let some source := valueBounds? ctx base
+      | errorAt base.origin .unsupported "slice prefix has no concrete bounds"
     let [bounds] := source.indices | errorAt e.origin .unsupported "expected a constrained vector"
     if range.left.staticness == .dynamic || range.right.staticness == .dynamic then
       errorAt e.origin .unsupported "variable slices require static bounds"
     let slice ← Concurrent.evaluateBounds ctx.kernel.design ctx.owner range
-    return fun _ _ => liftM <| ArrayStep.span bounds slice e.origin
-  | _ => errorAt e.origin .invalidCore "expected an array selection"
+    return fun _ _ => liftM <| SelectionStep.span bounds slice e.origin
+  | _ => errorAt e.origin .invalidCore "expected a field, element or slice"
 
 /-- Capture variable indices in prefix order, before a procedure can wait.
 Each step uses its immediate prefix's subtype. -/
 private def targetPath (read : CompileRead) (ctx : Context) :
-    Nat → Expr → Compile (Snapshot → Locals → Runtime (List ArrayStep))
+    Nat → Expr → Compile (Snapshot → Locals → Runtime (List SelectionStep))
   | 0, e => errorAt e.origin .unsupported "variable selection exceeds depth limit"
   | fuel + 1, e => do
     match e.term with
     | .reference _ => return fun _ _ => pure []
-    | .index base _ | .slice base _ =>
+    | .field base _ | .index base _ | .slice base _ =>
       let path ← targetPath read ctx fuel base
-      let some subtype := valueBounds? ctx base
-        | errorAt base.origin .unsupported "array target has no concrete bounds"
-      let step ← arrayStep read ctx subtype e
+      let step ← selectionStep read ctx e
       return fun snapshot locals => do
         return (← path snapshot locals) ++ [← step snapshot locals]
-    | _ => errorAt e.origin .unsupported "expected a variable, array element or slice"
+    | _ => errorAt e.origin .unsupported "expected a variable, field, array element or slice"
 
 /-- Replace a local value or one of its subelements. Keep its frame position
 so popping a procedure frame preserves writes to enclosing variables. -/
@@ -190,7 +196,7 @@ def variableTarget (read : CompileRead) (ctx : Context) (e : Expr) : Compile Tar
     let path ← capture snapshot locals
     return fun replacement current => do
       let some old := current.lookup id | errorAt e.origin .invalidCore "unbound variable"
-      let value ← ArrayStep.update e.origin replacement path old
+      let value ← SelectionStep.update e.origin replacement path old
       checkValue ctx subtype e.origin value
       return current.map fun (key, previous) => (key, if key == id then value else previous)
 

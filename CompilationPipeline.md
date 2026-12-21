@@ -888,7 +888,7 @@ variable from the current frame. Constants and generics use elaborated
 values. Signal reads use the live driver network. All three can have the
 same VHDL array type, so the object class determines where to read.
 
-The [array selection code](LeanVHDL/Simulation/Arrays.lean) works in
+The [selection code](LeanVHDL/Simulation/Selections.lean) works in
 declaration order. For an ascending range the offset is the index rank
 minus the left rank. For a descending range the subtraction reverses.
 Ranks let integer and enumeration indices use the same calculation.
@@ -921,6 +921,42 @@ A vector expression passed to an unconstrained function parameter may
 have no static bounds. Its `'length` comes from the actual value at each
 call, including an empty array. Length alone cannot supply an index
 origin, direction or multidimensional shape.
+
+### Record fields and mixed selections
+
+A record type owns a scope for its fields. A variable named `tag` in a
+process has no bearing on the meaning of `p.info.tag`. The
+[analyzer](LeanVHDL/ResolvedCore/Semantic/Analyze.lean) resolves the
+prefix first and looks up the field on its record type. Each `.field`
+expression stores the field declaration ID and the selected subtype.
+The same prefix is retained for attributes, including `rows(i).data'length`
+and `rows(i).data'range`. The range belongs to `data`.
+
+Analysis assigns a named aggregate's expressions to fields, diagnoses
+missing and duplicate associations, then puts the items in declaration
+order. A group of choices can share an expression if their fields have
+the same base type. Each field retains its own subtype. For example, an
+`others` choice can supply both a `natural` and a `positive` field. A
+value of zero fits only the first field. The compiler emits one reader
+per associated field and checks the resulting value against the concrete
+record subtype.
+
+During process compilation, [`SelectionStep.recordField`](LeanVHDL/Simulation/Selections.lean)
+translates the declaration ID into a field position. The
+[packet buffer](LeanVHDLTest/Examples/LeanFiles/Records/PacketBuffer.lean)
+stores an array of records in a process variable. Its assignment
+`slots(address).info.valid := '0'` proceeds in three steps.
+
+1. Evaluate `address` in the current activation and locate the array element.
+2. Select the positions of `info` and then `valid` within their respective records.
+3. Replace `valid`, rebuild the header and packet, then replace the array
+   element. Check the reconstructed value before updating the local frame.
+
+The same path representation serves reads, variable assignments and
+procedure outputs. In the [copy-back test](LeanVHDLTest/Simulation/Records.lean),
+a procedure waits, writes a sibling field and changes the index. The
+destination retains its original index. Applying that path to the
+current array on return preserves the sibling field.
 
 ## Execution and suspension
 
@@ -970,7 +1006,8 @@ ID would leave the body's reference unbound.
 2. For each writable variable actual, prepare a destination in the caller.
    For `p(v(i))`, the selected position is fixed on entry. A change to `i`
    during the call cannot redirect the result. Supported targets include
-   a whole variable, an indexed element and a static slice.
+   a whole variable, a field, an indexed element, a static slice and
+   combinations of these selections.
 3. Bind signal inputs to observations and writable signal parameters to
    the selected signal leaves. This preserves signal identity, including
    activity and events. A write uses the calling process's drivers.

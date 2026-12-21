@@ -6,6 +6,7 @@ Authors: LeanVHDL Contributors
 
 import LeanVHDLTest.Differential.Numeric
 import LeanVHDLTest.Simulation.Arrays
+import LeanVHDLTest.Simulation.Records
 import LeanVHDLTest.Standard.Conformance
 import LeanVHDLTest.Upstream.Semantics
 
@@ -244,11 +245,36 @@ private def arrays (version : String) : IO Unit := do
         else throw (IO.userError (describe result))
   IO.println s!"Checked {ArrayTests.cases.length} local array simulations."
 
+/-- Compare analysis rejections, runtime bounds errors and completion
+reports separately. The record fixtures use ordinary warning settings. -/
+private def records : IO Unit := do
+  for test in RecordTests.cases do
+    withDesign test.label test.source fun dir => do
+      RecordTests.check test
+      let analysis ← analyze dir
+      if let .reject _ := test.expected then
+        if ← accepted analysis then throw (IO.userError "GHDL accepted an invalid record")
+        return
+      unless analysis.exitCode == 0 do throw (IO.userError (describe analysis))
+      let result ← ghdl dir #["--elab-run", "--std=08", "bench", "--assert-level=error"]
+      if let .bounds := test.expected then
+        let log := result.stdout ++ result.stderr
+        unless result.exitCode == 1 && log.contains "bound check failure at fixture.vhdl:" &&
+            !log.contains "GHDL Bug occurred" do
+          throw (IO.userError (describe result))
+      else
+        let lines := (result.stdout.trimAscii.toString.splitOn "\n")
+        unless result.exitCode == 0 && lines.length == 1 &&
+            lines.all (·.endsWith "(report note): completed") do
+          throw (IO.userError (describe result))
+  IO.println s!"Checked {RecordTests.cases.length} record cases."
+
 /-- Compare the small regressions, controls on both sides of expiry and the
 full operand sweeps. The native expectations must hold before allowing an exception. -/
 def run (version : String) : IO Unit := do
   Conformance.run
   arrays version
+  records
   booleanPrefix version
   Numeric.compareBench version "conditions" LeanVHDLTest.Upstream.Semantics.conditions
     (rowCount := some 1)

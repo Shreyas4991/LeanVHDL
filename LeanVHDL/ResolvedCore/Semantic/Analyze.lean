@@ -543,6 +543,35 @@ private partial def resolveSubtype (point : Names.Point) (tree : CST.Tree) (allo
   if constraint == parent.constraint && resolution == parent.resolution then return baseId
   return ← addSubtype {parent with constraint, resolution, declaration := none}
 
+/-- Resolve an attribute prefix without flattening a selected object name.
+Package members and type marks use declaration lookup. For a record
+field the prefix expression determines the field and its own subtype. -/
+private partial def attributePrefix (point : Names.Point) (tree : CST.Tree) :
+    AnalyzeM (AttributePrefix × SubtypeId) := do
+  let origin ← originAt point tree
+  let parts := tree.children.takeWhile fun
+    | .token t => t.text != "'"
+    | _ => true
+  let head := CST.Tree.node .name parts
+  let saved ← get
+  let candidates ← try resolvedNames point head catch errors =>
+    unless parts.any (fun child => child.kind? == some .selectedName) do throw errors
+    set saved
+    let field ← resolveExpr point head
+    unless (denotedObject field).isSome do
+      fail origin .typeMismatch "attribute prefix must denote an object"
+    let some sid := field.subtype | fail origin .typeMismatch "attribute prefix has no subtype"
+    return (.value field, sid)
+  let [id] := candidates | fail origin .ambiguous "attribute prefix is not unique"
+  match ← resolveDecl id with
+  | .subtype sid => return (.subtype sid, sid)
+  | .object obj =>
+    let value : Expr := {
+      type := (← subtype obj.subtype).base, subtype := some obj.subtype,
+      term := .reference id, origin}
+    return (.value value, obj.subtype)
+  | _ => fail origin .typeMismatch "attribute prefix must be an object or subtype"
+
 private partial def resolveRange (point : Names.Point) (tree : CST.Tree) (expected : Option TypeId) : AnalyzeM DiscreteRange := do
   let origin ← originAt point tree
   -- An explicit subtype indication such as INTEGER RANGE 7 DOWNTO 2
@@ -569,12 +598,7 @@ private partial def resolveRange (point : Names.Point) (tree : CST.Tree) (expect
       let attributeTokens := tokens.dropWhile (·.text != "'") |>.drop 1
       let name := attributeTokens.head?.map (·.canonical) |>.getD ""
       if !["range", "reverse_range"].contains name then fail origin .typeMismatch "expected a range attribute"
-      let prefixTree := CST.Tree.node .name ((tokens.takeWhile (·.text != "'")).map CST.Tree.token)
-      let [id] ← resolvedNames point prefixTree | fail origin .ambiguous "range prefix is not unique"
-      let binding ← resolveDecl id
-      let sid ← match binding with
-        | .subtype sid => pure sid | .object object => pure object.subtype
-        | _ => fail origin .typeMismatch "range prefix must denote an object or subtype"
+      let (base, sid) ← attributePrefix point attrTree
       let context ← subtype sid
       let range ← match context.constraint with
         | .scalar range => pure range
@@ -590,12 +614,13 @@ private partial def resolveRange (point : Names.Point) (tree : CST.Tree) (expect
             | _ => fail origin .typeMismatch "range attribute has too many dimensions"
           if let some (some range) := ranges[dimension]? then pure range
           else do
-            let .object obj := binding | fail origin .typeMismatch "unconstrained subtype has no bounds"
+            let .value base := base | fail origin .typeMismatch "unconstrained subtype has no bounds"
+            let .reference id := base.term | fail origin .unsupported "unconstrained field requires actual bounds"
+            let .object obj ← resolveDecl id | fail origin .invalidCore "expected a formal object"
             let .array [index] _ ← shape context.base
               | fail origin .unsupported "dynamic RANGE requires a one-dimensional array"
             unless dimension == 0 && obj.class_ == .parameter do
               fail origin .unsupported "range attribute awaits constrained bounds or has an invalid dimension"
-            let base : Expr := {type := context.base, subtype := some sid, term := .reference id, origin}
             let type := (← subtype index).base
             let bound := fun attr => ({
               type, term := .attribute_ (.value base) attr [], staticness := .dynamic, origin } : Expr)
@@ -1155,7 +1180,13 @@ private partial def resolveAggregate (point : Names.Point) (tree : CST.Tree) (ex
         let some field := fields[position]? | fail origin .typeMismatch "too many record aggregate elements"
         position := position+1
         pure [field]
-      if selected.isEmpty then fail origin .typeMismatch "empty or redundant aggregate choice"
+      let (_, firstType) :: rest := selected | fail origin .typeMismatch "empty or redundant aggregate choice"
+      -- One expression can cover several fields of the same type. Each
+      -- field still imposes its own subtype constraint (§9.3.3.2).
+      let common := (← subtype firstType).base
+      for (_, fieldType) in rest do
+        unless (← subtype fieldType).base == common do
+          fail origin .typeMismatch "record choices must select fields of the same type"
       let some valueTree := expressions.getLast? | fail origin .unsupported "missing aggregate value"
       for (field, fieldType) in selected do
         if used.contains field then fail origin .typeMismatch "record field is associated twice"
@@ -1286,15 +1317,7 @@ private partial def resolveAttribute (point : Names.Point) (tree : CST.Tree) (_e
     return {
       type := Builtin.integer, subtype := some (← first Builtin.integer)
       term := .attribute_ (.value designated) name [], staticness := .dynamic, origin }
-  let [id] ← resolvedNames point (.node .name (before.map CST.Tree.token)) | fail origin .ambiguous "attribute prefix is not unique"
-  let binding ← resolveDecl id
-  let prefixDecl ← declaration id
-  let (base, sid) ← match binding with
-    | .subtype sid => pure (AttributePrefix.subtype sid, sid)
-    | .object object => pure (AttributePrefix.value {
-        type := (← subtype object.subtype).base, subtype := some object.subtype,
-        term := .reference id, origin}, object.subtype)
-    | _ => fail origin .typeMismatch "attribute prefix must be an object or subtype"
+  let (base, sid) ← attributePrefix point tree
   let context ← subtype sid
   let mut args := []
   let mut staticness := Staticness.local
@@ -1308,11 +1331,14 @@ private partial def resolveAttribute (point : Names.Point) (tree : CST.Tree) (_e
         if n < 1 || n > dimensions.length then fail origin .typeMismatch "array attribute dimension out of range"
         pure (n.toNat-1)
       else pure 0
-      staticness := match context.constraint with
-        | .array ranges => match ranges[dimension]?.join with
-          | some range => range.left.staticness.join range.right.staticness
-          | none => if let .object object := binding then if object.class_ == .generic_ || prefixDecl.kind == .port then .global else .dynamic else .dynamic
-        | _ => .dynamic
+      if let .array ranges := context.constraint then
+        if let some range := ranges[dimension]?.join then
+          staticness := range.left.staticness.join range.right.staticness
+        else
+          staticness := .dynamic
+          if let .value {term := .reference id, ..} := base then
+            if [.port, .generic_].contains (← declaration id).kind then staticness := .global
+      else staticness := .dynamic
       let indexType := (← subtype dimensions[dimension]!).base
       pure (if name == "length" then Builtin.integer else if name == "ascending" then Builtin.boolean else indexType)
     | _ =>
@@ -1320,7 +1346,7 @@ private partial def resolveAttribute (point : Names.Point) (tree : CST.Tree) (_e
       staticness := match context.constraint with | .scalar r => r.left.staticness.join r.right.staticness | _ => .local
       pure (if name == "ascending" then Builtin.boolean else context.base)
   else if ["pos", "val", "succ", "pred", "leftof", "rightof", "image", "value"].contains name then do
-    let .subtype _ := binding | fail origin .typeMismatch "function attribute requires a subtype prefix"
+    let .subtype _ := base | fail origin .typeMismatch "function attribute requires a subtype prefix"
     if !scalar (← lib) context.base || (!["image", "value"].contains name && !discrete (← lib) context.base) then
       fail origin .typeMismatch "function attribute has an invalid prefix type"
     let [tree] := trees | fail origin .typeMismatch "function attribute requires one argument"

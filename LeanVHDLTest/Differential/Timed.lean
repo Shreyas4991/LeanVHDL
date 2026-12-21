@@ -13,6 +13,7 @@ import LeanVHDLTest.Examples.LeanFiles.Delay.Inertial
 import LeanVHDLTest.Examples.LeanFiles.Delay.Rejection
 import LeanVHDLTest.Examples.LeanFiles.Delay.Transport
 import LeanVHDLTest.Examples.LeanFiles.DeltaChain
+import LeanVHDLTest.Examples.LeanFiles.Records.PacketBuffer
 import LeanVHDLTest.Examples.LeanFiles.Register
 import LeanVHDLTest.Examples.LeanFiles.Scheduling.Attributes
 import LeanVHDLTest.Examples.LeanFiles.Scheduling.Glitch
@@ -61,6 +62,7 @@ private def cases : List Bench := [
   {label := "attributes", source := Scheduling.Attributes.source},
   {label := "postponed", source := Scheduling.Postponed.source},
   {label := "postponed edge", source := Scheduling.Postponed.edge},
+  {label := "packet buffer", source := Records.PacketBuffer.source},
   {label := "scratchpad", source := Arrays.Scratchpad.source},
   {label := "counter", source := Sequential.Counter.source, stopNs := some 50},
   {label := "controller", source := Sequential.Controller.source, stopNs := some 40},
