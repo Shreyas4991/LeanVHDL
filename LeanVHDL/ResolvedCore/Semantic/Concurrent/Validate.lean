@@ -118,6 +118,9 @@ source templates, independently of hierarchy construction. -/
 def validateProgram (program : Program) : Result Unit := do
   let library := program.behavior.library
   Behavior.validateProgram program.behavior
+  for body in program.behavior.bodies do
+    if body.owner matches .process_ _ .all then
+      discard (allSensitivity program.behavior body.scope body.statements)
   require (program.bindingRules.length == library.index.configurationSites.size) "configuration specification coverage mismatch"
   require (program.configurations.size == (library.index.units.toList.filter (·.kind == .configuration)).length) "configuration declaration coverage mismatch"
   for cfg in program.configurations do
@@ -173,6 +176,19 @@ def validateProgram (program : Program) : Result Unit := do
         let interfaceDecl ← if let .configuration id := template.target then
           let some configuration := program.configurations.find? (·.declaration == id) | errorAt statement.origin .invalidCore "instantiated configuration is missing"
           library.names.getDeclaration configuration.entity
+        else if let some binding := template.specialized then do
+          let ⟨component, original, entity, generics, ports⟩ := binding
+          require ((← library.names.getDeclaration original).kind == .entity)
+            "component binding requires an entity" statement.origin
+          let some interfaceScope := (← library.names.getDeclaration entity).memberScope
+            | errorAt statement.origin .invalidCore "missing specialized entity interface"
+          if let some map := generics then validateAssociations library interfaceScope .generic_ map
+          if let some map := ports then validateAssociations library interfaceScope .port map
+          require (library.index.entityBindings.any fun b =>
+            b.component == some component && b.original == original &&
+            b.entity == entity && b.scope == region.scope)
+            "component specialization is missing" statement.origin
+          library.names.getDeclaration component
         else pure declaration
         let some interfaceScope := interfaceDecl.memberScope | errorAt statement.origin .invalidCore "instantiated unit has no interface"
         validateAssociations library interfaceScope .generic_ template.generics
@@ -360,7 +376,9 @@ def validateDesign (design : Design) : Result Unit := do
   for (object,position) in design.objects.toList.zipIdx do
     let declaration ← library.names.getDeclaration object.declaration
     let .object source ← Behavior.binding library object.declaration | errorAt {} .invalidCore "elaborated object has no source binding"
-    require ((design.instances[object.owner.index]?).any (fun owner => owner.objects.contains ⟨position⟩ && owner.scopes.contains declaration.scope)) "object scope/owner mismatch"
+    require ((design.instances[object.owner.index]?).any (fun owner => owner.objects.contains ⟨position⟩ &&
+      (owner.scopes.contains declaration.scope || owner.packages.any (·.1 == declaration.scope) ||
+       (object.owner == design.root && owner.libraryPackages.any (·.1 == declaration.scope))))) "object scope/owner mismatch"
     require (object.class_ == source.class_) "object class differs from declaration"
     validSubtype design design.limits.maxDepth object.subtype
     require (object.subtype.type == typeIdentity design object.owner (library.subtypes[source.subtype.index]!).base) "object has the wrong instance-qualified nominal type"

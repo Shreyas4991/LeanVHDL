@@ -5,7 +5,7 @@ Authors: LeanVHDL Contributors
 -/
 
 import LeanVHDL.ResolvedCore.SourceView
-import LeanVHDL.ResolvedCore.Names
+import LeanVHDL.ResolvedCore.Units
 
 /-!
 # Generic association lists
@@ -77,6 +77,10 @@ def associate (source : Nat) (clause instanceTree : CST.Tree) : Result (List For
       ordered := ordered.set index {formal with actual := some actual}
   return ordered
 
+/-- A header with a map already denotes a concrete declaration. -/
+def uninstantiated (tree : CST.Tree) : Bool :=
+  (View.child? .genericClause tree).isSome && (View.child? .genericMap tree).isNone
+
 /-- Only interface types, packages and subprograms require specialization.
 Ordinary constant generics continue through the existing elaborator. -/
 def requiresBinding (tree : CST.Tree) : Bool :=
@@ -100,5 +104,64 @@ def contents (tree : CST.Tree) : CST.Tree :=
   | .node kind children => .node kind (children.filter fun child =>
       child.kind? != some .genericClause && child.kind? != some .genericMap)
   | other => other
+
+/-- Follow named subtype indications to compare the base declarations in a
+signature. A signature may select an interface type through the candidate
+itself, before generic association supplies a concrete subtype. -/
+private def baseMark (index : Units.Index) (candidate : DeclId) (point : Point)
+    (mark : CST.Tree) : Option DeclId := do
+  let env := index.names
+  let template ← env.declarations[candidate.index]?
+  let parts := mark.tokens.filterMap fun token =>
+    if token.text == "." then none else some (Designator.ofToken token)
+  let mut id ← match parts.reverse with
+    | name :: owner :: _ =>
+      if owner.key == template.name.key then do
+        let [id] ← (env.selectMember candidate name).toOption | none
+        pure id
+      else do
+        let [id] ← (env.resolveSelected point parts).toOption | none
+        pure id
+    | _ => do
+      let [id] ← (env.resolveSelected point parts).toOption | none
+      pure id
+  for _ in [:env.declarations.size] do
+    let d ← env.declarations[id.index]?
+    if d.kind == .type_ then return id
+    guard (d.kind == .subtype_)
+    let some site := index.declarations.find? (·.declaration == id) | return id
+    let some indication := View.child? .subtypeIndication site.tree | return id
+    let name ← (View.children .name indication).getLast?
+    let path := (name.tokens.takeWhile (·.text != "(")).filterMap fun token =>
+      if token.text == "." then none else some (Designator.ofToken token)
+    let [base] ← (env.resolveSelected site.visibleAt path).toOption | none
+    id := base
+  none
+
+/-- Select a template by its original parameter and result profile. The
+actuals following the signature never participate in overload selection. -/
+def matchesSignature (index : Units.Index) (candidate : DeclId) (caller : Point)
+    (signature : CST.Tree) : Bool := Id.run do
+  let some decl := index.names.declarations[candidate.index]? | return false
+  let some scope := decl.memberScope | return false
+  let some spec := index.declarations.find? (·.declaration == candidate) | return false
+  let function := View.hasToken "function" spec.tree
+  if function != View.hasToken "return" signature then return false
+  let mut marks := []
+  for group in View.children .parameterList spec.tree do
+    for formal in View.children .interfaceDecl group do
+      let some ids := View.child? .identifierList formal | return false
+      let some subtype := View.child? .subtypeIndication formal | return false
+      marks := marks ++ List.replicate (View.identifiers ids).length subtype
+  if function then
+    let some subtype := View.child? .subtypeIndication spec.tree | return false
+    marks := marks ++ [subtype]
+  let requested := View.children .name signature
+  if marks.length != requested.length then return false
+  for mark in marks, actual in requested do
+    let some name := (View.children .name mark).getLast? | return false
+    let some required := baseMark index candidate (index.names.point scope) name | return false
+    if baseMark index candidate caller actual != some required then return false
+  return true
 
 end LeanVHDL.ResolvedCore.Generics

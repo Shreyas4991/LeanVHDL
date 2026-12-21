@@ -49,6 +49,9 @@ structure Expr where
   type : TypeId
   subtype : Option SubtypeId := none
   term : Term
+  /-- Caller-selected function or type mark on an output formal. The term
+  retains the inward expression, including any inverse conversion. -/
+  copyOut : Option DeclId := none
   staticness : Staticness := .dynamic
   origin : Origin := {}
   deriving Repr, BEq
@@ -135,6 +138,8 @@ inductive TypeShape where
   | record (fields : List (DeclId × SubtypeId))
   | access (designated : SubtypeId)
   | file (element : SubtypeId)
+  /-- A formal generic type has nominal identity but no concrete representation. -/
+  | interface_
   | incomplete
   deriving Repr, BEq, Inhabited
 
@@ -200,6 +205,8 @@ structure Library where
   /-- Treat statically provable runtime bounds failures as analysis errors.
   By default a check in a conditional branch runs only if execution reaches it. -/
   strictBounds : Bool := false
+  /-- Package comparisons requiring elaborated generic values or bounds. -/
+  pendingMaps : Array Units.GenericCheck := #[]
   /-- Subprograms whose bodies are supplied by a FOREIGN attribute. -/
   foreignBodies : List DeclId := []
   deriving Repr, Inhabited

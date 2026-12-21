@@ -50,18 +50,19 @@ Omit the top for a single entity. For a clock, use
 `trace source (limits := .untilTime (.of 100 .ns))` to include all updates
 through 100 ns. Supply other quoted designs in dependency order with
 `(imports := [device])`. The top entity is inferred from the final source.
+Bind top-level types and values with `(genericMap := some "t => bit, n => 4")`.
 Read one signal with `result.history "clk"` or inspect
 `result.events` for all changes in simulation order. Reports and failed
 assertions appear in `result.messages`. Use `result.hasErrors` to check
 the run even when the configured severity threshold allowed it to continue. -/
 def trace (source : CST.Tree) (top : Option String := none) (limits : Simulation.Limits := {})
-    (imports : List CST.Tree := []) :
+    (imports : List CST.Tree := []) (genericMap : Option String := none) :
     Except String Simulation.Trace := do
   let entity ← resolveTop source top
   let dependencies : List SourceFile := imports.zipIdx.map fun (tree, i) =>
     {name := s!"import {i + 1}", tree}
   let files := dependencies ++ [{name := entity, tree := source}]
-  (Simulation.runFiles files {entity} limits).mapError (SourceFile.formatDiagnostics files entity)
+  (Simulation.runFiles files {entity} limits genericMap).mapError (SourceFile.formatDiagnostics files entity)
 
 /--
 `#eval_vhdl design "11"` evaluates a combinational VHDL design and prints its

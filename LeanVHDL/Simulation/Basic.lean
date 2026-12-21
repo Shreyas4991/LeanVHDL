@@ -53,6 +53,10 @@ structure Limits where
   maxSteps : Nat := 10000
   /-- Maximum instructions a process may execute without suspending. -/
   maxStatements : Nat := 10000
+  /-- Maximum number of nested function invocations in one expression. -/
+  maxFunctionDepth : Nat := 64
+  /-- Maximum number of procedure frames, including suspended callers. -/
+  maxProcedureDepth : Nat := 256
   /-- Stop immediately at this severity or higher. `none` records all messages and continues. -/
   stopSeverity : Option Severity := some .failure
   /-- Records presented to STD.TEXTIO.INPUT in order, without newline separators. -/
@@ -372,6 +376,12 @@ structure TextStreams where
 structure Activation where
   /-- Function depth is bounded even when the instruction budget is large. -/
   depth : Nat := 0
+  /-- Transactions scheduled by this process, shared with nested function calls. -/
+  pending : Pending := {}
+  /-- Final registry, including attributes compiled after a recursive call site. -/
+  implicitSignals : Array ImplicitSignal
+  /-- Call bounds for this activation, including functions in wait conditions. -/
+  limits : Limits
   /-- Updated enclosing variables after an impure call inside an expression. -/
   effects : Option Locals := none
   /-- Number of instructions still allowed before suspension. -/
@@ -413,7 +423,13 @@ abbrev ReadOperand := Snapshot → Locals → Runtime Operand
 abbrev WriteValue := Value → Locals → Result Locals
 
 /-- An output formal and its caller-side destination, retained across waits. -/
-abbrev CopyBack := DeclId × WriteValue
+structure CopyBack where
+  /-- Declaration holding the final value in the callee. -/
+  formal : DeclId
+  /-- Caller address captured when the procedure was invoked. -/
+  write : WriteValue
+  /-- Conversion evaluated at return, after any waits in the procedure. -/
+  convert : Option ReadValue := none
 
 /-- Evaluate actuals in the caller, then initialize the callee in declaration order. -/
 abbrev EnterFrame := Snapshot → Locals → Runtime (Locals × List CopyBack)
@@ -427,7 +443,7 @@ inductive Instruction where
   message and severity only if the assertion fails. -/
   | emit (condition message severity : Option ReadValue) (origin : Origin)
   /-- Schedule transactions on the bound driver at the current time. -/
-  | assign (schedule : Snapshot → Locals → Pending → Runtime Pending)
+  | assign (schedule : Snapshot → Locals → Runtime Unit)
   /-- Update a variable immediately so the following statement sees the new value. -/
   | store (update : Snapshot → Locals → Runtime Locals)
   /-- Choose a statement sequence at execution time. -/
@@ -450,10 +466,10 @@ inductive Instruction where
   | endLoop (scope : ScopeId) (outerSize : Nat) (again : List Instruction)
   /-- Unwind to a named loop, optionally starting its next iteration. -/
   | transfer (scope : ScopeId) (again : Bool) (condition : Option ReadValue)
-  /-- A recursive call reuses the body from the nearest active frame. -/
-  | call (owner : DeclId) (enter : EnterFrame) (body : Option (List Instruction))
+  /-- Prepare a fresh frame, retaining this call site's signal aliases. -/
+  | call (prepare : Array ImplicitSignal → Except Diagnostics (EnterFrame × List Instruction))
   /-- Leave just the callee's scope and copy its output values back to the caller. -/
-  | endCall (outerSize : Nat) (outputs : List CopyBack) (owner : DeclId) (body : List Instruction)
+  | endCall (outerSize : Nat) (outputs : List CopyBack)
   /-- A function returns a value. A procedure returns to the nearest call boundary. -/
   | return_ (value : Option ReadOperand)
 
@@ -513,8 +529,8 @@ structure Kernel where
   routes : Array Route
   /-- Shared implicit signals allocated while compiling processes. -/
   implicitSignals : Array ImplicitSignal := #[]
-  /-- Per-activation execution bound. -/
-  maxStatements : Nat
+  /-- Per-activation instruction and call limits. -/
+  limits : Limits
   /-- Threshold passed to every activation, including postponed processes. -/
   stopSeverity : Option Severity := some .failure
 

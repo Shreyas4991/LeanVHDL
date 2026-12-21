@@ -56,22 +56,22 @@ private def resumes (process : ProcessState) (snapshot : Snapshot) : Runtime Boo
 /-- Test the wait and evaluate the continuation in one message context.
 A postponed process records readiness now and executes after settlement.
 Condition evaluation and the resumed body each retain their own budget. -/
-private def dispatch (process : ProcessState) (snapshot : Snapshot) (pending : Pending)
-    (initial postponed : Bool) : Runtime (ProcessState × Pending) := do
+private def dispatch (process : ProcessState) (snapshot : Snapshot)
+    (initial postponed : Bool) : Runtime ProcessState := do
   let budget := (← get).remaining
   let ready ← if !initial && !postponed then resumes process snapshot else pure true
   let process := {process with locals := ← flushLocals process.locals}
-  unless ready do return (process, pending)
+  unless ready do return process
   if process.postponed && !postponed then
-    return ({process with ready := true, wakeAt := none}, pending)
+    return {process with ready := true, wakeAt := none}
   modify fun a => {a with remaining := budget}
-  let (suspended, updates) ← process.resume snapshot pending
+  let suspended ← process.resume snapshot
   if postponed && !initial then
     let now := snapshot.now.timeFs
-    if suspended.wakeAt == some now || updates.any (fun _ q => q.head?.any (·.timeFs == now)) then
+    if suspended.wakeAt == some now || (← get).pending.any (fun _ q => q.head?.any (·.timeFs == now)) then
       errorAt process.origin .postponedDelta
         s!"postponed process caused a delta cycle at {now} fs, delta {snapshot.now.delta}"
-  return ({suspended with ready := false}, updates)
+  return {suspended with ready := false}
 
 /-- Preserve messages even when a condition is false or a nested function
 interrupts execution. A stopped state cannot dispatch another process. -/
@@ -87,18 +87,19 @@ private def runPhase (state : State) (snapshot : Snapshot) (initial postponed : 
     let proc := design.processes[i]!
     let path := proc.statementPath.getD design.instances[proc.owner.index]!.path
     let activation : Activation := {
-      remaining := state.kernel.maxStatements, process := ⟨i⟩, path, streams
+      remaining := state.kernel.limits.maxStatements, process := ⟨i⟩, path, streams, pending
+      limits := state.kernel.limits, implicitSignals := state.kernel.implicitSignals
       stopSeverity := state.kernel.stopSeverity }
-    let (result, log) ← (dispatch process snapshot pending initial postponed).run.run activation
+    let (result, log) ← (dispatch process snapshot initial postponed).run.run activation
     messages := messages ++ log.messages
     streams := log.streams
+    pending := log.pending
     match result with
     | .error completion =>
       return {state with
         processes, pending, streams, trace := {state.trace with messages, completion, outputLines := streams.written}}
-    | .ok (suspended, updates) =>
+    | .ok suspended =>
       processes := processes.set! i suspended
-      pending := updates
   return {state with
     processes, pending, streams, trace := {state.trace with messages, outputLines := streams.written}}
 
@@ -121,7 +122,7 @@ private def activate (state : State) (initial := false) : Result State := do
 take effect only in subsequent updates, including those due at time zero. -/
 def start (checked : Concurrent.CheckedDesign) (limits : Limits := {}) : Result State := do
   let design := checked.design
-  let (kernel, channels) ← prepareNetwork design limits.maxStatements
+  let (kernel, channels) ← prepareNetwork design limits
   let (kernel, processes) ← prepareProcesses {kernel with stopSeverity := limits.stopSeverity}
   let drivers := design.drivers.map fun d => kernel.routes[kernel.slot d.target]!.initial
   let updates ← kernel.propagate drivers {}

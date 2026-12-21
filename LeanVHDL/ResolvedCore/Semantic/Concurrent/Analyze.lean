@@ -7,7 +7,7 @@ This file is part of LeanVHDL and is licensed under the GNU General Public
 License v3.0. See LICENSE in the project root for the full license text.
 -/
 
-import LeanVHDL.ResolvedCore.Semantic.Concurrent.Model
+import LeanVHDL.ResolvedCore.Semantic.Concurrent.Sensitivity
 
 /-!
 # Analyzing concurrent regions
@@ -92,17 +92,12 @@ private def portConversion (point : Names.Point) (candidates : List DeclId)
   Behavior.checkTarget library .signal signal
   let mut viable : List Expr := []
   for id in candidates do
-    let .callable signature ← Behavior.binding library id | continue
-    let [param] := signature.parameters | continue
-    let some result := signature.result | continue
-    if (← Behavior.subtype library param.subtype).base != selection.type ||
-        (← Behavior.subtype library result).base != signal.type then continue
-    if !signature.pure_ then fail origin .unsupported "impure port conversion"
-    viable := {
-      type := signal.type, subtype := some result, origin,
-      term := .call (.declaration id) [selection], staticness := .dynamic} :: viable
+    let some outward := outputConversion? library id selection signal.type | continue
+    if let .callable signature ← Behavior.binding library id then
+      if !signature.pure_ then fail origin .unsupported "impure port conversion"
+    viable := outward :: viable
   let [outward] := viable
-    | fail origin .invalidPortMap "expected one matching formal conversion function"
+    | fail origin .invalidPortMap "expected one matching formal conversion"
   return (signal, {outward, inward := if bidirectional then some inner else none})
 
 /-- Both whole-object and individually associated formal subelements are retained.
@@ -231,7 +226,7 @@ private def instanceTemplate (point : Names.Point) (source : Nat) (tree : CST.Tr
   let head := applied.map (fun node => CST.Tree.node .name (node.children.filter (fun child => child.kind? != some .associationList))) |>.getD name
   let original ← resolveName point head
   let binding := (← get).index.entityBindings.find? fun b => b.scope == point.scope && b.tree == tree
-  let id := binding.map (·.entity) |>.getD original
+  let id := binding.map (fun b => b.component.getD b.entity) |>.getD original
   let declaration ← declaration id
   if [.entity,.configuration].contains declaration.kind then requirePreviouslyAnalyzed point id origin
   let target ← if declaration.kind == .configuration && View.hasToken "configuration" tree then pure (Target.configuration id)
@@ -243,14 +238,24 @@ private def instanceTemplate (point : Names.Point) (source : Nat) (tree : CST.Tr
       pure (some (Names.Designator.ofToken token))
       else pure none
     pure (Target.entity id (← architecture id architectureName))
-  else if declaration.kind == .component then pure (.component id)
+  else if declaration.kind == .component then pure (.component original)
   else fail origin .invalidBinding "instantiated unit is not a component or an explicitly named entity"
   let interfaceId ← if declaration.kind == .configuration then pure (← configurationRoot id).1 else pure id
   let scope ← scopeOf interfaceId
   let mapping := (binding.map (·.objectMap)).orElse fun _ => View.child? .genericMap tree
   let generics ← associations point scope .generic_ mapping origin
   let ports ← associations point scope .port (View.child? .portMap tree) origin
-  return {target, generics, ports}
+  let mut specialized := none
+  if let some b := binding then
+    if let some component := b.component then
+      let interfaceScope ← scopeOf b.entity
+      let localPoint := (← get).names.point scope
+      let generics ← b.entityMap.mapM fun map =>
+        associations localPoint interfaceScope .generic_ (some map) origin
+      let ports ← (b.indication.bind (View.child? .portMap)).mapM fun map =>
+        associations localPoint interfaceScope .port (some map) origin
+      specialized := some {component, original := b.original, entity := b.entity, generics, ports}
+  return {target, specialized, generics, ports}
 
 private def requireStatic (value : Expr) : Build Unit :=
   if value.staticness == .dynamic then fail value.origin .typeMismatch "generate expression must be globally static" else pure ()
@@ -329,7 +334,10 @@ private def analyzeStatement (point : Names.Point) (source : Nat) (raw : CST.Tre
   | some .blockStmt =>
     let region ← childRegion (← get) point.scope tree
     let origin := View.origin source tree
-    let generics ← associations point region.scope .generic_ (View.child? .genericMap tree) origin
+    let mapping ← if Generics.requiresBinding tree then do
+        pure (some (← Generics.objectMap source tree tree))
+      else pure (View.child? .genericMap tree)
+    let generics ← associations point region.scope .generic_ mapping origin
     let ports ← associations point region.scope .port (View.child? .portMap tree) origin
     let guard ← (View.child? .expression tree).mapM fun tree => do
       let library ← get
@@ -491,10 +499,16 @@ private def bindingRule (point : Names.Point) (owner : ScopeId) (source : Nat) (
           | _ => fail origin .invalidBinding "incremental binding selects incompatible primary entities"
         pure entity
       if tree.kind? == some .componentConfiguration && primaryRules.any (fun r => r.scope == owner && r.component == component && !r.explicitOpen) then incremental := true
-      let actualPoint ← bindingPoint point component
-      let interfaceScope ← scopeOf interfaceId
-      generics ← (View.child? .genericMap indication).mapM (fun map => associations actualPoint interfaceScope .generic_ (some map) origin (!incremental))
-      ports ← (View.child? .portMap indication).mapM (fun map => associations actualPoint interfaceScope .port (some map) origin (!incremental))
+      -- The actual types in a generic component can differ at each site.
+      -- Its maps were checked above in the concrete instance template.
+      unless (← get).index.entityBindings.any (fun b =>
+          b.scope == owner && b.indication == some indication) do
+        let actualPoint ← bindingPoint point component
+        let interfaceScope ← scopeOf interfaceId
+        generics ← (View.child? .genericMap indication).mapM (fun map =>
+          associations actualPoint interfaceScope .generic_ (some map) origin (!incremental))
+        ports ← (View.child? .portMap indication).mapM (fun map =>
+          associations actualPoint interfaceScope .port (some map) origin (!incremental))
   if incremental && generics.isNone && ports.isNone then fail origin .invalidBinding "incremental binding requires a generic or port map"
   return {scope := owner,component,selection,target,explicitOpen,incremental,generics,ports,origin}
 
@@ -639,7 +653,8 @@ private def checkCompletions (library : Library) : Result Unit := do
   for site in index.declarations do
     if site.tree.kind? != some .subprogramDecl then continue
     let d ← library.names.getDeclaration site.declaration
-    unless [.function_, .procedure].contains d.kind do continue
+    unless [.function_, .procedure, .subprogramTemplate].contains d.kind do continue
+    if index.completedTemplates.contains site.declaration then continue
     if library.names.scopes[d.scope.index]!.kind == .package_ &&
         !completePackages.contains d.scope then continue
     if library.foreignBodies.contains site.declaration then continue
@@ -649,6 +664,9 @@ private def checkCompletions (library : Library) : Result Unit := do
 /-- All concurrent regions, including inactive generate alternatives, are checked. -/
 def analyzeBehavior (behavior : Behavior.Program) : Result Program := do
   Behavior.validateProgram behavior
+  for body in behavior.bodies do
+    if body.owner matches .process_ _ .all then
+      discard (allSensitivity behavior body.scope body.statements)
   checkUnitOrder behavior.library.index
   checkCompletions behavior.library
   let action : Build (Array Region) := do
@@ -689,8 +707,9 @@ def analyzeBehavior (behavior : Behavior.Program) : Result Program := do
 
 /-- Analyze an entire design, optionally rejecting statically provable
 runtime bounds failures, including those inside unexecuted statements. -/
-def analyzeFilesWithBounds (files : List SourceFile) (strictBounds : Bool) : Result Program := do
-  let library ← Semantic.analyzeFiles files
+def analyzeFilesWithBounds (files : List SourceFile) (strictBounds : Bool)
+    (rootMap : Option Units.RootMap := none) : Result Program := do
+  let library ← Semantic.analyzeIndex (← indexFiles files rootMap)
   analyzeBehavior (← Behavior.analyzeLibrary {library with strictBounds}).program
 
 /-- Analyze with runtime bounds checks at their normal execution points. -/

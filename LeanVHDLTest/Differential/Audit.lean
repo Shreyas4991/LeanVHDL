@@ -8,6 +8,7 @@ import LeanVHDLTest.Differential.Numeric
 import LeanVHDLTest.Simulation.Aggregates
 import LeanVHDLTest.Simulation.Arrays
 import LeanVHDLTest.Simulation.Generics
+import LeanVHDLTest.Simulation.Subprograms
 import LeanVHDLTest.Simulation.Records
 import LeanVHDLTest.Simulation.Signals
 import LeanVHDLTest.Standard.Conformance
@@ -255,7 +256,8 @@ private def targetFailure (version label : String) (analysis : IO.Process.Output
   version.startsWith "GHDL 6.0.0 " && analysis.exitCode == 1 &&
     log.contains "GHDL Bug occurred" && log.contains "ghdl1-llvm" && match label with
     | "nested" => log.contains "CONSTRAINT_ERROR : trans-chap8.adb:3461 access check failed"
-    | "genericentity" => log.contains "CONSTRAINT_ERROR : trans-chap9.adb:2312 access check failed"
+    | "component" | "binding" => log.contains "CONSTRAINT_ERROR : trans-chap9.adb:1273 access check failed"
+    | "genericentity" | "seeded" => log.contains "CONSTRAINT_ERROR : trans-chap9.adb:2312 access check failed"
     | "named-target" => log.contains "translate_variable_array_aggr: cannot handle IIR_KIND_CHOICE_BY_EXPRESSION"
     | "slice-target" | "overlap" => log.contains "CONSTRAINT_ERROR : trans-chap3.adb:1191 access check failed"
     | _ => false
@@ -268,7 +270,25 @@ private def composites (version : String) (cases : List Composite.Case) : IO Uni
       Composite.check test
       let analysis ← analyze dir
       if version.startsWith "GHDL 6.0.0 " && analysis.exitCode == 1 then
-        if ["constrained", "badmap"].contains test.label &&
+        if test.label == "mappedfunc" && !analysis.stderr.contains "GHDL Bug occurred" &&
+            analysis.stderr.contains "'return' expected" &&
+            analysis.stderr.contains "';' is expected instead of 'generic'" then
+          IO.println "GHDL skips the generic map in a function header."
+          return
+        if ["mappedblock", "compmap"].contains test.label &&
+            !analysis.stderr.contains "GHDL Bug occurred" &&
+            analysis.stderr.contains "expression associated before its type" then
+          IO.println s!"GHDL has no associated type for ports in {test.label}."
+          return
+        if ["pick", "mark"].contains test.label && analysis.stderr.contains "GHDL Bug occurred" &&
+            analysis.stderr.contains "TYPES.INTERNAL_ERROR : vhdl-sem.adb:2423" then
+          let semantic ← ghdl dir #["-s", "--std=08", "fixture.vhdl"]
+          unless semantic.exitCode == 2 && semantic.stderr.contains "GHDL Bug occurred" &&
+              semantic.stderr.contains "TYPES.INTERNAL_ERROR : vhdl-sem.adb:2423" do
+            throw (IO.userError (describe semantic))
+          IO.println s!"GHDL fails in signature analysis for {test.label}. No simulation comparison."
+          return
+        if ["constrained", "badmap", "funcmap", "wrongfuncmap"].contains test.label &&
             analysis.stderr.contains "GHDL Bug occurred" &&
             analysis.stderr.contains "TYPES.INTERNAL_ERROR : vhdl-sem_assocs.adb:1651" then
           IO.println s!"GHDL cannot check the explicit interface package map in {test.label}."
@@ -289,7 +309,7 @@ private def composites (version : String) (cases : List Composite.Case) : IO Uni
         return
       if targetFailure version test.label analysis then
         discard <| checkedGhdl dir #["-s", "--std=08", "fixture.vhdl"]
-        IO.println s!"Known GHDL LLVM failure in {test.label}. No simulation comparison."
+        IO.println s!"Known GHDL analysis or translation failure in {test.label}. No simulation comparison."
         return
       if let .reject _ := test.expected then
         if ← accepted analysis then throw (IO.userError "GHDL accepted an invalid composite assignment")
@@ -324,7 +344,7 @@ def run (version : String) : IO Unit := do
   Conformance.run
   arrays version
   composites version (RecordTests.cases ++ AggregateTests.cases ++ SignalTests.cases ++
-    GenericTests.cases)
+    GenericTests.cases ++ SubprogramTests.cases)
   booleanPrefix version
   Numeric.compareBench version "conditions" LeanVHDLTest.Upstream.Semantics.conditions
     (rowCount := some 1)

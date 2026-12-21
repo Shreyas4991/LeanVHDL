@@ -283,30 +283,35 @@ and `lake exe ghdl_tests` for the optional comparison. The
 [decision table](VHDL2008StandardVsGHDL.md#generic-instances-and-package-bodies)
 lists cases for which GHDL cannot supply a simulation result.
 
-Functions can read signals and impure functions can update captured
-process variables. Procedure calls can suspend and resume through
-recursive frames. The interpreter limits function depth to 64 and
-procedure depth to 256. Elaboration also limits function depth to 64.
-Exceeding a depth limit gives an execution diagnostic. Signal parameters
-and explicit sensitivity lists require static names.
+The [transition example](LeanVHDLTest/Examples/LeanFiles/GenericOperator/Transition.lean)
+runs one entity with two sets of top-level generics. Use
+`#trace_vhdl transition (genericMap := "integer, 3, 5")` in Lean or pass
+`--generic-map "integer, 3, 5"` to `leanvhdl simulate transition` before
+the VHDL file path. VHDL named associations work in both forms. The
+corresponding programmatic argument is `genericMap := some "integer, 3, 5"`
+on `LeanVHDL.trace` or `Simulation.runFiles`.
 
-The following boundaries still apply.
+The [additional paired tests](LeanVHDLTest/Simulation/Subprograms.lean)
+cover generic signatures, unused bodies, component and block binding,
+package storage, individual parameter associations and output conversions.
+They also cover signal writes inside process-local impure functions,
+`process(all)`, recursion with different signal actuals, variable defaults
+and overloaded enumeration literals in ranges.
 
-- Nonobject entity generics require direct instantiation. Component
-  binding and top-level CLI overrides for these generics remain open.
-  The quoted catalog retains unbound templates for inspection.
-- Explicit signatures selecting overloaded generic templates and
-  nonstatic value comparisons for constrained package maps remain open.
-  Full checking of unused templates and shared storage for package
-  signals are also pending.
-- Individual associations cover record fields and single array indices
-  for value and variable parameters. Nested and multidimensional paths,
-  individual signal parameters and converted procedure outputs need
-  further work. Port conversions currently cover pure functions on
-  whole output and bidirectional signals.
-- Function calls cannot suspend or schedule signal assignments. Recursive
-  functions requiring new implicit signals are unsupported. Guarded
-  disconnections remain open.
+`Simulation.Limits.maxFunctionDepth` defaults to 64 and
+`Simulation.Limits.maxProcedureDepth` defaults to 256.
+`Semantic.Concurrent.Limits.maxFunctionDepth` separately limits
+elaboration to 64 function frames by default. A depth violation yields
+a diagnostic. A procedure may suspend with its frames intact. A function
+may never suspend. Signal parameters require static names.
+
+The quoted catalog still retains unbound templates for inspection.
+Port conversions cover whole-object port connections with pure functions
+or type marks. A separate configuration that changes the entity of a
+specialized generic component is unsupported. Guarded disconnections
+remain open. The
+[standards ledger](VHDL2008StandardVsGHDL.md) records the cases in which
+the reference compiler could not produce a result.
 
 ### IEEE logic and custom resolution
 
@@ -1043,9 +1048,10 @@ lake exe ghdl_tests
 | [`lake exe ghdl_tests timed`](LeanVHDLTest/Differential/Timed.lean) | Settled initial values and physical transitions on every displayed channel in 19 testbenches |
 
 The `audit` command runs 17 [array simulations](LeanVHDLTest/Simulation/Arrays.lean),
-24 [record cases](LeanVHDLTest/Simulation/Records.lean), 32 [aggregate cases](LeanVHDLTest/Simulation/Aggregates.lean)
-17 [signal cases](LeanVHDLTest/Simulation/Signals.lean) and
-28 [generic and subprogram cases](LeanVHDLTest/Simulation/Generics.lean). The
+24 [record cases](LeanVHDLTest/Simulation/Records.lean), 32 [aggregate cases](LeanVHDLTest/Simulation/Aggregates.lean),
+17 [signal cases](LeanVHDLTest/Simulation/Signals.lean),
+28 [generic and subprogram cases](LeanVHDLTest/Simulation/Generics.lean) plus
+38 [binding and execution cases](LeanVHDLTest/Simulation/Subprograms.lean). The
 [comparison rules](LeanVHDLTest/Differential/README.md#composite-and-subprogram-comparison-rules)
 distinguish expected errors from GHDL failures. Use
 `lake exe ghdl_tests timed --filter "lane selector"` to compare all 14

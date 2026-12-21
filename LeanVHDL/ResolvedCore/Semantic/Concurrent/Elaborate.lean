@@ -213,13 +213,74 @@ private def newInterface (owner : InstanceId) (scope : ScopeId) (caller : Instan
             let _ ← addProcess {owner,code := .association oid entries.head!.selection bound,postponed := false,sensitivity := associationSensitivity design.program.behavior.library bound.expression}
             pure ()
 
-/-- Allocate non-interface objects from the declarations in one lexical scope. -/
-private def locals (owner : InstanceId) (scope : ScopeId) : Build Unit := do
+/-- Compare elaborated bounds, ignoring source syntax and the identity
+of the subtype declaration itself (§6.5.7.2). -/
+private def matchingSubtype : Nat → SubtypeInstance → SubtypeInstance → Bool
+  | 0, _, _ => false
+  | fuel + 1, a, b =>
+    a.type == b.type && a.scalarRange == b.scalarRange && a.indices == b.indices &&
+      a.components.length == b.components.length &&
+      (a.components.zip b.components).all fun (x, y) => matchingSubtype fuel x y
+
+/-- A function call or an enclosing generic can determine the value in
+a constrained package map. Check it once the owner has its bindings. -/
+private def checkPackageMaps (owner : InstanceId) (scope : ScopeId) : Build Unit := do
+  let lib ← library
+  for check in lib.pendingMaps do
+    if check.scope != scope then continue
+    let design ← get
+    let origin := (← declaration check.supplied).origin
+    let same ← match ← Behavior.binding lib check.required, ← Behavior.binding lib check.supplied with
+      | .object a, .object b => do
+        let some left := a.initial | fail origin .invalidCore "missing package constraint"
+        let some right := b.initial | fail origin .invalidCore "missing package actual"
+        pure ((← evaluate design owner left) == (← evaluate design owner right))
+      | .subtype a, .subtype b => do
+        pure (matchingSubtype design.limits.maxDepth (← specialize design owner a)
+          (← specialize design owner b))
+      | _, _ => fail origin .invalidCore "invalid deferred package comparison"
+    unless same do fail origin .typeMismatch "actual does not match the interface package generic map"
+
+/-- Find the private part of a library or nested package. A package
+instance can have an intervening context scope for its body imports. -/
+private def packageBodies (lib : Library) (scope : ScopeId) : List ScopeId :=
+  lib.index.regions.toList.filterMap fun region => do
+    let body ← lib.names.scopes[region.scope.index]?
+    guard (body.kind == .packageBody)
+    let parent ← body.parent
+    let context ← lib.names.scopes[parent.index]?
+    guard (parent == scope || (context.kind == .context_ && context.parent == some scope))
+    return region.scope
+
+/-- Allocate declarations in source order. Package signals have one
+storage location per enclosing instance. Constants in a package already
+carry their defining expressions in the library. -/
+private partial def locals (owner : InstanceId) (scope : ScopeId)
+    (packagePath : Option String := none) (shared := false) : Build Unit := do
+  checkPackageMaps owner scope
+  let inst := (← get).instances[owner.index]!
+  if let some path := packagePath then
+    let table := if shared then inst.libraryPackages else inst.packages
+    if table.any (·.1 == scope) then return
+    let entries := (scope, path) :: table
+    modify fun design => {design with instances := design.instances.modify owner.index fun node =>
+      if shared then {node with libraryPackages := entries} else {node with packages := entries}}
   let ids := (((← library).names.scopes[scope.index]?).map (·.declarations)).getD []
   let lib ← library
   for id in ids do
+    let decl ← declaration id
+    if decl.kind == .package_ then
+      let some members := decl.memberScope | continue
+      let some site := lib.index.declarations.find? (·.declaration == id) | continue
+      if site.tree.kind? == some .interfacePackage || Generics.uninstantiated site.tree then
+        continue
+      let path := packagePath.getD inst.path ++ "." ++ decl.name.spelling
+      locals owner members (some path) shared
+      for body in packageBodies lib members do locals owner body (some path) shared
+      continue
     let entry : Option Binding := lib.bindings[id.index]?.join
     if let some (.object source) := entry then
+      if packagePath.isSome && source.class_ != .signal then continue
       if [.generic_,.parameter,.field,.loopParameter].contains source.class_ || (← declaration id).kind == .port then continue
       let inferred ← source.initial.mapM (fun expression => do return (inferExpressionSubtype (← get) owner expression).toOption)
       let subtype ← specialize (← get) owner source.subtype inferred.join
@@ -229,6 +290,19 @@ private def locals (owner : InstanceId) (scope : ScopeId) : Build Unit := do
         else initialDefault (← get) owner subtype
       let _ ← addObject owner id subtype initial
       pure ()
+
+/-- Elaborate library package signals once, before any entity consumes
+them. A generic declaration has no storage until it is instantiated. -/
+private def libraryPackages (root : InstanceId) : Build Unit := do
+  let lib ← library
+  for pkg in lib.index.units do
+    unless [.package_, .packageInstance].contains pkg.kind do continue
+    if Generics.uninstantiated pkg.tree then continue
+    checkPackageMaps root pkg.contextScope
+    let path := (← declaration pkg.library).name.spelling ++ "." ++
+      (← declaration pkg.declaration).name.spelling
+    locals root pkg.scope (some path) true
+    for body in packageBodies lib pkg.scope do locals root body (some path) true
 
 /-- Check an explicit architecture or find the most recently analyzed one. -/
 private def latestArchitecture (entity : DeclId) (explicit : Option DeclId) : Build DeclId := do
@@ -368,6 +442,9 @@ private partial def entityInstance (parent : Option InstanceId) (caller : Option
   let entityUnit ← unit entity
   let architectureUnit ← unit architecture
   let id ← newInstance {kind := .entity entity architecture,parent,lexicalParent := none,scopes := [entityUnit.scope,architectureUnit.scope],path,source,configuration}
+  if parent.isNone then
+    libraryPackages id
+    if let some (scope, _) := (← library).index.rootSite then checkPackageMaps id scope
   let caller := caller.getD id
   newInterface id entityUnit.scope caller .generic_ generics parent.isNone
   newInterface id entityUnit.scope caller .port ports parent.isNone
@@ -406,7 +483,8 @@ private partial def expandRegion (owner : InstanceId) (scope : ScopeId) (depth :
         let _ ← entityInstance (some owner) (some owner) path cfg.entity (some cfg.architecture) template.generics template.ports (some reference) (depth-1) (some configuration)
         pure ()
       | .component component =>
-        let source ← declaration component
+        let concrete := template.specialized.map (·.component) |>.getD component
+        let source ← declaration concrete
         let some scope := source.memberScope | fail statement.origin .invalidCore "component interface is absent"
         let rule ← componentBinding owner reference component statement.label
         let binding : Option Target ← if let some rule := rule then
@@ -425,8 +503,26 @@ private partial def expandRegion (owner : InstanceId) (scope : ScopeId) (depth :
               let some cfg := (← get).program.configurations.find? (·.declaration == id) | fail statement.origin .invalidBinding "binding configuration does not exist"
               pure (cfg.entity,some cfg.architecture,some id)
             | .component _ => fail statement.origin .invalidBinding "binding indication cannot select a component"
-          let generics ← if let some values := rule.bind (·.generics) then pure values else defaultMap component entity .generic_
-          let ports ← if let some values := rule.bind (·.ports) then pure values else defaultMap component entity .port
+          let (entity, architecture) ← if let some binding := template.specialized then do
+            unless entity == binding.original do
+              fail statement.origin .unsupported
+                "configuration changes the entity of a specialized generic component"
+            let specialized := binding.entity
+            let env ← library
+            let selected ← architecture.mapM fun arch => do
+              let name := env.names.declarations[arch.index]!.name.key
+              let some clone := env.index.units.find? (fun unit => unit.primary == some specialized &&
+                  env.names.declarations[unit.declaration.index]!.name.key == name)
+                | fail statement.origin .invalidBinding "missing specialized architecture"
+              pure clone.declaration
+            pure (specialized, selected)
+          else pure (entity, architecture)
+          let genericMap := (template.specialized.bind (·.generics)).orElse fun _ => rule.bind (·.generics)
+          let portMap := (template.specialized.bind (·.ports)).orElse fun _ => rule.bind (·.ports)
+          let generics ← if let some map := genericMap then pure map
+            else defaultMap concrete entity .generic_
+          let ports ← if let some map := portMap then pure map
+            else defaultMap concrete entity .port
           let _ ← entityInstance (some id) (some id) (path ++ ".$entity") entity architecture generics ports none (depth-1) configuration
           pure ()
     | .block_ scope generics ports guard =>

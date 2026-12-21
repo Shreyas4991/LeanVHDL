@@ -100,7 +100,7 @@ private def connect (kernel : Kernel) : Result Kernel := do
 
 /-- Allocate one slot per scalar leaf. An implicit input assignment starts at
 the anonymous signal's default before its first scheduled transaction. -/
-def prepareNetwork (design : Concurrent.Design) (maxStatements : Nat) :
+def prepareNetwork (design : Concurrent.Design) (limits : Limits) :
     Result (Kernel × Array Signal) := do
   let library := design.program.behavior.library
   for inst in design.instances do
@@ -153,7 +153,7 @@ def prepareNetwork (design : Concurrent.Design) (maxStatements : Nat) :
       routes := routes.push {
         initial := item, resolve := if last then resolver else none
         group := if last then group else none}
-    let path := design.instances[obj.owner.index]!.path ++ "." ++ decl.name.spelling
+    let path := design.instances[obj.owner.index]!.objectPath decl
     let parts ← signalParts library decl.origin design.limits.maxDepth obj.subtype
     let single := parts[0]?.filter (·.positions.isEmpty)
     signals := signals.push {
@@ -163,7 +163,7 @@ def prepareNetwork (design : Concurrent.Design) (maxStatements : Nat) :
       parts := if single.isSome then none else some parts
       hierarchy := hierarchy design obj.owner
       type := obj.subtype.type, initial, origin := decl.origin}
-  return (← connect {design, offsets, slots, routes, maxStatements}, signals)
+  return (← connect {design, offsets, slots, routes, limits}, signals)
 
 /-- Value carried by a connection in this cycle. An update may be active even
 when it has the same value as in the previous cycle. -/

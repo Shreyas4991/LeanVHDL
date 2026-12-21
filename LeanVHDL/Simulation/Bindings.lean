@@ -327,8 +327,6 @@ structure Subprogram where
   enter : EnterFrame
   /-- Body resolved through the subprogram declaration or its completion. -/
   body : Behavior.Body
-  /-- Initializer expressions whose signal reads affect process(all). -/
-  initializers : List Expr
 
 /-- Read a subtype's default value when a declaration has no initializer. -/
 private def defaultRead (ctx : Context) (subtype : Concurrent.SubtypeInstance)
@@ -357,10 +355,10 @@ def subprogram (compile : CompileOperand) (ctx : Context) (id : DeclId) (args : 
   for formal in signature.parameters, actual in args do
     let some key := formal.declaration | errorAt origin .invalidCore "unnamed subprogram formal"
     if formal.class_ == .signal then
-      if formal.mode == .in_ && !Concurrent.staticName 1024 (actualName actual) then
+      if formal.mode == .in_ && isImplicitSignal actual then
         nested := {nested with inputs := (key, ← observe ctx 1024 actual) :: nested.inputs}
       else
-        let view ← selection ctx actual
+        let view ← Concurrent.selectParameter design ctx.owner actual ctx.aliases
         let parameter ← view.parameter design ctx.owner formal.subtype actual.origin
         nested := {nested with aliases := (key, parameter) :: nested.aliases}
       continue
@@ -368,14 +366,22 @@ def subprogram (compile : CompileOperand) (ctx : Context) (id : DeclId) (args : 
       errorAt origin .unsupported "expected a constant, signal or variable parameter"
     let subtype ← Concurrent.specialize design ctx.owner formal.subtype
     let input ← if formal.mode == .out then do
-        let actualBounds ← if actual.term matches .aggregate _ then
-            pure (fun _ _ => pure subtype.indices)
+        let actualBounds ← if actual.term matches .aggregate _ then do
+            let sid := actual.subtype.getD formal.subtype
+            let inferred ← Concurrent.specialize design ctx.owner sid
+            pure (fun _ _ => pure inferred.indices)
           else targetIndices read ctx (actualName actual)
         pure fun snapshot locals => do
           let concrete ← withBounds subtype (← actualBounds snapshot locals) origin
           let load ← defaultRead ctx concrete origin
           return ({value := ← load snapshot locals, indices := concrete.indices} : Operand)
       else compile ctx actual
+    let destination := if formal.mode == .out then actual else parameterDestination actual
+    let convert ← actual.copyOut.mapM fun id => do
+      let operand : Expr := {type := subtype.type.template, subtype := some formal.subtype, term := .reference key, origin}
+      let some outward := outputConversion? library id operand destination.type
+        | errorAt origin .invalidCore "invalid output conversion"
+      read {ctx with objects := (key, subtype) :: ctx.objects} outward
     let output ← if formal.mode == .in_ then pure none
       else if actual.term matches .aggregate _ then do
         let targets ← (Behavior.destinations actual).mapM (variableTarget read ctx)
@@ -386,11 +392,10 @@ def subprogram (compile : CompileOperand) (ctx : Context) (id : DeclId) (args : 
             let mut updated := caller
             for write in writers, part in parts do updated ← write part updated
             return updated)
-      else some <$> variableTarget read ctx actual
-    parameters := parameters.push (key, subtype, input, output)
+      else some <$> variableTarget read ctx destination
+    parameters := parameters.push (key, subtype, input, output, convert)
     nested := {nested with objects := (key, subtype) :: nested.objects}
   let mut declarations := #[]
-  let mut initializers := []
   for key in library.names.scopes[body.scope.index]!.declarations do
     let some (.object obj) := library.bindings[key.index]?.join | continue
     if obj.class_ == .parameter then continue
@@ -400,7 +405,6 @@ def subprogram (compile : CompileOperand) (ctx : Context) (id : DeclId) (args : 
     let (subtype, bounds) ← compileSubtype read nested obj.subtype
     let init ← match obj.initial with
       | some e => do
-        initializers := e :: initializers
         compile nested e
       | none => do
         pure fun snapshot locals => do
@@ -412,13 +416,13 @@ def subprogram (compile : CompileOperand) (ctx : Context) (id : DeclId) (args : 
   let enter : EnterFrame := fun snapshot caller => do
     let mut locals := caller
     let mut outputs := []
-    for (key, subtype, input, output) in parameters do
+    for (key, subtype, input, output, convert) in parameters do
       let value ← input snapshot caller
       let concrete ← withBounds subtype value.indices origin
       checkValue ctx concrete origin value.value
       locals := (key, {value with indices := concrete.indices}) :: locals
       if let some target := output then
-        outputs := (key, ← target snapshot caller) :: outputs
+        outputs := {formal := key, write := ← target snapshot caller, convert : CopyBack} :: outputs
     for (key, bounds, init, site) in declarations do
       let subtype ← bounds snapshot locals
       let value ← init snapshot locals
@@ -426,6 +430,6 @@ def subprogram (compile : CompileOperand) (ctx : Context) (id : DeclId) (args : 
       checkValue ctx concrete site value.value
       locals := (key, {value with indices := concrete.indices}) :: locals
     return (← flushLocals locals, outputs.reverse)
-  return {context := nested, enter, body, initializers}
+  return {context := nested, enter, body}
 
 end LeanVHDL.Simulation.Compiler

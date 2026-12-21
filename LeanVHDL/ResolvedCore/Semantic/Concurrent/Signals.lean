@@ -153,6 +153,19 @@ def selectSignal (design : Design) (owner : InstanceId) (expression : Expr)
     errorAt expression.origin .invalidPortMap "direct signal connection requires a static name"
   else select views design.limits.maxDepth design owner aliases strict expression
 
+/-- Form one signal parameter view from independently selected names.
+Order follows the formal, including descending indices. No values are copied. -/
+def selectParameter (design : Design) (owner : InstanceId) (actual : Expr)
+    (views : List (DeclId × Selected)) : Result Selected := do
+  let .aggregate _ := actual.term | return ← selectSignal design owner actual (views := views)
+  let some sid := actual.subtype | errorAt actual.origin .invalidCore "missing parameter bounds"
+  let subtype ← specialize design owner sid
+  let parts ← (actualParts actual).mapM fun part => selectSignal design owner part (views := views)
+  let leaves := parts.flatMap (·.leaves)
+  unless leaves.length == leafCount 1024 subtype do
+    errorAt actual.origin .typeMismatch "signal parameter width mismatch"
+  return {subtype, leaves}
+
 /-- Whole-array bounds convert by position; nominal identity still has to match. -/
 def compatible : Nat → SubtypeInstance → SubtypeInstance → Bool
   | 0, _, _ => false

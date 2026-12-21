@@ -548,7 +548,11 @@ private partial def packageUnit : P Unit := do
     expect ";"
     wrap start .packageInstantiation
     return
-  if ← isAt "generic" then interfaceClause true
+  if !body && (← isAt "generic") then
+    interfaceClause true
+    if ← isAt "generic" then
+      mapClause true
+      expect ";"
   declarations
   expect "end"
   if ← accept "package" then
@@ -939,6 +943,17 @@ def parse (fragment : Fragment) (source : String) : Except Diagnostic Tree := do
     | .sequential => .sequentialStatements
     | .concurrent => .concurrentStatements
   return .node kind state.output.toList
+
+/-- Parse the contents of a top-level generic map using the same association
+grammar as an entity instance. Reject a premature closing parenthesis and
+any additional input. -/
+def parseGenericActuals (source : String) : Except Diagnostic Tree := do
+  let tokens ← lex ("(" ++ source ++ ")")
+  let action : P Unit := do
+    associations
+    if (← current).kind != .eof then fail "unexpected input after generic map"
+  let (_, state) ← action.run {tokens}
+  return .node .instantiation [.node .genericMap state.output.toList]
 
 def parseDesignFile := parse .design
 def parseExpression := parse .expression

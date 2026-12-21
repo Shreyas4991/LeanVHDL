@@ -100,25 +100,22 @@ private def targetPath (library : Library) : Nat → Expr → Result (List (Int 
 
 /-- Names in the positional order of the assigned value. Analysis has
 already ordered named choices by field declaration or index direction. -/
-def destinations (target : Expr) : List Expr :=
-  match target.term with
-  | .aggregate items => items.map (·.value)
-  | _ => [target]
+def destinations (target : Expr) : List Expr := actualParts target
 
 /-- Distinct leaves may share a root variable. Reject any common
 subelement, including a whole object paired with one of its fields. -/
 def checkTarget (library : Library) (expected : ObjectClass) (expr : Expr) : Result Unit := do
-  let .aggregate items := expr.term | return ← checkName library expected expr
+  let .aggregate _ := expr.term | return ← checkName library expected expr
   let mut seen : List (DeclId × List (Int × Int)) := []
-  for item in items do
-    checkName library expected item.value
-    let some id := denotedObject item.value
-      | errorAt item.value.origin .typeMismatch "expected a target name"
-    let path ← targetPath library 1024 item.value
+  for part in destinations expr do
+    checkName library expected part
+    let some id := denotedObject part
+      | errorAt part.origin .typeMismatch "expected a target name"
+    let path ← targetPath library 1024 part
     if path.any (fun (l, h) => h < l) then continue
     for (root, previous) in seen do
       if root == id && (path.zip previous).all (fun ((a,b),(c,d)) => a ≤ d && c ≤ b) then
-        errorAt item.value.origin .typeMismatch "overlapping aggregate targets"
+        errorAt part.origin .typeMismatch "overlapping aggregate targets"
     seen := (id, path) :: seen
 
 private def expression (library : Library) (type : TypeId) (expr : Expr) : Result Unit := do
@@ -176,16 +173,26 @@ private def validateCall (library : Library) (id : DeclId) (args : List Expr) : 
   require signature.result.isNone "function used as a procedure"
   require (signature.parameters.length == args.length) "procedure arity mismatch"
   for (formal,arg) in signature.parameters.zip args do
-    expression library (← subtype library formal.subtype).base arg
+    let base := (← subtype library formal.subtype).base
+    let destination := if formal.class_ == .variable && formal.mode != .out then
+        parameterDestination arg else arg
+    if let some conversion := arg.copyOut then
+      let some key := formal.declaration | errorAt arg.origin .invalidCore "missing formal"
+      let input : Expr := {type := base, subtype := some formal.subtype, term := .reference key}
+      require (formal.class_ == .variable && formal.mode != .in_ &&
+        (outputConversion? library conversion input destination.type).isSome)
+        "invalid parameter conversion" arg.origin
+    expression library (if arg.copyOut.isSome && formal.mode == .out then destination.type else base) arg
     if formal.class_ == .signal && formal.mode == .in_ && isImplicitSignal arg then continue
-    if formal.class_ == .signal && !staticName 1024 arg then
-      errorAt arg.origin .typeMismatch "a signal actual must be a static signal name"
-    if formal.class_ == .variable && arg.term matches .aggregate _ then
-      checkTarget library .variable arg
-      continue
+    if formal.class_ == .variable && formal.mode == .in_ &&
+        formal.defaultValue == some arg then continue
     if [.signal, .variable, .file].contains formal.class_ then
-      require ((← targetInfo library 1024 arg).1 == formal.class_) "procedure actual/formal object class mismatch" arg.origin
-    if formal.mode != .in_ then checkTarget library formal.class_ arg
+      for part in actualParts destination do
+        if formal.class_ == .signal && !staticName 1024 part then
+          errorAt part.origin .typeMismatch "a signal actual must be a static signal name"
+        require ((← targetInfo library 1024 part).1 == formal.class_)
+          "procedure actual/formal object class mismatch" part.origin
+    if formal.mode != .in_ then checkTarget library formal.class_ destination
 
 private def validateChoice (library : Library) (type : TypeId) : Choice → Result Unit
   | .value value => do
@@ -258,6 +265,23 @@ private def caseCoverage (library : Library) (selector : Expr) (alternatives : L
   if others then return
   require (intervals.foldl (fun size (a,b) => size + (b-a+1).toNat) 0 == (domain.2-domain.1+1).toNat) "case alternatives do not cover the selector subtype" selector.origin
 
+/-- A waveform driver must belong to a containing process or be supplied
+through a signal parameter. Passing an output signal on to another procedure
+has the same restriction as assigning it directly. -/
+private def checkDriverScope (library : Library) (context : Context) (target : Expr) :
+    Result Unit := do
+  unless context.subprogram do return
+  let mut current := some context.scope
+  for _ in [:library.names.scopes.size] do
+    let some id := current | break
+    let region ← scope library id
+    if region.kind == .process_ then return
+    current := region.parent
+  for part in destinations target do
+    let some root := denotedObject part | errorAt part.origin .typeMismatch "missing signal target"
+    unless (← library.names.getDeclaration root).kind == .parameter do
+      errorAt part.origin .typeMismatch "signal driver outside a process requires a formal parameter"
+
 private def validateStatements (library : Library) : Nat → Context → List Statement → Result Unit
   | 0, _, _ => errorAt {} .invalidCore "statement exceeds validation depth"
   | fuel+1, context, statements => do
@@ -274,6 +298,7 @@ private def validateStatements (library : Library) : Nat → Context → List St
       | .assignSignal target mode waveform =>
         validateExpression library 1024 target
         checkTarget library .signal target
+        checkDriverScope library context target
         validateWaveform library target mode waveform
       | .force target _ value =>
         validateExpression library 1024 target
@@ -340,7 +365,12 @@ private def validateStatements (library : Library) : Nat → Context → List St
       | .report message severity =>
         expression library Builtin.string message
         if let some severity := severity then expression library Builtin.severity severity
-      | .call id args => validateCall library id args
+      | .call id args =>
+        validateCall library id args
+        if let .callable signature ← binding library id then
+          for (formal, actual) in signature.parameters.zip args do
+            if formal.class_ == .signal && formal.mode != .in_ then
+              checkDriverScope library context actual
 
 /-- Direct and transitive suspension effects of procedure calls. -/
 private def effects : Nat → List Statement → Bool × List DeclId
@@ -389,7 +419,9 @@ def checkPassive (program : Program) (statements : List Statement) : Result Unit
         | _ => pure ()
   visit 1024 [] statements
 
-private def expressionReferences : Nat → Expr → List DeclId
+/-- Names and calls referenced by an expression, including expressions
+inside aggregate choices and selectors. -/
+def expressionReferences : Nat → Expr → List DeclId
   | 0, _ => []
   | fuel+1, expr =>
     let refs := expressionReferences fuel
@@ -405,7 +437,9 @@ private def expressionReferences : Nat → Expr → List DeclId
     | .allocate _ value => value.toList.flatMap refs
     | .literal _ => []
 
-private def statementReferences : Nat → List Statement → List DeclId
+/-- Object and callable identities referenced by a statement list,
+including functions in selectors, conversion functions and delays. -/
+def statementReferences : Nat → List Statement → List DeclId
   | 0, _ => []
   | fuel+1, statements => statements.flatMap fun statement =>
     let refs := expressionReferences 1024
@@ -423,18 +457,39 @@ private def statementReferences : Nat → List Statement → List DeclId
     | .return_ value | .next_ _ value | .exit_ _ value => optionRefs value
     | .assert_ condition message severity => refs condition ++ optionRefs message ++ optionRefs severity
     | .report message severity => refs message ++ optionRefs severity
-    | .call id args => id :: args.flatMap refs
+    | .call id args => id :: (args.flatMap refs ++ args.filterMap (·.copyOut))
     | .null_ => []
 
-private def bodyReferences (library : Library) (body : Body) : List DeclId :=
+/-- Local initializers execute on each entry to a subprogram. -/
+def initializers (library : Library) (body : Body) : List Expr :=
+  library.names.scopes[body.scope.index]!.declarations.filterMap fun id => do
+    let .object obj ← library.bindings[id.index]?.join | none
+    guard (obj.class_ != .parameter)
+    obj.initial
+
+/-- Include calls that appear only in the declarative part. -/
+def bodyReferences (library : Library) (body : Body) : List DeclId :=
   statementReferences 1024 body.statements ++
-    library.bindings.toList.zipIdx.flatMap (fun (value,n) =>
-      if (library.names.declarations[n]?).any (·.scope == body.scope) then
-        match value with
-        | some (.object object) =>
-          if object.class_ == .parameter then [] else object.initial.toList.flatMap (expressionReferences 1024)
-        | _ => []
-      else [])
+    (initializers library body).flatMap (expressionReferences 1024)
+
+/-- Traverse a call graph once per body, sharing the visited set across
+overloaded specifications and their completions. -/
+def calledBodies (program : Program) (roots : List DeclId) : List Body := Id.run do
+  let mut pending := roots
+  let mut seen := []
+  let mut result := []
+  for _ in [:program.bodies.size+1] do
+    if pending.isEmpty then break
+    let batch := pending.eraseDups
+    pending := []
+    for id in batch do
+      let some (.callable _) := program.library.bindings[id.index]?.join | continue
+      let some body := program.bodyFor? id | continue
+      if seen.contains body.scope then continue
+      seen := body.scope :: seen
+      result := body :: result
+      pending := bodyReferences program.library body ++ pending
+  return result
 
 private def within (library : Library) (allowed : List ScopeId) (scope : ScopeId) : Bool := Id.run do
   let mut current := some scope
@@ -478,10 +533,12 @@ def validateProgram (program : Program) : Result Unit := do
         if let some parent := scope.parent then
           if program.library.names.scopes[parent.index]!.kind == .entity then
             checkPassive program body.statements
+            for called in calledBodies program (statementReferences 1024 body.statements) do
+              checkPassive program called.statements
         pure ({scope := body.scope, waits := sensitivity == .absent} : Context)
       | .subprogram id =>
         let declaration ← program.library.names.getDeclaration id
-        require (declaration.memberScope == some body.scope && [.function_, .procedure].contains declaration.kind) "subprogram body owner mismatch" body.origin
+        require (declaration.memberScope == some body.scope && [.function_, .procedure, .subprogramTemplate].contains declaration.kind) "subprogram body owner mismatch" body.origin
         let .callable signature ← binding program.library id | errorAt body.origin .invalidCore "body owner has no signature"
         pure {scope := body.scope, result := signature.result, subprogram := true, waits := signature.result.isNone}
     validateStatements program.library 1024 context body.statements

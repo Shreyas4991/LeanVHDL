@@ -195,7 +195,7 @@ function Plot({row, visible, x, marks, cursors, gestures, nearest, describe}) {
     !row.binary && runs.map(({i, value}, j) => {
       const width = (j + 1 < runs.length ? x(runs[j + 1].i) : 100) - x(i)
       if (width < 5) return null
-      return h('span', {key: i, style: {...clipped, position: 'absolute', top: 8,
+      return h('span', {key: i, title: value, style: {...clipped, position: 'absolute', top: 8,
         textAlign: 'center', left: x(i) + '%', width: width + '%', fontFamily: mono,
         border: line, borderRadius: 4, padding: '3px 0', boxSizing: 'border-box'}}, value)
     }), cursors)
@@ -315,10 +315,12 @@ function Viewer({editor, saveTrace, destination, rows, ticks, expanded, status,
   const end = start + count - 1
   const visible = React.useMemo(() => points.slice(start, end + 1), [points, start, end])
   const span = visible[count - 1].group.fs - visible[0].group.fs
-  // Physical spacing is proportional to elapsed time. The update-order view
-  // reserves equal space for each step, including simultaneous deltas.
-  const x = i => isDeltaView || !span ? (i + 0.5) * 100 / count
-    : 100 * Number(visible[i].group.fs - visible[0].group.fs) / Number(span)
+  // Leave half a column (at least 8% of the plot) for the value that
+  // starts at the last tick. This is display space only. The ruler, plots
+  // and pointer lookup share the same scale and the same final instant.
+  const lastX = 100 - Math.max(8, 50 / count)
+  const x = i => isDeltaView || !span ? lastX * (i + 0.5) / (count - 0.5)
+    : lastX * (Number(visible[i].group.fs - visible[0].group.fs) / Number(span))
   function center(i, n = count) {
     setOffset(clamp(i - Math.floor(n / 2), 0, Math.max(0, points.length - n)))
   }
@@ -493,9 +495,10 @@ function Viewer({editor, saveTrace, destination, rows, ticks, expanded, status,
   const headStyle = {...flex, width: headWidth, boxSizing: 'border-box', padding: '0 7px',
     borderRight: line, flexShrink: 0, height: '100%'}
   const marks = []
+  const spacing = lastX / 4
   for (let i = 0; i < count; i++) {
     if (i === 0 || i === count - 1 ||
-        (x(i) - x(marks[marks.length - 1]) >= 23 && x(count - 1) - x(i) >= 23)) marks.push(i)
+        (x(i) - x(marks[marks.length - 1]) >= spacing && lastX - x(i) >= spacing)) marks.push(i)
   }
   const ruler = h('div', {style: {...flex, height: 34, borderBottom: line}},
     h('div', {style: headStyle}, 'Signal',

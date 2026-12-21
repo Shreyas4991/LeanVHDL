@@ -37,7 +37,7 @@ private def leave (locals : Locals) (outerSize : Nat) : Locals :=
 /-- A wait saves an entire process continuation. A function ends with a value. -/
 private inductive Outcome where
   /-- The next activation resumes after the wait. -/
-  | suspended (process : ProcessState) (pending : Pending)
+  | suspended (process : ProcessState)
   /-- The caller continues evaluating its expression in the same delta. -/
   | returned (value : Operand) (locals : Locals)
 
@@ -89,12 +89,11 @@ private def emit (snapshot : Snapshot) (locals : Locals)
 
 /-- Run a process or function until it suspends, returns or exceeds its budget.
 A function has no enclosing process loop, so falling off its end is an error. -/
-private def execute (process : ProcessState) (snapshot : Snapshot) (scheduled : Pending)
+private def execute (process : ProcessState) (snapshot : Snapshot)
     (isFunction : Bool) : Runtime Outcome := do
   let now := snapshot.now.timeFs
   let mut rest := process.rest
   let mut locals := process.locals
-  let mut pending := scheduled
   for _ in [: (← get).remaining + 1] do
     locals ← flushLocals locals
     if rest.isEmpty then
@@ -122,9 +121,7 @@ private def execute (process : ProcessState) (snapshot : Snapshot) (scheduled : 
       | .finish => throw (Completion.finished request)
     | .emit condition message severity origin =>
       emit snapshot locals condition message severity origin
-    | .assign schedule =>
-      if isFunction then errorAt process.origin .unsupported "signal assignment in a function"
-      pending ← schedule snapshot locals pending
+    | .assign schedule => schedule snapshot locals
     | .store update => locals ← update snapshot locals
     | .branch test yes no =>
       let chosen := if (← test snapshot locals) == boolValue true then yes else no
@@ -138,7 +135,7 @@ private def execute (process : ProcessState) (snapshot : Snapshot) (scheduled : 
       if isFunction then errorAt process.origin .invalidCore "function attempted to suspend"
       let wakeAt ← duration.mapM fun read => do return now + (← read snapshot locals)
       locals ← flushLocals locals
-      return .suspended {process with rest, locals, sensitivity, condition, wakeAt} pending
+      return .suspended {process with rest, locals, sensitivity, condition, wakeAt}
     | .forLoop scope id bounds body =>
       let range ← bounds snapshot locals
       let some count := range.length
@@ -165,22 +162,25 @@ private def execute (process : ProcessState) (snapshot : Snapshot) (scheduled : 
           | errorAt process.origin .invalidCore "missing loop continuation"
         locals := leave (← flushLocals locals) size
         rest := if again then next ++ after else after
-    | .call owner enter code =>
-      if (rest.countP fun inst => inst matches .endCall ..) ≥ 256 then
+    | .call prepare =>
+      if (rest.countP fun inst => inst matches .endCall ..) ≥ (← get).limits.maxProcedureDepth then
         errorAt process.origin .executionLimit "procedure call depth exceeded"
-      let some body := code.orElse fun _ => rest.findSome? fun
-          | .endCall _ _ active body => if active == owner then some body else none
-          | _ => none
-        | errorAt process.origin .invalidCore "no enclosing recursive procedure frame"
+      let (enter, body) ← prepare (← get).implicitSignals
       let (frame, outputs) ← enter snapshot locals
-      rest := body ++ (.endCall locals.length outputs owner body :: rest)
+      rest := body ++ (.endCall locals.length outputs :: rest)
       locals := frame
-    | .endCall size outputs _ _ =>
+    | .endCall size outputs =>
       let mut caller := leave locals size
-      for (id, write) in outputs do
-        let some value := locals.lookup id
+      for output in outputs do
+        let some value := locals.lookup output.formal
           | errorAt process.origin .invalidCore "unbound output parameter"
-        caller ← write value.value caller
+        let result ← if let some convert := output.convert then do
+          let frame := (output.formal, value) :: caller
+          let converted ← convert snapshot frame
+          caller := (← flushLocals frame).drop 1
+          pure converted
+        else pure value.value
+        caller ← output.write result caller
       locals := caller
     | .return_ none =>
       rest := rest.dropWhile fun
@@ -197,12 +197,12 @@ those on return, retaining writes to captured variables in the caller. -/
 def runFunction (enter : EnterFrame) (body : List Instruction) (origin : Origin) : ReadOperand :=
   fun snapshot caller => do
     let depth := (← get).depth
-    if depth ≥ 64 then errorAt origin .executionLimit "function call depth exceeded"
+    if depth ≥ (← get).limits.maxFunctionDepth then errorAt origin .executionLimit "function call depth exceeded"
     modify fun state => {state with depth := depth + 1}
     let original := caller
     let caller ← flushLocals caller
     let (locals, _) ← enter snapshot caller
-    let .returned value final ← execute {origin, body, rest := body, locals} snapshot {} true
+    let .returned value final ← execute {origin, body, rest := body, locals} snapshot true
       | errorAt origin .invalidCore "function suspended without returning"
     let enclosing := leave final caller.length
     let changed := (original.zip enclosing).any fun (old, new) => old.2.value != new.2.value
@@ -211,9 +211,9 @@ def runFunction (enter : EnterFrame) (body : List Instruction) (origin : Origin)
 
 /-- Run one process activation. A zero timeout suspends until the next delta. -/
 def ProcessState.resume (process : ProcessState) (snapshot : Snapshot)
-    (scheduled : Pending) : Runtime (ProcessState × Pending) := do
-  let .suspended next pending ← execute process snapshot scheduled false
+    : Runtime ProcessState := do
+  let .suspended next ← execute process snapshot false
     | errorAt process.origin .invalidCore "process returned a function value"
-  return (next, pending)
+  return next
 
 end LeanVHDL.Simulation

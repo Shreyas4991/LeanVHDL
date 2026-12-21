@@ -31,10 +31,22 @@ def procedureBody (program : Program) (id : DeclId) : Result Behavior.Body := do
     | errorAt declaration.origin .unsupported "driver analysis requires an analyzed procedure body"
   return body
 
-private def targets (design : Design) : Nat → InstanceId → List (DeclId × Selected) → List DeclId → Bool → List Behavior.Statement → Result (List SignalLeaf)
-  | 0, _, _, _, _, _ => errorAt {} .unsupported "driver analysis exceeds call/statement depth bound"
-  | fuel+1, owner, aliases, active, disconnect, statements => do
+private def targets (design : Design) : Nat → InstanceId → List (DeclId × Selected) → List DeclId → Bool → List Behavior.Statement → List Expr → Result (List SignalLeaf)
+  | 0, _, _, _, _, _, _ => errorAt {} .unsupported "driver analysis exceeds call/statement depth bound"
+  | fuel+1, owner, aliases, active, disconnect, statements, initial => do
     let mut result := []
+    let program := design.program.behavior
+    -- Procedures carry signal aliases and are visited at their call sites.
+    -- An impure function can capture those aliases or a process signal.
+    let refs := Behavior.statementReferences 1 statements ++
+      initial.flatMap (Behavior.expressionReferences 1024)
+    for id in refs.eraseDups do
+      if active.contains id then continue
+      let some (.callable signature) := program.library.bindings[id.index]?.join | continue
+      if signature.result.isNone || signature.pure_ then continue
+      let some body := program.bodyFor? id | continue
+      result := result ++ (← targets design fuel owner aliases (id :: active) disconnect body.statements
+        (Behavior.initializers program.library body))
     for statement in statements do
       match statement.node with
       | .assignSignal target _ .unaffected =>
@@ -48,9 +60,9 @@ private def targets (design : Design) : Nat → InstanceId → List (DeclId × S
         for name in Behavior.destinations target do
           let selected ← selectSignal design owner name (strict := false) (views := aliases)
           result := result ++ selected.leaves
-      | .branch _ yes no => result := result ++ (← targets design fuel owner aliases active disconnect (yes ++ no))
-      | .case_ _ alternatives => result := result ++ (← targets design fuel owner aliases active disconnect (alternatives.flatMap (·.statements)))
-      | .loop_ _ _ body => result := result ++ (← targets design fuel owner aliases active disconnect body)
+      | .branch _ yes no => result := result ++ (← targets design fuel owner aliases active disconnect (yes ++ no) [])
+      | .case_ _ alternatives => result := result ++ (← targets design fuel owner aliases active disconnect (alternatives.flatMap (·.statements)) [])
+      | .loop_ _ _ body => result := result ++ (← targets design fuel owner aliases active disconnect body [])
       | .call id args =>
         if !active.contains id && !nativeProcedure design.program.behavior.library id then
           let body ← procedureBody design.program id
@@ -60,13 +72,14 @@ private def targets (design : Design) : Nat → InstanceId → List (DeclId × S
           for (formal,actual) in signature.parameters.zip args do
             if formal.class_ != .signal || formal.mode == .in_ then continue
             if let some key := formal.declaration then
-              let actualView ← selectSignal design owner actual (views := aliases)
+              let actualView ← selectParameter design owner actual aliases
               let view ← actualView.parameter design owner formal.subtype actual.origin
               -- §4.2.2.3 assigns the caller a driver for the entire actual,
               -- even if the body writes only one subelement of the formal.
               result := result ++ view.leaves
               nested := (key, view) :: nested
-          result := result ++ (← targets design fuel owner nested (id::active) disconnect body.statements)
+          result := result ++ (← targets design fuel owner nested (id::active) disconnect body.statements
+            (Behavior.initializers program.library body))
       | _ => pure ()
     return result.eraseDups
 
@@ -79,8 +92,8 @@ def discoverDrivers (design : Design) : Result (Array Driver) := do
       | .association _ selection _ => pure (← selectSignal design process.owner selection).leaves
       | .body scope =>
         let some body := design.program.behavior.bodies.find? (·.scope == scope) | errorAt {} .invalidCore "process body is absent"
-        targets design design.limits.maxDepth process.owner [] [] false body.statements
-      | .equivalent statement guard => targets design design.limits.maxDepth process.owner [] [] guard.isSome [statement]
+        targets design design.limits.maxDepth process.owner [] [] false body.statements []
+      | .equivalent statement guard => targets design design.limits.maxDepth process.owner [] [] guard.isSome [statement] []
     for leaf in leaves do drivers := drivers.push {process := ⟨position⟩,target := leaf}
   return drivers
 

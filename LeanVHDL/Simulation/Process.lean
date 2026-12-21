@@ -101,7 +101,7 @@ private def assignment (compile : CompileOperand) (ctx : Context) (target : Expr
   let reject : Option (Snapshot → Locals → Runtime Nat) ← match mode with
     | .transport => pure (some (fun _ _ => pure 0))
     | .inertial limit => limit.mapM (delay read ctx)
-  return .assign fun values locals pending => do
+  return .assign fun values locals => do
     let selected ← destinations.mapM (· values locals)
     let indices := (← selected.mapM (fun part => driverIndices ctx part target.origin)).flatten
     let now := values.now.timeFs
@@ -135,13 +135,14 @@ private def assignment (compile : CompileOperand) (ctx : Context) (target : Expr
         | value => [value]
       for value in items, i in [:items.length] do
         queues := queues.modify i ({tx with value} :: ·)
-    let mut result := pending
+    -- An impure operand may already have scheduled transactions.
+    let mut result := (← get).pending
     for index in indices, queue in queues do
       let first :: later := queue.reverse
         | errorAt target.origin .invalidCore "missing element transaction"
       let waveform := Transaction.project (result.getD index []) first later rejection
       result := result.insert index waveform
-    return result
+    modify fun state => {state with pending := result}
 
 /-- Compile locally static choices once. Null ranges match nothing, and a
 validated others choice can only appear in the final alternative. -/
@@ -164,13 +165,12 @@ environment and delay compilation until the branch is actually taken.
 Recursive calls share the implicit signals already allocated at the site. -/
 private def prepareCall (ctx : Context) (id : DeclId)
     (build : Unit → Compile (EnterFrame × List Instruction)) :
-    Compile (Unit → Result (EnterFrame × List Instruction)) := do
+    Compile (Array ImplicitSignal → Result (EnterFrame × List Instruction)) := do
   let behavior := ctx.kernel.design.program.behavior
   if let some body := behavior.bodyFor? id then
     if let .subprogram owner := body.owner then
       if ctx.calls.contains owner then
-        let signals ← get
-        return fun _ => do
+        return fun signals => do
           let (call, updated) ← (build ()).run signals
           if updated.size != signals.size then
             errorAt body.origin .unsupported "recursive call requires a new implicit signal"
@@ -255,12 +255,10 @@ private def statements (compile : CompileOperand) (ctx : Context) :
             | _ => errorAt stmt.origin .invalidCore "invalid STD.ENV argument count"
           code := code.push (.terminate action status stmt.origin)
           continue
-        let sub ← subprogram compile ctx id args stmt.origin
-        let .subprogram owner := sub.body.owner
-          | errorAt stmt.origin .invalidCore "procedure has no body owner"
-        let block ← if ctx.calls.contains owner then pure none
-          else some <$> statements compile sub.context fuel sub.body.statements
-        code := code.push (.call owner sub.enter block)
+        let prepare ← prepareCall ctx id fun _ => do
+          let sub ← subprogram compile ctx id args stmt.origin
+          return (sub.enter, ← statements compile sub.context fuel sub.body.statements)
+        code := code.push (.call prepare)
       | _ => errorAt stmt.origin .unsupported "unsupported sequential statement during simulation"
     return code.toList
 
@@ -466,7 +464,7 @@ private def expression (ctx : Context) : Nat → Expr → Compile ReadOperand
             return (sub.enter, ← statements compile sub.context 1024 sub.body.statements)
           let result ← Concurrent.specialize design ctx.owner sid
           return fun snapshot locals => do
-            let (enter, code) ← prepare ()
+            let (enter, code) ← prepare (← get).implicitSignals
             let obj ← runFunction enter code e.origin snapshot locals
             let concrete ← withBounds result obj.indices e.origin
             checkValue ctx concrete e.origin obj.value
@@ -521,56 +519,6 @@ private def expression (ctx : Context) : Nat → Expr → Compile ReadOperand
       else []
     return fun snapshot locals => do return {value := ← get snapshot locals, indices}
 
-/-- Infer the sensitivity of an explicit `process(all)`, including signal reads
-inside loops and called procedure bodies. Signal formals resolve in the callee. -/
-private def readSet (ctx : Context) : Nat → List Behavior.Statement → Compile (List Nat)
-  | 0, _ => errorAt {} .unsupported "sensitivity analysis exceeds depth limit"
-  | fuel + 1, body => do
-    let library := ctx.kernel.design.program.behavior.library
-    let reads (expressions : List Expr) :=
-      sensitivity ctx (expressions.flatMap (Concurrent.expressionSignals library 1024))
-    let mut ids := []
-    for stmt in body do
-      match stmt.node with
-      | .branch test yes no =>
-        ids := (← reads [test]) ++ (← readSet ctx fuel (yes ++ no)) ++ ids
-      | .assert_ _ message severity =>
-        ids := (← reads (message.toList ++ severity.toList)) ++ ids
-      | .report message severity =>
-        ids := (← reads (message :: severity.toList)) ++ ids
-      | .assignVariable target value =>
-        ids := (← reads [target, value]) ++ ids
-      | .next_ _ condition | .exit_ _ condition =>
-        ids := (← reads condition.toList) ++ ids
-      | .case_ selector alternatives =>
-        let branches := alternatives.flatMap (·.statements)
-        ids := (← reads [selector]) ++ (← readSet ctx fuel branches) ++ ids
-      | .loop_ _ scheme nested =>
-        let bounds := match scheme with
-          | .for_ _ range => [range.left, range.right]
-          | .while_ condition => [condition]
-          | .forever => []
-        ids := (← reads bounds) ++ (← readSet ctx fuel nested) ++ ids
-      | .call id args =>
-        if nativeProcedure library id then
-          ids := (← reads args) ++ ids
-          continue
-        let sub ← subprogram (fun c => expression c 1024) ctx id args stmt.origin
-        if let .subprogram owner := sub.body.owner then
-          if ctx.calls.contains owner then continue
-        let init := sub.initializers.flatMap (Concurrent.expressionSignals library 1024)
-        ids := (← sensitivity sub.context init) ++
-          (← readSet sub.context fuel sub.body.statements) ++ ids
-      | .assignSignal _ mode (.transactions elements) =>
-        let rejection := match mode with
-          | .inertial limit => limit.toList
-          | .transport => []
-        ids := (← reads (rejection ++ elements.filterMap (·.after))) ++ ids
-      | _ => pure ()
-      if let .explicit signals := Concurrent.equivalentSensitivity library stmt none then
-        ids := (← sensitivity ctx signals) ++ ids
-    return ids.eraseDups
-
 /-- A sensitized process ends with an implicit wait. An unsensitized process
 instead suspends at the waits in its own body or in called procedures. -/
 private def compileProcess (kernel : Kernel) (pid : ProcessId) : Compile ProcessState := do
@@ -585,7 +533,9 @@ private def compileProcess (kernel : Kernel) (pid : ProcessId) : Compile Process
     let code ← statements compile ctx 1024 body
     let ids ← match process.sensitivity with
       | .explicit signals => sensitivity ctx signals
-      | .all => readSet ctx 1024 body
+      | .all =>
+        let .body scope := process.code | errorAt origin .invalidCore "missing explicit process scope"
+        sensitivity ctx (← Concurrent.allSensitivity program scope body)
       | .absent => return {origin, postponed, locals, body := code}
     return {origin, postponed, locals, body := code ++ [.suspend ids.eraseDups none none]}
   match process.code with

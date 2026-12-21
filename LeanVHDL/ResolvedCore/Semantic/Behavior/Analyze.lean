@@ -299,7 +299,7 @@ end
 instance lives in another file or a nested declarative region. -/
 private def sourceFor (library : Library) (scope : ScopeId) : Result Nat := do
   if let some owner := library.names.declarations.find? fun d =>
-      d.memberScope == some scope && [.function_, .procedure].contains d.kind then
+      d.memberScope == some scope && [.function_, .procedure, .subprogramTemplate].contains d.kind then
     return owner.origin.source
   let mut current := some scope
   for _ in [:library.names.scopes.size+1] do
@@ -327,7 +327,7 @@ def analyzeLibrary (library : Library) : Result CheckedProgram := do
         let postponed := region.tree.tokens.head?.any (·.canonical == "postponed")
         pure (Owner.process_ postponed sensitivity)
       else
-        let some declaration := library.names.declarations.toList.zipIdx.find? (fun (d,_) => d.memberScope == some region.scope && [.function_, .procedure].contains d.kind)
+        let some declaration := library.names.declarations.toList.zipIdx.find? (fun (d,_) => d.memberScope == some region.scope && [.function_, .procedure, .subprogramTemplate].contains d.kind)
           | errorAt (View.origin source region.tree) .invalidCore "sequential region lacks a subprogram owner"
         pure (.subprogram ⟨declaration.2⟩)
       let context : Context := {point := region.statementsAt.getD (library.names.point region.scope), source, owner}

@@ -22,16 +22,22 @@ subset of pure functions.
 
 namespace LeanVHDL.ResolvedCore.Semantic.Concurrent
 
-/-- Lexical lookup never follows the hierarchy parent of a bound entity. -/
+/-- Look up a lexical object first. Only library package scopes are shared
+across entity boundaries, even when sibling instances use the same code. -/
 def findObject (design : Design) (owner : InstanceId) (declaration : DeclId) : Option ObjectId := Id.run do
   let mut current := some owner
   for _ in [:design.instances.size+1] do
-    let some id := current | return none
+    let some id := current | break
     let some inst := design.instances[id.index]? | return none
     if let some object := inst.objects.find? (fun oid => (design.objects[oid.index]?).any (·.declaration == declaration)) then return some object
     current := inst.lexicalParent
-  return none
+  let some root := design.instances[design.root.index]? | return none
+  let some decl := design.program.behavior.library.names.declarations[declaration.index]? | return none
+  unless root.libraryPackages.any (fun (scope, _) => scope == decl.scope) do return none
+  return root.objects.find? fun oid => (design.objects[oid.index]?).any (·.declaration == declaration)
 
+/-- Global package types, including STANDARD.BIT, keep their declaration
+identity. A type in a local package belongs to its enclosing instance. -/
 def typeIdentity (design : Design) (owner : InstanceId) (type : TypeId) : TypeIdentity := Id.run do
   let library := design.program.behavior.library
   let some declaration := (library.types[type.index]?).bind (·.declaration) | return {template := type}
@@ -40,7 +46,7 @@ def typeIdentity (design : Design) (owner : InstanceId) (type : TypeId) : TypeId
   for _ in [:design.instances.size+1] do
     let some id := current | break
     let some inst := design.instances[id.index]? | break
-    if inst.scopes.contains declaration.scope then return {template := type, owner := some id}
+    if inst.scopes.contains declaration.scope || inst.packages.any (·.1 == declaration.scope) then return {template := type, owner := some id}
     current := inst.lexicalParent
   return {template := type}
 
@@ -229,6 +235,9 @@ private partial def eval (context : EvaluationContext) (expression : Expr) : Eva
         let some result := evalOperation library op domain expression.type values
           | fail expression.origin "history-dependent or invalid operation in elaboration expression"
         return result
+      -- Elaboration precedes the first simulation cycle. Only STANDARD.NOW
+      -- has this special value. Ordinary calls read the current snapshot.
+      if isNow library id then return .number 0
       if !callable.pure_ then fail expression.origin "impure elaboration function evaluation is not implemented"
       let (result, frame) ← functionResult context id args values expression.origin
       eval frame result
@@ -306,7 +315,7 @@ private partial def functionResult (context : EvaluationContext) (id : DeclId)
     | fail origin "function body is unavailable during elaboration"
   let .subprogram bodyId := body.owner | fail origin "invalid function body owner"
   let .callable signature ← Behavior.binding library bodyId | fail origin "function body has no profile"
-  if context.depth ≥ 64 then
+  if context.depth ≥ context.design.limits.maxFunctionDepth then
     liftM (errorAt origin .executionLimit "elaboration function call depth exceeded")
   let mut calleeContext := {context with depth := context.depth + 1, locals := [], arrays := []}
   for formal in signature.parameters, value in values, actual in args do

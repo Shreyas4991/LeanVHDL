@@ -31,6 +31,39 @@ private def getSubtype (library : Library) (id : SubtypeId) : Result Subtype :=
 private def getBinding (library : Library) (id : DeclId) : Result Binding :=
   match library.bindings[id.index]?.join with | some b => .ok b | none => errorAt {} .invalidCore "invalid semantic declaration binding"
 
+/-- Recover the variable beneath an optional inward conversion. The
+conversion result supplies the formal value but is never a writable name. -/
+def parameterDestination (actual : Expr) : Expr :=
+  let inner := match actual.term with
+    | .checkSubtype _ value => value
+    | _ => actual
+  match inner.term with
+  | .call _ [arg] | .convert _ arg => arg
+  | _ => actual
+
+/-- Construct the outward expression for a single candidate. A conversion
+function must match both base types. A type mark must denote the actual's
+base type and the operand must be closely related (§6.5.7). -/
+def outputConversion? (library : Library) (id : DeclId) (input : Expr)
+    (target : TypeId) : Option Expr := do
+  let binding ← library.bindings[id.index]?.join
+  match binding with
+  | .callable signature =>
+    let [param] := signature.parameters | none
+    let sid ← signature.result
+    guard ((← library.subtypes[param.subtype.index]?).base == input.type &&
+      (← library.subtypes[sid.index]?).base == target && param.class_ == .constant)
+    return {type := target, subtype := some sid, origin := input.origin, term := .call (.declaration id) [input]}
+  | .subtype sid =>
+    guard ((← library.subtypes[sid.index]?).base == target)
+    if input.type != target && !(numeric library target && numeric library input.type) then
+      let .array dims elem := (← library.types[target.index]?).shape | none
+      let .array otherDims otherElem := (← library.types[input.type.index]?).shape | none
+      guard (dims.length == otherDims.length &&
+        (← library.subtypes[elem.index]?).base == (← library.subtypes[otherElem.index]?).base)
+    return {type := target, subtype := some sid, origin := input.origin, term := .convert target input}
+  | _ => none
+
 def valueHasType (library : Library) : Nat → TypeId → Value → Bool
   | 0, _, _ => false
   | fuel+1, type, value =>
@@ -122,12 +155,13 @@ def validateExpression (library : Library) : Nat → Expr → Result Unit
           require ((← getSubtype library formal.subtype).base == actual.type) "call actual/formal nominal type mismatch" actual.origin
           if formal.class_ == .signal && formal.mode == .in_ && isImplicitSignal actual then
             continue
-          if formal.class_ == .signal && !staticName 1024 actual then
-            errorAt actual.origin .typeMismatch "a signal actual must be a static signal name"
-          if [.signal, .variable, .file].contains formal.class_ then
-            let some id := denotedObject actual | errorAt actual.origin .invalidCore "signal actual is not a name"
-            let .object object ← getBinding library id | errorAt actual.origin .invalidCore "signal actual is not an object"
-            require (object.parameterClass.getD object.class_ == formal.class_) "signal actual is not a signal" actual.origin
+          for part in actualParts actual do
+            if formal.class_ == .signal && !staticName 1024 part then
+              errorAt actual.origin .typeMismatch "a signal actual must be a static signal name"
+            if [.signal, .variable, .file].contains formal.class_ then
+              let some id := denotedObject part | errorAt actual.origin .invalidCore "signal actual is not a name"
+              let .object object ← getBinding library id | errorAt actual.origin .invalidCore "signal actual is not an object"
+              require (object.parameterClass.getD object.class_ == formal.class_) "signal actual is not a signal" actual.origin
       | .primitive op =>
         require (["+", "-", "*", "/", "mod", "rem", "abs", "**", "=", "/=", "<", "<=", ">", ">="].contains op &&
           ([Builtin.universalInteger, Builtin.universalReal].contains expr.type || (expr.type == Builtin.boolean && ["=", "/=", "<", "<=", ">", ">="].contains op)) && !args.isEmpty && args.length ≤ 2 &&
@@ -301,6 +335,7 @@ def validateLibrary (library : Library) : Result Unit := do
     require (noValueCycle library (library.types.size+1) [] ⟨n⟩) "recursive composite type without an access boundary"
     require ((← getSubtype library type.firstSubtype).base == ⟨n⟩ && (← getSubtype library type.baseSubtype).base == ⟨n⟩) "first subtype has different nominal identity"
     match type.shape with
+    | .interface_ => pure ()
     | .incomplete => errorAt {} .invalidCore "uncompleted semantic type"
     | .enumeration literals => require (!literals.isEmpty && (literals.map (·.key)).eraseDups.length == literals.length) "invalid enumeration literals"
     | .integer | .real | .universalInteger | .universalReal => pure ()

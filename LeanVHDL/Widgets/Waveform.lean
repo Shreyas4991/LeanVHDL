@@ -317,11 +317,13 @@ def showDesign (source : VHDLFrontEnd.CST.Tree) (ref : Option SourceReference)
     (top name : Option String) (stop : Option Nat) (deltas : Option Bool)
     (unit : Option TimeUnit)
     (imports : List (VHDLFrontEnd.CST.Tree × Option SourceReference) := [])
-    (stopSeverity : Option Severity := some .failure) (inputLines : List String := []) :
+    (stopSeverity : Option Severity := some .failure) (inputLines : List String := [])
+    (genericMap : Option String := none) :
     Lean.CoreM Unit := do
   let doc ← SourceDocument.resolve source ref
   let docs ← imports.mapM fun (tree, loc) => SourceDocument.resolve tree loc
-  let result := LeanVHDL.trace source top {untilFs := stop, stopSeverity, inputLines} (imports.map Prod.fst)
+  let result := LeanVHDL.trace source top {untilFs := stop, stopSeverity, inputLines}
+    (imports.map Prod.fst) genericMap
   showTrace result name deltas unit doc docs.toArray
 
 end LeanVHDL.Widgets
@@ -333,6 +335,7 @@ declare_syntax_cat vhdlTraceOption
 
 syntax "(" &"imports" " := " "[" term,* "]" ")" : vhdlTraceOption
 syntax "(" &"top" " := " str ")" : vhdlTraceOption
+syntax "(" &"genericMap" " := " str ")" : vhdlTraceOption
 syntax "(" &"until" " := " num ppSpace ident ")" : vhdlTraceOption
 syntax "(" &"until" " := " scientific ppSpace ident ")" : vhdlTraceOption
 syntax "(" &"unit" " := " ident ")" : vhdlTraceOption
@@ -393,6 +396,8 @@ Click a linked signal name to reveal the declaration in the editor.
 
 For a design split across Lean modules, import the modules and list their
 quoted designs in dependency order, as in `#trace_vhdl bench (imports := [device])`.
+Use `(genericMap := "t => bit, width => 8")` to bind the top entity's
+generics. The associations use the VHDL context of that entity.
 Select one signal by local name or instance path, as in
 `#trace_vhdl design "clk" (top := "bench") (until := 12.5 ns) (unit := ps)`.
 In the terminal the same command prints a table. Use `LeanVHDL.trace` to
@@ -405,6 +410,7 @@ macro_rules
   | `(#trace_vhdl $source:term $[$signal:str]? $[$args:vhdlTraceOption]*) => do
     let mut imports ← `([])
     let mut selected ← `(none)
+    let mut genericMap ← `(none)
     let mut stop ← `(none)
     let mut inputLines ← `([])
     let mut severity ← `(some LeanVHDL.Simulation.Severity.failure)
@@ -420,6 +426,7 @@ macro_rules
         let entries ← sources.getElems.mapM fun tree => `(($tree, vhdlLocation% $tree))
         imports ← `([$entries,*])
       | `(vhdlTraceOption| (top := $top:str)) => selected ← `(some $top)
+      | `(vhdlTraceOption| (genericMap := $map:str)) => genericMap ← `(some $map)
       | `(vhdlTraceOption| (inputLines := $lines:term)) => inputLines := lines
       | `(vhdlTraceOption| (stopSeverity := $level:term)) => severity := level
       | `(vhdlTraceOption| (deltas := $flag:term)) => expand ← `(some $flag)
@@ -437,6 +444,6 @@ macro_rules
       | some path => `(some $path)
       | none => `(none)
     `(#eval LeanVHDL.Widgets.showDesign $source (vhdlLocation% $source)
-        $selected $name $stop $expand $display $imports $severity $inputLines)
+        $selected $name $stop $expand $display $imports $severity $inputLines $genericMap)
 
 end LeanVHDL

@@ -55,8 +55,26 @@ inductive Target where
   | configuration (declaration : DeclId)
   deriving Repr, BEq, Inhabited
 
+/-- A concrete component-to-entity binding. Maps use the private declaration
+identities of this instantiation and preserve omitted maps for default binding. -/
+structure SpecializedBinding where
+  /-- Component with the actual types bound. -/
+  component : DeclId
+  /-- Original entity required by this specialization. -/
+  original : DeclId
+  /-- Entity checked against that component. -/
+  entity : DeclId
+  /-- Object associations supplied by the binding indication. -/
+  generics : Option (List Association) := none
+  /-- Explicit port remapping between the two private interfaces. -/
+  ports : Option (List Association) := none
+  deriving Repr, BEq, Inhabited
+
 structure InstanceTemplate where
   target : Target
+  /-- Concrete component and entity interfaces. Configuration rules still
+  identify the original declaration, shared by all its instances. -/
+  specialized : Option SpecializedBinding := none
   generics : List Association
   ports : List Association
   deriving Repr, BEq, Inhabited
@@ -185,6 +203,11 @@ structure Instance where
   retain theirs. Port actuals explicitly reference the caller's environment. -/
   lexicalParent : Option InstanceId
   scopes : List ScopeId
+  /-- Packages declared locally, whose types depend on this instance. -/
+  packages : List (ScopeId × String) := []
+  /-- Library packages have global type identities. Their signals use
+  storage in the root without becoming local to its entity. -/
+  libraryPackages : List (ScopeId × String) := []
   path : String
   source : Option SourceRef := none
   configuration : Option DeclId := none
@@ -193,6 +216,11 @@ structure Instance where
   objects : List ObjectId := []
   children : List InstanceId := []
   deriving Repr, BEq, Inhabited
+
+/-- Include the package path in signal names shared by waveform and netlist clients. -/
+def Instance.objectPath (inst : Instance) (decl : Names.Declaration) : String :=
+  let path := (inst.packages.lookup decl.scope).orElse fun _ => inst.libraryPackages.lookup decl.scope
+  path.getD inst.path ++ "." ++ decl.name.spelling
 
 structure Object where
   declaration : DeclId
@@ -253,6 +281,8 @@ structure Limits where
   maxLeaves : Nat := 100000
   maxDepth : Nat := 256
   evaluationFuel : Nat := 100000
+  /-- Maximum nesting of functions evaluated during elaboration. -/
+  maxFunctionDepth : Nat := 64
   deriving Repr, BEq, Inhabited
 
 structure Top where

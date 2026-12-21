@@ -33,11 +33,12 @@ The test compares settled values only.
 ## Composite and subprogram comparison rules
 
 `lake exe ghdl_tests audit` also checks [arrays](../Simulation/Arrays.lean),
-[records](../Simulation/Records.lean), [aggregates](../Simulation/Aggregates.lean)
-[composite signals](../Simulation/Signals.lean) and
-[generic instances and calls](../Simulation/Generics.lean).
+[records](../Simulation/Records.lean), [aggregates](../Simulation/Aggregates.lean),
+[composite signals](../Simulation/Signals.lean),
+[generic instances](../Simulation/Generics.lean) and
+[subprogram calls and effects](../Simulation/Subprograms.lean).
 The [generic package ledger](../../VHDL2008StandardVsGHDL.md#generic-instances-and-package-bodies)
-explains six version-specific diagnostics. Successful compilation always
+explains the version-specific failures in sixteen fixtures. Successful compilation always
 requires the ordinary reference checks.
 The native checks require the intended diagnostic at analysis, elaboration
 or execution. Successful benches must reach their final report. The runner

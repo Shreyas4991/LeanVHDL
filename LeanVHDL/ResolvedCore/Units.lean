@@ -127,27 +127,63 @@ structure GenericActual where
   tree : CST.Tree
   deriving Repr, Inhabited
 
-/-- A direct instantiation whose nonobject generics require fresh type identities. -/
+/-- An instantiation whose nonobject generics require fresh type identities. -/
 structure EntityBinding where
   /-- Caller region, distinguishing repeated elaborations of the same syntax. -/
   scope : ScopeId
   /-- Instantiation node in the caller's concurrent statements. -/
   tree : CST.Tree
+  /-- Original entity chosen before a private interface was created. -/
+  original : DeclId
   /-- Private entity declaration with its own ports and architecture scopes. -/
   entity : DeclId
+  /-- Private component interface, when the caller uses a component declaration. -/
+  component : Option DeclId := none
+  /-- Source binding indication, whose names are interpreted in the
+  concrete component scope after the generic association. -/
+  indication : Option CST.Tree := none
+  /-- Entity generic map with nonobject bindings already applied. -/
+  entityMap : Option CST.Tree := none
   /-- Only object associations remain for ordinary elaboration. -/
   objectMap : CST.Tree
   deriving Repr, Inhabited
 
+/-- A constrained package map compares two bindings in the elaboration
+environment of the instantiation, which can differ between siblings. -/
+structure GenericCheck where
+  /-- Region that supplies the generic values for this comparison. -/
+  scope : ScopeId
+  /-- Binding specified by the formal interface package. -/
+  required : DeclId
+  /-- Corresponding binding in the supplied package instance. -/
+  supplied : DeclId
+  deriving Repr, Inhabited
+
+/-- A top-level map supplies the associations that would otherwise come
+from an enclosing entity instance. Names use the entity context clause. -/
+structure RootMap where
+  /-- Library containing the top-level entity. -/
+  library : String := "work"
+  /-- Entity designator, before architecture selection. -/
+  entity : String
+  /-- Association list without its outer parentheses. -/
+  actuals : String
+  deriving Repr, Inhabited
+
 structure Index where
+  /-- Synthetic caller and source index for an explicit top-level map. -/
+  rootSite : Option (ScopeId × Nat) := none
   /-- Specialized entities keyed by the direct instantiation site. -/
   entityBindings : Array EntityBinding := #[]
   /-- Unspecialized entities cannot be selected as executable roots. -/
   templates : List DeclId := []
+  /-- Generic subprogram specifications with a conforming body. The body
+  has a separate scope with fresh abstract interface types. -/
+  completedTemplates : List DeclId := []
   /-- Instance bindings, keyed by fresh declaration identities. -/
   actuals : Array GenericActual := #[]
   /-- Pairs of required and supplied generics for constrained package formals. -/
-  genericChecks : Array (DeclId × DeclId) := #[]
+  genericChecks : Array GenericCheck := #[]
   sources : Array SourceFile
   names : Names.Environment
   libraries : Array Library := #[]
@@ -163,6 +199,21 @@ structure Index where
   /-- Interfaces supplied by the initial prelude; no source bodies are implied. -/
   externalPackages : List DeclId := []
   deriving Repr, Inhabited
+
+/-- A generic package template has a scope for checking its own declarations.
+Only instances or formal package views export those declarations to clients. -/
+def Index.packageVisible (index : Index) (id : DeclId) (fromScope : ScopeId) : Bool := Id.run do
+  let some decl := index.names.declarations[id.index]? | return false
+  if decl.kind != .package_ then return true
+  let some site := index.declarations.find? (·.declaration == id) | return true
+  if site.tree.kind? != some .packageDecl || !site.tree.children.any (·.kind? == some .genericClause) ||
+      site.tree.children.any (·.kind? == some .genericMap) then return true
+  let mut current := some fromScope
+  for _ in [:index.names.scopes.size] do
+    let some scope := current | break
+    if decl.memberScope == some scope then return true
+    current := index.names.scopes[scope.index]?.bind (·.parent)
+  return false
 
 /-- Type-dependent work is not confused with successful declaration indexing. -/
 inductive AnalysisTask where
@@ -258,7 +309,8 @@ def Index.validate (index : Index) : Result Unit := do
     discard (getScope binding.scope)
     require (index.units.any fun u => u.kind == .entity && u.declaration == binding.entity)
       "missing specialized entity"
-  for (required, supplied) in index.genericChecks do
+  for ⟨scope, required, supplied⟩ in index.genericChecks do
+    discard (getScope scope)
     require (index.actuals.any (·.declaration == required) &&
       index.actuals.any (·.declaration == supplied)) "unbound interface package generic"
   for actual in index.actuals do

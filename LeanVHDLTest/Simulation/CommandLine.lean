@@ -180,13 +180,8 @@ private def rejection (dir : FilePath) : IO Unit := do
       signal value : bit;
     begin
       process
-        impure function read_bit return bit is
-        begin
-          value <= '0';
-          return value;
-        end function;
       begin
-        value <= read_bit;
+        value <= force '0';
         wait;
       end process;
     end architecture;
@@ -236,9 +231,43 @@ end architecture;"
   ensure (result.stderr.contains "analysis:" && result.stderr.contains "array index outside")
     "strict bounds diagnostics lost their phase or cause"
 
+/-- The CLI and Lean accept the same top-level association list. Type
+binding must precede the value generic that depends on it. -/
+private def topGenerics (dir : FilePath) : IO Unit := do
+  let source := [vhdl|
+    entity seeded is
+      generic (type t; seed : t; width : positive := 1);
+    end entity;
+
+    architecture sim of seeded is
+      signal value : t := seed;
+    begin
+      process
+      begin
+        assert value = seed and width = 3 severity failure;
+        report "completed";
+        wait;
+      end process;
+    end architecture;
+  |]
+  let path := dir / "seeded.vhdl"
+  IO.FS.writeFile path source.source
+  let map := "t => bit, seed => '1', width => 3"
+  let expected ← IO.ofExcept (LeanVHDL.trace source (genericMap := some map))
+  ensure (expected.signals.all (fun signal => signal.type.owner.isNone))
+    "the top entity acquired ownership of a STANDARD type"
+  ensure (!expected.hasErrors && expected.messages.map (·.text) == #["completed"])
+    "wrong result in generic root"
+  let args := #["simulate", "seeded", path.toString, "--generic-map"]
+  let actual ← invoke (args ++ #[map, "--json", "-"]) 0
+  ensure (actual.stdout == expected.jsonText) "top-level generic binding differs between Lean and CLI"
+  let bad ← invoke (args.push "bit, '1', 3) garbage") 3
+  ensure (bad.stderr.contains "invalid top generic map") "trailing generic map input was ignored"
+
 /-- Run the public executable against temporary files and verify its exit contract. -/
 def run : IO Unit := IO.FS.withTempDir fun dir => do
   boundsPolicy dir
+  topGenerics dir
   counterRun dir
   textInput dir
   packageRun dir

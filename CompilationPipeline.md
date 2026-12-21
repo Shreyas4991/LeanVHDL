@@ -365,12 +365,43 @@ parameter types and different meanings for `combine`.
    The compiler first checks the template identity. A boxed package map
    permits any actuals of that template. Explicit and default maps
    introduce a separate set of required bindings for comparison. A
-   value comparison that needs nonstatic evaluation reports unsupported.
+   constant comparison uses its value. Type actuals must have the same
+   base and matching bounds, including directions. A subprogram or
+   package actual must denote the same declaration. Comparisons requiring
+   evaluated expressions or bounds stay attached to the caller's region
+   until elaboration, when enclosing generic values are available.
 6. A direct entity instance with a type, subprogram or package generic
-   gets private entity and architecture declarations. Port analysis uses
-   those specialized types. The remaining object generic associations
-   still go through normal per-instance elaboration. A top-level entity
-   missing its nonobject bindings cannot run.
+   gets private entity and architecture declarations. A component instance
+   also gets a private interface. The original component ID selects
+   configuration rules. The specialized interface supplies the names for
+   binding maps. With no explicit map, each entity generic looks up its
+   corresponding component generic by name. The component and its bound
+   entity remain separate hierarchy nodes. The binding stores the original
+   entity ID. If an external configuration changes that entity, elaboration
+   reports an unsupported binding. Reusing the first entity's compiled
+   architecture could silently execute a different circuit.
+7. For `#trace_vhdl` and `simulate`, a top-level association list goes
+   through the VHDL parser. Its caller is a child of the entity context
+   scope. It can see imported names and cannot see declarations from the
+   architecture. The original input source numbers stay fixed. A top
+   requiring nonobject generics needs these bindings before port analysis.
+
+### Check the template before selecting an instance
+
+The indexer gives each interface type its own nominal identity. It makes
+equality and inequality available on that type. A function returning `t`
+cannot return the integer literal `3` just because every current caller
+binds `t` to `integer`. The [unused template tests](LeanVHDLTest/Simulation/Subprograms.lean)
+check this rule without instantiating the declaration.
+
+For `function plus is new pick [integer return integer] generic map (3)`,
+the signature selects a template by parameter and result base types.
+The map then supplies the value `3` to that declaration. When the signature
+mentions `ident.t`, lookup takes place in the candidate's interface. A
+recursive reference in the copied body resolves to the instance. A
+generic specification completed in a package body keeps the public
+declaration as the name for instantiation and the private scope for
+references in the body.
 
 The [tests](LeanVHDLTest/Simulation/Generics.lean) also cover deferred
 constants. A package body may compute a public value from a private
@@ -389,10 +420,33 @@ interpretation. The analyzer restores the same state before each attempt,
 checks all trailing selections and the expected type, then retains just
 the unique successful state. The `chained` bench checks both statements.
 
-Individual record fields and one-dimensional indexed variable formals
-are assembled in formal order. At a call such as `adjust(p.y => a,
-p.x => b)`, the first field reads `b`. Its saved writer updates `b` on
-return, even though `a` appeared first in the source.
+### Associate individual parameters
+
+An association such as `m(1, 2) => v(2, 1)` has two different environments.
+The path on the left identifies a part of `m` in the formal interface.
+The right side selects an object belonging to the caller. The resolver
+groups paths by their common prefixes, then checks each field or array
+dimension against the formal subtype. A shifted set of indices fails
+even when the two arrays have equal lengths. Each scalar position must
+occur exactly once. Associations for a formal must be contiguous.
+
+In `adjust(p.y => a, p.x => b)`, field `x` reads `b` if `x` is declared
+first. The saved writer also updates `b`. For `m(1)(2)`, the outer value
+contains arrays. For `m(1, 2)`, one flat list holds the matrix in row
+order. [Distribution](LeanVHDL/Simulation/Selections.lean) preserves
+that distinction when splitting a returned composite into leaf values.
+
+Signal parameters use [views](LeanVHDL/ResolvedCore/Semantic/Concurrent/Signals.lean)
+over the caller's scalar leaves. Driver discovery and the interpreter
+construct the view in the same formal order. Delayed assignments retain
+the identity of those leaves after return.
+
+An output conversion such as `scale(x) => integer(value)` has two
+directions. The caller evaluates `integer(value)` for an `inout` formal.
+The return continuation retains the caller's destination and the selected
+outward function. After any waits, it runs `scale` on the final `x` and
+checks the result against the destination's subtype. Signal parameters
+cannot have these conversions.
 
 ### Bind IEEE logic to the quoted package
 
@@ -628,6 +682,18 @@ Writing back must still locate the underlying variable and enforce the
 caller's constraint. The [counter](LeanVHDLTest/Examples/LeanFiles/Sequential/Counter.lean)
 passes a variable constrained to 0 through 3 to an `integer` formal.
 
+When an input variable is omitted or associated with `open`, the
+declaration supplies the expression. Evaluate that expression as a
+value, even if it is a literal. For an explicit association the caller
+must still supply a variable. The [paired tests](LeanVHDLTest/Simulation/Subprograms.lean)
+exercise both cases with the same default and reject defaults on outputs.
+
+A range also supplies type context. Suppose the three enumeration types
+declare `(a, b)`, `(b, c)` and `(c, d)`. Either bound of `c downto b` is
+ambiguous on its own. The analyzer tries both expressions together with
+each candidate type and keeps the inference state for the single common
+interpretation, the second type. Two common interpretations still fail.
+
 ### Sequential bodies
 
 [`Behavior.analyzeLibrary`](LeanVHDL/ResolvedCore/Semantic/Behavior/Analyze.lean)
@@ -798,12 +864,22 @@ with its defining instance where applicable. Instances of a generated
 region can have distinct nominal types while references to a package type
 can share an identity.
 
+Library package signals have one allocation at the design root. A
+package declared within an architecture or block has storage belonging
+to that instance. Each instance records its package scopes separately
+from its own executable regions. Lookup follows lexical parents first.
+Across an entity boundary, the declaration ID must identify a package
+object in the root. The netlist and waveforms use the same qualified
+package path. Two packages can both declare `data` without sharing it.
+
 Every explicit process becomes an instance with its own scope and objects.
 The elaborator initializes its declarations once. `Object.initial` is the
 starting value. The mutable binding lives in the individual process. Default
 values, generic specialization and static expressions use the bounded
 elaboration evaluator. A live signal read during simulation instead reads
-the current activation snapshot.
+the current activation snapshot. The resolved `STANDARD.NOW` function
+returns zero during elaboration. During simulation it reads the physical
+time from the snapshot. A local function named `now` keeps its own body.
 
 ### Three ways to obtain a process
 
@@ -973,12 +1049,14 @@ change between executions.
 | `wait for t` | Resume at the deadline, advancing one delta for zero duration |
 | `wait` alone | Suspend indefinitely |
 
-For `process(all)`, `readSet` examines alternatives even if they did not
-run during the last activation. It includes selectors, bounds, loop tests,
-conditional transfers, variable assignments, and delay and rejection
-expressions. It also descends into called procedures, including local
-initializers, with signal formals bound to the caller's signals. Otherwise
-a change visible only inside a procedure could leave the process asleep.
+For `process(all)`, [allSensitivity](LeanVHDL/ResolvedCore/Semantic/Concurrent/Sensitivity.lean)
+examines every branch and walks the reachable procedure and function
+bodies. The visited set uses body scopes to terminate recursive call
+graphs. A signal formal is represented by its actual at the call site.
+Other reads, including those in return expressions, contribute their
+own signal identities. A subprogram in another design unit cannot hide
+a read of a nonformal signal from an all-sensitized process. The check
+uses the enclosing design unit even when both units share a source file.
 
 [Equivalent concurrent statements](LeanVHDL/ResolvedCore/Semantic/Concurrent/Sensitivity.lean)
 have their own sensitivity rules. For example, a concurrent assignment
@@ -1210,14 +1288,23 @@ timeout would lose both the copy-back and the assignment.
 `runFunction` uses the same interpreter synchronously with a fresh frame
 and the caller's remaining instruction budget. Returning a value completes
 the expression. Reaching the end without a value gives `missingReturn`.
-A function cannot suspend or schedule a signal assignment here.
+A function cannot suspend. An impure function declared inside a process
+can schedule transactions on that process's drivers. The activation owns
+the pending transactions. An outer assignment first evaluates its
+operands, then projects its waveform onto the queues left by those
+operands. Keeping a private copy of the old queues would discard a write
+performed by an impure function. The signal snapshot stays fixed until
+the next update phase.
 
 Recursive calls bind the same declaration IDs again in a new frame.
-Lookup and assignment use the nearest binding. A recursive procedure
-reuses the body stored with the enclosing call continuation. Its output
-writers and values survive a wait. A recursive function delays compilation
-of the recursive call until the branch is taken. It shares the activation
-budget and cannot allocate additional implicit signals on that edge.
+Lookup and assignment use the nearest binding. The compiler defers a
+recursive call until execution takes that branch. It retains the call
+site's signal associations and uses the completed implicit signal
+registry, including attributes later in the same body. In the `swapped`
+test, `pulse(b, a, n - 1)` must write to the second of the original
+two actuals. Reusing the first invocation's compiled destinations would
+write to the first actual instead. Procedure output writers and caller
+values survive suspension.
 
 An impure function can update a captured process variable. Returning
 discards the callee's own parameters and local variables. Updated caller

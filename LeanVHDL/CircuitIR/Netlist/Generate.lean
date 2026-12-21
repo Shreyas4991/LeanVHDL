@@ -66,7 +66,7 @@ private def view (checked : Semantic.Concurrent.CheckedDesign)
   let typeName := (library.types[selected.type.template.index]?).map (·.name) |>.getD ""
   return {leaf, info := {
     name := declaration.name.spelling, typeName, mode := binding.mode,
-    path := owner.path ++ "." ++ declaration.name.spelling ++ suffix,
+    path := owner.objectPath declaration ++ suffix,
     origin := declaration.origin, source := some leaf.object, selection := leaf.path,
     subtype := some object.subtype }}
 

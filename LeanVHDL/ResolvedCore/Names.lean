@@ -61,7 +61,7 @@ inductive DeclKind where
   deriving Repr, BEq, Inhabited
 
 def DeclKind.overloadable : DeclKind → Bool
-  | .function_ | .procedure | .enumerationLiteral | .overloadAlias => true
+  | .function_ | .procedure | .enumerationLiteral | .overloadAlias | .subprogramTemplate => true
   | _ => false
 
 /-- The nominal base types that distinguish overloaded declarations (VHDL-2008 §4.5). -/

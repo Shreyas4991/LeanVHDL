@@ -64,9 +64,15 @@ def run (checked : Concurrent.CheckedDesign) (limits : Limits := {}) : Result Tr
   errorAt {} .invalidCore "unexpected end of simulation loop"
 
 /-- Elaborate the selected top and simulate it with the same driver identities
-and source locations as the checked hierarchy. -/
-def runFiles (files : List SourceFile) (top : Concurrent.Top) (limits : Limits := {}) :
-    Result Trace := do
-  run (← Concurrent.elaborateFiles files top) limits
+and source locations as the checked hierarchy. A VHDL `genericMap` binds
+types, subprograms, packages and constants before port analysis. -/
+def runFiles (files : List SourceFile) (top : Concurrent.Top) (limits : Limits := {})
+    (genericMap : Option String := none) : Result Trace := do
+  if genericMap.isSome && !top.generics.isEmpty then
+    errorAt {} .invalidBinding "cannot combine a generic map with precomputed top-level values"
+  let mapping := genericMap.map fun actuals =>
+    {entity := top.entity, library := top.library, actuals : Units.RootMap}
+  let index ← indexFiles files mapping
+  run (← Concurrent.elaborateIndex index top) limits
 
 end LeanVHDL.Simulation

@@ -76,6 +76,30 @@ window.addEventListener('load', async () => {
         check(interval() === 'Δt 10000 ps', 'interval after unit change')
       }
     }
+    // Reproduce GenericOperator/Transition.lean at a narrow Infoview width.
+    // Inspect the plot itself so the cursor readout cannot mask a missing label.
+    const host = document.createElement('div')
+    host.style.width = '460px'
+    document.body.append(host)
+    const wave = {...window.LeanVHDL.examples[0].wave,
+      ticks: [{timeFs: '0', delta: 0}, {timeFs: '2000000', delta: 0}],
+      rows: [{name: 'value', path: 'transition.value', hierarchy: ['transition'],
+        binary: false, samples: [{tick: 0, value: '3'}, {tick: 1, value: '5'}]}]}
+    const viewer = ReactDOM.createRoot(host)
+    viewer.render(React.createElement(window.LeanVHDL.WaveformView, {wave}))
+    await wait()
+    const plot = host.querySelector('svg').parentElement
+    for (const value of ['3', '5']) {
+      const label = [...plot.querySelectorAll('span')].find(el => el.textContent === value)
+      check(label && label.clientWidth > 0 && label.scrollWidth <= label.clientWidth,
+        'missing or clipped integer ' + value)
+    }
+    await drag(plot, 0, 1)
+    check(host.querySelector('[aria-label="Cursor interval"]')?.textContent === 'Δt 2 ns',
+      'last value changed the measured duration')
+    check(host.querySelector('strong[title="3 / 5"]'), 'incorrect endpoint values')
+    viewer.unmount()
+    host.remove()
     document.body.dataset.test = 'passed'
   } catch (error) {
     document.body.dataset.test = error.message

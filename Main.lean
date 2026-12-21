@@ -29,6 +29,7 @@ private def usage : String := "usage:
 Simulation options:
   --until TIME           Include all updates through TIME, e.g. 12.5ns
   --strict-bounds        Reject statically provable runtime bounds failures during analysis
+  --generic-map LIST     VHDL associations for the top entity, e.g. t => bit, n => 4
   --max-statements N     Process instruction budget per activation (default 10000)
   --stop-severity LEVEL  note, warning, error, failure (default), or none
   --input PATH           Supply records for STD.TEXTIO.INPUT
@@ -44,6 +45,8 @@ private structure Options where
   limits : Simulation.Limits := {}
   /-- Match a compiler run that promotes known bounds warnings to errors. -/
   strictBounds : Bool := false
+  /-- VHDL associations in the top entity’s context. -/
+  genericMap : Option String := none
   /-- Input paths in dependency order. -/
   inputs : Array System.FilePath := #[]
   /-- Optional record source for STD.TEXTIO.INPUT. -/
@@ -78,6 +81,7 @@ private def parseOptions (args : List String) : Except String Options := do
         let some t := Duration.parse? arg
           | throw s!"invalid duration '{arg}', expected whole femtoseconds, e.g. 12.5ns"
         options := {options with limits.untilFs := some t.timeFs}
+      | "--generic-map" => options := {options with genericMap := some arg}
       | "--max-statements" =>
         let some n := arg.toNat? | throw "expected a positive instruction budget"
         if n == 0 then throw "expected a positive instruction budget"
@@ -93,7 +97,7 @@ private def parseOptions (args : List String) : Except String Options := do
     else if arg == "--" then
       positional := true
     else
-      unless ["--strict-bounds", "--until", "--max-statements", "--stop-severity", "--input", "--vcd", "--json"].contains arg do
+      unless ["--strict-bounds", "--generic-map", "--until", "--max-statements", "--stop-severity", "--input", "--vcd", "--json"].contains arg do
         throw s!"unknown simulation option '{arg}'"
       if seen.contains arg then throw s!"duplicate option {arg}"
       seen := arg :: seen
@@ -117,12 +121,15 @@ private def exitCode (trace : Simulation.Trace) : UInt32 := Id.run do
 
 /-- Run the same stages as `Simulation.runFiles`, attaching the failing
 stage and original file locations to diagnostics at the CLI boundary. -/
-private def simulate (files : List SourceFile) (top : String) (limits : Simulation.Limits) (strictBounds : Bool) :
+private def simulate (files : List SourceFile) (top : String) (limits : Simulation.Limits)
+    (strictBounds : Bool) (genericMap : Option String) :
     Except String Simulation.Trace := do
   let describe := fun (stage : String) (errors : Diagnostics) =>
     let reason := if errors.any (·.code == .unsupported) then " (unsupported)" else ""
     s!"{stage}{reason}: {SourceFile.formatDiagnostics files top errors}"
-  let program ← (Semantic.Concurrent.analyzeFilesWithBounds files strictBounds).mapError (describe "analysis")
+  let mapping := genericMap.map fun actuals => {entity := top, actuals : Units.RootMap}
+  let program ← (Semantic.Concurrent.analyzeFilesWithBounds files strictBounds mapping).mapError
+    (describe "analysis")
   let checked ← (Semantic.Concurrent.elaborateProgram program {entity := top}).mapError
     (describe "elaboration")
   (Simulation.run checked limits).mapError (describe "simulation")
@@ -159,7 +166,7 @@ private def runSimulation (top : String) (options : Options) : IO UInt32 := do
   catch e =>
     IO.eprintln s!"input: {e}"
     return 3
-  let trace ← match simulate files top {options.limits with inputLines} options.strictBounds with
+  let trace ← match simulate files top {options.limits with inputLines} options.strictBounds options.genericMap with
     | .ok trace => pure trace
     | .error message =>
       IO.eprintln message

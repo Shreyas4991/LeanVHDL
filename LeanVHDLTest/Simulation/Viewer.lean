@@ -5,6 +5,7 @@ Authors: LeanVHDL Contributors
 -/
 
 import LeanVHDLTest.Examples.LeanFiles.Clock
+import LeanVHDLTest.Examples.LeanFiles.GenericOperator.Transition
 import LeanVHDLTest.Examples.LeanFiles.Hierarchy
 import LeanVHDLTest.Frontend.Include
 
@@ -52,6 +53,18 @@ private def timed : IO Unit := do
     | throw (IO.userError "widget payload did not round-trip")
   ensure (payload.toText == compact.toText) "widget payload changed the trace"
 
+/-- Retain a numeric update at quiescence without adding time to the trace. -/
+private def finalValue : IO Unit := do
+  let trace ← IO.ofExcept (LeanVHDL.trace Examples.GenericOperator.transition
+    (genericMap := some "integer, 3, 5"))
+  let view ← IO.ofExcept (Waveform.ofTrace trace (interactive := true))
+  let [row] := view.rows.toList | throw (IO.userError "expected one transition signal")
+  let [a, b] := row.samples.toList | throw (IO.userError "missing terminal sample")
+  ensure (!row.binary && a.tick == 0 && a.value == "3" && b.value == "5")
+    "incorrect integer transition"
+  ensure (b.tick + 1 == view.ticks.size && view.ticks[b.tick]?.any (·.timeFs == "2000000"))
+    "the final sample must coincide with the last tick at 2 ns"
+
 /-- Repeated port names share a declaration but remain distinct trace channels. -/
 private def instances : IO Unit := do
   let source := Examples.Hierarchy.source
@@ -92,6 +105,7 @@ private def navigation : IO Unit := do
 /-- Run the widget data regressions without launching a browser. -/
 def run : IO Unit := do
   timed
+  finalValue
   instances
   navigation
   IO.println "Viewer tests passed for timed cursors, hidden deltas, hierarchy and source ranges."

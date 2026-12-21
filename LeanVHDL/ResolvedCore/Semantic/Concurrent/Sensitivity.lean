@@ -59,15 +59,34 @@ private def targetSelectors (library : Library) : Nat → Expr → List Expr
     | .aggregate items => items.flatMap (fun item => targetSelectors library fuel item.value)
     | _ => []
 
-private def inputs (library : Library) : Nat → List Behavior.Statement → List Expr
+private def inputs (library : Library) (explicitAll : Bool) : Nat → List Behavior.Statement → List Expr
   | 0, _ => []
   | fuel+1, statements => statements.flatMap fun statement => match statement.node with
-    | .assignSignal target _ waveform => targetSelectors library fuel target ++ (match waveform with
+    | .assignSignal target mode waveform =>
+      let reject := match mode with | .inertial time => time.toList | _ => []
+      targetSelectors library fuel target ++
+      (if explicitAll then reject.flatMap (expressionSignals library fuel) else []) ++
+      (match waveform with
       | .unaffected => []
-      | .transactions elements => elements.flatMap (fun t => t.value.toList.flatMap (expressionSignals library fuel)))
-    | .branch condition yes no => expressionSignals library fuel condition ++ inputs library fuel (yes ++ no)
-    | .case_ selector alternatives => expressionSignals library fuel selector ++ inputs library fuel (alternatives.flatMap (·.statements))
-    | .assert_ condition _ _ => expressionSignals library fuel condition
+      | .transactions elements => elements.flatMap (fun t =>
+        (t.value.toList ++ (if explicitAll then t.after.toList else [])).flatMap
+          (expressionSignals library fuel)))
+    | .branch condition yes no => expressionSignals library fuel condition ++ inputs library explicitAll fuel (yes ++ no)
+    | .case_ selector alternatives => expressionSignals library fuel selector ++ inputs library explicitAll fuel (alternatives.flatMap (·.statements))
+    | .assert_ condition message severity =>
+      let extra := if explicitAll then message.toList ++ severity.toList else []
+      (condition :: extra).flatMap (expressionSignals library fuel)
+    | .assignVariable target value =>
+      targetSelectors library fuel target ++ expressionSignals library fuel value
+    | .report message severity => (message :: severity.toList).flatMap (expressionSignals library fuel)
+    | .return_ value | .exit_ _ value | .next_ _ value =>
+      value.toList.flatMap (expressionSignals library fuel)
+    | .loop_ _ scheme body =>
+      let bounds := match scheme with
+        | .while_ test => [test]
+        | .for_ _ range => [range.left, range.right]
+        | .forever => []
+      bounds.flatMap (expressionSignals library fuel) ++ inputs library explicitAll fuel body
     | .call id arguments =>
       match library.bindings[id.index]?.join with
       | some (.callable signature) => (signature.parameters.zip arguments).flatMap fun (formal,actual) =>
@@ -75,8 +94,38 @@ private def inputs (library : Library) : Nat → List Behavior.Statement → Lis
       | _ => []
     | _ => []
 
+/-- Find the design unit enclosing a process or subprogram. Source file
+identity alone would conflate package bodies and clients in the same file. -/
+private def enclosingUnit (library : Library) (scope : ScopeId) : Option DeclId := Id.run do
+  let mut current := some scope
+  for _ in [:library.names.scopes.size] do
+    let some id := current | break
+    if let some unit := library.index.units.find? (·.scope == id) then return some unit.declaration
+    current := library.names.scopes[id.index]?.bind (·.parent)
+  return none
+
+/-- §11.3 extends process(all) through called bodies. Signal parameters
+are already represented by their actuals. Nonlocal signal reads from a
+different design unit are illegal, even when both units share a file. -/
+def allSensitivity (program : Behavior.Program) (scope : ScopeId)
+    (statements : List Behavior.Statement) : Result (List Expr) := do
+  let library := program.library
+  let mut signals := inputs library true 1024 statements
+  let unit := enclosingUnit library scope
+  for body in Behavior.calledBodies program (Behavior.statementReferences 1024 statements) do
+    let initial := (Behavior.initializers library body).flatMap (expressionSignals library 1024)
+    for signal in initial ++ inputs library true 1024 body.statements do
+      let formal := (denotedObject signal).any fun id =>
+        library.names.declarations[id.index]?.any (·.kind == .parameter)
+      if formal then continue
+      if enclosingUnit library body.scope != unit then
+        errorAt signal.origin .typeMismatch "process(all) reads a nonformal signal in another design unit"
+      signals := signal :: signals
+  return signals.eraseDups
+
+/-- Sensitivity of the implicit process for a concurrent statement. -/
 def equivalentSensitivity (library : Library) (statement : Behavior.Statement) (guard : Option DeclId) : Behavior.Sensitivity := Id.run do
-  let mut signals := inputs library 1024 [statement]
+  let mut signals := inputs library false 1024 [statement]
   if let some id := guard then
     if let some (.object object) := library.bindings[id.index]?.join then
       signals := signals ++ [{type := Builtin.boolean,subtype := some object.subtype,term := .reference id}]

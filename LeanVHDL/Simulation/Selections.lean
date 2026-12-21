@@ -112,14 +112,24 @@ def SelectionStep.update (origin : Origin) (replacement : Value) :
 /-- Distribute a single right-hand value over a validated target. A
 record uses field order. An array name of the aggregate type consumes a
 slice, while an element name consumes exactly one position. -/
-def distribute (library : Library) (target : Expr) (value : Value) : Result (List Value) := do
+partial def distribute (library : Library) (target : Expr) (value : Value) : Result (List Value) := do
   let .aggregate items := target.term | return [value]
   let mismatch := "assigned value has the wrong length for the aggregate target"
   match value with
   | .record fields =>
     unless items.length == fields.length do errorAt target.origin .typeMismatch mismatch
-    return fields
+    return (← (items.zip fields).mapM fun (item, field) =>
+      distribute library item.value field).flatten
   | .array elements =>
+    let .array indices _ := library.types[target.type.index]!.shape
+      | errorAt target.origin .invalidCore "expected an array target"
+    if indices.length > 1 then
+      if items.isEmpty && elements.isEmpty then return []
+      unless items.length > 0 && elements.length % items.length == 0 do
+        errorAt target.origin .typeMismatch mismatch
+      let width := elements.length / items.length
+      return (← items.zipIdx.mapM fun (item, i) =>
+        distribute library item.value (.array ((elements.drop (i * width)).take width))).flatten
     let mut rest := elements
     let mut result := []
     for item in items do
@@ -139,7 +149,8 @@ def distribute (library : Library) (target : Expr) (value : Value) : Result (Lis
         result := next :: result
         rest := tail
     unless rest.isEmpty do errorAt target.origin .typeMismatch mismatch
-    return result.reverse
+    return (← (items.zip result.reverse).mapM fun (item, part) =>
+      distribute library item.value part).flatten
   | _ => errorAt target.origin .invalidCore "expected a composite assignment value"
 
 end LeanVHDL.Simulation.Compiler

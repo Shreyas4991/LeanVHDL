@@ -313,20 +313,46 @@ time. These probes cannot establish delta-by-delta agreement.
 
 ## Generic instances and package bodies
 
-These cases use the [same source](LeanVHDLTest/Simulation/Generics.lean) for
-both tools. `ghdl -s --std=08` succeeds on `genericentity` and `nested`.
-Their failures occur in LLVM translation. The two explicit package maps
-fail earlier, even with `-s`. The [comparison runner](LeanVHDLTest/Differential/Audit.lean)
-checks the version, fixture and diagnostic. A compiler failure supplies
-no reference value.
+The [generic](LeanVHDLTest/Simulation/Generics.lean) and
+[subprogram](LeanVHDLTest/Simulation/Subprograms.lean) tests supply the
+same source to both tools. The [comparison runner](LeanVHDLTest/Differential/Audit.lean)
+checks the GHDL version, fixture and diagnostic. For LLVM translation
+failures it also requires semantic analysis with `ghdl -s --std=08` to
+succeed. These failures provide no reference value. If compilation
+succeeds, the usual checks apply.
 
 | Case | VHDL-2008 | GHDL 6.0.0 | LeanVHDL decision |
 | --- | --- | --- | --- |
-| `genericentity` | [§6.5.3][generic-types] lets an interface type denote the actual subtype. The instance supplies `bit` for both ports. | [Entity elaboration translation](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap9.adb#L2297-L2314) dereferences missing entity information when it requests `Block_Decls_Ptr_Type` at line 2312. | ✓ Bind the type before checking the ports. The output settles to `'1'`. |
+| `genericentity`, `seeded` | [§6.5.3][generic-types] lets an interface type denote the actual subtype. The actual `bit` determines the port types in `genericentity` and the type of the constant `seed` in `seeded`. | [Entity elaboration translation](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap9.adb#L2297-L2314) dereferences missing entity information when it requests `Block_Decls_Ptr_Type` at line 2312. | ✓ Bind the type before checking dependent declarations. The output settles to `'1'` and the second bench reads its seed and width. |
 | `nested` | [§§4.8–4.9][package-bodies] permit a local package body and instantiation. The function can read the instance constant. | [Call argument translation](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap8.adb#L3453-L3468) fails an access check while inspecting `Formal_Info.Interface_Decl` at line 3461. | ✓ The local `plus_two.offset(7)` returns 9. The `pkg` control with a library-level template runs on both tools. |
-| `constrained`, `badmap` | [§6.5.5][generic-packages] requires the supplied package to have matching actual generics for an explicit map. | [Sem_Association_Package](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-sem_assocs.adb#L1640-L1655) handles the box and raises `Internal_Error` for the other branch. Both cases reach line 1651. | ✓ Accept the instance with 41 when 41 is required. Reject it when 42 is required. Both tools execute the boxed control `pkgformal`. |
+| `constrained`, `badmap`, `funcmap`, `wrongfuncmap` | [§6.5.5][generic-packages] requires the supplied package to have matching actual generics for an explicit map. | [Sem_Association_Package](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-sem_assocs.adb#L1640-L1655) handles the box and raises `Internal_Error` for the other branch. All four reach line 1651. | ✓ Accept the instance with 41 when 41 is required. Reject it when 42 is required. Under [§6.5.7.2][generic-map], `twice(21)` matches 42 by value and `twice(20)` fails at elaboration. Both tools execute the boxed control `pkgformal`. |
 | `defaultmap` | [§6.5.5][generic-packages] explicitly permits `generic map (default)` when all formals have suitable defaults. | The [interface parser](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-parse.adb#L2426-L2439) treats everything except the box as an association list and rejects `default` as a primary. | ✓ Check the supplied 41 against the template default and compute 42. |
 | `deferred` | [§4.8][package-bodies] permits the full constant declaration in the matching nested package body. | [Get_Deferred_Constant](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-sem_decls.adb#L1093-L1099) tests the enclosing library unit. It sees an architecture and rejects the full declaration. | ✓ Resolve the private helper in the local package body. Both tools reject a nonconforming subtype and premature use in an initializer. |
+| `pick`, `mark` | [§4.4][generic-signature] uses the original template profile for the signature. A selected type mark may name an interface type. | [Sem_Uninstantiated_Subprogram_Name](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-sem.adb#L2415-L2425) raises an internal error for signatures, including during `-s`. | ✓ Select the integer overload before mapping 3. The result is 7. The signature with `ident.t` selects the identity function and returns 4. |
+| `component`, `binding` | [§6.5.7.2][generic-map] and [§7.3][lrm] allow type generics on a component bound to an entity. | [Component translation](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap9.adb#L1265-L1276) fails an access check while looking up the component scope at line 1273. | ✓ Forward the type to the entity. With default binding and with a configuration specification, the output settles to `'1'`. |
+| `mappedfunc` | [§4.2.1][generic-header] allows a generic map after the generic list in a subprogram header. | The [parser](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-parse.adb#L9180-L9191) proceeds directly to the parameter list or result type and expects `return` at the second `generic`. | ✓ Bind `t` to `integer` in the header. The call `ident(4)` returns 4. |
+| `mappedblock`, `compmap` | [§6.5.7.2][generic-map] associates the interface type before ports that depend on it. | The [port association check](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-sem_assocs.adb#L2137-L2153) finds no associated type and reports that the expression precedes its type, even though the generic map precedes the port map. | ✓ Use the specialized interface for the block and the explicit component binding. Both forward `'1'`. |
+
+In `pick` GHDL also reports a duplicate body before it encounters the
+signature. [Find_Subprogram_Specification](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-sem.adb#L1797-L1809)
+checks the profile when both declarations lack generics. When both have
+generics it returns the first matching name without comparing parameter
+and result types. That pairs the `bit` body with the completed `integer`
+declaration. The `mark` case has only one generic function and reaches
+the same signature failure without the duplicate-body diagnostic.
+
+Of the 38 subprogram fixtures, 16 passed their assertions and reached
+the final report on both tools. Both tools rejected 12 invalid designs.
+The remaining ten encountered the GHDL limitations above. The native
+suite checks all 38, including the mismatched value in `wrongfuncmap`.
+
+The [transition example](LeanVHDLTest/Examples/LeanFiles/GenericOperator/Transition.lean)
+also reaches the line 2312 failure in GHDL when a wrapper supplies the
+top-level generics. This happens for both `bit` and `integer`. GHDL runs
+with the actual types and values substituted directly into two control
+architectures. Their VCD histories match the generic LeanVHDL runs.
+At 2 ns the bit changes from `'0'` to `'1'` and the integer changes
+from 3 to 5. This checks the timing and values only.
 
 The tests also exposed two LeanVHDL regressions. In `mixedOperands`, restoring
 an unchanged caller frame after a function call discarded text just
@@ -365,17 +391,18 @@ turns `boolean` into a PSL token. The failure occurs before type resolution.
 
 | GHDL 6.0.0 testsuite, 9,668 VHDL files | Files |
 | --- | ---: |
-| Both parsers accepted | 8,475 |
+| Both parsers accepted | 8,481 |
 | Both rejected | 831 |
-| GHDL alone accepted | 152 |
+| GHDL alone accepted | 146 |
 | LeanVHDL alone accepted | 103 |
 | GHDL failed internally | 107 |
 
-The GHDL-only group fell from 523 to 152 after frontend changes. Examples
+The GHDL-only group fell from 523 to 146 after frontend changes. Examples
 include external names, protected types, aggregate targets and generic
 interfaces. Parsing generic subprogram headers and instantiations added
 ten agreements across `issue2693`, `issue3020`, `issue3090`, `issue3110`
-and `issue3138`. Remaining differences include PSL syntax and
+and `issue3138`. Inline package maps added six more across `bug057`,
+`bug058` and `bug059`. Remaining differences include PSL syntax and
 disconnection specifications. Some inputs are deliberately
 malformed or target other revisions. The inventory compares the Lean
 parser with `ghdl -f --std=08`, so it cannot establish that either tool
@@ -406,19 +433,19 @@ establish waveform equivalence.
 
 | Group | Entries | Observation |
 | --- | ---: | --- |
-| Compliant, independent | 1,427 | 1,183 identical success reports. LeanVHDL alone reached the success report for `tc1735` and `tc45`. |
+| Compliant, independent | 1,427 | 1,212 identical success reports. LeanVHDL alone reached the success report for `tc1735` and `tc45`. |
 | File producers and consumers | 182 | Analysis only. LeanVHDL reported unsupported constructs for all 182. GHDL accepted 177. |
 | Expected analysis error | 1,472 | 1,362 rejected by both, 77 unsupported in LeanVHDL and rejected by GHDL, 33 accepted by both under VHDL-2008. No case accepted only by LeanVHDL. |
 | Expected simulation error | 15 | Both tools stopped in all cases. LeanVHDL stopped at analysis in one and elaboration in two. |
 
-For the independent compliant cases, 215 reached the success report only
-in GHDL. Of those, 128 reached an explicit unsupported diagnostic in
-LeanVHDL. Common gaps include component binding, package signals and
-aliases with explicit subtype views. Eleven successful GHDL runs lacked
+For the independent compliant cases, 186 reached the success report only
+in GHDL. Of those, 125 reached an explicit unsupported diagnostic in
+LeanVHDL. Common gaps include component binding, user-defined attributes
+and aliases with explicit subtype views. Eleven successful GHDL runs lacked
 the expected note, and 16 designs failed before execution in both tools.
 
-All 1,069 previous matching reports remain. The generic and subprogram
-pass added 114 matches.
+The first generic and subprogram pass retained all 1,069 previous
+matching reports and added 114 matches.
 
 | Previous stopping point | Additional matching reports |
 | --- | ---: |
@@ -434,10 +461,19 @@ also produced matching VCD histories for `count`, `total`, `enable` and
 identifiers and integer widths gave twelve identical entries, including
 the four initial values.
 
-In `tc2990` the selected package signal is visible but has no elaborated
-object in LeanVHDL. The same issue remains in some configuration tests
-that now get past deferred constant analysis. A package signal needs
-storage shared by all consumers of that package instance.
+The next pass added 29 matches. In `tc2990`, lookup previously found the
+package signal declaration but could not find a runtime object. Each
+library package instance now owns one shared signal. Two local package
+instances still have distinct storage.
+
+| Previous stopping point | Additional matching reports |
+| --- | ---: |
+| Shared package signals, including `tc849`, `tc857` and `tc2990` | 20 |
+| Nested and multidimensional individual associations in `tc135` and `tc136` | 2 |
+| Converted output parameters in `tc146` and `tc154` | 2 |
+| Omitted input variables with defaults in `tc1424` and `tc1425` under [§6.5.7.1][association] | 2 |
+| An overloaded range with only one common type in `tc91` and `tc1551` | 2 |
+| `STANDARD.NOW` in a process variable initializer in `tc81` | 1 |
 
 In the array pass, LeanVHDL reached 165 additional success reports including `tc45`. Of
 those, 81 previously stopped at the restriction on array expression
@@ -626,6 +662,10 @@ When adding a difference, record the smallest reproducer, GHDL version and
 backend, the relevant clause, the observed result and a checked LeanVHDL
 decision. Recheck the fixture before retiring an exception.
 
+[generic-header]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=32
+[generic-signature]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=40
+[association]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=97
+[generic-map]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=98
 [generic-types]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=90
 [generic-packages]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=91
 [package-bodies]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=46

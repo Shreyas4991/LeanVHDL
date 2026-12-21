@@ -32,6 +32,13 @@ def staticName : Nat → Expr → Bool
     | .slice value range => staticName fuel value && range.left.staticness != .dynamic && range.right.staticness != .dynamic
     | _ => false
 
+/-- Flatten nested groups of individual actuals in formal position order.
+An array slice remains one name, regardless of its width. -/
+partial def actualParts (actual : Expr) : List Expr :=
+  match actual.term with
+  | .aggregate items => items.flatMap fun item => actualParts item.value
+  | _ => [actual]
+
 /-- Root object of a name/view. Explicit qualification and conversion are values,
 so they do not satisfy signal/variable/file formal requirements. -/
 def denotedObject (expression : Expr) : Option DeclId :=

@@ -39,6 +39,8 @@ structure Case where
   source : String
   /-- Expected outcome under ordinary VHDL-2008 analysis and simulation. -/
   expected : Outcome
+  /-- Require a specific diagnostic code when the distinction matters. -/
+  expectedCode : Option ErrorCode := none
 
 /-- Build a process with a final report to detect premature termination. -/
 def bench (label declarations statements : String) (expected := Outcome.complete) : Case :=
@@ -58,9 +60,11 @@ end architecture;"}
 
 /-- Require a source diagnostic and rule out unrelated failures. -/
 private def requireError (test : Case) (errors : Diagnostics) (reason : String) : IO Unit := do
+  let matchesCode := fun code => match test.expectedCode with
+    | some expected => code == expected
+    | none => [.typeMismatch, .unresolvedName, .duplicate, .invalidDriver, .invalidPortMap].contains code
   unless errors.any (fun e => e.origin.span.isSome && e.message.contains reason &&
-      (e.code == .typeMismatch || e.code == .unresolvedName || e.code == .duplicate ||
-       e.code == .invalidDriver || e.code == .invalidPortMap)) do
+      matchesCode e.code) do
     throw (IO.userError s!"{test.label}: {repr errors}")
 
 /-- Check each stage independently so a rejected program cannot pass by failing to parse. -/
