@@ -259,8 +259,7 @@ successful designs, seven analysis errors and two runtime bounds failures.
 Both simulators reached the expected stages for all 24 cases. They also
 produced identical histories for all eight signals in the
 [packet buffer](LeanVHDLTest/Examples/LeanFiles/Records/PacketBuffer.lean).
-The
-[comparison runner](LeanVHDLTest/Differential/Audit.lean) uses ordinary
+The [comparison runner](LeanVHDLTest/Differential/Audit.lean) uses ordinary
 warning settings. Clause numbers refer to [IEEE Std 1076-2008][lrm].
 
 | Case | VHDL-2008 and GHDL 6.0.0 | LeanVHDL decision |
@@ -270,6 +269,23 @@ warning settings. Clause numbers refer to [IEEE Std 1076-2008][lrm].
 | `constraint`, `aggregate-constraint` | §§9.3.3.2 and 10.6. GHDL reports a bounds failure for a dynamic tag outside `0 to 7` in both assignment forms. | ✓ Check individual updates and construction of the whole record during execution. |
 | `copyback` | §4.2.2.2. A scalar variable output targets the component selected at entry. GHDL preserves the other field written while the procedure runs. | ✓ Capture the destination path and apply it to the caller's current value on return. |
 | `attribute`, `range` | §16.2.3. The selected payload supplies the array bounds in both tools. | ✓ Resolve the full field prefix before determining its bounds. |
+
+## Array aggregates and assignment targets
+
+The [aggregate suite](LeanVHDLTest/Simulation/Aggregates.lean) checks 32
+designs. GHDL and LeanVHDL agree on the outcome of 29. The three
+exceptions below fail during GHDL code generation. The [comparison
+runner](LeanVHDLTest/Differential/Audit.lean) checks the native result
+first and recognizes only the recorded LLVM diagnostic for each case.
+`ghdl -s --std=08` runs the analysis separately from code generation.
+
+| Case | VHDL-2008 | GHDL 6.0.0 LLVM | LeanVHDL decision |
+| --- | --- | --- | --- |
+| `named-target` | §§9.3.3.3 and 10.6 allow single index choices naming distinct locally static variables. | Analysis succeeds. [Translate_Variable_Array_Aggr](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap8.adb#L971-L998) handles positional choices only. An explicit index reaches `Error_Kind` with `IIR_KIND_CHOICE_BY_EXPRESSION`. | ✓ Order by index and swap the elements. The separate positional `swap` control runs on both tools. |
+| `slice-target` | §§9.3.3.3 and 10.6 allow two disjoint slice names of the aggregate type. | Analysis succeeds. The [slice translation](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap8.adb#L951-L966) calls [Slice_Base](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap3.adb#L3260-L3266). Its [element subtype lookup](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap3.adb#L1186-L1201) dereferences missing type information at line 1191. | ✓ Capture both slices before writing. Swapping the halves of `1011` yields `1110`. |
+| `overlap` | §10.6 prohibits identifying one variable twice. Both slices include index 2. | Analysis succeeds incorrectly. [Is_Disjoint](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-sem_stmts.adb#L138-L179) compares indexed names but falls through for slices. Code generation then fails at the same line 1191. | ✓ Reject during analysis. The internal failure is not counted as a rejection. |
+| `mixed-guard` and Billowitch `tc1746` | §11.6 prohibits mixing guarded and unguarded signals in a concurrent target. | Rejects the mixture. | ✓ Check every destination. The initial implementation looked only for a single root and missed this case. |
+| `initial-shape`, `returned-shape` | §§5.3.2 and 10.6 require matching lengths for each dimension when copying an array into a constrained object. | Reports a bounds failure during initialization or after the function returns, respectively. | ✓ Check every dimension before folding an initializer or storing a function result. The initial elaborator incorrectly accepted a 2×3 value for a 3×2 constant. |
 
 ## Upstream test suites
 
@@ -330,22 +346,24 @@ We replayed all 3,096 enabled entries under VHDL-2008 rules. The
 Billowitch manifests were written for VHDL-93. After the [analysis
 fixes](#the-46-analysis-disagreements), 693 independent compliant cases
 produced identical success reports. The [local array implementation](#local-arrays)
-added 164 more, and [local records](#local-records) added another 74.
+added 164 more, [local records](#local-records) added 74 and
+[aggregates and array bounds](#array-aggregates-and-assignment-targets)
+added 46.
 Every earlier matching report was preserved. A success
 report confirms that the test reached its checkpoint. It cannot
 establish waveform equivalence.
 
 | Group | Entries | Observation |
 | --- | ---: | --- |
-| Compliant, independent | 1,427 | 931 identical success reports. LeanVHDL alone reached the success report for `tc1735` and `tc45`. |
+| Compliant, independent | 1,427 | 977 identical success reports. LeanVHDL alone reached the success report for `tc1735` and `tc45`. |
 | File producers and consumers | 182 | Analysis only. LeanVHDL reported unsupported constructs for all 182. GHDL accepted 177. |
-| Expected analysis error | 1,472 | 1,326 rejected by both, 113 unsupported in LeanVHDL and rejected by GHDL, 30 accepted by both, 3 accepted only by GHDL. No case accepted only by LeanVHDL. |
+| Expected analysis error | 1,472 | 1,351 rejected by both, 88 unsupported in LeanVHDL and rejected by GHDL, 30 accepted by both, 3 accepted only by GHDL. No case accepted only by LeanVHDL. |
 | Expected simulation error | 15 | Both tools stopped in all cases. LeanVHDL stopped at analysis in one and elaboration in two. |
 
-For the independent compliant cases, 467 reached the success report only
-in GHDL. Among those, 309 reached an explicit unsupported diagnostic in
-LeanVHDL. Common gaps include composite values, multidimensional
-aggregates, deferred constants and component binding. Another 80 cases
+For the independent compliant cases, 421 reached the success report only
+in GHDL. Among those, 250 reached an explicit unsupported diagnostic in
+LeanVHDL. Common gaps include composite signals, deferred constants
+and component binding. Another 94 cases
 use a conversion on the formal side of a port association, for example
 `scalar_complex(F1) => S1` in `tc406`. Our analyzer looks for a direct
 object or subelement and rejects that form. The remaining cases need
@@ -364,9 +382,17 @@ In the record pass, 68 new matches came from record values, field
 expressions and writable subelements. Five more (`tc1033`–`tc1035`,
 `tc1040` and `tc1117`) index or slice a constrained array returned by a
 function. The process compiler used to treat these values as signals.
-The remaining match, `tc1157`, reads `'low` on an array field. In `tc755`
-and `tc756`, field attributes now resolve, but elaboration still stops
-when a top-level generic needs bounds inferred from its default.
+The remaining match, `tc1157`, reads `'low` on an array field.
+
+The aggregate pass added 20 matching reports from multidimensional
+construction, 12 from target distribution and three from dynamic slices.
+Four previously stopped while determining named choices or bounds.
+Four needed values or ranges available only inside the call frame.
+Two (`tc756` and `tc757`) need top-level generics to inherit the bounds of
+their defaults. The related `tc755` now reaches a composite signal that
+the simulator cannot represent. The last new match (`tc2008`) compares
+two null access values. Looking up the current local operand suffices
+for this case. It does not exercise allocation or deallocation.
 
 The record pass also exposed a gap in chained attributes. LeanVHDL
 previously reported an overload error for `tc1172`, `tc3161` and `tc3162`.
@@ -376,13 +402,12 @@ It now stops at the unsupported `'BASE` prefix in all three. GHDL rejects
 GHDL accepts the legal chains in `tc3162`. We count the two negative
 cases as unsupported until LeanVHDL checks the intended errors.
 
-In the array pass, three negative cases changed category without becoming accepted.
-`tc2450`, `tc2451` and `tc2470` used to stop at an invalid implicit
-logical operator on an otherwise legal matrix declaration. They now
-reach a multidimensional aggregate in a function body, which LeanVHDL
-does not yet analyze. GHDL gets past that body and rejects an `others`
-choice in a later aggregate whose context supplies no bounds (§9.3.3.3).
-We count these three as unsupported until the intended check runs.
+The aggregate pass moved 25 negative cases from unsupported to
+rejected. For example, `tc2450`, `tc2451` and `tc2470` first construct
+a valid one-by-one matrix using explicitly named rows. LeanVHDL now
+accepts those rows and rejects the later call. Its argument contains
+`others` without a constrained context (§9.3.3.3). GHDL points at
+`others` directly. LeanVHDL reports that no overload accepts the argument.
 
 #### The 46 analysis disagreements
 
@@ -488,8 +513,8 @@ listed fixture and observed GHDL outcome together. When that outcome changes,
 the ordinary comparison applies again.
 
 The [timed suite](LeanVHDLTest/Differential/Timed.lean) reproduced both
-observations on the LLVM build identified above. Fifteen of 17 fixtures
-matched exactly. The transaction indicator had opposite polarity at every
+observations on the LLVM build identified above. Sixteen of 18 fixtures
+matched exactly, including all three [Gray code signals](LeanVHDLTest/Examples/LeanFiles/Arrays/GrayCode.lean). The transaction indicator had opposite polarity at every
 sample and identical transition times. The remaining fixture showed the
 two missing postponed writes.
 

@@ -54,7 +54,8 @@ def targetInfo (library : Library) : Nat → Expr → Result (ObjectClass × Opt
     | .dereference _ => return (.variable, none)
     | _ => errorAt expr.origin .typeMismatch "target must be an object name"
 
-def checkTarget (library : Library) (expected : ObjectClass) (expr : Expr) : Result Unit := do
+/-- Check the class and access mode of a single writable name. -/
+private def checkName (library : Library) (expected : ObjectClass) (expr : Expr) : Result Unit := do
   let (class_, root) ← targetInfo library 1024 expr
   if class_ != expected then errorAt expr.origin .typeMismatch "assignment has the wrong target object class"
   if let some id := root then
@@ -64,6 +65,61 @@ def checkTarget (library : Library) (expected : ObjectClass) (expr : Expr) : Res
       errorAt expr.origin .typeMismatch "the implicit GUARD signal cannot have a source"
     if (declaration.kind == .port || declaration.kind == .parameter) && object.mode == .in_ then
       errorAt expr.origin .typeMismatch "an input interface object is not writable"
+
+/-- A locally static path uses one closed interval per index or slice,
+and a singleton declaration ID for a record field. Paths are compared
+only under a common declaration, where each level has the same type. -/
+private def targetPath (library : Library) : Nat → Expr → Result (List (Int × Int))
+  | 0, e => errorAt e.origin .invalidCore "target exceeds validation depth"
+  | fuel + 1, e => do
+    let rank (v : Expr) : Result Int := do
+      if v.staticness != .local then errorAt v.origin .typeMismatch "target must be a locally static name"
+      let some n := staticValue library v >>= rank?
+        | errorAt v.origin .unsupported "cannot evaluate static target index"
+      return n
+    match e.term with
+    | .reference _ => return []
+    | .checkSubtype _ base => targetPath library fuel base
+    | .field base field =>
+      return (← targetPath library fuel base) ++ [(Int.ofNat field.index, Int.ofNat field.index)]
+    | .index base indices =>
+      let points ← indices.mapM fun v => do
+        let i ← rank v
+        return (i, i)
+      -- A slice keeps the parent index labels. Selecting part of a
+      -- slice narrows that axis instead of introducing a new dimension.
+      let path ← targetPath library fuel base
+      return (if base.term matches .slice .. then path.dropLast else path) ++ points
+    | .slice base range =>
+      let a ← rank range.left
+      let b ← rank range.right
+      let interval := if range.direction == .to then (a, b) else (b, a)
+      let path ← targetPath library fuel base
+      return (if base.term matches .slice .. then path.dropLast else path) ++ [interval]
+    | _ => errorAt e.origin .typeMismatch "target must be a locally static name"
+
+/-- Names in the positional order of the assigned value. Analysis has
+already ordered named choices by field declaration or index direction. -/
+def destinations (target : Expr) : List Expr :=
+  match target.term with
+  | .aggregate items => items.map (·.value)
+  | _ => [target]
+
+/-- Distinct leaves may share a root variable. Reject any common
+subelement, including a whole object paired with one of its fields. -/
+def checkTarget (library : Library) (expected : ObjectClass) (expr : Expr) : Result Unit := do
+  let .aggregate items := expr.term | return ← checkName library expected expr
+  let mut seen : List (DeclId × List (Int × Int)) := []
+  for item in items do
+    checkName library expected item.value
+    let some id := denotedObject item.value
+      | errorAt item.value.origin .typeMismatch "expected a target name"
+    let path ← targetPath library 1024 item.value
+    if path.any (fun (l, h) => h < l) then continue
+    for (root, previous) in seen do
+      if root == id && (path.zip previous).all (fun ((a,b),(c,d)) => a ≤ d && c ≤ b) then
+        errorAt item.value.origin .typeMismatch "overlapping aggregate targets"
+    seen := (id, path) :: seen
 
 private def expression (library : Library) (type : TypeId) (expr : Expr) : Result Unit := do
   validateExpression library 1024 expr

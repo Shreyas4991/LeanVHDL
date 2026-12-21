@@ -30,6 +30,18 @@ The netlist suite checks all 38 binary input cases across 15 designs. A VHDL
 testbench samples each output ten nanoseconds after applying a vector.
 The test compares settled values only.
 
+## Composite comparison rules
+
+`lake exe ghdl_tests audit` also checks [arrays](../Simulation/Arrays.lean),
+[records](../Simulation/Records.lean) and [aggregates](../Simulation/Aggregates.lean).
+The native checks require the intended diagnostic at analysis, elaboration
+or execution. Successful benches must reach their final report. The runner
+records three [GHDL 6.0.0 LLVM translation failures](../../VHDL2008StandardVsGHDL.md#array-aggregates-and-assignment-targets)
+separately. If GHDL compiles those designs, the usual checks apply.
+
+`lake exe ghdl_tests timed --filter "gray code"` compares both Gray code
+outputs and the changing address with the VCD from the same quoted design.
+
 ## Numeric comparison rules
 
 Run `lake exe ghdl_tests audit` to compare the

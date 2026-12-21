@@ -4,6 +4,7 @@ SPDX-License-Identifier: GPL-3.0-only
 Authors: LeanVHDL Contributors
 -/
 
+import LeanVHDLTest.Simulation.Composite
 import LeanVHDLTest.Examples.LeanFiles.Records.PacketBuffer
 
 /-!
@@ -19,39 +20,7 @@ namespace LeanVHDLTest.RecordTests
 
 open LeanVHDL LeanVHDL.ResolvedCore
 
-/-- Identify the stage and diagnostic required from a record bench. -/
-inductive Outcome where
-  /-- All assertions succeed and the process reaches its last statement. -/
-  | complete
-  /-- Analysis must reject this specific misuse of a record. -/
-  | reject (reason : String)
-  /-- An evaluated field value falls outside its declared subtype. -/
-  | bounds
-
-/-- A self-contained source shared by the native and GHDL runners. -/
-structure Case where
-  /-- Descriptive name used in failure messages. -/
-  label : String
-  /-- A complete design with top entity `bench`. -/
-  source : String
-  /-- Expected outcome under ordinary VHDL-2008 analysis and simulation. -/
-  expected : Outcome
-
-/-- Build a process with a final report to detect premature termination. -/
-private def bench (label declarations statements : String) (expected := Outcome.complete) : Case :=
-  {label, expected, source := s!"entity bench is
-end entity;
-
-architecture sim of bench is
-begin
-  process
-    {declarations}
-  begin
-    {statements}
-    report \"completed\";
-    wait;
-  end process;
-end architecture;"}
+open Composite
 
 /-- Two fields of one type allow grouped choices and whole-record comparisons. -/
 private def pair : String :=
@@ -134,7 +103,7 @@ def cases : List Case := [
     end function;")
     "assert make(2).data(5) = '1';",
   bench "constraint" packet
-    "rows(i).info.tag := i + 10;" .bounds,
+    "rows(i).info.tag := i + 10;" (.bounds "violates its declared subtype"),
   bench "mixed" "type small is range 0 to 3;
     type mixed is record a : integer; b : small; end record;
     variable v : mixed;"
@@ -176,7 +145,7 @@ def cases : List Case := [
     assert rows(-1).info.valid = '1';
     assert rows(1).info.valid = '0';",
   bench "aggregate-constraint" packet
-    "rows(i).info := (i + 11, '0');" .bounds,
+    "rows(i).info := (i + 11, '0');" (.bounds "violates its declared subtype"),
   bench "nominal" (pair ++ "
     type other is record x, y : integer; end record;
     variable r : other;")
@@ -208,32 +177,6 @@ def cases : List Case := [
     "rows := ((n, n+1), (y => 10, x => n));
     assert rows(0).y = 4;
     assert rows(1).x = 3;"]
-
-/-- Require a source diagnostic and rule out unrelated failures. -/
-private def requireError (test : Case) (errors : Diagnostics) (reason : String) : IO Unit := do
-  unless errors.any (fun e => e.origin.span.isSome && e.message.contains reason &&
-      (e.code == .typeMismatch || e.code == .unresolvedName || e.code == .duplicate)) do
-    throw (IO.userError s!"{test.label}: {repr errors}")
-
-/-- Check each stage independently so a rejected program cannot pass by failing to parse. -/
-def check (test : Case) : IO Unit := do
-  let file ← IO.ofExcept (SourceFile.ofText "fixture.vhdl" test.source)
-  let program ← match Semantic.Concurrent.analyzeFiles [file] with
-    | .error errors =>
-      if let .reject reason := test.expected then return ← requireError test errors reason
-      throw (IO.userError (SourceFile.formatDiagnostics [file] test.label errors))
-    | .ok program => pure program
-  if let .reject reason := test.expected then
-    throw (IO.userError s!"{test.label}: expected analysis error containing {reason}")
-  let design ← IO.ofExcept ((Semantic.Concurrent.elaborateProgram program {entity := "bench"}).mapError
-    (SourceFile.formatDiagnostics [file] test.label))
-  match Simulation.run design, test.expected with
-  | .error errors, .bounds => requireError test errors "violates its declared subtype"
-  | .error errors, _ => throw (IO.userError (SourceFile.formatDiagnostics [file] test.label errors))
-  | .ok trace, .complete =>
-    unless !trace.hasErrors && trace.messages.map (·.text) == #["completed"] do
-      throw (IO.userError s!"{test.label}: {repr trace.messages}")
-  | .ok _, _ => throw (IO.userError s!"{test.label}: expected a bounds error")
 
 /-- Check packet contents after both writes, invalidation and readback. -/
 private def buffer : IO Unit := do

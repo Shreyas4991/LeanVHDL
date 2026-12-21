@@ -79,8 +79,8 @@ def staticValue (library : Library) (expression : Expr) : Option Value :=
       | .aggregate items =>
         match (library.types[expression.type.index]?).map NominalType.shape with
           | some (.record _) => return .record (← items.mapM (fun item => evaluate fuel item.value))
-          | some (.array _ _) =>
-            if items.any (fun item => !item.choices.isEmpty) then none
+          | some (.array indices _) =>
+            if indices.length > 1 || items.any (fun item => !item.choices.isEmpty || item.value.type == expression.type) then none
             else return .array (← items.mapM (fun item => evaluate fuel item.value))
           | _ => none
       | .field record field =>

@@ -88,14 +88,108 @@ private def valueLibrary (context : EvaluationContext) : Library := Id.run do
 private def boolean (value : Value) (origin : Origin) : EvalM Bool :=
   match value with | .enumeration 0 => pure false | .enumeration 1 => pure true | _ => fail origin "expected boolean elaboration value"
 
+/-- Map each left-to-right position to the association that supplies it.
+Choose before reading values so a null range never evaluates the expression
+it covers. Both elaboration and execution use this order. -/
+def aggregateOrder (library : Library) (type : TypeId) (items : List AggregateItem) (indices : List Bounds)
+    (limit : Nat) (origin : Origin) : Result (Array Nat) := do
+  let some lengths := indices.mapM Bounds.length | errorAt origin .invalidCore "invalid aggregate bounds"
+  let some count := lengths.head? | errorAt origin .unsupported "array aggregate has no bounds"
+  if count > limit || lengths.foldl (· * ·) 1 > limit then
+    errorAt origin .unsupported "aggregate exceeds the element limit"
+  -- A lone named association defines the entire range, including
+  -- when its endpoints depend on a parameter in this call.
+  if let [item] := items then
+    if item.choices.length == 1 && item.value.type != type then return Array.replicate count 0
+  let bounds := indices.head!
+  let some left := rank? bounds.left | errorAt origin .invalidCore "non-discrete aggregate index"
+  let mut order := Array.replicate count items.length
+  let mut fallback := none
+  let mut pos := 0
+  for item in items, i in [:items.length] do
+    if item.choices.isEmpty then
+      let width ← if item.value.type != type then pure 1 else do
+        let some part := attributeSubtype library (.value item.value)
+          | errorAt origin .invalidCore "missing array association subtype"
+        let .array [some range] := part.constraint
+          | errorAt origin .unsupported "array association requires a constraint"
+        let some length := rangeLength library range
+          | errorAt origin .unsupported "array association requires static bounds"
+        pure length
+      if pos + width > count then errorAt origin .typeMismatch "too many positional elements"
+      for j in [pos:pos+width] do order := order.set! j i
+      pos := pos + width
+    for choice in item.choices do
+      if choice == .others then
+        fallback := some i
+        continue
+      let (start, direction, size) ← match choice with
+        | .value v => pure (v, Direction.to, 1)
+        | .range r => do
+          let some n := rangeLength library r | errorAt origin .unsupported "nonstatic choice range"
+          pure (r.left, r.direction, n)
+        | _ => errorAt origin .invalidCore "invalid array choice"
+      let some first := staticValue library start >>= rank?
+        | errorAt origin .unsupported "nonstatic aggregate choice"
+      for j in [:size] do
+        let n := if direction == .to then first + j else first - j
+        let offset := if bounds.direction == .to then n - left else left - n
+        if offset < 0 || offset.toNat ≥ count then errorAt origin .typeMismatch "choice outside aggregate"
+        if order[offset.toNat]! != items.length then errorAt origin .typeMismatch "overlapping choices"
+        order := order.set! offset.toNat i
+  for i in [:count] do
+    if order[i]! == items.length then
+      let some fill := fallback | errorAt origin .typeMismatch "uncovered aggregate position"
+      order := order.set! i fill
+  -- A slice association is evaluated once for its entire range. Repeated
+  -- scalar associations still require a separate evaluation per element.
+  let entries := items.toArray
+  let mut plan := #[]
+  for i in order do
+    if entries[i]!.value.type != type || plan.back? != some i then plan := plan.push i
+  return plan
+
+/-- Only subaggregates and same-type slice associations share flat
+storage. A nested array of a distinct element type stays intact. -/
+def assembleArray (type : TypeId) (dimensions : Nat) (items : Array AggregateItem)
+    (order : Array Nat) (values : List Value) (origin : Origin) : Result Value := do
+  let mut result := #[]
+  for i in order, value in values do
+    if dimensions > 1 || items[i]!.value.type == type then
+      let .array row := value | errorAt origin .invalidCore "expected a subaggregate"
+      result := result ++ row.toArray
+    else result := result.push value
+  return .array result.toList
+
+/-- A matrix shape is a list of lengths. Positional assignment and
+conversion require equality on every axis. Only equality comparison
+also treats two null matrices as comparable across different shapes. -/
+def matchingDimensions (left right : List Bounds) (compareNull := false) : Bool :=
+  let a := left.map (·.length)
+  let b := right.map (·.length)
+  a == b || (compareNull && a.contains (some 0) && b.contains (some 0))
+
 private inductive Flow where
-  | normal | return_ (value : Value) | next_ (loop : ScopeId) | exit_ (loop : ScopeId)
+  | normal | return_ (expression : Expr) | next_ (loop : ScopeId) | exit_ (loop : ScopeId)
   deriving Inhabited
 
 mutual
 private partial def eval (context : EvaluationContext) (expression : Expr) : EvalM Value := do
   tick expression.origin
   let library := valueLibrary context
+  -- A flat literal no longer carries enough information to check shape.
+  -- Validate before constant folding can discard the source dimensions.
+  if let .array (_ :: _ :: _) _ := library.types[expression.type.index]!.shape then
+    match expression.term with
+    | .checkSubtype _ inner | .convert _ inner | .qualify _ inner =>
+      let destination ← concrete context (expression.subtype.getD
+        library.types[expression.type.index]!.firstSubtype) none
+      if !destination.indices.isEmpty then
+        let actual ← expressionSubtype context inner
+        if actual.indices.isEmpty then fail inner.origin "missing source array dimensions"
+        unless matchingDimensions destination.indices actual.indices do
+          errorAt expression.origin .typeMismatch "array dimensions do not match target lengths"
+    | _ => pure ()
   if let some value := staticValue library expression then return value
   match expression.term with
   | .reference id =>
@@ -134,61 +228,19 @@ private partial def eval (context : EvaluationContext) (expression : Expr) : Eva
           | fail expression.origin "history-dependent or invalid operation in elaboration expression"
         return result
       if !callable.pure_ then fail expression.origin "impure elaboration function evaluation is not implemented"
-      let some body := context.design.program.behavior.bodyFor? id
-        | fail expression.origin "function body is unavailable during elaboration"
-      let .subprogram bodyId := body.owner | fail expression.origin "invalid function body owner"
-      let .callable signature ← Behavior.binding library bodyId | fail expression.origin "function body has no profile"
-      let mut calleeContext := {context with locals := [], arrays := []}
-      for formal in signature.parameters, value in values, actual in args do
-        if let some key := formal.declaration then
-          calleeContext := {calleeContext with locals := (key, value) :: calleeContext.locals}
-          if let .array _ := value then
-            let inferred ← expressionSubtype context actual
-            let subtype ← concrete context formal.subtype (some inferred)
-            calleeContext := {calleeContext with arrays := (key, subtype) :: calleeContext.arrays}
-      for id in (library.names.scopes[body.scope.index]!).declarations do
-        if let some (.object object) := library.bindings[id.index]?.join then
-          if object.class_ != .parameter then
-            if let some initial := object.initial then calleeContext := {calleeContext with locals := calleeContext.locals ++ [(id,← eval calleeContext initial)]}
-            else
-              let sid ← concrete calleeContext object.subtype none
-              if let some value ← defaultValue calleeContext sid then calleeContext := {calleeContext with locals := calleeContext.locals ++ [(id,value)]}
-      let (flow,_) ← execute calleeContext body.statements
-      let .return_ value := flow | fail expression.origin "elaboration function completed without a return value"
-      return value
+      let (result, frame) ← functionResult context id args values expression.origin
+      eval frame result
   | .checkSubtype _ value | .qualify _ value => eval context value
   | .convert target value => return convertValue library target (← eval context value)
   | .aggregate items =>
-    let values ← items.mapM (fun item => eval context item.value)
     match (library.types[expression.type.index]!).shape with
-    | .record _ => return .record values
-    | .array [_] _ =>
-      if items.all (·.choices.isEmpty) then return .array values
-      let some sid := expression.subtype | fail expression.origin "named aggregate requires constrained bounds"
-      let subtype ← concrete context sid none
-      let [bounds] := subtype.indices | fail expression.origin "named aggregate needs one dimension"
-      let some length := bounds.length | fail expression.origin "invalid aggregate bounds"
-      if length > context.design.limits.maxLeaves then fail expression.origin "aggregate exceeds elaboration resource bound"
-      -- Positional associations start at the left bound in either direction.
-      -- The analyzer permits only a final others after a positional prefix.
-      let positional := (items.takeWhile (·.choices.isEmpty)).length
-      if positional > 0 then
-        if positional > length then fail expression.origin "too many positional elements in aggregate"
-        let some fill := values.getLast? | fail expression.origin "missing others element"
-        return .array (values.take positional ++ List.replicate (length - positional) fill)
-      let some left := rank? bounds.left | fail expression.origin "invalid aggregate index"
-      let mut result := []
-      for offset in [:length] do
-        let index := if bounds.direction == .to then left+(offset : Int) else left-(offset : Int)
-        let mut chosen := none
-        let mut otherwise := none
-        for (item,value) in items.zip values do
-          for choice in item.choices do
-            if choice == .others then otherwise := some value
-            else if ← choiceMatches context index choice then chosen := some value
-        let some value := chosen.orElse (fun _ => otherwise) | fail expression.origin "aggregate has an uncovered element"
-        result := result ++ [value]
-      return .array result
+    | .record _ => return .record (← items.mapM (fun item => eval context item.value))
+    | .array dimensions _ =>
+      let subtype ← expressionSubtype context expression
+      let order ← aggregateOrder library expression.type items subtype.indices context.design.limits.maxLeaves expression.origin
+      let entries := items.toArray
+      let values ← order.toList.mapM fun i => eval context entries[i]!.value
+      liftM <| assembleArray expression.type dimensions.length entries order values expression.origin
     | _ => fail expression.origin "unsupported elaboration aggregate"
   | .field record field =>
     let .record values ← eval context record | fail expression.origin "field selection on non-record"
@@ -197,15 +249,18 @@ private partial def eval (context : EvaluationContext) (expression : Expr) : Eva
     let some value := values[position]? | fail expression.origin "record value is incomplete"
     return value
   | .index array indices =>
-    let [index] := indices | fail expression.origin "multidimensional constant indexing is not implemented"
     let .array values ← eval context array | fail expression.origin "indexing a non-array value"
     let subtype ← expressionSubtype context array
-    let [bounds] := subtype.indices | fail expression.origin "index requires one constrained dimension"
-    let some left := rank? bounds.left | fail expression.origin "invalid index bounds"
-    let some index := rank? (← eval context index) | fail expression.origin "invalid index value"
-    let position := if bounds.direction == .to then index-left else left-index
-    if position < 0 then fail expression.origin "array index is out of range"
-    let some value := values[position.toNat]? | fail expression.origin "array index is out of range"
+    unless subtype.indices.length == indices.length do fail expression.origin "missing array bounds"
+    let mut position := 0
+    for range in subtype.indices, index in indices do
+      let some left := rank? range.left | fail expression.origin "invalid index bounds"
+      let some length := range.length | fail expression.origin "invalid index length"
+      let some n := rank? (← eval context index) | fail expression.origin "invalid index value"
+      let offset := if range.direction == .to then n-left else left-n
+      if offset < 0 || offset.toNat ≥ length then fail expression.origin "array index is out of range"
+      position := position * length + offset.toNat
+    let some value := values[position]? | fail expression.origin "array index is out of range"
     return value
   | .attribute_ base name args =>
     let subtype ← match base with
@@ -238,10 +293,40 @@ private partial def eval (context : EvaluationContext) (expression : Expr) : Eva
     fail expression.origin "attribute cannot be evaluated during elaboration"
   | _ => fail expression.origin "expression has no supported elaboration-time evaluation"
 
+/-- Keep the frame at the return statement until the caller has resolved
+the result. This lets a pure function return an unconstrained array whose
+bounds depend on the actuals, even in a constant initializer. -/
+private partial def functionResult (context : EvaluationContext) (id : DeclId)
+    (args : List Expr) (values : List Value) (origin : Origin) : EvalM (Expr × EvaluationContext) := do
+  tick origin
+  let library := context.design.program.behavior.library
+  let some body := context.design.program.behavior.bodyFor? id
+    | fail origin "function body is unavailable during elaboration"
+  let .subprogram bodyId := body.owner | fail origin "invalid function body owner"
+  let .callable signature ← Behavior.binding library bodyId | fail origin "function body has no profile"
+  let mut calleeContext := {context with locals := [], arrays := []}
+  for formal in signature.parameters, value in values, actual in args do
+    if let some key := formal.declaration then
+      calleeContext := {calleeContext with locals := (key, value) :: calleeContext.locals}
+      if let .array _ := value then
+        let inferred ← expressionSubtype context actual
+        let subtype ← concrete context formal.subtype (some inferred)
+        calleeContext := {calleeContext with arrays := (key, subtype) :: calleeContext.arrays}
+  for id in (library.names.scopes[body.scope.index]!).declarations do
+    if let some (.object object) := library.bindings[id.index]?.join then
+      if object.class_ != .parameter then
+        if let some initial := object.initial then calleeContext := {calleeContext with locals := calleeContext.locals ++ [(id,← eval calleeContext initial)]}
+        else
+          let sid ← concrete calleeContext object.subtype none
+          if let some value ← defaultValue calleeContext sid then calleeContext := {calleeContext with locals := calleeContext.locals ++ [(id,value)]}
+  let (flow, frame) ← execute calleeContext body.statements
+  let .return_ result := flow | fail origin "elaboration function completed without a return value"
+  return (result, frame)
+
 private partial def bounds (context : EvaluationContext) (range : DiscreteRange) : EvalM Bounds := do
   let mut direction := range.direction
   if let some key := range.directionOf then
-    let some actual := (context.arrays.lookup key).bind (·.indices.head?)
+    let some actual := (context.arrays.lookup key).bind (·.indices[range.dimension]?)
       | fail range.left.origin "formal RANGE lacks actual bounds"
     if actual.direction == .downto then
       direction := if direction == .to then .downto else .to
@@ -255,12 +340,19 @@ private partial def expressionSubtype (context : EvaluationContext) (expression 
   let library := context.design.program.behavior.library
   let sid := expression.subtype.getD (library.types[expression.type.index]!).firstSubtype
   let subtype ← concrete context sid none
-  if subtype.indices.isEmpty && Builtin.logicArray expression.type then
+  if subtype.indices.isEmpty then
+    if let .call (.declaration id) args := expression.term then
+      if let .array .. := library.types[expression.type.index]!.shape then
+        let .callable signature ← Behavior.binding library id | fail expression.origin "invalid call"
+        if signature.pure_ && signature.primitive.isNone then
+          let (result, frame) ← functionResult context id args (← args.mapM (eval context)) expression.origin
+          return {subtype with indices := (← expressionSubtype frame result).indices}
     -- A cast without an explicit constraint preserves the operand range.
     if let .convert _ arg := expression.term then
       return {subtype with indices := (← expressionSubtype context arg).indices}
     if let .qualify _ arg := expression.term then
       return {subtype with indices := (← expressionSubtype context arg).indices}
+  if subtype.indices.isEmpty && Builtin.logicArray expression.type then
     -- Infer bounds for objects declared with an open numeric subtype.
     -- The strength conversions delegate to STD_LOGIC_1164's 1-based arrays.
     if let .call (.declaration id) _ := expression.term then
@@ -291,7 +383,8 @@ private partial def expressionSubtype (context : EvaluationContext) (expression 
         return {subtype with indices := [{range with right}]}
   return subtype
 
-private partial def concrete (context : EvaluationContext) (sid : SubtypeId) (inferred : Option SubtypeInstance) : EvalM SubtypeInstance := do
+private partial def concrete (context : EvaluationContext) (sid : SubtypeId) (inferred : Option SubtypeInstance)
+    (deferIndices := false) : EvalM SubtypeInstance := do
   tick {}
   let library := context.design.program.behavior.library
   let source ← Behavior.subtype library sid
@@ -300,7 +393,7 @@ private partial def concrete (context : EvaluationContext) (sid : SubtypeId) (in
   | .scalar range => result := {result with scalarRange := some (← bounds context range)}
   | .array ranges =>
     let mut indices := []
-    for (range,position) in ranges.zipIdx do
+    for (range,position) in (if deferIndices then [] else ranges).zipIdx do
       if let some range := range then indices := indices ++ [← bounds context range]
       else if let some inferred := inferred then
         let some bound := inferred.indices[position]? | fail {} "unconstrained array port has no actual bounds"
@@ -373,7 +466,7 @@ private partial def execute (context : EvaluationContext) (statements : List Beh
 private partial def executeOne (context : EvaluationContext) (statement : Behavior.Statement) : EvalM (Flow × EvaluationContext) := do
   match statement.node with
   | .null_ => return (.normal,context)
-  | .return_ (some expression) => return (.return_ (← eval context expression),context)
+  | .return_ (some expression) => return (.return_ expression,context)
   | .assignVariable target value =>
     let .reference id := target.term | fail statement.origin "elaboration function assignment requires a calleeContext variable name"
     if !context.locals.any (fun (key,_) => key == id) then fail statement.origin "elaboration function cannot modify an external object"
@@ -431,6 +524,11 @@ def evaluate (design : Design) (owner : InstanceId) (expression : Expr) : Result
 
 def specialize (design : Design) (owner : InstanceId) (subtype : SubtypeId) (inferred : Option SubtypeInstance := none) : Result SubtypeInstance := do
   return (← (concrete {design,owner} subtype inferred).run design.limits.evaluationFuel).1
+
+/-- Specialize an array's element subtype while leaving frame-dependent
+index expressions to the sequential evaluator. -/
+def arrayTemplate (design : Design) (owner : InstanceId) (sid : SubtypeId) : Result SubtypeInstance := do
+  return (← (concrete {design,owner} sid none true).run design.limits.evaluationFuel).1
 
 def inferExpressionSubtype (design : Design) (owner : InstanceId) (expression : Expr) : Result SubtypeInstance := do
   return (← (expressionSubtype {design,owner} expression).run design.limits.evaluationFuel).1

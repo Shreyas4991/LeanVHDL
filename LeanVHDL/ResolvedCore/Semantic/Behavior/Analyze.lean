@@ -101,6 +101,25 @@ private def labelId (context : Context) (tree : CST.Tree) : Build DeclId := do
     | fail (origin context tree) .invalidCore "statement label was not indexed"
   return site.declaration
 
+/-- Resolve targets independently of their leaves. For an aggregate the
+first source expression supplies the type. Resolve all alternatives in
+that type and validate the destinations before lowering the assignment. -/
+private def assignmentTarget (context : Context) (tree : CST.Tree) (variableTarget : Bool) :
+    Build Expr := do
+  let target ← if let some aggregate := View.child? .aggregate tree then do
+      let source := if variableTarget then
+          (View.children .expression tree)[if tree.kind? == some .selectedAssignment then 1 else 0]?
+        else (tree.find .waveformElement).head?.bind (View.child? .expression)
+      let some source := source | fail (origin context tree) .typeMismatch "aggregate target needs a typed source"
+      let value ← expr context.point source
+      let expected ← first value.type
+      let (target, library) ← analyzeTargetAggregate (← get) context.point aggregate expected
+      set library
+      pure target
+    else expr context.point (← required context .name tree)
+  checkTarget (← get) (if variableTarget then .variable else .signal) target
+  return target
+
 mutual
 private partial def statements (context : Context) (tree : CST.Tree) : Build (List Statement) := do
   (View.nodes tree).mapM (statement context)
@@ -198,11 +217,8 @@ private partial def statementWithLabel (context : Context) (tree : CST.Tree) (la
 
 private partial def assignment (context : Context) (tree : CST.Tree) : Build StatementNode := do
   let location := origin context tree
-  if (View.child? .aggregate tree).isSome then
-    fail location .unsupported "aggregate assignment targets require positional distribution"
-  let target ← expr context.point (← required context .name tree)
   let isVariable := tree.kind? == some .variableAssignment
-  checkTarget (← get) (if isVariable then .variable else .signal) target
+  let target ← assignmentTarget context tree isVariable
   let expected ← if let some sid := target.subtype then pure sid else first target.type
   if View.hasToken "force" tree then
     let value ← expr context.point (← required context .expression tree) (some expected)
@@ -243,11 +259,8 @@ private partial def selectedAssignment (context : Context) (tree : CST.Tree) : B
   let location := origin context tree
   if View.hasToken "?" tree then fail location .unsupported "matching selected assignments require matching-operator semantics"
   let selector ← expr context.point (← required context .expression tree)
-  if (View.child? .aggregate tree).isSome then
-    fail location .unsupported "aggregate assignment targets require positional distribution"
-  let target ← expr context.point (← required context .name tree)
   let isVariable := View.hasToken ":=" tree
-  checkTarget (← get) (if isVariable then .variable else .signal) target
+  let target ← assignmentTarget context tree isVariable
   let expected ← if let some sid := target.subtype then pure sid else first target.type
   let mode ← delay context tree
   let mut active := false

@@ -187,9 +187,9 @@ def inspectWorkers : Result (List String) := do
   for frame in state.processes, process in design.processes do
     let .body _ := process.code | continue
     let owner := design.instances[process.owner.index]!
-    for (id, value) in frame.locals do
+    for (id, operand) in frame.locals do
       let name := (← env.getDeclaration id).name.spelling
-      let .number n := value | continue
+      let .number n := operand.value | continue
       rows := s!"{owner.path}  {name} = {n}  (declaration {id.index})" :: rows
   return rows.reverse
 
@@ -284,11 +284,11 @@ can still run on a computed tree with no editor location.
 The frontend retains the complete source, including comments and whitespace.
 The [upstream scan](LeanVHDLTest/Differential/Upstream/README.md) reconstructs
 each successfully parsed file and checks that text against the decoded input.
-For example, the parser recognizes protected bodies, external names, type
-and subprogram generics and aggregate targets. Later passes can still
-reject a feature. Indexing reports unsupported generic bindings, and
-statement analysis stops on an aggregate assignment target before it can
-be mistaken for a write to just one signal.
+For example, the parser recognizes protected bodies, external names,
+type and subprogram generics and aggregate targets. Later passes can
+still reject a feature. Indexing reports unsupported generic bindings.
+An aggregate target proceeds to statement analysis, which needs the
+type of the source and the declaration of every destination.
 
 ## Visibility and name resolution
 
@@ -835,7 +835,8 @@ have many future transactions.
 | `process.locals` | Declaration ID within this process | Current value of a process variable, loop parameter, subprogram parameter or local |
 
 `processLocals` seeds the process variables from the owning instance once.
-`Locals` is a list of declaration and value pairs with newer bindings first.
+`Locals` pairs each declaration with its current `Operand`, newest first.
+The `value` field holds the contents. The `indices` field holds the actual array ranges.
 A read uses the declaration selected during analysis. Spelling plays no
 part in this lookup. Searching `state.values` for the example's `n` would
 report its initial value even after a successful increment.
@@ -917,10 +918,89 @@ list across waits. Copy-back rebuilds the selected part of the caller's
 to another row during the call. The [array tests](LeanVHDLTest/Simulation/Arrays.lean)
 change both the index and a separate row inside a suspended procedure.
 
-A vector expression passed to an unconstrained function parameter may
-have no static bounds. Its `'length` comes from the actual value at each
-call, including an empty array. Length alone cannot supply an index
-origin, direction or multidimensional shape.
+### Array bounds at call boundaries
+
+The process compiler returns a reader for an [`Operand`](LeanVHDL/Simulation/Basic.lean).
+An operand pairs the current value with the actual ranges of its array
+dimensions. The ranges live in the same frame slot as the value. Two
+calls to the same function can therefore see different left bounds,
+directions and lengths. A function returns its operand before dropping
+the frame. The caller can index the result directly or pass it to
+another unconstrained formal without calling the function a second time.
+
+1. On entry, match the actual to the formal. An open formal keeps the
+   actual ranges. A constrained formal maps elements by position into
+   the declared ranges. A constrained matrix checks every length, even
+   if the product already agrees.
+2. `compileSubtype` in [Bindings](LeanVHDL/Simulation/Bindings.lean)
+   separates bounds known at elaboration from expressions that depend on
+   the current frame. The latter run when control reaches the declaration
+   or slice. A local `bit_vector(a'range)` inherits the actual direction.
+   For `a'reverse_range(2)`, the analyzed range records dimension 1 in
+   zero-based storage. Its endpoints are swapped and the runtime reader
+   reverses the direction of that particular dimension.
+3. A qualification or conversion to an open array keeps the operand
+   ranges. A constrained conversion checks lengths before applying the
+   target ranges. No element reordering is required. A conversion between
+   different array types still requires compatible element types.
+4. A one-dimensional value with unknown bounds can supply its length
+   from the element count. A missing matrix shape or an unknown index
+   origin cannot be reconstructed this way.
+
+During elaboration a pure function returns an expression and its lexical
+frame. This lets the elaborator recover the ranges of an open constant
+initialized with a function call. For a constrained matrix initializer,
+the elaborator checks the source dimensions before constant folding can
+reduce the expression to a flat list. Initialization failures stop the
+design before any process starts.
+
+The [aggregate benches](LeanVHDLTest/Simulation/Aggregates.lean) pass
+a matrix through two functions, index the returned object and attempt
+to assign a 2×3 result to a 3×2 variable. The last operation must fail.
+
+### Building aggregates and distributing assignments
+
+[Expression analysis](LeanVHDL/ResolvedCore/Semantic/Analyze.lean)
+takes the first dimension of a matrix and creates an internal type for
+the trailing dimensions. This type has no source declaration and adds
+no name to the current scope. Resolving each row against that type
+lets the same algorithm handle a cube and a matrix. A row of characters
+can also be a string or bit string literal. Inferred row ranges must
+agree on both endpoints and direction. An array of separately declared
+arrays keeps the element type and its nested values.
+
+A positional aggregate starts at the left bound. Named choices must
+cover a contiguous range unless `others` fills the remaining positions.
+The analyzer checks duplicate choices and requires a constrained
+context for `others`. The elaborator and process compiler share
+[`aggregateOrder`](LeanVHDL/ResolvedCore/Semantic/Concurrent/Evaluate.lean).
+It assigns each position to an association before reading the values.
+A scalar expression is evaluated once per covered position. A null
+range needs no scalar evaluation. An association that supplies an
+entire slice contributes its elements in positional order.
+
+For an aggregate on the left of an assignment, [statement analysis](LeanVHDL/ResolvedCore/Semantic/Behavior/Analyze.lean)
+uses the source expression to establish the composite type. It resolves
+the targets in the original lexical scope. [Target validation](LeanVHDL/ResolvedCore/Semantic/Behavior/Validate.lean)
+checks each object's class and mode, requires locally static names and
+compares paths within a common root declaration. Paths identify record
+fields by declaration ID and array positions by closed intervals.
+Overlapping intervals are an error, as is naming both a whole object
+and one of its subelements. A concurrent target cannot mix guarded and
+unguarded signals.
+
+For `(p(1), p(0)) := p`, the two destination paths and the source value
+are captured in the original frame. [Distribution](LeanVHDL/Simulation/Selections.lean)
+pairs the two source elements with those paths. Each write rebuilds the
+current value of `p`. The updated frame becomes visible only after all
+writes succeed, so the first write cannot change the second source.
+
+For the [Gray code lookup](LeanVHDLTest/Examples/LeanFiles/Arrays/GrayCode.lean),
+driver discovery visits `high_bit` and `low_bit` separately. The process
+evaluates one waveform, checks each part against its destination and
+projects the resulting values onto the two drivers at the same time.
+Splitting this into two independent source statements could evaluate a
+function twice and change which signal reads contribute to sensitivity.
 
 ### Record fields and mixed selections
 

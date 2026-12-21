@@ -6,6 +6,7 @@ Authors: LeanVHDL Contributors
 
 import LeanVHDLTest.Differential.Ghdl
 import LeanVHDLTest.Differential.Histories
+import LeanVHDLTest.Examples.LeanFiles.Arrays.GrayCode
 import LeanVHDLTest.Examples.LeanFiles.Arrays.Scratchpad
 import LeanVHDLTest.Examples.LeanFiles.Contention
 import LeanVHDLTest.Examples.LeanFiles.Delay.Cancellation
@@ -63,6 +64,7 @@ private def cases : List Bench := [
   {label := "postponed", source := Scheduling.Postponed.source},
   {label := "postponed edge", source := Scheduling.Postponed.edge},
   {label := "packet buffer", source := Records.PacketBuffer.source},
+  {label := "gray code", source := Arrays.GrayCode.source},
   {label := "scratchpad", source := Arrays.Scratchpad.source},
   {label := "counter", source := Sequential.Counter.source, stopNs := some 50},
   {label := "controller", source := Sequential.Controller.source, stopNs := some 40},

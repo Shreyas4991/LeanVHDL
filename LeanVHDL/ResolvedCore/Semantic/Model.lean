@@ -76,6 +76,8 @@ structure DiscreteRange where
   /-- RANGE on an unconstrained formal inherits the actual direction.
   A REVERSE_RANGE reverses that direction. -/
   directionOf : Option DeclId := none
+  /-- Zero-based dimension supplying the direction of a formal's range. -/
+  dimension : Nat := 0
   deriving Repr, BEq
 
 inductive AttributePrefix where

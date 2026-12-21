@@ -33,7 +33,8 @@ structure Context where
   inputs : List (DeclId × Observation) := []
   /-- Writable signal parameters retain the caller's selected driver leaves. -/
   aliases : List (DeclId × Concurrent.Selected) := []
-  /-- Concrete subtypes of process variables, formals and call-local declarations. -/
+  /-- Process subtypes and call templates. A frame's operands hold
+  the actual index ranges of open formals and dynamic locals. -/
   objects : List (DeclId × Concurrent.SubtypeInstance) := []
   /-- Sequential loop parameters, distinct from elaborated generate parameters. -/
   loopParameters : List DeclId := []
@@ -101,6 +102,58 @@ def observe (ctx : Context) : Nat → Expr → Compile Observation
 /-- A compiler for expressions at the current subprogram nesting depth. -/
 abbrev CompileRead := Context → Expr → Compile ReadValue
 
+/-- Read an actual or a return expression together with its bounds. -/
+abbrev CompileOperand := Context → Expr → Compile ReadOperand
+
+/-- Scalar instructions and primitive operations consume just the contents. -/
+def contents (compile : CompileOperand) : CompileRead := fun ctx e => do
+  let load ← compile ctx e
+  return fun snapshot locals => do return (← load snapshot locals).value
+
+/-- Capture both endpoints at the point of use. An open formal obtains
+its direction from the actual dimension, including for REVERSE_RANGE. -/
+def readRange (read : CompileRead) (ctx : Context) (range : DiscreteRange) :
+    Compile (Snapshot → Locals → Runtime Concurrent.Bounds) := do
+  let left ← read ctx range.left
+  let right ← read ctx range.right
+  return fun snapshot locals => do
+    let mut direction := range.direction
+    if let some key := range.directionOf then
+      let some actual := (locals.lookup key).bind (·.indices[range.dimension]?)
+        | errorAt range.left.origin .unsupported "formal RANGE lacks actual bounds"
+      if actual.direction == .downto then
+        direction := if direction == .to then .downto else .to
+    return {left := ← left snapshot locals, right := ← right snapshot locals, direction}
+
+/-- Most subtypes are fixed at elaboration. A local declaration or
+slice can instead depend on a parameter or a loop variable. Compile those
+endpoints here and read them only when the declaration or expression runs. -/
+def compileSubtype (read : CompileRead) (ctx : Context) (sid : SubtypeId) :
+    Compile (Concurrent.SubtypeInstance × (Snapshot → Locals → Runtime Concurrent.SubtypeInstance)) := do
+  let design := ctx.kernel.design
+  let source := design.program.behavior.library.subtypes[sid.index]!
+  if let .array ranges := source.constraint then
+    let ranges := ranges.filterMap id
+    if ranges.any fun r => r.directionOf.isSome || r.left.staticness == .dynamic ||
+        r.right.staticness == .dynamic then
+      let template ← Concurrent.arrayTemplate design ctx.owner sid
+      let loads ← ranges.mapM (readRange read ctx)
+      return (template, fun snapshot locals => do
+        return {template with indices := ← loads.mapM (· snapshot locals)})
+  let subtype ← Concurrent.specialize design ctx.owner sid
+  return (subtype, fun _ _ => pure subtype)
+
+/-- Return a constrained view of an open formal. A constrained destination
+changes the index labels, never the number of positions per dimension. -/
+def withBounds (subtype : Concurrent.SubtypeInstance) (indices : List Concurrent.Bounds)
+    (origin : Origin) : Result Concurrent.SubtypeInstance := do
+  if subtype.indices.isEmpty then return {subtype with indices}
+  if subtype.indices.length > 1 then
+    if indices.isEmpty then errorAt origin .unsupported "missing source array dimensions"
+    unless Concurrent.matchingDimensions subtype.indices indices do
+      errorAt origin .typeMismatch "array dimensions do not match target lengths"
+  return subtype
+
 /-- A target captures the destination once, before a procedure can suspend. -/
 abbrev Target := Snapshot → Locals → Runtime WriteValue
 
@@ -143,30 +196,43 @@ def valueBounds? (ctx : Context) (base : Expr) : Option Concurrent.SubtypeInstan
     guard ([ObjectClass.constant, .generic_].contains obj.class_)
   (Concurrent.inferExpressionSubtype design ctx.owner base).toOption
 
-/-- Field positions depend only on the prefix type. Index values depend
-on the current activation. Even for a static slice, defer endpoint checks
-until execution reaches the access. -/
-def selectionStep (read : CompileRead) (ctx : Context) (e : Expr) :
+/-- Resolve the bounds of a writable name in the current call frame.
+A slice supplies its own endpoints for a subsequent nested selection. -/
+private def targetIndices (read : CompileRead) (ctx : Context) (base : Expr) :
+    Compile (Snapshot → Locals → Runtime (List Concurrent.Bounds)) := do
+  match base.term with
+  | .reference id =>
+    return fun _ locals => do
+      let some obj := locals.lookup id | errorAt base.origin .invalidCore "unbound target"
+      return obj.indices
+  | .slice _ range =>
+    let load ← readRange read ctx range
+    return fun snapshot locals => do return [← load snapshot locals]
+  | _ =>
+    let some source := valueBounds? ctx base
+      | errorAt base.origin .unsupported "array prefix has no concrete bounds"
+    return fun _ _ => pure source.indices
+
+/-- Resolve the last step of a writable name. Indices and slice endpoints
+are read before a procedure can suspend. -/
+private def selectionStep (read : CompileRead) (ctx : Context) (e : Expr) :
     Compile (Snapshot → Locals → Runtime SelectionStep) := do
   match e.term with
   | .field base field =>
     let step ← SelectionStep.recordField ctx.kernel.design.program.behavior.library base.type field e.origin
     return fun _ _ => pure step
   | .index base indices =>
-    let some source := valueBounds? ctx base
-      | errorAt base.origin .unsupported "array prefix has no concrete bounds"
+    let source ← targetIndices read ctx base
     let readers ← indices.mapM fun index => do return (← read ctx index, index.origin)
     return fun snapshot locals => do
       let values ← readers.mapM fun (load, site) => do return (← load snapshot locals, site)
-      liftM <| SelectionStep.index source.indices values e.origin
+      liftM <| SelectionStep.index (← source snapshot locals) values e.origin
   | .slice base range =>
-    let some source := valueBounds? ctx base
-      | errorAt base.origin .unsupported "slice prefix has no concrete bounds"
-    let [bounds] := source.indices | errorAt e.origin .unsupported "expected a constrained vector"
-    if range.left.staticness == .dynamic || range.right.staticness == .dynamic then
-      errorAt e.origin .unsupported "variable slices require static bounds"
-    let slice ← Concurrent.evaluateBounds ctx.kernel.design ctx.owner range
-    return fun _ _ => liftM <| SelectionStep.span bounds slice e.origin
+    let source ← targetIndices read ctx base
+    let slice ← readRange read ctx range
+    return fun snapshot locals => do
+      let [bounds] ← source snapshot locals | errorAt e.origin .unsupported "expected a constrained vector"
+      liftM <| SelectionStep.span bounds (← slice snapshot locals) e.origin
   | _ => errorAt e.origin .invalidCore "expected a field, element or slice"
 
 /-- Capture variable indices in prefix order, before a procedure can wait.
@@ -196,15 +262,15 @@ def variableTarget (read : CompileRead) (ctx : Context) (e : Expr) : Compile Tar
     let path ← capture snapshot locals
     return fun replacement current => do
       let some old := current.lookup id | errorAt e.origin .invalidCore "unbound variable"
-      let value ← SelectionStep.update e.origin replacement path old
-      checkValue ctx subtype e.origin value
-      return current.map fun (key, previous) => (key, if key == id then value else previous)
+      let value ← SelectionStep.update e.origin replacement path old.value
+      checkValue ctx {subtype with indices := old.indices} e.origin value
+      return current.map fun (key, previous) => (key, if key == id then {previous with value} else previous)
 
 /-- Values of process variables are computed once when their instance is elaborated. -/
 def processLocals (ctx : Context) : Result (Context × Locals) := do
   let design := ctx.kernel.design
   let mut objects := []
-  let mut locals := []
+  let mut locals : Locals := []
   for oid in design.instances[ctx.owner.index]!.objects do
     let obj := design.objects[oid.index]!
     if obj.class_ != .variable then continue
@@ -212,7 +278,7 @@ def processLocals (ctx : Context) : Result (Context × Locals) := do
       | errorAt (← design.program.behavior.library.names.getDeclaration obj.declaration).origin
           .unsupported "process variable has no supported initial value"
     objects := (obj.declaration, obj.subtype) :: objects
-    locals := (obj.declaration, value) :: locals
+    locals := (obj.declaration, {value, indices := obj.subtype.indices}) :: locals
   return ({ctx with objects}, locals)
 
 /-- The body, types and parameter bindings for a single call site. -/
@@ -236,10 +302,11 @@ private def defaultRead (ctx : Context) (subtype : Concurrent.SubtypeInstance)
 /-- Resolve parameters against the body declaration, which can differ from
 the public specification in an imported package. Constant and variable inputs
 are captured in the caller, while signal parameters retain their identities. -/
-def subprogram (read : CompileRead) (ctx : Context) (id : DeclId) (args : List Expr)
+def subprogram (compile : CompileOperand) (ctx : Context) (id : DeclId) (args : List Expr)
     (origin : Origin) : Compile Subprogram := do
   let design := ctx.kernel.design
   let library := design.program.behavior.library
+  let read := contents compile
   let some body := design.program.behavior.bodyFor? id
     | errorAt origin .unsupported "subprogram body is unavailable during simulation"
   let .subprogram owner := body.owner | errorAt origin .invalidCore "expected a subprogram body"
@@ -261,13 +328,14 @@ def subprogram (read : CompileRead) (ctx : Context) (id : DeclId) (args : List E
       continue
     unless [.constant, .variable].contains formal.class_ do
       errorAt origin .unsupported "expected a constant, signal or variable parameter"
-    let inferred := match (actualName actual).term with
-      | .reference id => ctx.objects.lookup id
-      | _ => none
     let subtype ← Concurrent.specialize design ctx.owner formal.subtype
-      (inferred.orElse fun _ => (Concurrent.inferExpressionSubtype design ctx.owner actual).toOption)
-    let input ← if formal.mode == .out then liftM (defaultRead ctx subtype origin)
-      else read ctx actual
+    let input ← if formal.mode == .out then do
+        let actualBounds ← targetIndices read ctx (actualName actual)
+        pure fun snapshot locals => do
+          let concrete ← withBounds subtype (← actualBounds snapshot locals) origin
+          let load ← defaultRead ctx concrete origin
+          return ({value := ← load snapshot locals, indices := concrete.indices} : Operand)
+      else compile ctx actual
     let output ← if formal.mode == .in_ then pure none
       else some <$> variableTarget read ctx actual
     parameters := parameters.push (key, subtype, input, output)
@@ -280,27 +348,34 @@ def subprogram (read : CompileRead) (ctx : Context) (id : DeclId) (args : List E
     let site := (← library.names.getDeclaration key).origin
     unless [.constant, .variable].contains obj.class_ do
       errorAt site .unsupported "unsupported subprogram declaration"
-    let subtype ← Concurrent.specialize design ctx.owner obj.subtype
+    let (subtype, bounds) ← compileSubtype read nested obj.subtype
     let init ← match obj.initial with
       | some e => do
         initializers := e :: initializers
-        read nested e
-      | none => liftM (defaultRead ctx subtype site)
-    declarations := declarations.push (key, subtype, init, site)
+        compile nested e
+      | none => do
+        pure fun snapshot locals => do
+          let concrete ← bounds snapshot locals
+          let load ← defaultRead ctx concrete site
+          return ({value := ← load snapshot locals, indices := concrete.indices} : Operand)
+    declarations := declarations.push (key, bounds, init, site)
     nested := {nested with objects := (key, subtype) :: nested.objects}
   let enter : EnterFrame := fun snapshot caller => do
     let mut locals := caller
     let mut outputs := []
     for (key, subtype, input, output) in parameters do
       let value ← input snapshot caller
-      checkValue ctx subtype origin value
-      locals := (key, value) :: locals
+      let concrete ← withBounds subtype value.indices origin
+      checkValue ctx concrete origin value.value
+      locals := (key, {value with indices := concrete.indices}) :: locals
       if let some target := output then
         outputs := (key, ← target snapshot caller) :: outputs
-    for (key, subtype, init, site) in declarations do
+    for (key, bounds, init, site) in declarations do
+      let subtype ← bounds snapshot locals
       let value ← init snapshot locals
-      checkValue ctx subtype site value
-      locals := (key, value) :: locals
+      let concrete ← withBounds subtype value.indices site
+      checkValue ctx concrete site value.value
+      locals := (key, {value with indices := concrete.indices}) :: locals
     return (locals, outputs.reverse)
   return {context := nested, enter, body, initializers}
 

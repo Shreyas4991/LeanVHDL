@@ -185,9 +185,16 @@ def validateExpression (library : Library) : Nat → Expr → Result Unit
           require (item.choices == [.field field] && item.value.type == (← getSubtype library sid).base) "record aggregate field/type mismatch" expr.origin
           validateExpression library fuel item.value
       | .array indices element =>
-        require (indices.length == 1) "unsupported multidimensional aggregate" expr.origin
+        require (!indices.isEmpty) "array has no index subtype" expr.origin
         for item in items do
-          require (item.value.type == (← getSubtype library element).base) "array aggregate element/type mismatch" item.value.origin
+          if indices.length == 1 then
+            require (item.value.type == (← getSubtype library element).base ||
+                item.value.type == expr.type)
+              "array aggregate element/type mismatch" item.value.origin
+          else
+            let row ← getType library item.value.type
+            require (row.shape == .array indices.tail element && (item.value.term matches .aggregate _ | .literal (.array _)))
+              "invalid subaggregate dimensions" item.value.origin
           validateExpression library fuel item.value
           for choice in item.choices do
             match choice with

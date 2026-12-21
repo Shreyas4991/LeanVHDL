@@ -5,6 +5,7 @@ Authors: LeanVHDL Contributors
 -/
 
 import LeanVHDLTest.Differential.Numeric
+import LeanVHDLTest.Simulation.Aggregates
 import LeanVHDLTest.Simulation.Arrays
 import LeanVHDLTest.Simulation.Records
 import LeanVHDLTest.Standard.Conformance
@@ -245,20 +246,37 @@ private def arrays (version : String) : IO Unit := do
         else throw (IO.userError (describe result))
   IO.println s!"Checked {ArrayTests.cases.length} local array simulations."
 
+/-- Recognize the two LLVM translation failures recorded in the ledger.
+A successful compilation must still execute the entire bench. -/
+private def targetFailure (version label : String) (analysis : IO.Process.Output) : Bool :=
+  let log := analysis.stdout ++ analysis.stderr
+  version.startsWith "GHDL 6.0.0 " && analysis.exitCode == 1 &&
+    log.contains "GHDL Bug occurred" && log.contains "ghdl1-llvm" && match label with
+    | "named-target" => log.contains "translate_variable_array_aggr: cannot handle IIR_KIND_CHOICE_BY_EXPRESSION"
+    | "slice-target" | "overlap" => log.contains "CONSTRAINT_ERROR : trans-chap3.adb:1191 access check failed"
+    | _ => false
+
 /-- Compare analysis rejections, runtime bounds errors and completion
-reports separately. The record fixtures use ordinary warning settings. -/
-private def records : IO Unit := do
-  for test in RecordTests.cases do
+reports separately. The composite fixtures use ordinary warning settings. -/
+private def composites (version : String) (cases : List Composite.Case) : IO Unit := do
+  for test in cases do
     withDesign test.label test.source fun dir => do
-      RecordTests.check test
+      Composite.check test
       let analysis ← analyze dir
+      if targetFailure version test.label analysis then
+        discard <| checkedGhdl dir #["-s", "--std=08", "fixture.vhdl"]
+        IO.println s!"Known GHDL LLVM failure in {test.label}. No simulation comparison."
+        return
       if let .reject _ := test.expected then
-        if ← accepted analysis then throw (IO.userError "GHDL accepted an invalid record")
+        if ← accepted analysis then throw (IO.userError "GHDL accepted an invalid composite assignment")
         return
       unless analysis.exitCode == 0 do throw (IO.userError (describe analysis))
       let result ← ghdl dir #["--elab-run", "--std=08", "bench", "--assert-level=error"]
-      if let .bounds := test.expected then
+      if test.expected matches .bounds _ | .initialization _ then
         let log := result.stdout ++ result.stderr
+        let initialization := test.expected matches .initialization _
+        unless log.contains "error during elaboration" == initialization do
+          throw (IO.userError (describe result))
         unless result.exitCode == 1 && log.contains "bound check failure at fixture.vhdl:" &&
             !log.contains "GHDL Bug occurred" do
           throw (IO.userError (describe result))
@@ -267,14 +285,14 @@ private def records : IO Unit := do
         unless result.exitCode == 0 && lines.length == 1 &&
             lines.all (·.endsWith "(report note): completed") do
           throw (IO.userError (describe result))
-  IO.println s!"Checked {RecordTests.cases.length} record cases."
+  IO.println s!"Checked {cases.length} composite cases."
 
 /-- Compare the small regressions, controls on both sides of expiry and the
 full operand sweeps. The native expectations must hold before allowing an exception. -/
 def run (version : String) : IO Unit := do
   Conformance.run
   arrays version
-  records
+  composites version (RecordTests.cases ++ AggregateTests.cases)
   booleanPrefix version
   Numeric.compareBench version "conditions" LeanVHDLTest.Upstream.Semantics.conditions
     (rowCount := some 1)

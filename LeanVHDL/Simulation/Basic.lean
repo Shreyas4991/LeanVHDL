@@ -271,9 +271,19 @@ structure Transaction where
 /-- Nonempty projected waveforms by driver index, in increasing due-time order. -/
 abbrev Pending := Std.TreeMap Nat (List Transaction)
 
+/-- A computed value with its array bounds in declaration order. Scalar
+and record operands have no indices. Carrying these together preserves the
+range of a function result even after its local bindings have gone away. -/
+structure Operand where
+  /-- Scalar, record or array contents. -/
+  value : Value
+  /-- Actual index ranges, one for each dimension of an array. -/
+  indices : List Concurrent.Bounds := []
+  deriving Inhabited
+
 /-- Lexically scoped values, newest first. Process variables form the persistent
 suffix. Each iteration and subprogram call pushes only its own declarations. -/
-abbrev Locals := List (DeclId × Value)
+abbrev Locals := List (DeclId × Operand)
 
 /-- History of one scalar signal or vector element. Activity includes transactions
 that leave the effective value unchanged. The initial value counts as neither. -/
@@ -362,6 +372,9 @@ abbrev Runtime := ExceptT Completion (StateT Activation Result)
 /-- An expression bound to its elaborated instance and lexical scope. -/
 abbrev ReadValue := Snapshot → Locals → Runtime Value
 
+/-- Evaluate contents and bounds together, including at a function return. -/
+abbrev ReadOperand := Snapshot → Locals → Runtime Operand
+
 /-- A variable target whose indices have already been evaluated. -/
 abbrev WriteValue := Value → Locals → Result Locals
 
@@ -408,7 +421,7 @@ inductive Instruction where
   /-- Leave just the callee's scope and copy its output values back to the caller. -/
   | endCall (outerSize : Nat) (outputs : List CopyBack)
   /-- A function returns a value. A procedure returns to the nearest call boundary. -/
-  | return_ (value : Option ReadValue)
+  | return_ (value : Option ReadOperand)
 
 /-- A compiled process and its suspended continuation. A process restarts its
 body after the last statement, as required for an implicit process loop. -/

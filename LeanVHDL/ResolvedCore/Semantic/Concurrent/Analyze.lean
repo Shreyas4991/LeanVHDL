@@ -218,9 +218,13 @@ def validateConcurrentWaveforms (library : Library) (guarded : Bool) : Nat → L
     for statement in statements do
       match statement.node with
       | .assignSignal target _ waveform =>
-        if let some id := denotedObject target then
-          let guardedTarget := library.index.declarations.any (fun site => site.declaration == id && (View.hasToken "bus" site.tree || View.hasToken "register" site.tree))
-          if guardedTarget && !guarded then errorAt statement.origin .invalidBinding "assignment to a guarded target requires guarded"
+        let guards := (Behavior.destinations target).map fun part =>
+          (denotedObject part).any fun id => library.index.declarations.any fun site =>
+            site.declaration == id && (View.hasToken "bus" site.tree || View.hasToken "register" site.tree)
+        if guards.contains true && guards.contains false then
+          errorAt target.origin .typeMismatch "aggregate target mixes guarded and unguarded signals"
+        if guards.contains true && !guarded then
+          errorAt statement.origin .invalidBinding "assignment to a guarded target requires guarded"
         if let .transactions elements := waveform then
           if elements.any (·.value.isNone) then errorAt statement.origin .invalidBinding "a concurrent waveform cannot contain a null transaction"
       | .branch _ yes no => validateConcurrentWaveforms library guarded fuel (yes ++ no)

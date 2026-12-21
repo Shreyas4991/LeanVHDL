@@ -38,11 +38,16 @@ private def targets (design : Design) : Nat → InstanceId → List (DeclId × B
     for statement in statements do
       match statement.node with
       | .assignSignal target _ .unaffected =>
-        let guardedTarget := (denotedObject target).any (fun id => design.program.behavior.library.index.declarations.any (fun site => site.declaration == id && (View.hasToken "bus" site.tree || View.hasToken "register" site.tree)))
-        if disconnect && guardedTarget then result := result ++ (← selectSignal design owner target aliases false).leaves
+        if disconnect then
+          for name in Behavior.destinations target do
+            let guarded := (denotedObject name).any fun id =>
+              design.program.behavior.library.index.declarations.any fun site =>
+                site.declaration == id && (View.hasToken "bus" site.tree || View.hasToken "register" site.tree)
+            if guarded then result := result ++ (← selectSignal design owner name aliases false).leaves
       | .assignSignal target _ _ =>
-        let selected ← selectSignal design owner target aliases false
-        result := result ++ selected.leaves
+        for name in Behavior.destinations target do
+          let selected ← selectSignal design owner name aliases false
+          result := result ++ selected.leaves
       | .branch _ yes no => result := result ++ (← targets design fuel owner aliases active disconnect (yes ++ no))
       | .case_ _ alternatives => result := result ++ (← targets design fuel owner aliases active disconnect (alternatives.flatMap (·.statements)))
       | .loop_ _ _ body => result := result ++ (← targets design fuel owner aliases active disconnect body)

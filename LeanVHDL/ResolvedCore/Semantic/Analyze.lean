@@ -83,11 +83,10 @@ private def originAt (point : Names.Point) (tree : CST.Tree) : AnalyzeM Origin :
 private def TypeShape.matchesFile : TypeShape → Bool
   | .file _ => true | _ => false
 
-private def arraySubtypeForLength (type : TypeId) (context : SubtypeId) (length : Nat) (origin : Origin) : AnalyzeM SubtypeId := do
-  let parent ← subtype context
-  if let .array ranges := parent.constraint then
-    if ranges.all Option.isSome then return context
-  let .array [index] _ ← shape type | fail origin .unsupported "literal bound inference requires a one-dimensional array"
+/-- A positional dimension starts at the index subtype's left bound
+when no enclosing constraint supplies that bound. -/
+private def positionalRange (index : SubtypeId) (length : Nat) (origin : Origin) :
+    AnalyzeM DiscreteRange := do
   let indexSubtype ← subtype index
   let (left, direction) ← if let .scalar range := indexSubtype.constraint then pure (range.left, range.direction)
     else match ← shape indexSubtype.base with
@@ -105,7 +104,57 @@ private def arraySubtypeForLength (type : TypeId) (context : SubtypeId) (length 
       if rightValue < 0 || rightValue ≥ literals.length then fail origin .typeMismatch "literal length exceeds enumeration index range"
       pure ({type := indexSubtype.base, term := .literal (.enumeration rightValue.toNat), staticness := .local, origin} : Expr)
     | _ => pure (numberExpr indexSubtype.base (Rat.ofInt rightValue) origin)
-  addSubtype {parent with constraint := .array [some {left, right, direction}], declaration := none}
+  return {left, right, direction}
+
+/-- Retain an explicit constraint, otherwise infer one from a string literal. -/
+private def arraySubtypeForLength (type : TypeId) (context : SubtypeId) (length : Nat) (origin : Origin) :
+    AnalyzeM SubtypeId := do
+  let parent ← subtype context
+  if let .array [some _] := parent.constraint then return context
+  let .array [index] _ ← shape type | fail origin .unsupported "literal requires a one-dimensional array"
+  let range ← positionalRange index length origin
+  addSubtype {parent with constraint := .array [some range], declaration := none}
+
+/-- A subaggregate describes the trailing dimensions of a single array.
+Its internal type has no source declaration or visible operations. Only
+the outer expression can escape as a value of the declared array type. -/
+private def rowContext (indices : List SubtypeId) (element : SubtypeId)
+    (ranges : List (Option DiscreteRange)) : AnalyzeM SubtypeId := do
+  let base : TypeId := ⟨(← lib).types.size⟩
+  let sid ← addSubtype {base, constraint := .array ranges}
+  let row : NominalType := {shape := .array indices element, firstSubtype := sid, baseSubtype := sid}
+  modifyLibrary fun library => {library with types := library.types.push row}
+  return sid
+
+/-- Infer a contiguous named dimension. A single range can also be null.
+When bounds come from choices the surrounding constraint supplies only
+the direction. Assignment checks lengths separately. -/
+private def namedRange (index : SubtypeId) (bounds : Option DiscreteRange)
+    (points : List Int) (items : List AggregateItem) (origin : Origin) : AnalyzeM DiscreteRange := do
+  let indexType ← subtype index
+  let direction := bounds.map (·.direction) |>.getD (match indexType.constraint with
+    | .scalar r => r.direction | _ => .to)
+  let some lo := points.min? | do
+    let [{choices := [.range r], ..}] := items | fail origin .typeMismatch "empty aggregate choices"
+    return if r.direction == direction then r else {r with direction, left := r.right, right := r.left}
+  let hi := points.max?.getD lo
+  unless hi - lo + 1 == points.length do
+    fail origin .typeMismatch "array aggregate choices leave a gap"
+  let number := integral (← lib) indexType.base
+  let bound := fun (n : Int) => ({
+    type := indexType.base, staticness := .local, origin
+    term := .literal (if number then .number (Rat.ofInt n) else .enumeration n.toNat)} : Expr)
+  return {
+    direction, left := bound (if direction == .to then lo else hi),
+    right := bound (if direction == .to then hi else lo)}
+
+/-- Inferred rows must agree on both endpoints, even if their lengths match. -/
+private def sameRanges (library : Library) (a b : List (Option DiscreteRange)) : Bool :=
+  a.length == b.length && (a.zip b).all fun
+    | (some x, some y) => x == y || (x.direction == y.direction &&
+        [(x.left, y.left), (x.right, y.right)].all fun (l, r) =>
+          (staticValue library l).any fun v => staticValue library r == some v)
+    | _ => false
 
 private def expectType (point : Names.Point) (tree : CST.Tree) (expected : Option SubtypeId) (expression : Expr) : AnalyzeM Expr := do
   let origin ← originAt point tree
@@ -617,14 +666,17 @@ private partial def resolveRange (point : Names.Point) (tree : CST.Tree) (expect
             let .value base := base | fail origin .typeMismatch "unconstrained subtype has no bounds"
             let .reference id := base.term | fail origin .unsupported "unconstrained field requires actual bounds"
             let .object obj ← resolveDecl id | fail origin .invalidCore "expected a formal object"
-            let .array [index] _ ← shape context.base
-              | fail origin .unsupported "dynamic RANGE requires a one-dimensional array"
-            unless dimension == 0 && obj.class_ == .parameter do
-              fail origin .unsupported "range attribute awaits constrained bounds or has an invalid dimension"
+            let .array indices _ ← shape context.base | fail origin .invalidCore "expected an array"
+            let some index := indices[dimension]? | fail origin .typeMismatch "array dimension out of range"
+            unless obj.class_ == .parameter do
+              fail origin .unsupported "range attribute awaits constrained bounds"
             let type := (← subtype index).base
+            let args := [numberExpr Builtin.integer (Rat.ofInt (dimension + 1 : Nat)) origin]
             let bound := fun attr => ({
-              type, term := .attribute_ (.value base) attr [], staticness := .dynamic, origin } : Expr)
-            pure {left := bound "left", right := bound "right", direction := .to, directionOf := some id}
+              type, term := .attribute_ (.value base) attr args, staticness := .dynamic, origin } : Expr)
+            pure {
+              left := bound "left", right := bound "right", direction := .to,
+              directionOf := some id, dimension}
         | .none =>
           let .enumeration literals ← shape context.base | fail origin .unsupported "range bounds are not available"
           pure {
@@ -1145,13 +1197,20 @@ private partial def resolveArray (point : Names.Point) (array : Expr) (actuals :
     type := (← subtype element).base, subtype := some element, term := .index array expressions,
     staticness := expressions.foldl (fun s e => s.join e.staticness) array.staticness, origin}
 
-private partial def resolveAggregate (point : Names.Point) (tree : CST.Tree) (expected : Option SubtypeId) : AnalyzeM Expr := do
+/-- Resolve record fields or one array dimension of an aggregate. A
+target has the source type but its associations must name destinations.
+Nested matrix rows are checked before the outer constraint is applied. -/
+private partial def resolveAggregate (point : Names.Point) (tree : CST.Tree) (expected : Option SubtypeId)
+    (target := false) : AnalyzeM Expr := do
   let origin ← originAt point tree
   let some sid := expected | fail origin .ambiguous "aggregate requires a composite type context"
   let context ← subtype sid
   let associations := View.children .association tree
   let mut items := []
   let mut named := false
+  if target && associations.any (fun a => (View.children .choice a).any (View.hasToken "others" ·)) then
+    fail origin .typeMismatch "others is not allowed in an aggregate target"
+  let mut actual := sid
   let mut used : List DeclId := []
   let mut position := 0
   match ← shape context.base with
@@ -1197,7 +1256,15 @@ private partial def resolveAggregate (point : Names.Point) (tree : CST.Tree) (ex
     -- Canonical field order, retaining field identity in each association.
     items := fields.filterMap fun (field,_) => items.find? (fun item => item.choices == [.field field])
   | .array indices element =>
-    if indices.length != 1 then fail origin .unsupported "multidimensional aggregates require nested aggregate analysis"
+    let index :: rest := indices | fail origin .invalidCore "array has no dimensions"
+    let constraints := match context.constraint with
+      | .array rs => rs
+      | _ => List.replicate indices.length none
+    let bounds := constraints.head?.join
+    let child ← if rest.isEmpty then pure element else rowContext rest element constraints.tail
+    let mut trailing := none
+    let mut outer := bounds
+    let mut width := 0
     let mut others := false
     for association in associations do
       let expressions := View.children .expression association
@@ -1206,17 +1273,65 @@ private partial def resolveAggregate (point : Names.Point) (tree : CST.Tree) (ex
       if !isNamed && named then fail origin .typeMismatch "positional association follows named association"
       named := named || isNamed
       let some valueTree := expressions.getLast? | fail origin .unsupported "missing aggregate value"
-      let value ← resolveExpr point valueTree (some element)
-      let mut choices := []
+      -- In one dimension an association may supply a whole sequence
+      -- (§9.3.3.3). Roll back speculative subtypes before the second
+      -- interpretation, keeping the element diagnostic if neither works.
+      let value ← if target then resolveExpr point valueTree
+        else if !rest.isEmpty then do
+          -- Subaggregates supply their own bounds. An assignment check
+          -- against a row template would hide the bounds we must compare.
+          if let some row := View.child? .aggregate valueTree then
+            resolveAggregate point row (some child)
+          else resolveExpr point valueTree (some child)
+        else do
+          let saved ← get
+          try resolveExpr point valueTree (some child) catch errors =>
+            set saved
+            try resolveExpr point valueTree (some (← baseOf context.base)) catch _ => throw errors
+      if value.type == context.base then
+        let some part := value.subtype | fail value.origin .typeMismatch "missing array association subtype"
+        let .array [some range] := (← subtype part).constraint
+          | fail value.origin .unsupported "array association requires a constrained vector"
+        let some length := rangeLength (← lib) range
+          | fail value.origin .unsupported "array association requires static bounds"
+        width := width + length
+      else
+        if target && value.type != (← subtype child).base then
+          fail value.origin .typeMismatch "aggregate target element has the wrong type"
+        width := width + 1
+      if !rest.isEmpty then
+        unless value.term matches .aggregate _ | .literal (.array _) do
+          fail value.origin .typeMismatch "expected a subaggregate"
+        let .array ranges := (← subtype (value.subtype.getD child)).constraint
+          | fail value.origin .invalidCore "subaggregate has no constraints"
+        if let some previous := trailing then
+          unless sameRanges (← lib) previous ranges do
+            fail value.origin .typeMismatch "subaggregates have different bounds"
+        trailing := some ranges
+      let mut choices : List Choice := []
       if isNamed then
         for choice in View.nodes association |>.dropLast do
           if choice.kind? == some .choice && View.hasToken "others" choice then
             others := true
             choices := choices ++ [Choice.others]
           else if choice.kind? == some .range then
-            choices := choices ++ [.range (← resolveRange point choice (some (← subtype indices[0]!).base))]
+            choices := choices ++ [.range (← resolveRange point choice (some (← subtype index).base))]
           else
-            choices := choices ++ [.value (← resolveExpr point choice (some indices[0]!))]
+            choices := choices ++ [.value (← resolveExpr point choice (some index))]
+      if (target || value.type == context.base) && isNamed then
+        match choices with
+        | [.range range] =>
+          if value.type != context.base then
+            fail value.origin .typeMismatch "a range target requires an array name"
+          let some part := value.subtype | fail value.origin .invalidCore "missing target subtype"
+          let .array [some r] := (← subtype part).constraint | fail value.origin .invalidCore "missing range"
+          if bounds.any (·.direction != range.direction) then
+            fail value.origin .typeMismatch "array association direction differs from the aggregate"
+          if rangeLength (← lib) r != rangeLength (← lib) range then
+            fail value.origin .typeMismatch "array association length differs from its choice"
+        | [.value _] =>
+          if value.type == context.base then fail value.origin .typeMismatch "expected one array element"
+        | _ => fail value.origin .typeMismatch "expected one choice per array association"
       items := items ++ [AggregateItem.mk choices value]
     if named then
       -- §9.3.3.3 permits a positional prefix only before a single
@@ -1226,25 +1341,34 @@ private partial def resolveAggregate (point : Names.Point) (tree : CST.Tree) (ex
         fail origin .typeMismatch "others must be the only choice in its association"
       if positional > 0 && (!others || positional + 1 != items.length) then
         fail origin .typeMismatch "array aggregate mixes positional and named choices"
-      if let .array [some range] := context.constraint then
+      if let some range := bounds then
         if let some length := rangeLength (← lib) range then
           if positional > length then
             fail origin .typeMismatch "too many positional elements in array aggregate"
-      let mut covered : List Int := []
-      let indexType := (← subtype indices[0]!).base
+      let mut covered : Std.TreeSet Int := {}
+      let mut inferred := none
+      let indexType := (← subtype index).base
       let isInteger := integral (← lib) indexType
       let indexValue (n : Int) : Value := if isInteger then .number (Rat.ofInt n) else .enumeration n.toNat
-      let bounds := match context.constraint with | .array [some range] => some range | _ => none
       for item in items do
         for choice in item.choices do
           let points ← match choice with
             | .others => pure []
             | .value value =>
-              let some n := staticValue (← lib) value >>= rank? | fail origin .unsupported "aggregate choice requires static overlap analysis"
+              let some n := staticValue (← lib) value >>= rank? | do
+                unless !target && items.length == 1 && item.choices.length == 1 do
+                  fail origin .typeMismatch "a nonstatic aggregate choice must occur alone"
+                inferred := some ({left := value, right := value, direction := .to} : DiscreteRange)
+                continue
               pure [n]
             | .range range =>
-              let some a := staticValue (← lib) range.left >>= rank? | fail origin .unsupported "aggregate range requires static overlap analysis"
-              let some length := rangeLength (← lib) range | fail origin .unsupported "aggregate range requires static overlap analysis"
+              let some length := rangeLength (← lib) range | do
+                unless !target && items.length == 1 && item.choices.length == 1 do
+                  fail origin .typeMismatch "a nonstatic aggregate choice must occur alone"
+                inferred := some range
+                continue
+              let some a := staticValue (← lib) range.left >>= rank?
+                | fail origin .invalidCore "aggregate range lost its left bound"
               if length == 0 && (items.length != 1 || item.choices.length != 1) then
                 fail origin .typeMismatch "a null range must be the sole choice of an array aggregate"
               if length > 100000 then fail origin .unsupported "aggregate overlap analysis exceeds its explicit resource bound"
@@ -1252,24 +1376,46 @@ private partial def resolveAggregate (point : Names.Point) (tree : CST.Tree) (ex
             | _ => fail origin .invalidCore "record field in array aggregate"
           for point in points do
             if covered.contains point then fail origin .typeMismatch "overlapping array aggregate choices"
-            covered := point :: covered
-            if !valueFits (← lib) (← subtype indices[0]!) (indexValue point) then fail origin .typeMismatch "aggregate choice outside index subtype"
-            if let some bounds := bounds then
+            covered := covered.insert point
+            if !valueFits (← lib) (← subtype index) (indexValue point) then fail origin .typeMismatch "aggregate choice outside index subtype"
+            if let some bounds := bounds.filter (fun _ => others) then
               if !valueFits (← lib) {base := indexType, constraint := .scalar bounds} (indexValue point) then fail origin .typeMismatch "aggregate choice outside expected bounds"
-      if !others then
-        if let some bounds := bounds then
-          if let some length := rangeLength (← lib) bounds then
-            if covered.length != length then fail origin .typeMismatch "array aggregate does not cover its constrained range"
-    if others then
-      let .array [some _] := context.constraint | fail origin .typeMismatch "others aggregate requires constrained bounds"
-    if !named then
-      if let .array [some range] := context.constraint then
-        if let some length := rangeLength (← lib) range then
-          if length != items.length then fail origin .typeMismatch "array aggregate length differs from its constraint"
+      if let some range := inferred then
+        let direction := bounds.map (·.direction) |>.getD (match (← subtype index).constraint with
+          | .scalar r => r.direction | _ => .to)
+        outer := some (if range.direction == direction then range else
+          {range with direction, left := range.right, right := range.left})
+      else if !others then
+        let chunk := items.find? (fun i => i.value.type == context.base)
+        let direction := chunk.bind fun i => match i.choices with
+          | [.range range] => some range
+          | _ => none
+        outer := some (← namedRange index (bounds.orElse fun _ => direction) covered.toList items origin)
+      else if bounds.isNone then fail origin .typeMismatch "others aggregate requires constrained bounds"
+      if target then
+        let library ← lib
+        let key := fun (item : AggregateItem) => match item.choices with
+          | [.value v] => (staticValue library v >>= rank?).getD 0
+          | [.range r] => min ((staticValue library r.left >>= rank?).getD 0)
+              ((staticValue library r.right >>= rank?).getD 0)
+          | _ => 0
+        let ascending := outer.any (·.direction == .to)
+        items := items.mergeSort fun x y => if ascending then key x ≤ key y else key y ≤ key x
+    else if bounds.isNone then outer := some (← positionalRange index width origin)
+    if let some range := bounds then
+      if let some length := rangeLength (← lib) range then
+        let library ← lib
+        let count := if named then outer.bind (rangeLength library) else some width
+        if count.any (· != length) then
+          fail origin .typeMismatch "array aggregate length differs from its constraint"
+    let constraints := outer :: trailing.getD []
+    let library ← lib
+    let unchanged := match context.constraint with
+      | .array expected => sameRanges library expected constraints
+      | _ => false
+    if !unchanged then
+      actual ← addSubtype {context with constraint := .array constraints, declaration := none}
   | _ => fail origin .typeMismatch "aggregate expected type is not composite"
-  let actual ← if let .array _ _ ← shape context.base then
-    if !named then arraySubtypeForLength context.base sid items.length origin else pure sid
-    else pure sid
   return {
     type := context.base, subtype := some actual, term := .aggregate items,
     staticness := items.foldl (fun s i => s.join i.value.staticness) Staticness.local, origin}
@@ -1573,6 +1719,12 @@ are returned in the updated library alongside the expression. -/
 def analyzeExpression (library : Library) (point : Names.Point) (tree : CST.Tree)
     (expected : Option SubtypeId := none) : Result (Expr × Library) :=
   checkedExpression library (resolveExpr point tree expected)
+
+/-- Resolve an aggregate target only after its source establishes a
+composite type. Array associations may name whole slices (§§10.5–10.6). -/
+def analyzeTargetAggregate (library : Library) (point : Names.Point) (tree : CST.Tree)
+    (expected : SubtypeId) : Result (Expr × Library) :=
+  checkedExpression library (resolveAggregate point tree (some expected) true)
 
 /-- VHDL-2008 §9.2.9 first resolves a condition as BOOLEAN. Only if no
 such interpretation exists may the visible condition operators be tried.

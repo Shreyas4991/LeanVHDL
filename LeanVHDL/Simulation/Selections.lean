@@ -109,4 +109,37 @@ def SelectionStep.update (origin : Origin) (replacement : Value) :
       return .array (items.take start ++ elements ++ items.drop (start + length))
     | _, _ => errorAt origin .invalidCore "selection does not match the composite target"
 
+/-- Distribute a single right-hand value over a validated target. A
+record uses field order. An array name of the aggregate type consumes a
+slice, while an element name consumes exactly one position. -/
+def distribute (library : Library) (target : Expr) (value : Value) : Result (List Value) := do
+  let .aggregate items := target.term | return [value]
+  let mismatch := "assigned value has the wrong length for the aggregate target"
+  match value with
+  | .record fields =>
+    unless items.length == fields.length do errorAt target.origin .typeMismatch mismatch
+    return fields
+  | .array elements =>
+    let mut rest := elements
+    let mut result := []
+    for item in items do
+      if item.value.type == target.type then
+        let some part := attributeSubtype library (.value item.value)
+          | errorAt item.value.origin .invalidCore "missing aggregate target subtype"
+        let .array [some r] := part.constraint
+          | errorAt item.value.origin .invalidCore "missing target slice range"
+        let some size := rangeLength library r
+          | errorAt item.value.origin .unsupported "target slice requires static bounds"
+        let chunk := rest.take size
+        unless chunk.length == size do errorAt target.origin .typeMismatch mismatch
+        result := Value.array chunk :: result
+        rest := rest.drop size
+      else
+        let next :: tail := rest | errorAt target.origin .typeMismatch mismatch
+        result := next :: result
+        rest := tail
+    unless rest.isEmpty do errorAt target.origin .typeMismatch mismatch
+    return result.reverse
+  | _ => errorAt target.origin .invalidCore "expected a composite assignment value"
+
 end LeanVHDL.Simulation.Compiler

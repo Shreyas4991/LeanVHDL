@@ -39,7 +39,7 @@ private inductive Outcome where
   /-- The next activation resumes after the wait. -/
   | suspended (process : ProcessState) (pending : Pending)
   /-- The caller continues evaluating its expression in the same delta. -/
-  | returned (value : Value)
+  | returned (value : Operand)
 
 /-- STRING elements use the predefined CHARACTER enumeration positions. -/
 private def messageText (value : Value) (origin : Origin) : Result String := do
@@ -148,7 +148,7 @@ private def execute (process : ProcessState) (snapshot : Snapshot) (scheduled : 
           [Instruction.iteration scope id (advance value dir) dir (count - 1) body]
         else []
       rest := body ++ (.endLoop scope locals.length again :: rest)
-      locals := (id, value) :: locals
+      locals := (id, {value}) :: locals
     | .repeatLoop scope test body =>
       if (← test.mapM (· snapshot locals)).getD (boolValue true) == boolValue true then
         rest := body ++ (.endLoop scope locals.length [inst] :: rest)
@@ -172,7 +172,7 @@ private def execute (process : ProcessState) (snapshot : Snapshot) (scheduled : 
       for (id, write) in outputs do
         let some value := locals.lookup id
           | errorAt process.origin .invalidCore "unbound output parameter"
-        caller ← write value caller
+        caller ← write value.value caller
       locals := caller
     | .return_ none =>
       rest := rest.dropWhile fun
@@ -183,7 +183,7 @@ private def execute (process : ProcessState) (snapshot : Snapshot) (scheduled : 
   errorAt process.origin .executionLimit s!"instruction limit reached at {now} fs"
 
 /-- Execute a pure function in its own local frame with the caller's remaining budget. -/
-def runFunction (enter : EnterFrame) (body : List Instruction) (origin : Origin) : ReadValue :=
+def runFunction (enter : EnterFrame) (body : List Instruction) (origin : Origin) : ReadOperand :=
   fun snapshot caller => do
     let (locals, _) ← enter snapshot caller
     let .returned value ← execute {origin, body, rest := body, locals} snapshot {} true

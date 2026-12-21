@@ -173,7 +173,11 @@ private def newInterface (owner : InstanceId) (scope : ScopeId) (caller : Instan
         pure (some (← evaluate (← get) owner expression), (inferExpressionSubtype (← get) owner expression).toOption, none)
       | _ =>
         let value ← source.initial.mapM (fun e => do evaluate (← get) owner e)
-        pure (value,none,none)
+        -- A top-level generic has no association entry. Its default
+        -- still supplies the bounds of an unconstrained array.
+        let design ← get
+        let inferred := source.initial.bind fun e => (inferExpressionSubtype design owner e).toOption
+        pure (value,inferred,none)
     let (value,inferred,bound) := data
     let subtype ← specialize (← get) owner source.subtype inferred
     if let .array dimensions _ := ((← library).types[subtype.type.template.index]!).shape then

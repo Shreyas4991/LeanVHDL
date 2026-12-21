@@ -476,7 +476,8 @@ store `1010` and `0101`. The third edge reads `1010` from the first address.
 
 The simulator supports indexed reads and writes on constrained local
 arrays, including user-defined types, arrays of arrays and matrices.
-Indices can change during execution. Slice bounds must be static.
+Indices and local slice bounds can change during execution. Each
+unconstrained value parameter carries the ranges of its actual argument.
 Whole array assignments pair elements by position, so opposite directions
 are allowed. A slice must follow its own prefix's direction. The
 [pipeline](CompilationPipeline.md#reading-and-updating-local-arrays)
@@ -498,8 +499,25 @@ across a wait. The [pipeline](CompilationPipeline.md#record-fields-and-mixed-sel
 explains how field identities and subtype checks survive these operations.
 
 The example exposes the fields through scalar and vector signals.
-General composite signal routing and display, multidimensional aggregate
-construction and runtime-dependent bounds remain open.
+General composite signal routing and display remain open.
+
+### Multidimensional aggregates and assignment targets
+
+The [Gray code example](LeanVHDLTest/Examples/LeanFiles/Arrays/GrayCode.lean)
+declares a four-by-two bit matrix and assigns its selected row to two
+signals. Follow `address` from 0 to 3 and back to 0. Only one output bit
+changes at each step. The [aggregate tests](LeanVHDLTest/Simulation/Aggregates.lean)
+also exercise inferred dimensions, string rows, named choices, null rows,
+array conversions, local slices, delayed assignments and overlapping
+destinations. The [pipeline](CompilationPipeline.md#building-aggregates-and-distributing-assignments)
+explains how the compiler orders choices and evaluates each source.
+
+The runtime preserves the ranges of open array parameters and user
+function results. A constrained matrix checks each dimension on
+assignment. The current implementation requires statically sized
+array-valued associations within a vector aggregate. General composite
+signals, aliases with a different subtype view and arbitrary open
+element constraints remain outside this support.
 
 ### Function execution
 
@@ -880,6 +898,7 @@ use the corresponding function.
 | [Messages](LeanVHDLTest/Simulation/Messages.lean) | `LeanVHDLTest.MessageTests.run` | Assertions, reports, source locations, threshold stops and wait predicates |
 | [Termination](LeanVHDLTest/Simulation/Termination.lean) | `LeanVHDLTest.TerminationTests.run` | STD.ENV overloads, process isolation, pending events and final delta |
 | [Records](LeanVHDLTest/Simulation/Records.lean) | `LeanVHDLTest.RecordTests.run` | Record aggregates, fields, nested updates, subprogram calls and packet buffer readback |
+| [Aggregates](LeanVHDLTest/Simulation/Aggregates.lean) | `LeanVHDLTest.AggregateTests.run` | Matrix construction, dynamic bounds, aggregate targets and Gray code readback |
 | [Arrays](LeanVHDLTest/Simulation/Arrays.lean) | `LeanVHDLTest.ArrayTests.run` | Matrix indexing, nested arrays, static slices, copy-back, bounds and scratchpad readback |
 | [Sequential](LeanVHDLTest/Simulation/Sequential.lean) | `LeanVHDLTest.SequentialTests.run` | Local state, case choices, functions, procedures, loops and copy-back |
 | [Viewer](LeanVHDLTest/Simulation/Viewer.lean) | `LeanVHDLTest.ViewerTests.run` | Cursors, hidden deltas, hierarchy and source locations |
