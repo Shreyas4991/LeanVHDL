@@ -101,10 +101,38 @@ private def binary (op : String) (signed : Bool) (a b : Word) (p : Policy) :
     | _ => throw s!"unsupported fixed-point arithmetic {op}"
   return (encode signed f (result / weight f.lo).num).output
 
+/-- An unbounded literal has no scale. ADD and SUBTRACT call MINE
+once for the result, then RESIZE calls it again for the literal. The
+comparisons and extrema use silent MINS for the result bounds. Other
+arithmetic on such operands returns the package null word. -/
+private def literalArithmetic (op : String) (signed : Bool) (args : List Input) (p : Policy) :
+    Except String Output := do
+  let issue := (Numeric.DiagnosticKind.reportError, unboundedMessage)
+  let nullResult := {empty.output with prior := [issue]}
+  let a :: b :: _ := args | return nullResult
+  let some f := a.format.orElse (fun _ => b.format) | return nullResult
+  let add := op == "+" || op == "-"
+  let relation := ["=", "/=", "<", ">", "<=", ">="].contains op
+  unless add || relation || op == "maximum" || op == "minimum" do return nullResult
+  let dest : Format := ⟨if add then f.hi + 1 else f.hi, 0⟩
+  dest.check
+  if dest.width == 0 then return nullResult
+  let align := fun (arg : Input) => do
+    if arg.ascendingLeft.isSome then return encode signed dest 0
+    return resize (← arg.word) signed dest p
+  let x ← align a
+  let y ← align b
+  let prior := if add then [issue, issue] else [issue]
+  if add then
+    let (some l, some r) := (x.number signed, y.number signed) | return {(unknown dest) with prior}
+    return {(encode signed dest (if op == "+" then l.num + r.num else l.num - r.num)).output with prior}
+  return {(← binary op signed x y p) with prior}
+
 /-- Evaluate unary and binary operators, including explicitly supplied
 guard bits for DIVIDE and RECIPROCAL. -/
 def arithmetic (op : String) (signed : Bool) (args : List Input) (p : Policy) :
     Except String Output := do
+  if args.any (·.ascendingLeft.isSome) then return ← literalArithmetic op signed args p
   let first :: more := args | throw "missing fixed-point operand"
   if op == "reciprocal" || op == "abs" || (op == "-" && more.isEmpty) then
     let w ← first.word

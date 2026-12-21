@@ -4,6 +4,8 @@ SPDX-License-Identifier: GPL-3.0-only
 Authors: LeanVHDL Contributors
 -/
 
+import LeanVHDL.Standard.Binary64
+
 /-!
 # Decimal rendering of VHDL REAL values
 
@@ -32,9 +34,17 @@ def scientific (n : Rat) : String := Id.run do
   if -1 < mantissa && mantissa < 1 then
     mantissa := mantissa * 10
     exp := exp - 1
+  -- Choose a short rounded mantissa that reads back to this word.
+  let factor := n / mantissa
   let mut text := fixed mantissa 16
+  for places in [1:18] do
+    let unit := (10 : Rat) ^ places
+    let rounded := Rat.ofInt (Fixed.nearestEven (mantissa * unit)) / unit
+    if (Binary64.quantize (rounded * factor)).toOption == some n then
+      text := fixed rounded places
+      break
   if text.startsWith "10." || text.startsWith "-10." then
-    text := fixed (mantissa / 10) 16
+    text := if n < 0 then "-1.0" else "1.0"
     exp := exp + 1
   let trimmed := (text.dropEndWhile (· == '0')).toString
   let suffix := if exp == 0 then "" else "e" ++ toString exp

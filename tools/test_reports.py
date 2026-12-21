@@ -25,7 +25,7 @@ OUT = ROOT / "tests"
 DATA = OUT / "data"
 RAW = ROOT / ".lake/test-results"
 RUNNER = ROOT / ".lake/build/bin/ghdl_tests"
-WORKERS = ("ieee-unsigned", "ieee-fixed", "ieee-float", "ieee-math")
+WORKERS = ("ieee-unsigned", "ieee-fixed", "ieee-float", "ieee-math", "exploratory")
 INVENTORIES = {
     "syntax": 9668, "vests": 3096, "ieee-syntax": 39, "ieee": 271,
     "ieee-length": 100, "ieee-bit": 187, "ieee-bit-length": 84,
@@ -281,12 +281,14 @@ def context(name, suite):
             "compliant": "A witness is the expected success report. Matching reports establish that both tools reached the checkpoint.",
         }[suite] + (" The result names the stopping stage. Input includes parser errors. "
                     "Unsupported identifies a LeanVHDL feature gap. Notes quote the first LeanVHDL diagnostic when available.")
+    if name == "exploratory":
+        return ("The adapter replaces VUnit dispatch. Each row describes a full bench or a labeled probe. "
+                "Completion requires every case marker. A blocked bench has no simulation verdict. "
+                "The reported location refers to the adapted design.")
     if name in WORKERS:
         return ("The adapter replaces VUnit dispatch. The runner compares the full message stream, including time, "
                 "kind, severity and text, and checks every case marker." +
                 (" The length checks use a typed formal." if name == "ieee-unsigned" else ""))
-    if name == "exploratory":
-        return "These historical runs used local dispatchers. The automated adapters do not rerun them."
     if name.endswith("-length"):
         return "These probes replace a direct 'length prefix with a typed formal. The original source has its own report."
     return "Each row includes the assertion stopping level. A witness means completion. An assertion identifies a deliberate warning stop."
@@ -325,8 +327,29 @@ def report(name, suite, data, rows, annotations):
     return file, title, bugs, "\n".join(lines) + "\n"
 
 
+def check_ieee_coverage(snapshots):
+    """Require one primary execution path for every bench, even a blocked one."""
+    support = {"fixed_noround_pkg", "float_noround_pkg", "float_roundneg_pkg"}
+    sources = {Path(row["test"]).stem for row in snapshots["ieee-syntax"]["rows"]}
+    observed = Counter(support)
+    for name in ("ieee", "ieee-bit"):
+        observed.update({Path(row["test"].partition(" / ")[0]).stem for row in snapshots[name]["rows"]})
+    for name in WORKERS:
+        rows = snapshots[name]["rows"]
+        if name == "exploratory":
+            observed.update(row["test"] for row in rows if " (" not in row["test"])
+        else:
+            observed.update({row["suite"].lower() for row in rows})
+    if observed != Counter(sources):
+        missing = sorted(sources - observed.keys())
+        extra = sorted((observed - Counter(sources)).keys())
+        raise ValueError(f"IEEE coverage mismatch. Missing {missing}, unexpected or repeated {extra}")
+
+
 def render(snapshots, annotations):
     """Render each complete set once and derive all index counts from the same rows."""
+    if "ieee-syntax" in snapshots:
+        check_ieee_coverage(snapshots)
     files = {}
     groups = defaultdict(list)
     for name, data in snapshots.items():
@@ -394,7 +417,7 @@ def main():
     if args.group == "check" and args.reuse:
         updates["native"] = native_snapshot()
     snapshots = {name: updates[name] if name in updates else read(DATA / (name + ".json"))
-                 for name in ("native", "local", *INVENTORIES, *WORKERS, "exploratory")}
+                 for name in ("native", "local", *INVENTORIES, *WORKERS)}
     outputs = render(snapshots, read(OUT / "annotations.json"))
     for name, data in updates.items():
         outputs[f"data/{name}.json"] = encode(data)

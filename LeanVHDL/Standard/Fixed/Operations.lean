@@ -59,6 +59,12 @@ def evaluate (library : Library) (op : String) (result : TypeId) (args : List In
   let signed := ((signed? library result).orElse fun _ =>
     args.findSome? (fun arg => signed? library arg.type)).getD false
   let first :: more := args | throw "missing fixed-point arguments"
+  if args.any (·.ascendingLeft.isSome) then
+    let resizing := op == "resize" && first.ascendingLeft.isSome && !more.any (·.ascendingLeft.isSome)
+    let literal := args.all fun arg => arg.ascendingLeft.all (· == -2147483648)
+    unless resizing || (literal && ["+", "-", "abs", "*", "/", "mod", "rem", "reciprocal",
+        "minimum", "maximum", "=", "/=", "<", ">", "<=", ">="].contains op) do
+      throw s!"{op} requires descending fixed-point operands"
   if op == "saturate" then
     let (f, _) ← destination args
     return (encode signed f (limits signed f.width).2).output

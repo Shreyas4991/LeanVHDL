@@ -53,6 +53,7 @@ import LeanVHDL.Simulation.Selections
 import LeanVHDL.Simulation.TextIO.Codec
 import LeanVHDL.Simulation.TextIO.Compile
 import LeanVHDL.Simulation.Vcd
+import LeanVHDL.Standard.Binary64
 import LeanVHDL.Standard.Bootstrap
 import LeanVHDL.Standard.Builtins
 import LeanVHDL.Standard.Decimal

@@ -49,6 +49,7 @@ runner=.lake/build/bin/ghdl_tests
 "$runner" upstream ieee-fixed "$ieee_src/testbench"
 "$runner" upstream ieee-float "$ieee_src/testbench"
 "$runner" upstream ieee-math "$ieee_src/testbench"
+"$runner" upstream exploratory "$ieee_src/testbench"
 ```
 
 The report path must be new. Each TSV has one header line. To group the
@@ -76,20 +77,27 @@ The table uses file stems. Each name has the extension `.vhdl`.
 | --- | ---: | --- |
 | `numeric_std_tb1` through `numeric_std_tb5`, `numeric_bit_tb1` through `numeric_bit_tb5` | 10 | [Branch driver](IEEE.lean). Each named branch becomes a process with the upstream stopping levels. Both tools receive the same statements. Blocked configurations stay in the original results. |
 | `test_nbuns`, `test_nuns`, `test_nuns_su` | 3 | [Worker driver](Unsigned.lean). Run every active group with the typed length helper described below. |
-| `test_fixed_nr` | 1 | Run all three workers against the upstream package instance with truncation and wrapping. |
-| `test_fp32`, `test_fpfixed`, `test_fphdl`, `test_fphdl128`, `test_fphdl16`, `test_fphdlbase` | 6 | Run the single binary128 process and all active worker groups in the other five benches. Keep deliberate errors and check that later groups still run. |
+| `test_fixed_nr`, `test_fixed2` | 2 | Run the three truncating and wrapping groups and all 95 groups of the second bench. Keep all 18 deliberate string conversion failures. |
+| `test_fp32`, `test_fpfixed`, `test_fphdl`, `test_fphdl128`, `test_fphdl16`, `test_fphdlbase`, `test_fphdl64` | 7 | Run the single binary128 process and all active worker groups in the other six benches. Keep deliberate errors and check that later groups still run. |
 | `real_tests`, `complex_tests` | 2 | Run the workers with the upstream error calculations and thresholds. VHDL assertions replace VUnit checks. |
-| `test_fixed`, `test_fixed2`, `test_fixed3`, `test_fphdl64` | 4 | [Separate experiments](../../../tests/IEEE/exploratory.md). Local dispatchers exist, but these runs are outside the automated driver. The report records both the completed run and the remaining limitations. |
-| `test_bminmax`, `test_breduce_pack`, `test_bstring`, `test_logical`, `test_minmax`, `test_new1164`, `test_reduce`, `test_reduce_pack`, `test_shift`, `test_string` | 10 | Syntax only. We have yet to reproduce and verify case selection and completion for these logic, reduction, shift and string benches. No simulation outcome is known from the inventory. |
+| `test_fixed`, `test_fixed3` | 2 | [Coverage driver](../../../tests/IEEE/exploratory.md). Measure each full design. Separately run the first 23 groups of `test_fixed3` without the file process to isolate the dependence on user files. |
+| `test_bminmax`, `test_breduce_pack`, `test_bstring`, `test_logical`, `test_minmax`, `test_new1164`, `test_reduce`, `test_reduce_pack`, `test_shift`, `test_string` | 10 | The coverage driver runs the original loops of `test_shift` and selects all active groups in the other nine. It records blocked designs, failed assertions and differences in diagnostic output. |
 | `fixed_noround_pkg`, `float_noround_pkg`, `float_roundneg_pkg` | 3 | Package instances used by the workers. They have no independent test process. |
 
-A bench enters the automated comparison when its driver can account for
-every active case and preserve the checks. The drivers validate expected
-case counts. The worker driver also checks case markers, completion and
-the diagnostic stream. An unexpected layout or a failed comparison
-stops publication of the new snapshot. The previous report remains
-available. No case is dropped because a simulator rejects it. A modified
-probe has its own result and cannot turn a blocked original into a pass.
+The generator checks that all 36 benches have a primary comparison.
+The branch driver records each configuration, including rejections.
+The strict worker comparisons require the expected case and error counts
+and matching message streams. The coverage driver records a row for
+each whole design, even if LeanVHDL stops at analysis. GHDL must reach
+every case and the final marker. A successful coverage command means the
+measurements are complete. Read the two outcome columns for agreement.
+
+In `test_bminmax` the clock assertions require the first edge at 2 ns.
+Only a delta separates its selections. The string and logic workers
+in `test_string` and `test_new1164` need a fresh start pulse and a
+reset completion signal for each group. The driver re-arms these
+signals without changing the assertions. An unexpected dispatch layout
+or missing reference marker stops publication of the new snapshot.
 
 ## What each comparison measures
 
@@ -139,12 +147,13 @@ error reports per logic bench.
 The `ieee-fixed` command uses the same worker selector for all three
 active groups of `test_fixed_nr`. It includes the upstream
 `fixed_noround_pkg.vhdl` instantiation and the original math import.
-The arithmetic and assertions are unchanged.
+It also runs `test_fixed2` with its original arithmetic and assertions.
 See the [coverage limits](../../../VHDL2008StandardVsGHDL.md#ieee-sa-package-tests).
 
 The `ieee-float` command runs `test_fphdl128` as a single process, then
 the five `test_fphdl16` groups, the four `test_fpfixed` groups and
-the 14 `test_fphdl` groups. It keeps the original assertions, imports
+the 14 `test_fphdl` groups, followed by the binary32, base and binary64 benches.
+It keeps the original assertions, imports
 and the `float_noround_pkg` and `float_roundneg_pkg` instantiations.
 The `test_fp32` and `test_fphdlbase` workers check recovery after deliberate
 errors. The selector lowers `start_fromstrtest` after completion so that

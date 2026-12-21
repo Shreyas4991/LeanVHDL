@@ -70,7 +70,7 @@ def toFloat (library : Library) (a : Input) (args : List Input) (p : Policy) :
   | _ => throw "invalid TO_FLOAT operand"
 
 /-- Use the target REAL bound in the embedded STANDARD declaration. -/
-private def realLimit : Rat := Rat.ofInt (179769313486232 * 10 ^ 294)
+private def realLimit : Rat := Binary64.maximum
 
 /-- NaNs and unknown operands convert to zero. Infinities map to the
 corresponding endpoints of the destination scalar type. -/

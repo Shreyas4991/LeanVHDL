@@ -26,6 +26,9 @@ vhdl realBench where
   end entity;
 
   architecture sim of bench is
+    constant third : real := 1.0 / 3.0;
+    constant large : real := 9007199254740992.0;
+    constant folded : real := (large + 1.0) - large;
     constant width : integer := integer(ceil(log2(17.0)));
     signal sample : bit_vector(width - 1 downto 0) := (others => '0');
   begin
@@ -34,6 +37,12 @@ vhdl realBench where
       variable x : real;
     begin
       assert sample'length = 5 severity failure;
+      x := large;
+      assert folded = 0.0 and (x + 1.0) - x = folded severity failure;
+      assert (x + 3.0) - x = 4.0 severity failure;
+      x := 0.1;
+      assert x + 0.2 > 0.3 severity failure;
+      assert (third - third * 2.0**(-45)) = 0.3333333333333238 severity failure;
       assert sign(-2.0) = -1.0 and trunc(-1.9) = -1.0 severity failure;
       assert floor(-1.1) = -2.0 and ceil(-1.1) = -1.0 severity failure;
       assert round(-2.5) = -3.0 and round(2.5) = 3.0 severity failure;
@@ -220,8 +229,23 @@ def cases : List (String × VHDLFrontEnd.CST.Tree × List String × Nat) :=
    ("quadrature", Examples.Quadrature.source, ["100 0", "71 71", "0 100", "-71 71", "-100 0",
       "-71 -71", "0 -100", "71 -71", "100 0"], 0)]
 
+/-- Exercise the finite binary64 endpoints with exact powers of two.
+The last tie overflows when rounding increments the largest significand. -/
+private def checkBinary64 : IO Unit := do
+  let quantum : Rat := 1 / 2^1074
+  let maximum : Rat := 2^1024 - 2^971
+  for sign in [(-1 : Rat), 1] do
+    for (x, expected) in [(quantum / 2, 0), (quantum, quantum),
+        (3 * quantum / 2, 2 * quantum), (1 + 1 / 2^53, 1),
+        (1 + 3 / 2^53, 1 + 1 / 2^51), (maximum, maximum)] do
+      let observed ← IO.ofExcept (Semantic.Binary64.quantize (sign * x))
+      unless observed == sign * expected do throw (IO.userError "incorrect binary64 rounding")
+    if (Semantic.Binary64.quantize (sign * (maximum + 2^970))).isOk then
+      throw (IO.userError "binary64 rounding missed overflow")
+
 /-- Check the declared package interface and every simulated report without GHDL. -/
 def run : IO Unit := do
+  checkBinary64
   unless (← IO.ofExcept Semantic.MathReal.checkBodies) == 31 do
     throw (IO.userError "unexpected MATH_REAL interface")
   for (name, source, expected, errors) in cases do

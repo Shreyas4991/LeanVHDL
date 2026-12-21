@@ -666,8 +666,7 @@ supplies zero bits. Both traces retain the error.
    rounds to nearest with ties to even, toward either infinity or toward
    zero. Carry can promote a subnormal to the first normal binade.
    [Conversions](LeanVHDL/Standard/Floating/Conversions.lean) apply
-   binary64 precision at this package's REAL boundary. The general
-   scalar evaluator still uses rational values. Direct binary128
+   binary64 precision at this package's REAL boundary. Direct binary128
    operations retain their full fraction throughout.
 7. [Procedures](LeanVHDL/Simulation/Fixed.lean) read inputs and capture
    all variable destinations before writing the fraction, exponent and
@@ -688,7 +687,19 @@ supplies zero bits. Both traces retain the error.
    and records the public scope. The [profile check](LeanVHDL/Standard/MathReal.lean)
    pairs the 30 functions and one procedure with their completions. A user
    declaration named `sqrt` or `log` has no special treatment.
-3. The declaration analyzer rounds the real constants to binary64 once.
+3. [Binary64](LeanVHDL/Standard/Binary64.lean) rounds typed floating-point
+   results in [constant folding](LeanVHDL/ResolvedCore/Semantic/Eval.lean),
+   [elaboration](LeanVHDL/ResolvedCore/Semantic/Concurrent/Evaluate.lean)
+   and [simulation](LeanVHDL/Simulation/Process.lean). Each operation receives
+   the already rounded values of its children. The rational representation
+   stores the exact value of each binary word. The spacing is 2^(e − 52)
+   at binary exponent e, with a lower limit of 2⁻¹⁰⁷⁴. Rounding a halfway
+   result chooses the even significand. A carry past the last finite binade
+   raises a range error. A scalar zero has no separate sign. Universal
+   expressions retain rational precision until conversion. The nominal
+   type check keeps integer and physical values out of this path.
+
+   The declaration analyzer rounds the real constants to binary64 once.
    This keeps twice `MATH_PI` identical to `MATH_2_PI`, even though the
    quoted decimals differ in their last place. Otherwise reducing
    `-MATH_PI` by a full turn can cross the positive endpoint and return

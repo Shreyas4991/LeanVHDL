@@ -96,10 +96,10 @@ Both analyzers use strict bounds checks. Some VHDL-93 negatives are legal in VHD
 | tc160.vhd | analysis | analysis | overlapping individual associations | — |
 | tc161.vhd | analysis | analysis | no compatible subprogram overload | — |
 | tc165.vhd | input | analysis | expected identifier; found ',' | — |
-| tc170.vhd | analysis-unsupported | analysis | subtype-bearing aliases require alias-view analysis | — |
-| tc174.vhd | analysis-unsupported | analysis | subtype-bearing aliases require alias-view analysis | — |
-| tc175.vhd | analysis-unsupported | analysis | subtype-bearing aliases require alias-view analysis | — |
-| tc177.vhd | analysis-unsupported | analysis | subtype-bearing aliases require alias-view analysis | — |
+| tc170.vhd | analysis | analysis | name does not denote a value of the expected type | — |
+| tc174.vhd | analysis | analysis | alias and object must have the same base type | — |
+| tc175.vhd | analysis | analysis | alias and object must have the same base type | — |
+| tc177.vhd | analysis-unsupported | analysis | a constrained alias requires a one-dimensional array | — |
 | tc178.vhd | analysis | analysis | target must be an object name | — |
 | tc181.vhd | input | analysis | expected 'of'; found 'POSITIVE' | — |
 | tc184.vhd | analysis | analysis | an attribute cannot have an access type or an access subelement | — |
@@ -1468,7 +1468,7 @@ Both analyzers use strict bounds checks. Some VHDL-93 negatives are legal in VHD
 | tc3028.vhd | analysis | analysis | referenced library unit occurs later in this design file | — |
 | tc3030.vhd | analysis | analysis | secondary unit has no matching primary unit | — |
 | tc3031.vhd | analysis | analysis | referenced library unit occurs later in this design file | — |
-| tc3058.vhd | analysis-unsupported | analysis | expected a simple or package-selected name | — |
+| tc3058.vhd | analysis | analysis | alias length differs from its object | — |
 | tc3064.vhd | analysis | analysis | duplicate declaration 'c12s03b02x02p05n01i03064ent' | — |
 | tc3088.vhd | analysis | analysis | attribute 'LAST_EVENT' is not uniquely visible | — |
 | tc3089.vhd | input | analysis | expected identifier; found 'of' | — |

@@ -104,7 +104,7 @@ structure Input where
   value : Value
   /-- Actual bounds for fixed-point arrays, including unconstrained parameters. -/
   format : Option Format := none
-  /-- Left endpoint of an ascending FLOAT. INTEGER'LOW identifies an unbounded literal.
+  /-- Left endpoint of an ascending fixed or floating word. INTEGER'LOW identifies an unbounded literal.
   Ascending words have no descending arithmetic format. -/
   ascendingLeft : Option Int := none
   deriving Inhabited

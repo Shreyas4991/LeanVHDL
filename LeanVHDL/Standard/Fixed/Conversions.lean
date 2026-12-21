@@ -78,6 +78,23 @@ def fromScalar (arg : Input) (signed : Bool) (f : Format) (p : Policy) :
     return warn p w.output s!"{target}({source}): vector truncated"
   return w.output
 
+/-- MINE reports the sentinel index of a literal before any exponent
+arithmetic. It substitutes zero for the unusable lower bound. -/
+def unboundedMessage := " Unbounded number passed, was a literal used?"
+
+/-- CLEANVEC signals a direction error, then the assignment to INVEC
+copies the bits in positional order into a descending range. The package
+returns a zero word for an unbounded literal with no usable indices. -/
+private def ascendingResize (left : Int) (xs : List Value) (signed : Bool) (f : Format)
+    (policy : Policy) : Except String Output := do
+  if left == -2147483648 then
+    return {(encode signed f 0).output with kind := .reportError, message := some unboundedMessage}
+  let source : Format := ⟨left + xs.length - 1, left⟩
+  source.check
+  return {(resize ⟨source, xs⟩ signed f policy).output with
+    kind := .assertionError
+    message := some " Vector passed using a \"to\" range, expected is \"downto\""}
+
 /-- Convert numeric values and reinterpret logic vectors. Only TO_SFIXED
 from UFIXED inserts an extra zero sign bit without an explicit range. -/
 def toFixed (op : String) (signed : Bool) (args : List Input) (p : Policy) :
@@ -101,6 +118,7 @@ def toFixed (op : String) (signed : Bool) (args : List Input) (p : Policy) :
   | .number _ => fromScalar a signed f policy
   | .array xs =>
     if xs.isEmpty then return empty.output
+    if let some start := a.ascendingLeft then return ← ascendingResize start xs signed f policy
     if a.type == Builtin.logicVector then
       unless xs.length == f.width do
         let name := if op.endsWith "fix" then op.toUpper ++ " (STD_ULOGIC_VECTOR)" else op.toUpper ++ "(SLV)"

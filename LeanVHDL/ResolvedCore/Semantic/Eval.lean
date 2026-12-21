@@ -60,9 +60,11 @@ def attributeSubtype (library : Library) (base : AttributePrefix) : Option Subty
 
 /-- Bounded, total static evaluation. Generic defaults are never substituted for generic actuals. -/
 def staticValue (library : Library) (expression : Expr) : Option Value :=
+  let typed := fun (type : TypeId) (result : Option Value) =>
+    result.bind fun v => (Binary64.typed library type v).toOption
   let rec evaluate : Nat → Expr → Option Value
     | 0, _ => none
-    | fuel+1, expression => do
+    | fuel+1, expression => typed expression.type do
       match expression.term with
       | .literal value => return value
       | .reference id =>

@@ -222,10 +222,7 @@ def arithmeticInput (library : Library) (type : TypeId) (value : Value) (indices
   let [range] := indices | errorAt origin .typeMismatch "numeric operand requires bounds"
   let (some hi, some lo) := (rank? range.left, rank? range.right)
     | errorAt origin .typeMismatch "invalid numeric bounds"
-  if range.direction != .downto && Floating.isFloat library type then
-    return {type, value, ascendingLeft := some hi}
-  if range.direction != .downto then
-    errorAt origin .typeMismatch "fixed and floating arithmetic require a downto range"
+  if range.direction == .to then return {type, value, ascendingLeft := some hi}
   return {type, value, format := some ⟨hi, lo⟩}
 
 /-- Arithmetic functions also return ordinary integer vectors and one-based strings. -/
@@ -248,6 +245,14 @@ private inductive Flow where
 mutual
 private partial def eval (context : EvaluationContext) (expression : Expr) : EvalM Value := do
   tick expression.origin
+  let result ← evalRaw context expression
+  match Binary64.typed context.design.program.behavior.library expression.type result with
+  | .ok value => return value
+  | .error message => errorAt expression.origin .invalidLiteral message
+
+/-- Child expressions pass through eval so each scalar operation rounds
+before the next one consumes its result. -/
+private partial def evalRaw (context : EvaluationContext) (expression : Expr) : EvalM Value := do
   let library := valueLibrary context
   -- A flat literal no longer carries enough information to check shape.
   -- Validate before constant folding can discard the source dimensions.
@@ -264,6 +269,7 @@ private partial def eval (context : EvaluationContext) (expression : Expr) : Eva
     | _ => pure ()
   if let some value := staticValue library expression then return value
   match expression.term with
+  | .literal v => return v
   | .reference id =>
     if let some (_,value) := context.locals.find? (fun (key,_) => key == id) then return value
     if let some oid := findObject context.design context.owner id then
@@ -442,9 +448,10 @@ private partial def arithmeticCall (context : EvaluationContext) (e : Expr) (id 
   let some op := signature.primitive.filter (· != "&") | return none
   let generics ← settings.mapM (eval context)
   let inputs ← args.mapM fun arg => do
-    if let .call (.declaration nested) children := arg.term then
-      if let some out ← arithmeticCall context arg nested children then
-        return ← liftM (arithmeticInput library arg.type out.value (arithmeticIndices arg.type out) arg.origin)
+    if needsBounds library arg.type then
+      if let .call (.declaration nested) children := arg.term then
+        if let some out ← arithmeticCall context arg nested children then
+          return ← liftM (arithmeticInput library arg.type out.value (arithmeticIndices arg.type out) arg.origin)
     let value ← eval context arg
     let indices ← if needsBounds library arg.type then do
         pure (← expressionSubtype context arg).indices

@@ -155,7 +155,7 @@ vhdl sharing where
   end architecture;
 end vhdl
 
-/-- Compare exact decimal arithmetic with the default REAL formatter.
+/-- Check binary64 arithmetic and round-trip decimal formatting.
 The first field is also a fixture for VHDL2008StandardVsGHDL.md. -/
 vhdl realOutput where
   use std.textio.all;
@@ -169,6 +169,8 @@ vhdl realOutput where
       variable row : line;
     begin
       write(row, 0.1 + 0.2);
+      writeline(output, row);
+      write(row, 0.3);
       writeline(output, row);
       write(row, 1.2345678901234567);
       writeline(output, row);
@@ -214,7 +216,7 @@ def run : IO Unit := do
   ensure (wave.outputLines == mixed.outputLines && wave.toText.contains "1B10001abc")
     "missing TEXTIO output in the waveform"
   let decimals ← IO.ofExcept (LeanVHDL.trace realOutput)
-  ensure (decimals.outputLines == #["3.0e-1", "1.2345678901234567"])
+  ensure (decimals.outputLines == #["3.0000000000000004e-1", "3.0e-1", "1.2345678901234567"])
     s!"unexpected REAL formatting {repr decimals.outputLines}"
   let shared ← IO.ofExcept (LeanVHDL.trace sharing (limits := {inputLines := ["first", "second"]}))
   ensure (shared.outputLines == #["second", "first!"] && shared.completion.exitRequest?.isSome)

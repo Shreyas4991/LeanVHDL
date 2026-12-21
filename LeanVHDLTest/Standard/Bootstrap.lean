@@ -53,8 +53,7 @@ private def bounds (library : Semantic.Library) (pkg : DeclId) (name : String)
     s!"incorrect bounds for {name}"
 
 open Semantic.Builtin in
-/-- The numeric limits belong to this particular snapshot. Literal evaluation
-uses exact rationals even for the decimal representation of the REAL limits. -/
+/-- The generated REAL limits stand for the extrema of finite binary64. -/
 private def profile (library : Semantic.Library) : IO Unit := do
   let (_, pkg) ← must library.index.standardDeclarations
   for (name, tid) in [("boolean", boolean), ("bit", bit), ("severity_level", severity),
@@ -72,7 +71,7 @@ private def profile (library : Semantic.Library) : IO Unit := do
   bounds library pkg "positive" 1 2147483647
   bounds library pkg "time" (-9223372036854775808) 9223372036854775807
   bounds library pkg "delay_length" 0 9223372036854775807
-  let maximum : Rat := 179769313486232 * 10 ^ 294
+  let maximum : Rat := (2 ^ 53 - 1) * 2 ^ 971
   bounds library pkg "real" (-maximum) maximum
   for (arrayType, indexName, elementType) in
       [(string, "positive", character), (bitVector, "natural", bit)] do

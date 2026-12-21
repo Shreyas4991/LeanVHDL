@@ -168,9 +168,7 @@ def qnan (f : Format) : Output := pack f false (top f) 1
 def infinity (f : Format) (neg : Bool) : Output := pack f neg (top f) 0
 
 /-- Floor of the binary logarithm of a positive rational. -/
-def log2 (x : Rat) : Int :=
-  let k := Int.ofNat x.num.natAbs.log2 - x.den.log2
-  if x < Fixed.weight k then k - 1 else k
+abbrev log2 := Binary64.log2
 
 /-- Decide the rounding increment from an exact comparison with the
 halfway point. A sticky bit distinguishes an exact tie from a larger tail. -/
@@ -216,15 +214,7 @@ def encode (f : Format) (x : Rat) (p : Policy) (negativeZero := false) (sticky :
 /-- At the IEEE floating-package boundary, STANDARD.REAL has binary64
 precision. Quantize using integer arithmetic, even on a host without
 hardware IEEE support. Arithmetic directly on FLOAT128 bypasses this. -/
-def realValue (x : Rat) : Except String Rat := do
-  if x == 0 then return 0
-  let m := if x < 0 then -x else x
-  let e := log2 m
-  if e > 1023 then throw "floating-point value outside REAL range"
-  let quantum := Fixed.weight (max (-1022) e - 52)
-  let n := Fixed.nearestEven (m / quantum)
-  if e == 1023 && n == 2 ^ 53 then throw "floating-point value outside REAL range"
-  return Rat.ofInt (if x < 0 then -n else n) * quantum
+abbrev realValue := Binary64.quantize
 
 /-- Nonnegative magnitude of a finite value. -/
 def magnitude (a : Number) : Rat := if a.neg then -a.value else a.value

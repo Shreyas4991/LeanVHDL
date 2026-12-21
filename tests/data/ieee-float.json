@@ -149,6 +149,26 @@
     {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdlbase", "test": "Expected to fail: Test from_hstring overflow"},
     {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdlbase", "test": "Expected to fail: Test from_hstring underflow"},
     {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdlbase", "test": "Expected to fail: Test from_ostring overflow"},
-    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdlbase", "test": "Expected to fail: Test from_ostring underflow"}
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdlbase", "test": "Expected to fail: Test from_ostring underflow"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl64", "test": "Checks the conversion functions"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl64", "test": "Check to integer to floating point conversion"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl64", "test": "Extended floating point test"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl64", "test": "Check some basic math functions"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl64", "test": "Check the compare operations"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl64", "test": "Check the class command"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl64", "test": "Check the copy sign command"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl64", "test": "Test of the resize routines"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl64", "test": "Nans, inf, -0 with to_float64"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl64", "test": "Larger to smaller"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl64", "test": "Nans, inf, -0 with to_float32"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl64", "test": "Pentium bug test"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl64", "test": "Test add loop"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl64", "test": "Test add loop 2"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl64", "test": "Test sub loop"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl64", "test": "Test mult loop"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl64", "test": "Test mult loop 2"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl64", "test": "Test div loop"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl64", "test": "Mult loop checks"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl64", "test": "Subtract boundary test"}
   ]
 }

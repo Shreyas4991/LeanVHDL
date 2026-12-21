@@ -97,7 +97,8 @@ private def numericField (source : List Char) (type : TypeId) :
     return (fs, tail.drop name.length)
   let (magnitude, rest) ← abstractField input type
   let n := sign * magnitude
-  guard (type == Builtin.real || (type == Builtin.integer && -2147483648 ≤ n && n ≤ 2147483647))
+  if type == Builtin.real then return (← (Binary64.quantize n).toOption, rest)
+  guard (type == Builtin.integer && -2147483648 ≤ n && n ≤ 2147483647)
   return (n, rest)
 
 /-- Number of bits represented by one digit of the selected procedure. -/
@@ -158,6 +159,29 @@ def readLogic (name : String) (initial : Value) (text : String) (signed := false
   let result := (bits.take width).reverse.map fun state => Value.enumeration state.index
   let value := match initial with | .array _ => some (.array result) | _ => result.head?
   return (value, String.ofList rest)
+
+/-- Signed HREAD and OREAD first read a whole number of digits. If
+the leading bits fail to extend the retained sign, the package consumes
+the field and asserts a truncation error. An invalid digit follows the
+ordinary reader's error path. -/
+def truncatedField? (name : String) (type : TypeId) (initial : Value) (text : String) :
+    Option String := do
+  guard (type == Builtin.bitSigned || type == Builtin.signed)
+  let .array xs := initial | none
+  let size := groupSize name
+  let pad := (size - xs.length % size) % size
+  guard (pad != 0)
+  let (word, rest) ← if type == Builtin.bitSigned then do
+      let (v, suffix) ← vector name (xs.length + pad) (text.toList.dropWhile blank) false
+      pure (v, String.ofList suffix)
+    else do
+      let (some v, suffix) := readLogic name (.array (List.replicate pad (.enumeration 0) ++ xs)) text
+        | none
+      pure (v, suffix)
+  let .array bits := word | none
+  let sign ← bits[pad]?
+  guard ((bits.take pad).any (· != sign))
+  return rest
 
 /-- Parse one field. The third result is STRLEN for SREAD and unused for READ. -/
 def parseField (name : String) (type : TypeId) (initial : Value) (text : String) :

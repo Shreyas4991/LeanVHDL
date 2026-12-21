@@ -142,13 +142,19 @@ record checks a literal with 17 significant digits.
 
 | Case | VHDL-2008 | GHDL 6.0.0 | LeanVHDL decision |
 | --- | --- | --- | --- |
-| `write(row, 0.1 + 0.2)` | [§5.2.5][real] describes floating-point approximations. [§16.4][textio] covers TEXTIO formatting. | Prints `3.0000000000000004e-1`. | ✓ Evaluate the sum as an exact rational and print `3.0e-1`. |
+| `write(row, 0.1 + 0.2)` | [§5.2.5][real] describes floating-point approximations. [§16.4][textio] covers TEXTIO formatting. | Prints `3.0000000000000004e-1`. | ✓ Round both typed operands and their sum to binary64. The output agrees with GHDL. |
 | Failed `READ` with GOOD in [`badInput`](LeanVHDLTest/Standard/TextIO.lean) | [§16.4][textio] leaves VALUE undefined. GOOD is false and the input line stays unchanged. | The INTEGER destination receives `integer'left`. | ✓ Copy out the default of the OUT formal. Testbenches should use VALUE only after a successful read. |
 
 The distinction in the first row arises before formatting. Both implementations print
-`3.0e-1` for the literal `0.3`. LeanVHDL keeps decimal values exact until
-formatting and uses up to 17 significant digits for default REAL output.
-This is a simulator choice. Tests that require a fixed number of decimal
+`3.0e-1` for the literal `0.3`. The two rounded operands in the sum produce
+the next binary64 word. [§5.2.5.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=56)
+requires an IEEE floating-point representation of at least 64 bits for
+typed floating-point values. We use binary64 for those types. For a
+[universal expression](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=157)
+we retain the additional precision of rational arithmetic until conversion.
+The former evaluator applied that extra precision to typed values as well.
+The [new evaluator](LeanVHDL/Standard/Binary64.lean) rounds every typed
+result. REAL output uses up to 17 significant digits. Tests that require a fixed number of decimal
 places can supply `DIGITS` explicitly.
 
 ## Boundary audit
@@ -450,15 +456,15 @@ establish waveform equivalence.
 
 | Group | Entries | Observation |
 | --- | ---: | --- |
-| Compliant, independent | 1,427 | 1,212 identical success reports. LeanVHDL alone reached the success report for `tc1735` and `tc45`. |
+| Compliant, independent | 1,427 | 1,227 identical success reports. LeanVHDL alone reached the success report for `tc1735` and `tc45`. |
 | File producers and consumers | 182 | Analysis only. LeanVHDL reported unsupported constructs for all 182. GHDL accepted 177. |
-| Expected analysis error | 1,472 | 1,362 rejected by both, 77 unsupported in LeanVHDL and rejected by GHDL, 33 accepted by both under VHDL-2008. No case accepted only by LeanVHDL. |
+| Expected analysis error | 1,472 | 1,366 rejected by both, 73 unsupported in LeanVHDL and rejected by GHDL, 33 accepted by both under VHDL-2008. No case accepted only by LeanVHDL. |
 | Expected simulation error | 15 | Both tools stopped in all cases. LeanVHDL stopped at analysis in one and elaboration in two. |
 
-For the independent compliant cases, 186 reached the success report only
-in GHDL. Of those, 133 reached an explicit unsupported diagnostic in
+For the independent compliant cases, 171 reached the success report only
+in GHDL. Of those, 119 reached an explicit unsupported diagnostic in
 LeanVHDL. Common gaps include component binding, user-defined attributes
-and aliases with explicit subtype views. Eleven successful GHDL runs lacked
+and aliases of record fields. Eleven successful GHDL runs lacked
 the expected note, and 16 designs failed before execution in both tools.
 
 Resolving the implicit `DEALLOCATE` procedure moved `tc524` through
@@ -496,6 +502,14 @@ instances still have distinct storage.
 | Omitted input variables with defaults in `tc1424` and `tc1425` under [§6.5.7.1][association] | 2 |
 | An overloaded range with only one common type in `tc91` and `tc1551` | 2 |
 | `STANDARD.NOW` in a process variable initializer in `tc81` | 1 |
+
+The constrained alias implementation added 15 matching reports.
+Four tests give an alias an explicit subtype. Eleven select parts
+of an object, including the two slices concatenated in `tc2090`.
+Both tools now reject `tc170`, `tc174`, `tc175` and `tc3058` during
+analysis. LeanVHDL had previously stopped at an unsupported alias.
+The record field aliases in `tc489` still require a more general view
+of an object.
 
 In the array pass, LeanVHDL reached 165 additional success reports including `tc45`. Of
 those, 81 previously stopped at the restriction on array expression
@@ -631,12 +645,11 @@ generic package does not show that the simulator can instantiate it.
 ### IEEE-SA package tests
 
 Both parsers accepted all 39 files in the [IEEE-SA snapshot](https://github.com/ieee-sa/IEEE-1076-Packages/tree/586ebeb9c3fcefd1ac9a07ce749d0e01e678503e/testbench).
-These are 2019 working group tests. We exercised 22 benches with the
-[standalone adapters](LeanVHDLTest/Differential/Upstream/README.md).
-Four further fixed-point and floating-point benches used local dispatchers.
-The [selection table](LeanVHDLTest/Differential/Upstream/README.md#which-ieee-tests-run)
-identifies the ten syntax-only benches and the three package files used
-by the standalone drivers.
+These are 2019 working group tests. The
+[selection table](LeanVHDLTest/Differential/Upstream/README.md#which-ieee-tests-run)
+accounts for all 36 benches and the three supporting package files.
+The [coverage report](tests/IEEE/exploratory.md) includes designs
+that stop before simulation and distinguishes the separate file-free probe.
 
 | Experiment | Configurations | Both completed | Same expected warning stopped both | Blocked before execution |
 | --- | ---: | ---: | ---: | ---: |
@@ -661,6 +674,34 @@ marker per case and a final completion marker.
 | `test_nbuns` | 18 | 19 | 13 | 0 |
 | `test_nuns` | 43 | 44 | 29 | 4 |
 | `test_nuns_su` | 43 | 44 | 29 | 4 |
+
+Two of the [string benches](tests/IEEE/exploratory.md) read signed
+vectors whose width is shorter than the input digit groups. The
+[NUMERIC_STD](LeanVHDL/Standard/VHDL2008/IEEE/NumericStd.lean#L5761)
+and [NUMERIC_BIT](LeanVHDL/Standard/VHDL2008/IEEE/NumericBit.lean#L4607)
+bodies consume the digits and check that all discarded bits match the
+retained sign. LeanVHDL used to report a general read failure. It now
+follows the package's truncation assertion for both hex and octal.
+The overload with `GOOD` sets it to false and leaves the suffix available.
+
+In `test_bminmax` an initial dispatcher inserted a nanosecond between
+groups. The original process checks the first rising edge at exactly
+2 ns, so this delayed its start past the edge. The selector now advances
+by a delta cycle for that bench. Both tools receive the same clock and
+the original absolute-time assertions.
+
+Six more full benches matched all messages. The two reduction benches
+covered 8 groups, the two string benches 19 and the two minimum and
+maximum benches 56. Four designs stop at overload resolution. GHDL
+completed each of them. These are LeanVHDL coverage gaps. A blocked
+design supplies no evidence about later statements.
+
+| Bench | First expression LeanVHDL could not resolve |
+| --- | --- |
+| `test_shift` | `to_bitvector(suv sll shamt) = bv sll shamt` compares a shifted logic vector to a shifted `BIT_VECTOR`. |
+| `test_breduce_pack` | Unary `or` reduces a `BIT_VECTOR` to a single bit before comparison. |
+| `test_logical` | The matching operator `?=` on two `STD_ULOGIC` operands returns a logic value. |
+| `test_new1164` | A failure report concatenates text from `to_string` on a logic value and a boolean. Analysis checks the report even when the assertion succeeds. |
 
 The [fixed-point adapter](LeanVHDLTest/Differential/Upstream/Unsigned.lean)
 ran all three groups of `test_fixed_nr`, including the original wrapping
@@ -690,24 +731,37 @@ The first run past those selections uncovered two additional differences.
   this distinction and the width calculations for both operands.
   All 95 groups now complete at 239 ns with 175 identical messages.
 
-Group 39 of `test_fixed` still stops at `resize` on an ascending
-`ufixed(-3 to 3)`. The package's [CLEANVEC](LeanVHDL/Standard/VHDL2008/IEEE/FixedGenericPkg.lean#L1563)
+Groups 39 and 40 of `test_fixed` exercise `resize` on ascending
+`ufixed(-3 to 3)` and `sfixed(-1 to 7)` operands. The package's
+[CLEANVEC](LeanVHDL/Standard/VHDL2008/IEEE/FixedGenericPkg.lean#L1550)
 raises an assertion error and returns the input if simulation continues.
-GHDL continues, while LeanVHDL currently rejects the direction before
-calling the fixed-point evaluator. This is a LeanVHDL limitation.
+LeanVHDL now preserves element order when copying the bits into the
+descending variable. The signed example recovers 57. An unbounded
+literal follows [MINE](LeanVHDL/Standard/VHDL2008/IEEE/FixedGenericPkg.lean#L1535)
+instead. Its sentinel index must never become an allocation size.
+
+The `test_fixed` assertions at 42 ns check formatting of a high-impedance
+`ufixed(4 downto 1)`. The [fixed-point formatter](LeanVHDL/Standard/VHDL2008/IEEE/FixedGenericPkg.lean#L7388)
+delegates the integral digits to [STD_LOGIC_1164](LeanVHDL/Standard/VHDL2008/IEEE/StdLogic1164.lean#L1357).
+That function pads a leading partial group with `Z` when its first bit is
+`Z`. Zero padding produced `XZ.Z` for `"ZZZZ"` in octal. Both octal
+and hexadecimal should give `ZZ.Z`. A group containing both `Z` and
+zero still gives `X`.
 
 The [alias and slice cases](LeanVHDLTest/Simulation/Arrays.lean) check
 the index mapping independently. Both tools also completed groups 3
 and 4 of `test_fixed3` in isolation, using the original signed and
 unsigned resize processes. Their local `rewrap` procedures declare
 `ex` with the bounds of `actual` and the storage of `expected`.
-The markers at 1 ns and 2 ns and the completion note agreed. In the
-complete design LeanVHDL now reaches the `FILE_OPEN` call in the
-`fileio` process and stops during analysis.
+The markers at 1 ns and 2 ns and the completion note agreed. The
+automated probe now covers the first 23 groups with all 32 messages
+matching. It removes the `fileio` process. In the complete design
+LeanVHDL stops at `FILE_OPEN` during analysis, while GHDL completes
+all 68 groups. The probe leaves this result visible.
 
 The [floating-point adapter](LeanVHDLTest/Differential/Upstream/Unsigned.lean)
 keeps the original assertion bodies. For `test_fphdl128` it substitutes
-markers for the VUnit setup and cleanup. Five benches use the worker
+markers for the VUnit setup and cleanup. Six benches use the worker
 selector and retain their original `MATH_REAL` imports. The 16-bit bench
 loads `float_noround_pkg` and `test_fphdl` uses `float_roundneg_pkg`.
 Both tools produced these results.
@@ -718,18 +772,21 @@ Both tools produced these results.
 | `test_fphdl16` | 5 | 6 | 0 | 0 |
 | `test_fpfixed` | 4 | 5 | 0 | 0 |
 | `test_fphdl` | 14 | 15 | 0 | 0 |
+| [`test_fphdl64`](tests/IEEE/test_fphdl64.md) | 20 | 21 | 0 | 0 |
 | [`test_fp32`](tests/IEEE/test_fp32.md) | 39 | 40 | 2 | 12 |
 | [`test_fphdlbase`](tests/IEEE/test_fphdlbase.md) | 86 | 87 | 0 | 82 |
 
-All 251 messages matched in time, kind, severity, text and order. The
+All 272 messages matched in time, kind, severity, text and order. The
 last two benches deliberately trigger package diagnostics and continue
 after errors. The selector for
 `test_fphdlbase` must lower `start_fromstrtest` after each completion
 so the next assignment produces an event. The 14 groups of
 `test_fphdl` reached the completion report at 158 ns in both tools.
 
-The separate [`test_fphdl64` experiment](tests/IEEE/exploratory.md)
-still has a one-bit difference in the REAL reference calculation.
+The 20 groups of `test_fphdl64` include the subtraction at shift −45.
+The [typed REAL rounding rule](#textio-and-real-arithmetic) corrected
+the one-bit difference in its reference expression. Neither the test
+operand nor the expected result was changed.
 
 The seventh group of `test_fphdlbase` supplies the unbounded literal
 `"00000000"` to addition with `t7 : float(3 downto -3)`. The embedded
@@ -775,7 +832,7 @@ The [native benches](LeanVHDLTest/Standard/Math.lean) check both.
 | `exp(710.0)` | The guideline body issues a note and returns `REAL'HIGH`. | ✓ The [declaration](LeanVHDL/Standard/VHDL2008/IEEE/MathReal.lean#L359) explicitly excludes inputs above `log(real'high)`. Treat this as a domain error under §16.6(f) and return the same limit if execution continues. The [live test](LeanVHDLTest/Differential/Math.lean) checks that exact severity difference. |
 | `get_principal_value(-math_pi)` | Returns `math_pi`. | ✓ Round the package constants once to binary64. The last decimal digit of the quoted two-pi constant previously caused an extra subtraction of one turn. |
 | Zero polar magnitudes at angles 0.0 and 1.0 | Equal. | ✓ The explicit [polar equality](LeanVHDL/Standard/VHDL2008/IEEE/MathComplex.lean#L1168) hides predefined record equality. |
-| `test_fphdl64` subtraction at shift −45 | With `t := 1.0/3.0`, `a := to_float(t,11,52)` and `b := scalb(a,-45)`, both `a-b` and `to_float(t-to_real(b),11,52)` give `3FD55555555554AA`. | ✓ The binary64 subtraction gives the same bits. The [rational REAL calculation](#textio-and-real-arithmetic) keeps the exact third and rounds to `3FD55555555554AB`. Substituting `to_real(a)` for `t` restores agreement on all 20 groups. Count the original as a precision difference. |
+| `test_fphdl64` subtraction at shift −45 | With `t := 1.0/3.0`, `a := to_float(t,11,52)` and `b := scalb(a,-45)`, both `a-b` and `to_float(t-to_real(b),11,52)` give `3FD55555555554AA`. | ✓ Round `t` when evaluating its typed REAL initializer. Keeping the exact third until the final conversion produced `3FD55555555554AB`. The [scalar precision rule](#textio-and-real-arithmetic) handles the original expression without changing the reference input. |
 
 The grouped floating-point reads in `test_fp32` exposed another
 implementation bug. The [package body](LeanVHDL/Standard/VHDL2008/IEEE/FloatGenericPkg.lean#L6553)
@@ -839,7 +896,7 @@ addition, subtraction and multiplication against an integer grid for all
 
 | Case | What determines the result | GHDL 6.0.0 | LeanVHDL decision |
 | --- | --- | --- | --- |
-| `realBoundary` and `test_fphdl128` | [§5.2.5][real] permits implementation-dependent REAL precision. [TO_FLOAT](LeanVHDL/Standard/VHDL2008/IEEE/FloatGenericPkg.lean#L3578) receives an already evaluated REAL. | REAL one-third widened to binary128 ends in zeros. Direct binary128 division retains the repeating bits. | ✓ Use binary64 at the package's REAL boundary. Preserve direct binary128 precision and the separate general REAL evaluator. |
+| `realBoundary` and `test_fphdl128` | [§5.2.5][real] permits implementation-dependent REAL precision. [TO_FLOAT](LeanVHDL/Standard/VHDL2008/IEEE/FloatGenericPkg.lean#L3578) receives an already evaluated REAL. | REAL one-third widened to binary128 ends in zeros. Direct binary128 division retains the repeating bits. | ✓ Use binary64 at the package's REAL boundary. Preserve direct binary128 precision. |
 | `classfp` and `finite` in `exceptions` | [CLASSFP](LeanVHDL/Standard/VHDL2008/IEEE/FloatGenericPkg.lean#L1594) treats the leading payload bit as NAN. [FINITE](LeanVHDL/Standard/VHDL2008/IEEE/FloatGenericPkg.lean#L5914) tests for the two infinity classes. | `nanfp` is `7FC00000`, `qnanfp` is `7F800001` and `finite(pos_inffp(...))` is true. | ✓ Follow the VHDL-2008 bodies including their naming conventions. |
 | `copysign` with +1 and −1 in `copy` | [COPYSIGN](LeanVHDL/Standard/VHDL2008/IEEE/FloatGenericPkg.lean#L5587) returns a concatenation. Its ascending range starts at INTEGER'LOW. [TO_HSTRING](LeanVHDL/Standard/VHDL2008/IEEE/FloatGenericPkg.lean#L6629) reads indices starting at the low bound. | Direct formatting gives `000001FD`. Assignment to `float32` or conversion via `to_slv` gives `BF800000`. | ✓ Keep the returned direction until assignment reindexes the bits. The initial evaluator copied the operand's descending range. |
 | Seven-bit formats, `01 / 20` in hex | [DIVIDE](LeanVHDL/Standard/VHDL2008/IEEE/FloatGenericPkg.lean#L2268) supplies a sticky one to normalization even on a halfway subnormal quotient. | `01` | ✓ Keep that sticky bit. Direct nearest-even rounding gave `00`. |

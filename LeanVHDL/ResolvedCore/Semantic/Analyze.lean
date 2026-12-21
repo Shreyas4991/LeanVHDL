@@ -667,7 +667,21 @@ private partial def resolveType (id : DeclId) : AnalyzeM Binding := do
       if !numeric (← lib) preliminary.left.type then fail d.origin .typeMismatch "numeric type bounds are not numeric"
       if tid != Builtin.universalInteger && tid != Builtin.universalReal then
         setShape tid category
-      setFirstConstraint tid (.scalar preliminary)
+      -- The decimal endpoint in the generated STANDARD source has only
+      -- 15 significant digits. Use the actual finite representation limit.
+      let bounds ← if category == .real && tid != Builtin.universalReal then do
+          let endpoint := fun (e : Expr) => do
+            let some (.number n) := staticValue (← lib) e
+              | fail e.origin .invalidLiteral "invalid floating-point bound"
+            let x ← if tid == Builtin.real then
+                pure (if n < 0 then -Binary64.maximum else Binary64.maximum)
+              else match Binary64.quantize n with
+                | .ok value => pure value
+                | .error msg => fail e.origin .invalidLiteral msg
+            return numberExpr tid x e.origin
+          pure {preliminary with left := ← endpoint preliminary.left, right := ← endpoint preliminary.right}
+        else pure preliminary
+      setFirstConstraint tid (.scalar bounds)
   else fail d.origin .unsupported "incomplete or unsupported type definition"
   return .subtype sid
 

@@ -137,7 +137,7 @@ Implemented declaration/expression analysis includes:
 - Scalar/array bound attributes, discrete position/successor attributes,
   image/value attribute typing, and selected signal history attributes. Signal
   attributes remain dynamic. Constant evaluation supports the implemented pure
-  primitives and static selections, with exact rational arithmetic. User function
+  primitives and static selections, including typed binary64 rounding. User function
   bodies and image/value conversion are not evaluated.
 
 `Semantic.Expr` refers to source `DeclId`s, with nominal type, optional subtype,
@@ -162,8 +162,8 @@ attributes type-check without a constant value being available. The embedded
 STANDARD, STD_LOGIC_1164 and NUMERIC_STD declarations supply their interfaces.
 [Numeric evaluation](../../CompilationPipeline.md#bind-and-execute-numeric-operations)
 uses the selected signed or unsigned type and the operands' actual widths.
-Real/physical constant arithmetic is exact rational analysis, not a floating-point
-or quantized physical-time simulator. Builtin integer/natural/positive use the
+REAL calculations round each typed result to binary64. Physical literals
+use exact unit scales and integral primary units. Builtin integer/natural/positive use the
 current fixed bounds; user numeric base types do not model implementation-specific
 finite ranges. These choices remain to be parameterized for execution semantics.
 

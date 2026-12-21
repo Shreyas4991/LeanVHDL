@@ -447,12 +447,8 @@ private def aggregate (compile : CompileOperand) (ctx : Context) (e : Expr)
     checkValue ctx subtype e.origin value
     return {value, indices := subtype.indices}
 
-/-- Preserve actual index ranges through calls, selections and casts.
-Each expression runs once, even when both its bounds and contents are used. -/
-private def expression (ctx : Context) : Nat → Expr → Compile ReadOperand
-  | 0, e => errorAt e.origin .unsupported "simulation expression exceeds depth limit"
-  | fuel + 1, e => do
-    let compile : CompileOperand := fun c => expression c fuel
+/-- Compile a single operation using the typed readers for its children. -/
+private def operationReader (compile : CompileOperand) (ctx : Context) (e : Expr) : Compile ReadOperand := do
     let read := contents compile
     let design := ctx.kernel.design
     let library := design.program.behavior.library
@@ -565,6 +561,21 @@ private def expression (ctx : Context) : Nat → Expr → Compile ReadOperand
         ((Concurrent.inferExpressionSubtype design ctx.owner e).toOption.map (·.indices)).getD []
       else []
     return fun snapshot locals => do return {value := ← get snapshot locals, indices}
+
+/-- Preserve actual index ranges through calls, selections and casts.
+Each expression runs once, even when both its bounds and contents are used. -/
+private def expression (ctx : Context) : Nat → Expr → Compile ReadOperand
+  | 0, e => errorAt e.origin .unsupported "simulation expression exceeds depth limit"
+  | fuel + 1, e => do
+    let compile : CompileOperand := fun c => expression c fuel
+    let load ← operationReader compile ctx e
+    let library := ctx.kernel.design.program.behavior.library
+    unless library.types[e.type.index]?.any (·.shape == .real) do return load
+    return fun snapshot locals => do
+      let obj ← load snapshot locals
+      match Binary64.typed library e.type obj.value with
+      | .ok value => return {obj with value}
+      | .error message => errorAt e.origin .invalidLiteral message
 
 /-- A sensitized process ends with an implicit wait. An unsensitized process
 instead suspends at the waits in its own body or in called procedures. -/

@@ -14,6 +14,15 @@ import test_reports as reports
 class TestReports(unittest.TestCase):
     """Check publication boundaries independently of either simulator."""
 
+    def test_missing_ieee_bench(self):
+        snapshots = {name: reports.read(reports.DATA / f"{name}.json")
+                     for name in ("ieee-syntax", "ieee", "ieee-bit", *reports.WORKERS)}
+        reports.check_ieee_coverage(snapshots)
+        rows = snapshots["exploratory"]["rows"]
+        rows[:] = [row for row in rows if row["test"] != "test_shift"]
+        with self.assertRaisesRegex(ValueError, "test_shift"):
+            reports.check_ieee_coverage(snapshots)
+
     def test_literal_table_cells(self):
         value = reports.cell("a|b\n<details>[x](file)  `")
         self.assertNotRegex(value, r"[|\n<\[`]")

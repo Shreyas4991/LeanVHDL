@@ -295,6 +295,32 @@ vhdl positionalEquality where
   end architecture;
 end vhdl
 
+/-- Signed reads consume a complete group before checking sign extension.
+The GOOD overload suppresses the assertion and leaves the next field. -/
+vhdl truncatedDigits where
+  library ieee; use ieee.numeric_std.all; use std.textio.all;
+
+  entity bench is
+  end entity;
+
+  architecture sim of bench is
+  begin
+    process
+      variable row : line;
+      variable n : signed(4 downto 0);
+      variable good : boolean;
+    begin
+      row := new string'("80 20 80 tail");
+      hread(row, n);
+      oread(row, n);
+      hread(row, n, good);
+      assert not good and row.all = " tail" severity failure;
+      report "completed";
+      wait;
+    end process;
+  end architecture;
+end vhdl
+
 /-- Native and live comparisons use the same testbench sources. -/
 def benches : List (String × VHDLFrontEnd.CST.Tree) :=
   [("bit_unsigned", bitUnsigned), ("std_unsigned", logicUnsigned), ("bit_ops", bitOperations),
@@ -319,6 +345,11 @@ def run : IO Unit := do
     throw (IO.userError "the two numeric packages must retain distinct scopes")
   checkMixedFamilies
   StandardNumeric.checkPairs (← bitPairs)
+  let truncated ← IO.ofExcept (LeanVHDL.trace truncatedDigits)
+  unless truncated.messages.map (·.text) == #["NUMERIC_STD.HREAD Error: Signed vector truncated",
+      "NUMERIC_STD.OREAD Error: Signed vector truncated", "completed"] &&
+      (truncated.messages.take 2).all (fun m => m.kind == .assertion && m.severity == .error) do
+    throw (IO.userError s!"incorrect signed read diagnostic {repr truncated.messages}")
   let zero ← IO.ofExcept (LeanVHDL.trace (← bitZeroDivisor))
   let errors := zero.messages.filter (·.severity == .error)
   unless zero.hasErrors && errors.size == 3 && errors.all (fun m =>

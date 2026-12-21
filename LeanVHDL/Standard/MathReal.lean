@@ -46,7 +46,7 @@ structure Outcome where
   message : Option String := none
 
 /-- The upper bound in this project's embedded STD.STANDARD. -/
-private def high : Rat := Rat.ofInt (179769313486232 * 10 ^ 294)
+private def high : Rat := Binary64.maximum
 
 /-- MATH_PI rounded once, just as at the package declaration. -/
 private def pi : Rat := 884279719003555 / 281474976710656

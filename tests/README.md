@@ -67,10 +67,10 @@ Enabled [VHDL-93 manifest entries](https://github.com/ghdl/ghdl/tree/v6.0.0/test
 
 | Test set | Rows | Outcomes | GHDL bug rows |
 | --- | ---: | --- | ---: |
-| [Expected analysis errors](VESTs/analysis-error.md) | 1,472 | 831 analysis, 531 input / analysis, 77 analysis-unsupported / analysis, 33 accepted | — |
+| [Expected analysis errors](VESTs/analysis-error.md) | 1,472 | 835 analysis, 531 input / analysis, 73 analysis-unsupported / analysis, 33 accepted | — |
 | [Expected simulation errors](VESTs/simulation-error.md) | 15 | 9 simulation / run-error, 3 simulation / assertion, 2 elaboration / run-error, 1 analysis / run-error | — |
 | [File producers and consumers](VESTs/file-io.md) | 182 | 177 analysis-unsupported / accepted, 5 analysis-unsupported / analysis | — |
-| [Independent compliant designs](VESTs/compliant.md) | 1,427 | 1,212 shared success reports, 215 other outcomes | 2 |
+| [Independent compliant designs](VESTs/compliant.md) | 1,427 | 1,227 shared success reports, 200 other outcomes | 2 |
 
 ## IEEE package tests
 
@@ -78,7 +78,7 @@ The [IEEE-SA working group snapshot](https://github.com/ieee-sa/IEEE-1076-Packag
 
 | Test set | Rows | Outcomes | GHDL bug rows |
 | --- | ---: | --- | ---: |
-| [Additional IEEE experiments](IEEE/exploratory.md) | 4 | 1 Stopped in group 39 / Completed 167 cases, 1 Completed 95 cases, 1 Blocked during analysis / Completed 68 cases, 1 Precision difference / Completed 20 groups | — |
+| [Additional IEEE experiments](IEEE/exploratory.md) | 13 | 7 matches, 6 differences | — |
 | [COMPLEX_TESTS](IEEE/COMPLEX_TESTS.md) | 58 | 58 Completed | — |
 | [IEEE package testbench syntax](IEEE/ieee-syntax.md) | 39 | 39 ok | — |
 | [NUMERIC_BIT length probes](IEEE/ieee-bit-length.md) | 84 | 53 witness, 31 assertion | — |
@@ -86,11 +86,13 @@ The [IEEE-SA working group snapshot](https://github.com/ieee-sa/IEEE-1076-Packag
 | [NUMERIC_STD length probes](IEEE/ieee-length.md) | 100 | 61 witness, 39 assertion | — |
 | [NUMERIC_STD](IEEE/ieee.md) | 271 | 111 witness, 100 analysis-unsupported / analysis, 60 assertion | — |
 | [REAL_TESTS](IEEE/REAL_TESTS.md) | 31 | 31 Completed | — |
+| [test_fixed2](IEEE/test_fixed2.md) | 95 | 95 Completed | — |
 | [test_fixed_nr](IEEE/test_fixed_nr.md) | 3 | 3 Completed | — |
 | [test_fp32](IEEE/test_fp32.md) | 39 | 39 Completed | — |
 | [test_fpfixed](IEEE/test_fpfixed.md) | 4 | 4 Completed | — |
 | [test_fphdl128](IEEE/test_fphdl128.md) | 1 | 1 Completed | — |
 | [test_fphdl16](IEEE/test_fphdl16.md) | 5 | 5 Completed | — |
+| [test_fphdl64](IEEE/test_fphdl64.md) | 20 | 20 Completed | — |
 | [test_fphdl](IEEE/test_fphdl.md) | 14 | 14 Completed | — |
 | [test_fphdlbase](IEEE/test_fphdlbase.md) | 86 | 86 Completed | — |
 | [test_nbuns](IEEE/test_nbuns.md) | 18 | 18 Completed | — |

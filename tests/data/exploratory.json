@@ -1,9 +1,18 @@
 {
-  "compiler": "GHDL 6.0.0 (LLVM)",
+  "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
   "rows": [
-    {"ghdl": "Completed 167 cases", "lean": "Stopped in group 39", "notes": "Range slices and signed width queries now pass. RESIZE rejects an ascending UFIXED before the package can report its assertion and continue.", "suite": "exploratory", "test": "test_fixed"},
-    {"ghdl": "Completed 95 cases", "lean": "Completed 95 cases", "notes": "All 175 messages matched through 239 ns, including 18 assertions for invalid hexadecimal and octal strings.", "suite": "exploratory", "test": "test_fixed2"},
-    {"ghdl": "Completed 68 cases", "lean": "Blocked during analysis", "notes": "Both constrained aliases resolve. The FILE_OPEN call in the fileio process is unsupported. In isolation the two resize workers match GHDL.", "suite": "exploratory", "test": "test_fixed3"},
-    {"ghdl": "Completed 20 groups", "lean": "Precision difference", "notes": "At shift −45 the rational REAL reference rounds one bit higher than binary64. Using to_real(a) as the reference restores agreement on all 20 groups.", "suite": "exploratory", "test": "test_fphdl64"}
+    {"ghdl": "Completed 1", "lean": "Blocked", "notes": "test_shift:26:16: no compatible subprogram overload — assert to_bitvector(suv sll shamt) = bv sll shamt", "suite": "exploratory", "test": "test_shift"},
+    {"ghdl": "Completed 2", "lean": "Completed 2", "notes": "All 3 messages matched.", "suite": "exploratory", "test": "test_reduce"},
+    {"ghdl": "Completed 6", "lean": "Completed 6", "notes": "All 7 messages matched.", "suite": "exploratory", "test": "test_reduce_pack"},
+    {"ghdl": "Completed 6", "lean": "Blocked", "notes": "test_breduce_pack:43:13: no compatible subprogram overload — if (or (slv16) /= '0') then", "suite": "exploratory", "test": "test_breduce_pack"},
+    {"ghdl": "Completed 15", "lean": "Blocked", "notes": "test_logical:65:17: no compatible subprogram overload — s2 := s ?= s1;", "suite": "exploratory", "test": "test_logical"},
+    {"ghdl": "Completed 10", "lean": "Blocked", "notes": "test_new1164:668:16: no compatible subprogram overload — report \"??(\" & to_string(b1) & \") = \" & to_string(bo1) severity failure;", "suite": "exploratory", "test": "test_new1164"},
+    {"ghdl": "Completed 10", "lean": "Completed 10", "notes": "All 16 messages matched.", "suite": "exploratory", "test": "test_bstring"},
+    {"ghdl": "Completed 9", "lean": "Completed 9", "notes": "All 14 messages matched.", "suite": "exploratory", "test": "test_string"},
+    {"ghdl": "Completed 10", "lean": "Completed 10", "notes": "All 11 messages matched.", "suite": "exploratory", "test": "test_bminmax"},
+    {"ghdl": "Completed 46", "lean": "Completed 46", "notes": "All 59 messages matched.", "suite": "exploratory", "test": "test_minmax"},
+    {"ghdl": "Completed 167", "lean": "Failure", "notes": "42000000 fs. odd high Z to_ostring ZZZZZ.Z /= XZ.Z", "suite": "exploratory", "test": "test_fixed"},
+    {"ghdl": "Completed 68", "lean": "Blocked", "notes": "test_fixed3:3386:7: unknown source declaration — file_open (status        => file_status,", "suite": "exploratory", "test": "test_fixed3"},
+    {"ghdl": "Completed 23", "lean": "Completed 23", "notes": "All 32 messages matched.", "suite": "exploratory", "test": "test_fixed3 (groups 1–23 without fileio)"}
   ]
 }

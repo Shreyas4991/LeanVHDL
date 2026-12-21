@@ -108,6 +108,14 @@ private def consumeField (read : CompileRead) (ctx : Context) (name : String)
     let setStatus ← statusTarget.mapM (· snapshot locals)
     let text ← lineText (← load snapshot locals) origin
     let locals ← flushLocals locals
+    if let some rest := truncatedField? name value.type initial text then
+      let locals ← setValue initial locals
+      let locals ← setLine (characters rest) locals
+      if let some write := setStatus then return ← write (boolValue false) locals
+      let pkg := if value.type == Builtin.signed then "NUMERIC_STD" else "NUMERIC_BIT"
+      recordMessage snapshot.now .assertion .error
+        s!"{pkg}.{name.toUpper} Error: Signed vector truncated" origin
+      return locals
     if value.type == Builtin.logic || Builtin.logicArray value.type then
       let (data, rest) := readLogic name initial text (value.type == Builtin.signed)
       let locals ← setValue (data.getD initial) locals

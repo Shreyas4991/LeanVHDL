@@ -331,6 +331,10 @@ vhdl diagnostics where
   begin
     process
       variable invalid : ufixed(7 downto -8);
+      variable ascending : sfixed(-1 to 7) := "001110010";
+      variable recovered : sfixed(7 downto -1);
+      variable sum : ufixed(2 downto 0);
+      variable floating_bus : ufixed(4 downto 1) := "ZZZZ";
     begin
       report to_string(x / y);
       report to_string(x rem y);
@@ -356,6 +360,17 @@ vhdl diagnostics where
       report to_string(vacant ?= x);
       invalid := from_hstring("00", 7, -8);
       invalid := from_ostring("00", 7, -8);
+      recovered := resize(ascending, 7, -1);
+      assert recovered = 57 severity failure;
+      recovered := resize("0100", 7, -1);
+      assert recovered = 0 severity failure;
+      assert to_ostring(floating_bus) = "ZZ.Z" severity failure;
+      assert to_hstring(floating_bus) = "ZZ.Z" severity failure;
+      floating_bus := "Z000";
+      assert to_ostring(floating_bus) = "X0.0" severity failure;
+      assert to_hstring(floating_bus) = "Z0.0" severity failure;
+      sum := u + "0001";
+      assert sum = 1 severity failure;
       report "completed";
       wait;
     end process;
@@ -392,7 +407,7 @@ def run : IO Unit := do
     let warnings := (trace.messages.filter (·.severity == .warning)).size
     let errors := (trace.messages.filter (·.severity == .error)).size
     if name == "diagnostics" then
-      ensure (trace.hasErrors && warnings == 9 && errors == 10) "fixed diagnostics changed"
+      ensure (trace.hasErrors && warnings == 9 && errors == 14) "fixed diagnostics changed"
       let malformed := trace.messages.filter (·.text.contains "Bad string")
       ensure (malformed.size == 2 && malformed.all (·.kind == .assertion))
         "FROM_HSTRING and FROM_OSTRING must raise assertion errors"

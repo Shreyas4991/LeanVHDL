@@ -209,7 +209,9 @@ private def numericAndConstraints : IO Unit := do
     type matrix is array(1 to 2, 1 to 3) of integer;
     signal table_value : matrix;
   "
-  ensure ((← constant library "decimal") == some (.number (3/10))) "real arithmetic used host floating point"
+  -- 0x3FD3333333333334 is the binary64 sum after rounding both operands.
+  ensure ((← constant library "decimal") == some (.number (1351079888211149 / 4503599627370496)))
+    "REAL constant folding lost the binary64 rounding step"
   ensure ((← constant library "converted") == some (.number 1)) "explicit integer-to-real conversion failed"
   ensure ((← constant library "power") == some (.number 8)) "real exponent did not accept an integer exponent"
   ensure ((← constant library "based") == some (.number 16)) "based literal arithmetic failed"

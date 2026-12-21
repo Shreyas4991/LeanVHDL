@@ -94,20 +94,20 @@ A witness is the expected success report. Matching reports establish that both t
 | tc162.vhd | witness | witness | — | — |
 | tc163.vhd | witness | witness | — | — |
 | tc164.vhd | input | analysis | expected identifier; found 'default' | — |
-| tc166.vhd | analysis-unsupported | witness | subtype-bearing aliases require alias-view analysis | — |
-| tc167.vhd | analysis-unsupported | witness | subtype-bearing aliases require alias-view analysis | — |
-| tc168.vhd | analysis-unsupported | witness | subtype-bearing aliases require alias-view analysis | — |
-| tc169.vhd | analysis-unsupported | witness | subtype-bearing aliases require alias-view analysis | — |
+| tc166.vhd | analysis-unsupported | witness | a constrained alias requires a one-dimensional array | — |
+| tc167.vhd | analysis-unsupported | witness | a constrained alias requires a one-dimensional array | — |
+| tc168.vhd | analysis-unsupported | witness | a constrained alias requires a one-dimensional array | — |
+| tc169.vhd | analysis-unsupported | witness | a constrained alias requires a one-dimensional array | — |
 | tc171.vhd | analysis-unsupported | witness | linkage ports require restricted association-only access semantics | — |
-| tc172.vhd | analysis-unsupported | witness | subtype-bearing aliases require alias-view analysis | — |
-| tc173.vhd | analysis-unsupported | witness | subtype-bearing aliases require alias-view analysis | — |
-| tc176.vhd | analysis-unsupported | witness | expected a simple or package-selected name | — |
+| tc172.vhd | analysis-unsupported | witness | a constrained alias requires a one-dimensional array | — |
+| tc173.vhd | analysis-unsupported | witness | a constrained alias requires a one-dimensional array | — |
+| tc176.vhd | analysis-unsupported | witness | a constrained alias requires a one-dimensional array | — |
 | tc179.vhd | analysis-unsupported | witness | attribute 'attr' is not implemented | — |
 | tc180.vhd | analysis-unsupported | witness | attribute 'p' is not implemented | — |
 | tc182.vhd | analysis-unsupported | witness | attribute 'location' is not implemented | — |
 | tc183.vhd | analysis | witness | unknown source declaration | — |
 | tc187.vhd | analysis | witness | unknown source declaration | — |
-| tc188.vhd | analysis-unsupported | witness | subtype-bearing aliases require alias-view analysis | — |
+| tc188.vhd | analysis-unsupported | witness | a constrained alias requires a one-dimensional array | — |
 | tc194.vhd | witness | witness | — | — |
 | tc198.vhd | witness | witness | — | — |
 | tc201.vhd | witness | witness | — | — |
@@ -289,7 +289,7 @@ A witness is the expected success report. Matching reports establish that both t
 | tc486.vhd | witness | witness | — | — |
 | tc487.vhd | witness | witness | — | — |
 | tc488.vhd | witness | witness | — | — |
-| tc489.vhd | analysis | witness | prefix requires value-directed selection | — |
+| tc489.vhd | analysis-unsupported | witness | a constrained alias requires a one-dimensional array | — |
 | tc490.vhd | witness | witness | — | — |
 | tc491.vhd | witness | witness | — | — |
 | tc492.vhd | witness | witness | — | — |
@@ -479,7 +479,7 @@ A witness is the expected success report. Matching reports establish that both t
 | tc1019.vhd | analysis-unsupported | witness | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
 | tc1020.vhd | analysis-unsupported | witness | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
 | tc1024.vhd | analysis | witness | unknown source declaration | — |
-| tc1026.vhd | analysis-unsupported | witness | subtype-bearing aliases require alias-view analysis | — |
+| tc1026.vhd | witness | witness | — | — |
 | tc1027.vhd | witness | witness | — | — |
 | tc1028.vhd | witness | witness | — | — |
 | tc1029.vhd | witness | witness | — | — |
@@ -502,7 +502,7 @@ A witness is the expected success report. Matching reports establish that both t
 | tc1073.vhd | witness | witness | — | — |
 | tc1075.vhd | witness | witness | — | — |
 | tc1076.vhd | witness | witness | — | — |
-| tc1077.vhd | analysis-unsupported | witness | subtype-bearing aliases require alias-view analysis | — |
+| tc1077.vhd | witness | witness | — | — |
 | tc1078.vhd | witness | witness | — | — |
 | tc1079.vhd | witness | witness | — | — |
 | tc1080.vhd | witness | witness | — | — |
@@ -771,7 +771,7 @@ A witness is the expected success report. Matching reports establish that both t
 | tc1653.vhd | witness | witness | — | — |
 | tc1654.vhd | witness | witness | — | — |
 | tc1655.vhd | witness | witness | — | — |
-| tc1658.vhd | analysis-unsupported | witness | subtype-bearing aliases require alias-view analysis | — |
+| tc1658.vhd | analysis-unsupported | witness | a constrained alias requires a one-dimensional array | — |
 | tc1659.vhd | witness | witness | — | — |
 | tc1662.vhd | witness | witness | — | — |
 | tc1665.vhd | witness | witness | — | — |
@@ -853,7 +853,7 @@ A witness is the expected success report. Matching reports establish that both t
 | tc1931.vhd | witness | witness | — | — |
 | tc1932.vhd | witness | witness | — | — |
 | tc1942.vhd | witness | witness | — | — |
-| tc1944.vhd | analysis-unsupported | witness | subtype-bearing aliases require alias-view analysis | — |
+| tc1944.vhd | witness | witness | — | — |
 | tc1945.vhd | witness | witness | — | — |
 | tc1946.vhd | witness | witness | — | — |
 | tc1947.vhd | witness | witness | — | — |
@@ -887,10 +887,10 @@ A witness is the expected success report. Matching reports establish that both t
 | tc1976.vhd | witness | witness | — | — |
 | tc1981.vhd | witness | witness | — | — |
 | tc1982.vhd | witness | witness | — | — |
-| tc1983.vhd | analysis-unsupported | witness | subtype-bearing aliases require alias-view analysis | — |
+| tc1983.vhd | analysis-unsupported | witness | a constrained alias requires a one-dimensional array | — |
 | tc1984.vhd | witness | witness | — | — |
 | tc1985.vhd | witness | witness | — | — |
-| tc1986.vhd | analysis-unsupported | witness | subtype-bearing aliases require alias-view analysis | — |
+| tc1986.vhd | analysis-unsupported | witness | a constrained alias requires a one-dimensional array | — |
 | tc1987.vhd | witness | witness | — | — |
 | tc1988.vhd | witness | witness | — | — |
 | tc1991.vhd | witness | witness | — | — |
@@ -922,7 +922,7 @@ A witness is the expected success report. Matching reports establish that both t
 | tc2061.vhd | witness | witness | — | — |
 | tc2062.vhd | witness | witness | — | — |
 | tc2063.vhd | witness | witness | — | — |
-| tc2077.vhd | analysis-unsupported | witness | subtype-bearing aliases require alias-view analysis | — |
+| tc2077.vhd | witness | witness | — | — |
 | tc2078.vhd | simulation-unsupported | witness | object bounds are unavailable | — |
 | tc2079.vhd | elaboration | witness | elaborated initial/generic value violates its subtype | — |
 | tc2080.vhd | witness | witness | — | — |
@@ -935,8 +935,8 @@ A witness is the expected success report. Matching reports establish that both t
 | tc2087.vhd | witness | witness | — | — |
 | tc2088.vhd | witness | witness | — | — |
 | tc2089.vhd | witness | witness | — | — |
-| tc2090.vhd | analysis-unsupported | witness | expected a simple or package-selected name | — |
-| tc2091.vhd | analysis-unsupported | witness | expected a simple or package-selected name | — |
+| tc2090.vhd | witness | witness | — | — |
+| tc2091.vhd | witness | witness | — | — |
 | tc2092.vhd | witness | witness | — | — |
 | tc2093.vhd | witness | witness | — | — |
 | tc2094.vhd | witness | witness | — | — |
@@ -944,29 +944,29 @@ A witness is the expected success report. Matching reports establish that both t
 | tc2096.vhd | witness | witness | — | — |
 | tc2097.vhd | witness | witness | — | — |
 | tc2098.vhd | witness | witness | — | — |
-| tc2099.vhd | analysis-unsupported | witness | expected a simple or package-selected name | — |
+| tc2099.vhd | witness | witness | — | — |
 | tc2100.vhd | witness | witness | — | — |
 | tc2101.vhd | witness | witness | — | — |
 | tc2102.vhd | witness | witness | — | — |
-| tc2103.vhd | analysis-unsupported | witness | expected a simple or package-selected name | — |
+| tc2103.vhd | witness | witness | — | — |
 | tc2104.vhd | witness | witness | — | — |
 | tc2105.vhd | witness | witness | — | — |
-| tc2106.vhd | analysis-unsupported | witness | expected a simple or package-selected name | — |
+| tc2106.vhd | witness | witness | — | — |
 | tc2107.vhd | witness | witness | — | — |
 | tc2108.vhd | witness | witness | — | — |
 | tc2109.vhd | witness | witness | — | — |
-| tc2110.vhd | analysis-unsupported | witness | expected a simple or package-selected name | — |
+| tc2110.vhd | witness | witness | — | — |
 | tc2111.vhd | witness | witness | — | — |
 | tc2112.vhd | witness | witness | — | — |
 | tc2113.vhd | witness | witness | — | — |
-| tc2114.vhd | analysis-unsupported | witness | expected a simple or package-selected name | — |
+| tc2114.vhd | witness | witness | — | — |
 | tc2115.vhd | witness | witness | — | — |
 | tc2116.vhd | witness | witness | — | — |
-| tc2117.vhd | analysis-unsupported | witness | expected a simple or package-selected name | — |
+| tc2117.vhd | witness | witness | — | — |
 | tc2118.vhd | witness | witness | — | — |
 | tc2119.vhd | witness | witness | — | — |
 | tc2120.vhd | witness | witness | — | — |
-| tc2121.vhd | analysis-unsupported | witness | expected a simple or package-selected name | — |
+| tc2121.vhd | witness | witness | — | — |
 | tc2122.vhd | witness | witness | — | — |
 | tc2123.vhd | witness | witness | — | — |
 | tc2124.vhd | simulation-unsupported | witness | object bounds are unavailable | — |
@@ -1014,7 +1014,7 @@ A witness is the expected success report. Matching reports establish that both t
 | tc2166.vhd | witness | witness | — | — |
 | tc2167.vhd | witness | witness | — | — |
 | tc2168.vhd | witness | witness | — | — |
-| tc2169.vhd | analysis-unsupported | witness | expected a simple or package-selected name | — |
+| tc2169.vhd | witness | witness | — | — |
 | tc2172.vhd | witness | witness | — | — |
 | tc2173.vhd | witness | witness | — | — |
 | tc2174.vhd | witness | witness | — | — |
@@ -1346,7 +1346,7 @@ A witness is the expected success report. Matching reports establish that both t
 | tc3054.vhd | witness | witness | — | — |
 | tc3055.vhd | witness | witness | — | — |
 | tc3057.vhd | witness | witness | — | — |
-| tc3059.vhd | analysis-unsupported | witness | expected a simple or package-selected name | — |
+| tc3059.vhd | witness | witness | — | — |
 | tc3060.vhd | analysis | witness | no compatible subprogram overload | — |
 | tc3061.vhd | analysis | witness | no compatible subprogram overload | — |
 | tc3062.vhd | analysis-unsupported | witness | attribute 'ai' is not implemented | — |

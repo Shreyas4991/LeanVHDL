@@ -42,7 +42,9 @@ def formatText (name : String) (signed : Bool) (w : Word) : Except String String
   let whole := max 1 (digits (w.format.hi + 1).toNat size) * size
   let fraction := max 1 (digits (-w.format.lo).toNat size) * size
   let f : Format := ⟨Int.ofNat whole - 1, -Int.ofNat fraction⟩
-  let padSign := signed || (w.format.hi < 0 && w.bits.head? == some (bit .z))
+  -- STD_LOGIC_1164 fills a partial leading digit with Z when its
+  -- first bit is Z. This also applies to an unsigned integral field.
+  let padSign := signed || w.bits.head? == some (bit .z)
   let xs := (extend w padSign f).bits
   let pad := w.bits.getLastD (bit .zero)
   let trailing := (w.format.lo - f.lo).toNat

@@ -20,6 +20,7 @@ clients use the same type IDs, values and operators as the analyzer.
 | [Fixed](Fixed/Operations.lean) | IEEE fixed-point instances, exponent ranges, exact arithmetic, rounding, saturation and text conversions |
 | [MathReal](MathReal.lean) | Real elementary functions and domain diagnostics for both IEEE math packages |
 | [Floating](Floating/Operations.lean) | FLOAT_GENERIC_PKG instances, binary formats, special values, rounding and conversions |
+| [Binary64](Binary64.lean) | Precision, rounding and range checks for scalar floating-point values |
 | [Decimal](Decimal.lean) | Decimal formatting shared by TEXTIO and numeric diagnostics |
 | [StdLogic1164](StdLogic1164.lean) | Nine-valued logic, edge detection and resolution |
 | [Builtins](Builtins.lean) and [Scalar](Scalar.lean) | Primitive identifiers, scalar types, subtype bounds, exact time units, overloaded signatures and evaluation |

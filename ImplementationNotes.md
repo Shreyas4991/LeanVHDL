@@ -60,8 +60,8 @@ See the [source example](LeanVHDL/Standard/README.md#indexing-the-quoted-standar
 and the [clock regression](LeanVHDLTest/Standard/Bootstrap.lean).
 
 The embedded snapshot declares a signed 32-bit INTEGER and a signed 64-bit
-TIME in femtoseconds. The native suite checks their bounds, the REAL range
-as exact decimal rationals, the index subtypes of STRING and BIT_VECTOR,
+TIME in femtoseconds. The native suite checks their bounds, the finite binary64
+limits of REAL, the index subtypes of STRING and BIT_VECTOR,
 and all eight unit scales. These checks cover this snapshot. Execution of
 every predefined operation and package body is still pending.
 
@@ -107,10 +107,11 @@ is absent from this snapshot and remains unsupported.
 
 `LINE` supports local buffers, `row.all` and `row.all'length`. General
 access aliasing and user files remain work for checkpoint 18. The
-[conversion routines](LeanVHDL/Simulation/TextIO/Codec.lean) use rational
-arithmetic. Default REAL formatting rounds to at most 17 significant
-digits. See the [REAL comparison](VHDL2008StandardVsGHDL.md#textio-and-real-arithmetic)
-for a case where binary floating-point and rational arithmetic differ. Time formatting stops at the last
+[conversion routines](LeanVHDL/Simulation/TextIO/Codec.lean) read a
+decimal field exactly before rounding to binary64. Default REAL formatting
+uses up to 17 significant digits to reproduce the stored value. The
+[REAL comparison](VHDL2008StandardVsGHDL.md#textio-and-real-arithmetic)
+shows why `0.1 + 0.2` and `0.3` produce different output. Time formatting stops at the last
 decimal place representable as a whole number of femtoseconds.
 
 INTEGER and REAL input accepts decimal and based literals, digit separators
@@ -463,12 +464,15 @@ samples a rotating point every 5 ns. Open the example and select
 `MATH_REAL` supplies the angles and rounding. `MATH_COMPLEX` supplies
 the rectangular and polar records, arithmetic and conversions.
 
-The real elementary functions use binary64 precision. Last-place
-differences can depend on the platform math library. Rounding and
-real modulus preserve rational inputs. Outside these package boundaries,
-ordinary scalar REAL expressions still use rational arithmetic. Use
-`to_real(to_float(x, 11, 52))` when a reference calculation needs the
-same rounded starting value as a binary64 datapath.
+Scalar REAL and user-defined floating-point types use [binary64](LeanVHDL/Standard/Binary64.lean).
+Each typed expression rounds to nearest, with ties to even. This includes
+intermediate results in constants and in processes. The evaluator preserves
+subnormals down to 2⁻¹⁰⁷⁴ and diagnoses overflow. It represents both signs
+of scalar zero as the same rational zero. IEEE FLOAT arrays preserve the
+sign bit and their declared precision. Expressions that still have type
+`universal_real` retain exact rational arithmetic until conversion.
+Last-place differences in elementary functions can depend on the platform
+math library.
 
 Out-of-domain calls produce error assertions in a running process.
 `exp` returns zero for inputs at or below `-log(real'high)` and
@@ -1023,9 +1027,11 @@ under `.lake/test-results/`. TSV diagnostics may include local paths.
 The generator keeps portable outcomes and short diagnostic excerpts
 in `tests/data/`. It verifies the pinned inventory sizes and rejects
 duplicate cases, unexpected tool failures and unreviewed local differences
-before publishing. The [additional IEEE experiments](tests/IEEE/exploratory.md)
-are historical observations from local dispatchers. Their JSON is maintained
-separately and excluded from automated reruns.
+before publishing. Both `ieee` and `all` refresh the
+[additional IEEE benches](tests/IEEE/exploratory.md). The generator
+checks the 39 source files against the three support packages and the
+primary comparison for each bench. The additional `test_fixed3` probe
+excludes the file process. Its result cannot replace the full run.
 
 Keep reviewed explanations in [annotations.json](tests/annotations.json)
 and the reasoning in [the comparison ledger](VHDL2008StandardVsGHDL.md).

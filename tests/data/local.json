@@ -133,7 +133,7 @@
     {"ghdl": "Completed", "lean": "Completed", "notes": "6 messages", "suite": "fixed-point", "test": "streams"},
     {"ghdl": "Completed", "lean": "Completed", "notes": "3 messages", "suite": "fixed-point", "test": "wide"},
     {"ghdl": "Completed", "lean": "Completed", "notes": "3 messages", "suite": "fixed-point", "test": "named"},
-    {"ghdl": "Completed", "lean": "Completed", "notes": "42 messages", "suite": "fixed-point", "test": "diagnostics"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "46 messages", "suite": "fixed-point", "test": "diagnostics"},
     {"ghdl": "Completed", "lean": "Completed", "notes": "1 messages", "suite": "fixed-point", "test": "gain"},
     {"ghdl": "Completed", "lean": "Completed", "notes": "1849 messages", "suite": "fixed-point", "test": "logic levels"},
     {"ghdl": "Completed", "lean": "Completed", "notes": "113 messages", "suite": "fixed-point", "test": "ufixed(1:-2) by (2:0)"},

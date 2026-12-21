@@ -122,16 +122,14 @@ links to the full Markdown reports.
 | [Local comparisons with GHDL](tests/README.md#local-comparisons-with-ghdl) | We run the same designs in both tools and compare diagnostics, outputs and waveforms. |
 | [GHDL 6.0.0 testsuite](tests/README.md#ghdl-testsuite) | We compare how both tools parse the VHDL files in the suite. |
 | [Billowitch VESTs](tests/README.md#billowitch-vests) | We check all 3,096 enabled VHDL-93 cases under VHDL-2008 rules. |
-| [IEEE-SA package tests](tests/README.md#ieee-package-tests) | We parse all 39 files and automatically compare 22 of the 36 testbenches. |
+| [IEEE-SA package tests](tests/README.md#ieee-package-tests) | We parse all 39 files and attempt all 36 testbenches in both tools. |
 
-**Which IEEE tests run?** The working group uses VUnit to start each
-test. We started with the numeric packages. We automate a bench once
-we can run every active case in both tools and preserve its checks
-without VUnit. A failure stays in the results.
-Four more benches have [separate runs](tests/IEEE/exploratory.md),
-ten have syntax checks only, and three files define support packages.
+**Which IEEE tests run?** Our drivers replace VUnit’s test selection
+so both tools receive the same design. We include all active cases.
+The [coverage report](tests/IEEE/exploratory.md) shows where a bench
+stops before completion. Three files supply packages for the tests.
 The [selection table](LeanVHDLTest/Differential/Upstream/README.md#which-ieee-tests-run)
-lists every file and explains the adaptations.
+accounts for every file and explains the changes to the test harness.
 
 **Why use VHDL-93 tests?** Many rules survived the revision. We take
 every enabled entry in the three Billowitch manifests. Expected analysis
