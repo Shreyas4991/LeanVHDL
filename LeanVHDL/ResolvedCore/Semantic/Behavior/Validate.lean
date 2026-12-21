@@ -180,6 +180,9 @@ private def validateCall (library : Library) (id : DeclId) (args : List Expr) : 
     if formal.class_ == .signal && formal.mode == .in_ && isImplicitSignal arg then continue
     if formal.class_ == .signal && !staticName 1024 arg then
       errorAt arg.origin .typeMismatch "a signal actual must be a static signal name"
+    if formal.class_ == .variable && arg.term matches .aggregate _ then
+      checkTarget library .variable arg
+      continue
     if [.signal, .variable, .file].contains formal.class_ then
       require ((← targetInfo library 1024 arg).1 == formal.class_) "procedure actual/formal object class mismatch" arg.origin
     if formal.mode != .in_ then checkTarget library formal.class_ arg

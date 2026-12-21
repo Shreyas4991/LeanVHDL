@@ -59,8 +59,9 @@ Condition evaluation and the resumed body each retain their own budget. -/
 private def dispatch (process : ProcessState) (snapshot : Snapshot) (pending : Pending)
     (initial postponed : Bool) : Runtime (ProcessState × Pending) := do
   let budget := (← get).remaining
-  if !initial && !postponed then
-    unless ← resumes process snapshot do return (process, pending)
+  let ready ← if !initial && !postponed then resumes process snapshot else pure true
+  let process := {process with locals := ← flushLocals process.locals}
+  unless ready do return (process, pending)
   if process.postponed && !postponed then
     return ({process with ready := true, wakeAt := none}, pending)
   modify fun a => {a with remaining := budget}

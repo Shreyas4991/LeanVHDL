@@ -30,14 +30,18 @@ The netlist suite checks all 38 binary input cases across 15 designs. A VHDL
 testbench samples each output ten nanoseconds after applying a vector.
 The test compares settled values only.
 
-## Composite comparison rules
+## Composite and subprogram comparison rules
 
 `lake exe ghdl_tests audit` also checks [arrays](../Simulation/Arrays.lean),
 [records](../Simulation/Records.lean), [aggregates](../Simulation/Aggregates.lean)
-and [composite signals](../Simulation/Signals.lean).
+[composite signals](../Simulation/Signals.lean) and
+[generic instances and calls](../Simulation/Generics.lean).
+The [generic package ledger](../../VHDL2008StandardVsGHDL.md#generic-instances-and-package-bodies)
+explains six version-specific diagnostics. Successful compilation always
+requires the ordinary reference checks.
 The native checks require the intended diagnostic at analysis, elaboration
 or execution. Successful benches must reach their final report. The runner
-records three [GHDL 6.0.0 LLVM translation failures](../../VHDL2008StandardVsGHDL.md#array-aggregates-and-assignment-targets)
+records three [GHDL 6.0.0 aggregate translation failures](../../VHDL2008StandardVsGHDL.md#array-aggregates-and-assignment-targets)
 separately. It also checks the [explicit inertial input](../../VHDL2008StandardVsGHDL.md#composite-signals-and-ports)
 parser diagnostic for `parts-port`. The equivalent `expr-port` control
 uses an input expression accepted by both tools. If GHDL compiles the

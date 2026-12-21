@@ -370,6 +370,10 @@ structure TextStreams where
 
 /-- Execution state shared by one process activation and its nested calls. -/
 structure Activation where
+  /-- Function depth is bounded even when the instruction budget is large. -/
+  depth : Nat := 0
+  /-- Updated enclosing variables after an impure call inside an expression. -/
+  effects : Option Locals := none
   /-- Number of instructions still allowed before suspension. -/
   remaining : Nat
   /-- Index of the process that owns the activation. -/
@@ -386,6 +390,18 @@ structure Activation where
 /-- Immediate completion unwinds nested calls while preserving the message
 log. Simulator errors still propagate through the outer `Result`. -/
 abbrev Runtime := ExceptT Completion (StateT Activation Result)
+
+/-- Newer local frames sit in front of the caller's variables. Preserve those
+bindings when a nested expression updates an enclosing variable. -/
+def currentLocals (locals : Locals) : Runtime Locals := do
+  let some changed := (← get).effects | return locals
+  return locals.take (locals.length - changed.length) ++ changed
+
+/-- Move expression side effects into the continuation before changing frames. -/
+def flushLocals (locals : Locals) : Runtime Locals := do
+  let result ← currentLocals locals
+  modify fun state => {state with effects := none}
+  return result
 
 /-- An expression bound to its elaborated instance and lexical scope. -/
 abbrev ReadValue := Snapshot → Locals → Runtime Value
@@ -434,10 +450,10 @@ inductive Instruction where
   | endLoop (scope : ScopeId) (outerSize : Nat) (again : List Instruction)
   /-- Unwind to a named loop, optionally starting its next iteration. -/
   | transfer (scope : ScopeId) (again : Bool) (condition : Option ReadValue)
-  /-- Enter a procedure whose body may suspend. -/
-  | call (enter : EnterFrame) (body : List Instruction)
+  /-- A recursive call reuses the body from the nearest active frame. -/
+  | call (owner : DeclId) (enter : EnterFrame) (body : Option (List Instruction))
   /-- Leave just the callee's scope and copy its output values back to the caller. -/
-  | endCall (outerSize : Nat) (outputs : List CopyBack)
+  | endCall (outerSize : Nat) (outputs : List CopyBack) (owner : DeclId) (body : List Instruction)
   /-- A function returns a value. A procedure returns to the nearest call boundary. -/
   | return_ (value : Option ReadOperand)
 
@@ -479,6 +495,10 @@ structure Route where
   outputs : List Nat := []
   /-- Actual supplying the effective value of an input or bidirectional port. -/
   input : Option Nat := none
+  /-- Whole-port drivers evaluated on the last leaf of the actual. -/
+  outward : List Concurrent.ConvertedConnection := []
+  /-- Reverse conversion evaluated on the first leaf of an inout port. -/
+  inward : Option Concurrent.ConvertedConnection := none
   deriving Inhabited
 
 /-- Static connections shared by successive simulation states. -/

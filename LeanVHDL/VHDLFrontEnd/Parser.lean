@@ -303,7 +303,8 @@ private partial def interfaceSubprogram : P Unit := node .interfaceSubprogram do
     if purity then fail "purity applies only to functions"
     expect "procedure"
   if function && (← current).kind == .string then take else identifier
-  if ← isAt "(" then interfaceList
+  if ← accept "parameter" then interfaceList
+  else if ← isAt "(" then interfaceList
   if function then expect "return"; name
   if ← accept "is" then
     if !(← accept "<>") then name
@@ -493,16 +494,25 @@ private partial def subprogram : P Unit := do
   if !function then expect "procedure"
   let designator ← current
   if function && designator.kind == .string then take else identifier
-  if ← isAt "(" then interfaceList
-  if function then expect "return"; subtype
-  if ← accept ";" then wrap outer .subprogramDecl; return
-  expect "is"
-  if ← accept "new" then
+  if (← isAt "is") && (← look 1) == "new" then
+    take
+    take
     name
+    if ← isAt "[" then signature
     if ← isAt "generic" then mapClause true
     expect ";"
     wrap outer .subprogramDecl
     return
+  if ← isAt "generic" then
+    node .genericClause do
+      take
+      interfaceList true
+    if ← isAt "generic" then mapClause true
+  if ← accept "parameter" then interfaceList
+  else if ← isAt "(" then interfaceList
+  if function then expect "return"; subtype
+  if ← accept ";" then wrap outer .subprogramDecl; return
+  expect "is"
   declarations
   expect "begin"
   sequentialStatements

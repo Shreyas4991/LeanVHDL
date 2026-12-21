@@ -26,6 +26,7 @@ import LeanVHDLTest.Examples.LeanFiles.Delay.Inertial
 import LeanVHDLTest.Examples.LeanFiles.Delay.Rejection
 import LeanVHDLTest.Examples.LeanFiles.Delay.Transport
 import LeanVHDLTest.Examples.LeanFiles.DeltaChain
+import LeanVHDLTest.Examples.LeanFiles.GenericOperator.Bench
 import LeanVHDLTest.Examples.LeanFiles.HalfAdder
 import LeanVHDLTest.Examples.LeanFiles.Handoff
 import LeanVHDLTest.Examples.LeanFiles.Hierarchy
@@ -65,6 +66,7 @@ import LeanVHDLTest.Simulation.Comparison
 import LeanVHDLTest.Simulation.Composite
 import LeanVHDLTest.Simulation.Delay
 import LeanVHDLTest.Simulation.Export
+import LeanVHDLTest.Simulation.Generics
 import LeanVHDLTest.Simulation.Messages
 import LeanVHDLTest.Simulation.Records
 import LeanVHDLTest.Simulation.Scalar

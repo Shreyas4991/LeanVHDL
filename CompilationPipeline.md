@@ -18,7 +18,7 @@ procedure can temporarily have a different value for a formal associated
 with that variable. The [worked example](#two-workers-one-process-body)
 lets you inspect all four values while two calls are suspended.
 
-This document describes the code through checkpoint 8b. For installation
+This document describes the code through checkpoint 12. For installation
 and examples see the [README](README.md). For commands, resource limits
 and test procedures see [Implementation notes](ImplementationNotes.md).
 For decisions where a simulator disagrees with a language rule see
@@ -330,6 +330,69 @@ design with a different set of packages.
 The [catalog test](LeanVHDLTest/Standard/Index.lean) checks that all 29
 units index successfully. Passing that entire index to semantic analysis
 currently stops at a pending generic package specialization.
+
+### Specialize a generic declaration
+
+The [operator example](LeanVHDLTest/Examples/LeanFiles/GenericOperator/Bench.lean)
+declares `operators` once. Its two instances give `apply` different
+parameter types and different meanings for `combine`.
+
+| Instance | Type `t` | Constant `k` | Selected overload | Example |
+| --- | --- | --- | --- | --- |
+| `add_three` | `integer` | `3` | `"+"(integer, integer) return integer` | `apply(4)` gives `7` |
+| `toggle` | `bit` | `'1'` | `"xor"(bit, bit) return bit` | `apply('1')` gives `'0'` |
+
+1. [Generic association](LeanVHDL/ResolvedCore/Generics.lean) expands
+   grouped identifiers, assigns positional arguments in order and looks
+   up named arguments by designator. An explicit `open` occupies a slot.
+   A missing required actual, a duplicate or a positional argument after a
+   named one fails before the compiler builds the instance.
+2. [Indexing](LeanVHDL/ResolvedCore/Index.lean) follows the package name
+   after `new`. Each instance gets fresh declaration IDs and a fresh member
+   scope. The body gets a private child scope. The original source trees
+   and spans remain available for diagnostics. Re-entering a template
+   during expansion is a cycle even if the new declaration ID differs.
+3. Two visibility points matter. Explicit actuals use the caller's point
+   before the instance. Defaults use the point before the formal in the
+   new scope, where earlier bindings are visible. A subprogram default
+   written `is <>` looks up the formal designator at the caller.
+4. [Declaration analysis](LeanVHDL/ResolvedCore/Semantic/Analyze.lean)
+   binds `t` to the supplied subtype, checks `k` against it and resolves
+   `combine` by parameter and result base types. The formal keeps its own
+   spelling and refers to the selected declaration. A fresh type declared
+   *inside* the template has a different identity in every instance.
+5. A formal package shares the member scope of the supplied instance.
+   The compiler first checks the template identity. A boxed package map
+   permits any actuals of that template. Explicit and default maps
+   introduce a separate set of required bindings for comparison. A
+   value comparison that needs nonstatic evaluation reports unsupported.
+6. A direct entity instance with a type, subprogram or package generic
+   gets private entity and architecture declarations. Port analysis uses
+   those specialized types. The remaining object generic associations
+   still go through normal per-instance elaboration. A top-level entity
+   missing its nonobject bindings cannot run.
+
+The [tests](LeanVHDLTest/Simulation/Generics.lean) also cover deferred
+constants. A package body may compute a public value from a private
+constant. The full declaration must repeat the public subtype indication.
+Finding the completion during analysis does not make its value available
+to earlier initializers. The interface-default exception is checked at
+the default's visibility point.
+
+### Resolve a call followed by indexing
+
+For a function `make(n : integer := 9) return pair`, `make(2)` can
+supply an argument or index the result of `make` with its default. In
+`k := make(2)(1)`, the second selection requires the first result to be
+an array. In `k := make(2)`, the integer type of `k` selects the indexed
+interpretation. The analyzer restores the same state before each attempt,
+checks all trailing selections and the expected type, then retains just
+the unique successful state. The `chained` bench checks both statements.
+
+Individual record fields and one-dimensional indexed variable formals
+are assembled in formal order. At a call such as `adjust(p.y => a,
+p.x => b)`, the first field reads `b`. Its saved writer updates `b` on
+return, even though `a` appeared first in the source.
 
 ### Bind IEEE logic to the quoted package
 
@@ -1147,8 +1210,33 @@ timeout would lose both the copy-back and the assignment.
 `runFunction` uses the same interpreter synchronously with a fresh frame
 and the caller's remaining instruction budget. Returning a value completes
 the expression. Reaching the end without a value gives `missingReturn`.
-A function cannot suspend or schedule a signal assignment here. The
-simulator rejects recursive calls and impure functions in this subset.
+A function cannot suspend or schedule a signal assignment here.
+
+Recursive calls bind the same declaration IDs again in a new frame.
+Lookup and assignment use the nearest binding. A recursive procedure
+reuses the body stored with the enclosing call continuation. Its output
+writers and values survive a wait. A recursive function delays compilation
+of the recursive call until the branch is taken. It shares the activation
+budget and cannot allocate additional implicit signals on that edge.
+
+An impure function can update a captured process variable. Returning
+discards the callee's own parameters and local variables. Updated caller
+bindings remain available to subsequent reads in the expression. The
+interpreter merges those updates before changing frames, suspending or
+committing a variable write. This order matters for `write(row, f(x))`.
+Restoring the old `row` after appending the field would lose the output.
+The `text` bench checks that two writes produce `34`.
+
+### Propagate a converted output
+
+For `to_flag(q) => to_code(x)`, `q` belongs to the child interface.
+Both functions and `x` are resolved in the caller. A conversion can
+change the number of scalar leaves, so elaboration retains a whole-port
+connection. During the outward pass the [network](LeanVHDL/Simulation/Network.lean)
+reconstructs the driving value of `q`, evaluates `to_flag` and contributes
+one source to `x`. During the inward pass it applies `to_code` to the
+effective value of `x`. Each result must fit the receiving subtype before
+it is split into leaves. Neither pass schedules an extra transaction.
 
 ### Messages inside an activation
 

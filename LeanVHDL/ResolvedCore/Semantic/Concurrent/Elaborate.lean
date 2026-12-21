@@ -161,8 +161,9 @@ private def newInterface (owner : InstanceId) (scope : ScopeId) (caller : Instan
     let actual : Option Actual := entries.head?.map (fun (a : Association) => a.actual)
     let data : Option Value × Option SubtypeInstance × Option BoundExpr ← match actual with
       | some (.expression expression) =>
-        let inferred := (inferExpressionSubtype (← get) caller expression).toOption
         let design ← get
+        let inferred := if entries.head?.any (·.conversion.isSome) then none
+          else (inferExpressionSubtype design caller expression).toOption
         -- The actual supplies bounds for every mode. A driving port retains its
         -- own default, even when connected to an initialized signal (14.7.3.2).
         let value ← if kind == .generic_ then do pure (some (← evaluate design caller expression))
@@ -188,6 +189,15 @@ private def newInterface (owner : InstanceId) (scope : ScopeId) (caller : Instan
     if kind == .port && !root then
       if let some bound := bound then
         let design ← get
+        if let some conversion := entries.head?.bind (·.conversion) then
+          let selected ← selectSignal design caller bound.expression
+          let some leaf := selected.leaves.head?
+            | fail bound.expression.origin .unsupported "null signal in port conversion"
+          unless selected.leaves == (← objectLeaves design leaf.object) do
+            fail bound.expression.origin .unsupported "conversion of a signal subelement"
+          modify fun d => {d with converted := d.converted.push {
+            formal := oid, actual := leaf.object, caller, conversion}}
+          continue
         let inertial := entries.head?.any (·.inertial)
         let selection := if inertial then errorAt bound.expression.origin .invalidPortMap "inertial actual introduces an anonymous signal" else selectSignal design bound.owner bound.expression
         match selection with
@@ -352,6 +362,8 @@ private partial def entityInstance (parent : Option InstanceId) (caller : Option
     (entity : DeclId) (explicit : Option DeclId) (generics ports : List Association) (source : Option SourceRef)
     (depth : Nat) (configuration : Option DeclId := none) : Build InstanceId := do
   if depth == 0 then fail {} .recursiveHierarchy "hierarchy depth resource bound exceeded"
+  if (← get).program.behavior.library.index.templates.contains entity then
+    fail (← unit entity).origin .invalidBinding "entity requires nonobject generic actuals"
   let architecture ← latestArchitecture entity explicit
   let entityUnit ← unit entity
   let architectureUnit ← unit architecture

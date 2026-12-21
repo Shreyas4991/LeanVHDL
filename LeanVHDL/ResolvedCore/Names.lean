@@ -56,6 +56,8 @@ inductive DeclKind where
   | physicalUnit | component | alias_ | attribute_ | label | field | loopParameter
   /-- A signature selects one subprogram or enumeration literal at the alias declaration. -/
   | overloadAlias
+  /-- A generic subprogram can be instantiated but cannot be called directly. -/
+  | subprogramTemplate
   deriving Repr, BEq, Inhabited
 
 def DeclKind.overloadable : DeclKind → Bool

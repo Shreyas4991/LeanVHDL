@@ -45,6 +45,8 @@ def typeIdentity (design : Design) (owner : InstanceId) (type : TypeId) : TypeId
   return {template := type}
 
 structure EvaluationContext where
+  /-- Bound nested host calls independently of the statement budget. -/
+  depth : Nat := 0
   design : Design
   owner : InstanceId
   locals : List (DeclId × Value) := []
@@ -304,7 +306,9 @@ private partial def functionResult (context : EvaluationContext) (id : DeclId)
     | fail origin "function body is unavailable during elaboration"
   let .subprogram bodyId := body.owner | fail origin "invalid function body owner"
   let .callable signature ← Behavior.binding library bodyId | fail origin "function body has no profile"
-  let mut calleeContext := {context with locals := [], arrays := []}
+  if context.depth ≥ 64 then
+    liftM (errorAt origin .executionLimit "elaboration function call depth exceeded")
+  let mut calleeContext := {context with depth := context.depth + 1, locals := [], arrays := []}
   for formal in signature.parameters, value in values, actual in args do
     if let some key := formal.declaration then
       calleeContext := {calleeContext with locals := (key, value) :: calleeContext.locals}

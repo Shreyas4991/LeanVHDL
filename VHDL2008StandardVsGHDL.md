@@ -311,6 +311,31 @@ adds twelve scalar or vector probes to the GHDL copy. All twelve field
 histories and both address histories agree after settling each physical
 time. These probes cannot establish delta-by-delta agreement.
 
+## Generic instances and package bodies
+
+These cases use the [same source](LeanVHDLTest/Simulation/Generics.lean) for
+both tools. `ghdl -s --std=08` succeeds on `genericentity` and `nested`.
+Their failures occur in LLVM translation. The two explicit package maps
+fail earlier, even with `-s`. The [comparison runner](LeanVHDLTest/Differential/Audit.lean)
+checks the version, fixture and diagnostic. A compiler failure supplies
+no reference value.
+
+| Case | VHDL-2008 | GHDL 6.0.0 | LeanVHDL decision |
+| --- | --- | --- | --- |
+| `genericentity` | [§6.5.3][generic-types] lets an interface type denote the actual subtype. The instance supplies `bit` for both ports. | [Entity elaboration translation](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap9.adb#L2297-L2314) dereferences missing entity information when it requests `Block_Decls_Ptr_Type` at line 2312. | ✓ Bind the type before checking the ports. The output settles to `'1'`. |
+| `nested` | [§§4.8–4.9][package-bodies] permit a local package body and instantiation. The function can read the instance constant. | [Call argument translation](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap8.adb#L3453-L3468) fails an access check while inspecting `Formal_Info.Interface_Decl` at line 3461. | ✓ The local `plus_two.offset(7)` returns 9. The `pkg` control with a library-level template runs on both tools. |
+| `constrained`, `badmap` | [§6.5.5][generic-packages] requires the supplied package to have matching actual generics for an explicit map. | [Sem_Association_Package](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-sem_assocs.adb#L1640-L1655) handles the box and raises `Internal_Error` for the other branch. Both cases reach line 1651. | ✓ Accept the instance with 41 when 41 is required. Reject it when 42 is required. Both tools execute the boxed control `pkgformal`. |
+| `defaultmap` | [§6.5.5][generic-packages] explicitly permits `generic map (default)` when all formals have suitable defaults. | The [interface parser](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-parse.adb#L2426-L2439) treats everything except the box as an association list and rejects `default` as a primary. | ✓ Check the supplied 41 against the template default and compute 42. |
+| `deferred` | [§4.8][package-bodies] permits the full constant declaration in the matching nested package body. | [Get_Deferred_Constant](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-sem_decls.adb#L1093-L1099) tests the enclosing library unit. It sees an architecture and rejects the full declaration. | ✓ Resolve the private helper in the local package body. Both tools reject a nonconforming subtype and premature use in an initializer. |
+
+The tests also exposed two LeanVHDL regressions. In `mixedOperands`, restoring
+an unchanged caller frame after a function call discarded text just
+appended to a TEXTIO line. Both tools now write `02XX`. In `tc1040` and
+`tc1072`, the first parentheses in a chain could denote either a call
+or an index. Checking the entire chain preserves the interpretation that
+returns an array for the next selection. The `chained` control checks both
+`make(2)(1)` and `make(2)` with an integer destination.
+
 ## Upstream test suites
 
 The [reproduction guide](LeanVHDLTest/Differential/Upstream/README.md)
@@ -340,16 +365,18 @@ turns `boolean` into a PSL token. The failure occurs before type resolution.
 
 | GHDL 6.0.0 testsuite, 9,668 VHDL files | Files |
 | --- | ---: |
-| Both parsers accepted | 8,465 |
+| Both parsers accepted | 8,475 |
 | Both rejected | 831 |
-| GHDL alone accepted | 162 |
+| GHDL alone accepted | 152 |
 | LeanVHDL alone accepted | 103 |
 | GHDL failed internally | 107 |
 
-The GHDL-only group fell from 523 to 162 after frontend changes. Examples
+The GHDL-only group fell from 523 to 152 after frontend changes. Examples
 include external names, protected types, aggregate targets and generic
-interfaces. Remaining differences include PSL syntax, disconnection
-specifications and generic subprograms. Some inputs are deliberately
+interfaces. Parsing generic subprogram headers and instantiations added
+ten agreements across `issue2693`, `issue3020`, `issue3090`, `issue3110`
+and `issue3138`. Remaining differences include PSL syntax and
+disconnection specifications. Some inputs are deliberately
 malformed or target other revisions. The inventory compares the Lean
 parser with `ghdl -f --std=08`, so it cannot establish that either tool
 accepts a complete legal design.
@@ -379,20 +406,38 @@ establish waveform equivalence.
 
 | Group | Entries | Observation |
 | --- | ---: | --- |
-| Compliant, independent | 1,427 | 1,069 identical success reports. LeanVHDL alone reached the success report for `tc1735` and `tc45`. |
+| Compliant, independent | 1,427 | 1,183 identical success reports. LeanVHDL alone reached the success report for `tc1735` and `tc45`. |
 | File producers and consumers | 182 | Analysis only. LeanVHDL reported unsupported constructs for all 182. GHDL accepted 177. |
-| Expected analysis error | 1,472 | 1,351 rejected by both, 88 unsupported in LeanVHDL and rejected by GHDL, 30 accepted by both, 3 accepted only by GHDL. No case accepted only by LeanVHDL. |
+| Expected analysis error | 1,472 | 1,362 rejected by both, 77 unsupported in LeanVHDL and rejected by GHDL, 33 accepted by both under VHDL-2008. No case accepted only by LeanVHDL. |
 | Expected simulation error | 15 | Both tools stopped in all cases. LeanVHDL stopped at analysis in one and elaboration in two. |
 
-For the independent compliant cases, 329 reached the success report only
-in GHDL. Among those, 158 reached an explicit unsupported diagnostic in
-LeanVHDL. Common gaps include deferred constants, component binding
-and aliases with explicit subtype views. Another 94 cases
-use a conversion on the formal side of a port association, for example
-`scalar_complex(F1) => S1` in `tc406`. Our analyzer looks for a direct
-object or subelement and rejects that form. The remaining cases need
-individual review. Eleven successful GHDL runs lacked the expected note,
-and 16 designs failed before execution in both tools.
+For the independent compliant cases, 215 reached the success report only
+in GHDL. Of those, 128 reached an explicit unsupported diagnostic in
+LeanVHDL. Common gaps include component binding, package signals and
+aliases with explicit subtype views. Eleven successful GHDL runs lacked
+the expected note, and 16 designs failed before execution in both tools.
+
+All 1,069 previous matching reports remain. The generic and subprogram
+pass added 114 matches.
+
+| Previous stopping point | Additional matching reports |
+| --- | ---: |
+| Formal conversion functions on ports, including `scalar_complex(F1) => S1` in `tc406` | 94 |
+| Deferred constants completed by package bodies | 7 |
+| Recursive calls | 6 |
+| Individual parameter associations in `tc133`, `tc134`, `tc137` and `tc158` | 4 |
+| Resolving calls and selections on function results | 3 |
+
+The [operator example](LeanVHDLTest/Examples/LeanFiles/GenericOperator/Bench.lean)
+also produced matching VCD histories for `count`, `total`, `enable` and
+`inverted`. Comparing the timestamps and values after decoding the VCD
+identifiers and integer widths gave twelve identical entries, including
+the four initial values.
+
+In `tc2990` the selected package signal is visible but has no elaborated
+object in LeanVHDL. The same issue remains in some configuration tests
+that now get past deferred constant analysis. A package signal needs
+storage shared by all consumers of that package instance.
 
 In the array pass, LeanVHDL reached 165 additional success reports including `tc45`. Of
 those, 81 previously stopped at the restriction on array expression
@@ -438,6 +483,21 @@ It now stops at the unsupported `'BASE` prefix in all three. GHDL rejects
 `tc3161` the two enumeration types have no common equality operator.
 GHDL accepts the legal chains in `tc3162`. We count the two negative
 cases as unsupported until LeanVHDL checks the intended errors.
+
+Eleven negative cases moved from unsupported to rejection during the
+generic and subprogram work. For `tc3007`–`tc3009` the full constant's
+subtype does not lexically conform. In `tc3011` and `tc3012` an initializer
+uses a deferred constant too early. The `premature` bench preserves the
+second case. In `tc49` a constant lacks a required initializer. In `tc160`
+two associations specify the same field.
+
+The other four rejections need a qualification. For `tc61` and `tc62`
+LeanVHDL diagnoses a missing initializer before GHDL's file or access
+type error. For `tc144` and `tc145` the rejected procedure calls use
+conversions on output parameters. LeanVHDL looks up the conversion
+name as a formal and stops before checking the conversion. The legal
+controls `tc146` and `tc154` still fail. Agreement on rejection alone
+does not establish coverage of this rule.
 
 The aggregate pass moved 25 negative cases from unsupported to
 rejected. For example, `tc2450`, `tc2451` and `tc2470` first construct
@@ -493,7 +553,7 @@ generic package does not show that the simulator can instantiate it.
 | 101–109, 112, 1191, 1204, 1715 | §§6.5.2, 10.2 and 11.3. An `out` port can be read, used as an attribute prefix and included in a sensitivity list. The name in `tc1204` is a simple port name. | ✓ Accept all 13. |
 | 394, 396 | §5.3 permits an unconstrained array as an element of a record or another array. | ✓ Accept both type declarations. |
 | 766, 769, 771, 773, 775 | §6.5.6.3 allows the tested connections between `in`, `out`, `inout` and `buffer` ports. | ✓ Accept the five mode associations. |
-| 789, 2927, 2993 | §§3.2, 4.3 and 4.7 allow package declarations inside an entity, subprogram or package. | GHDL is correct. Nested packages are still unsupported in LeanVHDL. |
+| 789, 2927, 2993 | §§3.2, 4.3 and 4.7 allow package declarations inside an entity, subprogram or package. | ✓ Both tools now accept these three nested declarations. |
 | 957 | §§4.2.2 and 6.5.2 permit reading an `out` variable parameter. Dereferencing a null access value would be a separate execution error. | ✓ Accept the declaration and body. |
 | 1238, 1264, 1454, 1525, 1528 | §9.2.9 supplies a condition operator for `BIT`. | ✓ Accept the five conditions. |
 | 1701 | §10.5.3 allows a conditional signal assignment inside a process. | ✓ Accept the sequential statement. |
@@ -566,6 +626,9 @@ When adding a difference, record the smallest reproducer, GHDL version and
 backend, the relevant clause, the observed result and a checked LeanVHDL
 decision. Recheck the fixture before retiring an exception.
 
+[generic-types]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=90
+[generic-packages]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=91
+[package-bodies]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=46
 [lrm]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf
 [real]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=56
 [textio]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=287

@@ -295,7 +295,12 @@ private partial def choice (context : Context) (selector : Expr) (tree : CST.Tre
   return .value (← expr context.point tree (some expected))
 end
 
+/-- A specialized body retains the source of its declaration even if the
+instance lives in another file or a nested declarative region. -/
 private def sourceFor (library : Library) (scope : ScopeId) : Result Nat := do
+  if let some owner := library.names.declarations.find? fun d =>
+      d.memberScope == some scope && [.function_, .procedure].contains d.kind then
+    return owner.origin.source
   let mut current := some scope
   for _ in [:library.names.scopes.size+1] do
     if let some scope := current then

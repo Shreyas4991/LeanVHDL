@@ -178,12 +178,17 @@ private def rejection (dir : FilePath) : IO Unit := do
 
     architecture sim of bench is
       signal value : bit;
-      impure function read_bit return bit is
-      begin
-        return value;
-      end function;
     begin
-      value <= read_bit;
+      process
+        impure function read_bit return bit is
+        begin
+          value <= '0';
+          return value;
+        end function;
+      begin
+        value <= read_bit;
+        wait;
+      end process;
     end architecture;
   |]
   let file := dir / "unsupported.vhdl"

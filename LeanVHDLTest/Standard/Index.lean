@@ -244,7 +244,7 @@ private def checkGenericPackages : IO Unit := do
   |]}
   rejects .unresolvedName (indexFiles [instanceFile])
   let index ← must (indexFiles [instanceFile, template])
-  rejects .unsupported (Semantic.analyzeIndex index)
+  discard (must (Semantic.analyzeIndex index))
   rejects .invalidCore ({index with packageLinks := #[]}.validate)
   rejects .invalidCore ({index with units := index.units.reverse}.validate)
   let ordinary := {template with tree := [vhdl| package template is end; |]}

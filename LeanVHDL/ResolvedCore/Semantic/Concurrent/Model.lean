@@ -28,7 +28,18 @@ inductive Actual where
   | open_
   deriving Repr, BEq, Inhabited
 
+/-- The two directions of a port conversion. Outward conversion applies to the
+driving value, inward conversion to the effective value of the actual signal. -/
+structure PortConversion where
+  /-- Expression over the formal port in the child's interface. -/
+  outward : Expr
+  /-- Reverse conversion, required for bidirectional ports. -/
+  inward : Option Expr := none
+  deriving Repr, BEq, Inhabited
+
 structure Association where
+  /-- A formal conversion connects signals whose types or leaf counts can differ. -/
+  conversion : Option PortConversion := none
   formal : DeclId
   /-- A selected subelement/slice, or the whole interface object. -/
   selection : Expr
@@ -199,6 +210,18 @@ structure SignalLeaf where
   path : List Nat := []
   deriving Repr, BEq, Inhabited
 
+/-- A whole port and its actual are converted together before scalar routing. -/
+structure ConvertedConnection where
+  /-- Port object in the child instance. -/
+  formal : ObjectId
+  /-- Signal object in the enclosing instance. -/
+  actual : ObjectId
+  /-- The conversion functions are visible in this caller. -/
+  caller : InstanceId
+  /-- Checked conversions at the association. -/
+  conversion : PortConversion
+  deriving Repr, BEq, Inhabited
+
 structure Connection where
   formal : SignalLeaf
   actual : SignalLeaf
@@ -249,6 +272,8 @@ structure Design where
   processes : Array Process := #[]
   drivers : Array Driver := #[]
   connections : Array Connection := #[]
+  /-- Whole-port conversions may change the number of scalar leaves. -/
+  converted : Array ConvertedConnection := #[]
   deriving Repr, Inhabited
 
 end LeanVHDL.ResolvedCore.Semantic.Concurrent

@@ -42,7 +42,15 @@ private def validateAssociations (library : Library) (scope : ScopeId) (kind : N
     match association.actual with
     | .expression value | .default_ value =>
       validateExpression library 1024 value
-      require (value.type == association.selection.type) "association nominal type mismatch" association.origin
+      if let some conversion := association.conversion then
+        validateExpression library 1024 conversion.outward
+        require (kind == .port && conversion.outward.type == value.type)
+          "output conversion result type mismatch" association.origin
+        if let some inward := conversion.inward then
+          validateExpression library 1024 inward
+          require (inward.type == association.selection.type) "input conversion type mismatch"
+      else
+        require (value.type == association.selection.type) "association nominal type mismatch" association.origin
       if kind == .port then
         let .object object ← Behavior.binding library association.formal | errorAt association.origin .invalidCore "formal is not an object"
         if object.mode != .in_ then
@@ -360,6 +368,17 @@ def validateDesign (design : Design) : Result Unit := do
     if let some actual := object.actual then
       require (actual.owner.index < design.instances.size) "invalid association expression owner"
       validateExpression library 1024 actual.expression
+  for connection in design.converted do
+    let some formal := design.objects[connection.formal.index]?
+      | errorAt {} .invalidCore "missing converted formal"
+    let some actual := design.objects[connection.actual.index]?
+      | errorAt {} .invalidCore "missing conversion actual"
+    require (connection.actual.index < connection.formal.index && formal.class_ == .signal &&
+      actual.class_ == .signal && connection.caller.index < design.instances.size)
+      "invalid converted port connection"
+    validateExpression library 1024 connection.conversion.outward
+    require (connection.conversion.outward.type == actual.subtype.type.template)
+      "invalid converted port result"
   for connection in design.connections do
     validLeaf design connection.formal
     validLeaf design connection.actual

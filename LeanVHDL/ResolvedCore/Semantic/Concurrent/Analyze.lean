@@ -52,6 +52,59 @@ private def scopeOf (id : DeclId) : Build ScopeId := do
 
 private def selectionRoot (value : Expr) : Option DeclId := denotedObject value
 
+/-- Recognize a call around a whole output formal. The inner designator belongs
+to the interface. The outer function and the actual belong to the caller. -/
+private def conversionFormal? (point : Names.Point) (formals : List DeclId)
+    (tree : CST.Tree) : Build (Option (DeclId × Expr × List DeclId)) := do
+  let some applied := (tree.find .appliedName).head? | return none
+  let some args := View.child? .associationList applied | return none
+  let [argument] := View.children .association args | return none
+  let [token] := argument.tokens | return none
+  let library ← get
+  let some id := formals.find? (fun id => library.names.declarations[id.index]!.name.key ==
+    (Names.Designator.ofToken token).key) | return none
+  let parts := (applied.tokens.takeWhile (·.text != "(")).filterMap fun t =>
+    if t.text == "." then none else some (Names.Designator.ofToken t)
+  let .ok candidates := library.names.resolveSelected point parts | return none
+  if candidates.isEmpty || candidates.any formals.contains then return none
+  let obj ← object id
+  let type := (← Behavior.subtype library obj.subtype).base
+  let selection : Expr := {
+    type, subtype := some obj.subtype, term := .reference id,
+    origin := library.names.declarations[id.index]!.origin}
+  return some (id, selection, candidates)
+
+/-- Resolve an output conversion by both ends of the connection. For inout,
+also check the reverse conversion and recover its writable signal argument. -/
+private def portConversion (point : Names.Point) (candidates : List DeclId)
+    (selection : Expr) (bidirectional : Bool) (tree : CST.Tree) (origin : Origin) :
+    Build (Expr × PortConversion) := do
+  let expression ← expr point tree (if bidirectional then selection.subtype else none)
+  let inner := match expression.term with
+    | .checkSubtype _ arg => arg
+    | _ => expression
+  let signal ← if bidirectional then
+      match inner.term with
+      | .call _ [arg] | .convert _ arg => pure arg
+      | _ => fail origin .invalidPortMap "inout conversion requires an inverse direction"
+    else pure expression
+  let library ← get
+  Behavior.checkTarget library .signal signal
+  let mut viable : List Expr := []
+  for id in candidates do
+    let .callable signature ← Behavior.binding library id | continue
+    let [param] := signature.parameters | continue
+    let some result := signature.result | continue
+    if (← Behavior.subtype library param.subtype).base != selection.type ||
+        (← Behavior.subtype library result).base != signal.type then continue
+    if !signature.pure_ then fail origin .unsupported "impure port conversion"
+    viable := {
+      type := signal.type, subtype := some result, origin,
+      term := .call (.declaration id) [selection], staticness := .dynamic} :: viable
+  let [outward] := viable
+    | fail origin .invalidPortMap "expected one matching formal conversion function"
+  return (signal, {outward, inward := if bidirectional then some inner else none})
+
 /-- Both whole-object and individually associated formal subelements are retained.
 Coverage of generic-dependent composite bounds is checked during elaboration. -/
 private def associations (point : Names.Point) (scope : ScopeId) (kind : Names.DeclKind)
@@ -64,6 +117,19 @@ private def associations (point : Names.Point) (scope : ScopeId) (kind : Names.D
   let mut position := 0
   let mut named := false
   for actual in actuals do
+    if kind == .port && View.hasToken "=>" actual then
+      if let [formalTree, valueTree] := View.children .expression actual then
+        if let some (id, selection, candidates) ← conversionFormal? point formals formalTree then
+          named := true
+          let port ← object id
+          if port.mode == .in_ || View.hasToken "inertial" actual then
+            fail origin .invalidPortMap "formal conversion requires an output port"
+          if mapped.any (·.formal == id) then
+            fail origin .invalidPortMap "duplicate formal conversion"
+          let (value, conversion) ← portConversion point candidates selection
+            (port.mode == .inout) valueTree origin
+          mapped := mapped ++ [{formal := id, selection, actual := .expression value, conversion, origin}]
+          continue
     let (id,selection) ← if View.hasToken "=>" actual then do
       named := true
       let some formalTree := (View.children .expression actual).head? | fail origin .invalidPortMap "missing formal designator"
@@ -163,7 +229,9 @@ private def instanceTemplate (point : Names.Point) (source : Nat) (tree : CST.Tr
   let name ← View.required source .name tree
   let applied := (name.find .appliedName).head?
   let head := applied.map (fun node => CST.Tree.node .name (node.children.filter (fun child => child.kind? != some .associationList))) |>.getD name
-  let id ← resolveName point head
+  let original ← resolveName point head
+  let binding := (← get).index.entityBindings.find? fun b => b.scope == point.scope && b.tree == tree
+  let id := binding.map (·.entity) |>.getD original
   let declaration ← declaration id
   if [.entity,.configuration].contains declaration.kind then requirePreviouslyAnalyzed point id origin
   let target ← if declaration.kind == .configuration && View.hasToken "configuration" tree then pure (Target.configuration id)
@@ -179,7 +247,8 @@ private def instanceTemplate (point : Names.Point) (source : Nat) (tree : CST.Tr
   else fail origin .invalidBinding "instantiated unit is not a component or an explicitly named entity"
   let interfaceId ← if declaration.kind == .configuration then pure (← configurationRoot id).1 else pure id
   let scope ← scopeOf interfaceId
-  let generics ← associations point scope .generic_ (View.child? .genericMap tree) origin
+  let mapping := (binding.map (·.objectMap)).orElse fun _ => View.child? .genericMap tree
+  let generics ← associations point scope .generic_ mapping origin
   let ports ← associations point scope .port (View.child? .portMap tree) origin
   return {target, generics, ports}
 

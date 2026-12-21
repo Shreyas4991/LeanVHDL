@@ -10,6 +10,7 @@ import LeanVHDL.ResolvedCore.API
 import LeanVHDL.ResolvedCore.Analyze
 import LeanVHDL.ResolvedCore.Basic
 import LeanVHDL.ResolvedCore.Elaborate
+import LeanVHDL.ResolvedCore.Generics
 import LeanVHDL.ResolvedCore.Index
 import LeanVHDL.ResolvedCore.Logic
 import LeanVHDL.ResolvedCore.Names

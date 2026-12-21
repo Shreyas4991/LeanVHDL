@@ -29,6 +29,8 @@ private structure State where
   library : Library
   resolved : List DeclId := []
   busy : List DeclId := []
+  /-- Only interface defaults may refer to a still-deferred constant (§4.8). -/
+  defaultPoint : Option Names.Point := none
   deriving Inhabited
 private abbrev AnalyzeM := StateT State (Except Diagnostics)
 
@@ -292,7 +294,30 @@ private partial def resolvedNames (point : Names.Point) (tree : CST.Tree) : Anal
     if d.kind != .library && d.kind != .package_ then fail d.origin .typeMismatch "prefix requires value-directed selection"
     candidates ← (← lib).names.selectMember headId name
   if candidates.isEmpty then fail (← originAt point tree) .unresolvedName "unknown source declaration"
-  denotations candidates
+  let targets ← denotations candidates
+  if (← get).defaultPoint != some point then
+    for target in targets do
+      let d ← declaration target
+      if d.kind != .constant then continue
+      let library ← lib
+      if library.names.scopes[d.scope.index]!.kind != .package_ then continue
+      let some source := library.index.declarations.find? (·.declaration == target) | continue
+      unless source.tree.kind? == some .constantDecl &&
+          (View.child? .expression source.tree).isNone do continue
+      -- A use outside the package sees the public constant. Inside its body
+      -- an ordinary name after completion resolves to the full declaration.
+      let mut current := some point.scope
+      for _ in [:library.names.scopes.size] do
+        let some scope := current | break
+        if scope == d.scope then
+          fail (← originAt point tree) .typeMismatch "premature use of a deferred constant"
+        let region := library.names.scopes[scope.index]!
+        if region.kind == .packageBody && region.declarations.any (fun id =>
+            let full := library.names.declarations[id.index]!
+            full.kind == .constant && full.name.key == d.name.key && full.ordinal < point.before) then
+          break
+        current := region.parent
+  return targets
 
 private partial def resolveDecl (id : DeclId) (allowIncomplete : Bool := false) : AnalyzeM Binding := do
   let state ← get
@@ -309,14 +334,17 @@ private partial def resolveDecl (id : DeclId) (allowIncomplete : Bool := false) 
     | .type_ => resolveType id
     | .subtype_ =>
       let source ← site id
-      let sid ← resolveSubtype source.visibleAt (← View.required d.origin.source .subtypeIndication source.tree)
+      let sid ← if let some actual := state.library.index.actuals.find? (·.declaration == id) then
+          resolveSubtype actual.point (.node .subtypeIndication [.node .name (actual.tree.tokens.map CST.Tree.token)])
+        else resolveSubtype source.visibleAt (← View.required d.origin.source .subtypeIndication source.tree)
       let value ← subtype sid
       pure (Binding.subtype (← addSubtype {value with declaration := some id}))
     | .enumerationLiteral | .physicalUnit | .field =>
       let source ← site id
       let library ← lib
       let owner := library.index.declarations.find? fun candidate =>
-        (library.names.declarations[candidate.declaration.index]?).any (·.kind == .type_) &&
+        (library.names.declarations[candidate.declaration.index]?).any (fun owner =>
+          owner.kind == .type_ && (owner.scope == d.scope || owner.memberScope == some d.scope)) &&
         (candidate.tree == source.tree || (candidate.tree.find .recordType).contains source.tree ||
           (candidate.tree.find .physicalType).contains source.tree)
       let some owner := owner | fail d.origin .invalidCore "implicit declaration has no owning type"
@@ -352,10 +380,44 @@ private partial def aliasProfile (point : Names.Point) (tree : CST.Tree) : Analy
     return {parameters := types.dropLast, result := some result}
   return {parameters := types}
 
+/-- Match a generic subprogram using the formal's parameter and result types.
+The actual name can be overloaded at the call site. Only the matching profile
+is visible under the formal name in the instance. -/
+private partial def bindSubprogramActual (id : DeclId) (formal : Units.DeclarationSite)
+    (actual : Units.GenericActual) : AnalyzeM Binding := do
+  let d ← declaration id
+  let mut parameters := []
+  for group in View.children .parameterList formal.tree do
+    for item in View.children .interfaceDecl group do
+      let mark ← View.required d.origin.source .subtypeIndication item
+      let sid ← resolveSubtype formal.visibleAt mark
+      let ids ← View.required d.origin.source .identifierList item
+      parameters := parameters ++ List.replicate (View.identifiers ids).length (← subtype sid).base
+  let result ← if View.hasToken "function" formal.tree then do
+      let mark ← View.required d.origin.source .name formal.tree
+      let sid ← resolveSubtype formal.visibleAt (.node .subtypeIndication [mark])
+      pure (some (← subtype sid).base)
+    else pure none
+  let profile : Names.Profile := {parameters, result}
+  let mut viable := []
+  for candidate in ← resolvedNames actual.point actual.tree do
+    let .callable signature ← resolveDecl candidate | continue
+    if (← declaration candidate).signature != .resolved profile then continue
+    if result.isSome && !View.hasToken "impure" formal.tree && !signature.pure_ then continue
+    viable := candidate :: viable
+  let [target] := viable
+    | if viable.isEmpty then fail d.origin .typeMismatch "no matching generic subprogram actual"
+      else fail d.origin .ambiguous "ambiguous generic subprogram actual"
+  let env ← (← lib).names.bindProfile id profile (some target)
+  modifyLibrary fun library => {library with names := env}
+  return .alias_ target
+
 /-- Bind an alias once, requiring an exact signature match (§6.6.3). The alias
 keeps its own scope and source location while sharing the selected entity. -/
 private partial def resolveAlias (id : DeclId) (d : Names.Declaration) : AnalyzeM Binding := do
   let source ← site id
+  if let some actual := (← lib).index.actuals.find? (·.declaration == id) then
+    return ← bindSubprogramActual id source actual
   let name ← View.required d.origin.source .name source.tree
   let candidates ← resolvedNames source.visibleAt name
   if (View.child? .subtypeIndication source.tree).isSome then
@@ -740,13 +802,47 @@ private partial def resolveObject (id : DeclId) : AnalyzeM Binding := do
     let .subtype modeType ← resolveDecl kind | fail d.origin .invalidCore "invalid FILE_OPEN_KIND"
     discard (resolveExpr source.visibleAt mode (some modeType))
     discard (resolveExpr source.visibleAt externalName (some (← first Builtin.string)))
-  let initial ← if d.kind == .loopParameter || class_ == .file then pure none else
-    (View.child? .expression source.tree).mapM (fun tree => resolveExpr source.visibleAt tree (some sid))
+  let mut initial ← if d.kind == .loopParameter || class_ == .file then pure none
+    else if let some actual := (← lib).index.actuals.find? (·.declaration == id) then
+      pure (some (← resolveExpr actual.point actual.tree (some sid)))
+    else (View.child? .expression source.tree).mapM fun tree => do
+      let saved := (← get).defaultPoint
+      if [.generic_, .port, .parameter].contains d.kind then
+        modify fun state => {state with defaultPoint := some source.visibleAt}
+      let value ← resolveExpr source.visibleAt tree (some sid)
+      modify fun state => {state with defaultPoint := saved}
+      return value
+  if class_ == .constant && initial.isNone then
+    -- A deferred constant's full declaration is private to the package body.
+    -- Resolve it there so that its initializer can reference private helpers.
+    let library ← lib
+    let env := library.names
+    if env.scopes[d.scope.index]!.kind != .package_ then
+      fail d.origin .typeMismatch "a deferred constant must be declared in a package"
+    for region in library.index.regions do
+      let body := env.scopes[region.scope.index]!
+      if body.kind != .packageBody then continue
+      let some parent := body.parent | continue
+      let context := env.scopes[parent.index]!
+      if parent != d.scope && !(context.kind == .context_ && context.parent == some d.scope) then
+        continue
+      for candidate in body.declarations do
+        let full ← declaration candidate
+        if full.name.key != d.name.key || full.kind != .constant then continue
+        let declared ← View.required d.origin.source .subtypeIndication source.tree
+        let definition ← View.required full.origin.source .subtypeIndication (← site candidate).tree
+        if declared.tokens.map (·.canonical) != definition.tokens.map (·.canonical) then
+          fail full.origin .typeMismatch "deferred constant subtypes must lexically conform"
+        let .object value ← resolveDecl candidate
+          | fail full.origin .invalidCore "constant completion has no value"
+        if (← subtype value.subtype).base != (← subtype sid).base then
+          fail full.origin .typeMismatch "deferred constant has a different completion type"
+        initial := value.initial
   if class_ == .constant then
     if let some expr := initial then
       if let some actual := expr.subtype then
         if let .array _ _ ← shape expr.type then sid := actual
-  if class_ == .constant && initial.isNone then fail d.origin .unsupported "deferred constants require package-completion analysis"
+  if class_ == .constant && initial.isNone then fail d.origin .unsupported "missing full declaration of deferred constant"
   if d.kind == .generic_ then
     if ["signal", "variable", "file", "out", "inout", "buffer", "linkage"].any
         (fun token => View.hasToken token source.tree) then
@@ -785,7 +881,13 @@ private partial def resolveCallable (id : DeclId) : AnalyzeM Binding := do
     parameters := parameters ++ [parameter]
   let result ← if d.kind == .procedure then pure none else do
     let resultTree ← View.required d.origin.source .subtypeIndication source.tree
-    pure (some (← resolveSubtype source.visibleAt resultTree))
+    -- Generic bindings precede the parameter declarations and result mark.
+    let actuals := library.index.actuals.filterMap fun actual =>
+      library.names.declarations[actual.declaration.index]?.filter (·.scope == region)
+    let point := match actuals.back? with
+      | some last => {scope := region, before := last.ordinal + 1}
+      | none => source.visibleAt
+    pure (some (← resolveSubtype point resultTree))
   if let .operatorSymbol _ := d.name then
     unless d.name.acceptsAlias d.kind parameters.length do
       fail d.origin .typeMismatch "invalid operator symbol or parameter count"
@@ -1066,16 +1168,43 @@ private partial def resolveCall (point : Names.Point) (tree : CST.Tree) (name : 
     if !literalErrors.isEmpty && errors.all (·.code == .typeMismatch) then throw literalErrors
     throw errors
 
+/-- Decompose one named subelement association into the equivalent aggregate
+choice. The original expression tree keeps the actual in the caller's scope. -/
+private partial def individualActual (formal argument : CST.Tree) (origin : Origin) :
+    AnalyzeM CST.Tree := do
+  let [_, value] := View.children .expression argument
+    | fail origin .typeMismatch "an individual actual cannot be open"
+  let some arrow := (View.directTokens argument).find? (·.text == "=>")
+    | fail origin .invalidCore "missing association arrow"
+  let choice ← match formal.tokens with
+    | [_, dot, field] =>
+      if dot.text != "." then fail origin .typeMismatch "invalid individual formal"
+      pure (CST.Tree.node .expression [.node .name [.token field]])
+    | _ =>
+      let [args] := formal.find .associationList
+        | fail origin .unsupported "nested individual parameter associations"
+      let [index] := View.children .association args
+        | fail origin .unsupported "multidimensional individual parameter association"
+      let [choice] := View.nodes index
+        | fail origin .typeMismatch "expected one index or range"
+      pure choice
+  return .node .association [choice, .token arrow, value]
+
+/-- Arrange calls in formal order and check each object class. Individual
+associations for one composite must form a single contiguous group. -/
 private partial def resolveActuals (point : Names.Point) (signature : Callable)
     (arguments : List CST.Tree) (origin : Origin) : AnalyzeM (List Expr) := do
   let mut ordered : List (Option CST.Tree) := List.replicate signature.parameters.length none
+  let mut groups : List (Nat × List CST.Tree) := []
   let mut position := 0
   let mut named := false
   for argument in arguments do
+    let mut part := none
     let formalIndex ← if View.hasToken "=>" argument then do
       named := true
       let formal :: _ := View.children .expression argument | fail origin .typeMismatch "missing named formal"
-      let [token] := formal.tokens | fail origin .unsupported "formal parameter must be a simple name"
+      let token :: rest := formal.tokens | fail origin .typeMismatch "missing formal parameter"
+      if !rest.isEmpty then part := some formal
       let key := (Names.Designator.ofToken token).key
       let some (_, index) := signature.parameters.zipIdx.find? (fun (p,_) => p.name.any (·.key == key))
         | fail origin .unresolvedName "unknown formal parameter"
@@ -1086,10 +1215,31 @@ private partial def resolveActuals (point : Names.Point) (signature : Callable)
       position := position+1
       pure index
     if formalIndex ≥ ordered.length || ((ordered[formalIndex]?).bind (fun x => x)).isSome then fail origin .typeMismatch "duplicate or excessive actual parameters"
-    let valueTree := if View.hasToken "=>" argument then (View.children .expression argument).getLast! else argument
+    if let some formal := part then
+      let item ← individualActual formal argument origin
+      let previous := (groups.lookup formalIndex).getD []
+      if !previous.isEmpty && groups.head?.map Prod.fst != some formalIndex then
+        fail origin .typeMismatch "individual parameter associations must be contiguous"
+      groups := (formalIndex, item :: previous) :: groups
+      continue
+    if groups.lookup formalIndex |>.isSome then
+      fail origin .typeMismatch "whole and individual parameter associations overlap"
+    groups := (formalIndex, []) :: groups
+    let valueTree := if View.hasToken "open" argument then argument
+      else if View.hasToken "=>" argument then (View.children .expression argument).getLast!
+      else argument
     ordered := ordered.set formalIndex (some valueTree)
   let mut args := []
-  for (formal, actual) in signature.parameters.zip ordered do
+  for ((formal, actual), index) in (signature.parameters.zip ordered).zipIdx do
+    let items := (groups.lookup index).getD []
+    if !items.isEmpty then
+      if [.signal, .file].contains formal.class_ then
+        fail origin .unsupported "individual associations of signal or file parameters"
+      let aggregate := CST.Tree.node .aggregate items.reverse
+      let value ← resolveAggregate point aggregate (some formal.subtype) (formal.class_ == .variable)
+      args := args ++ [value]
+      continue
+    let actual := actual.filter fun tree => !tree.tokens.getLast?.any (·.canonical == "open")
     let expression ← if let some actual := actual then resolveExpr point actual (some formal.subtype)
       else match formal.defaultValue with
         | some value => pure value | none => fail origin .typeMismatch "missing required actual parameter"
@@ -1108,38 +1258,53 @@ private partial def resolveActuals (point : Names.Point) (signature : Callable)
     args := args ++ [expression]
   return args
 
+/-- Test the direct call and, when all parameters have defaults, indexing
+a parameterless call. Later selections and the expected type must agree
+before an interpretation is allowed to contribute to ambiguity. -/
 private partial def applyCandidates (point : Names.Point) (tree : CST.Tree) (candidates : List DeclId)
-    (arguments : List CST.Tree) (expected : Option SubtypeId) (origin : Origin) : AnalyzeM Expr := do
+    (arguments : List CST.Tree) (expected : Option SubtypeId) (origin : Origin)
+    (suffixes : List (List CST.Tree) := []) : AnalyzeM Expr := do
   let baseline ← get
-  let context ← expected.mapM fun sid => return (← subtype sid).base
+  let expectedType ← expected.mapM fun sid => return (← subtype sid).base
   let mut successes : List (Expr × State) := []
   let mut errors : Diagnostics := []
   for id in candidates do
     set baseline
-    try
-      let .callable signature ← resolveDecl id | fail origin .typeMismatch "called name is not a subprogram"
-      let some result := signature.result | fail origin .typeMismatch "procedure call is not an expression"
-      let type := (← subtype result).base
-      -- A ratio of physical values returns UNIVERSAL_INTEGER. Wrap the call
-      -- in the contextual conversion while preserving its declared signature.
-      let adapt ← if type == Builtin.universalInteger && signature.primitive == some "/" &&
-          context.any (integral (← lib)) then do
-        let firstArg :: _ := signature.parameters | pure false
-        let kind ← shape (← subtype firstArg.subtype).base
-        pure (kind matches .physical _)
-      else pure false
-      if !adapt && context.any (· != type) then
-        fail origin .typeMismatch "call result has a different nominal type"
-      let args ← resolveActuals point signature arguments origin
-      let joined := args.foldl (fun s e => s.join e.staticness) Staticness.local
-      let staticness := if !signature.pure_ then Staticness.dynamic else if signature.primitive.isSome then joined else Staticness.global.join joined
-      let expression : Expr := {type, subtype := some result, term := .call (.declaration id) args, staticness, origin}
-      let expression := match context with
-        | some target => if adapt && target != type then
-            {type := target, term := .convert target expression, staticness, origin} else expression
-        | none => expression
-      successes := successes ++ [(← expectType point tree expected expression, ← get)]
-    catch failure => errors := errors ++ failure
+    let .callable signature ← resolveDecl id | continue
+    let some result := signature.result | continue
+    let type := (← subtype result).base
+    let canIndex := !arguments.isEmpty && signature.parameters.all (·.defaultValue.isSome) &&
+      !(arguments.any (View.hasToken "=>")) && (← shape type) matches .array ..
+    let alternatives := (arguments, suffixes) ::
+      (if canIndex then [([], arguments :: suffixes)] else [])
+    let resolved ← get
+    for (actuals, selections) in alternatives do
+      set resolved
+      try
+        let context := if selections.isEmpty then expectedType else none
+        -- A ratio of physical values returns UNIVERSAL_INTEGER. Wrap the call
+        -- in the contextual conversion while preserving its declared signature.
+        let adapt ← if type == Builtin.universalInteger && signature.primitive == some "/" &&
+            context.any (integral (← lib)) then do
+          let firstArg :: _ := signature.parameters | pure false
+          let kind ← shape (← subtype firstArg.subtype).base
+          pure (kind matches .physical _)
+        else pure false
+        if !adapt && context.any (· != type) then
+          fail origin .typeMismatch "call result has a different nominal type"
+        let args ← resolveActuals point signature actuals origin
+        let joined := args.foldl (fun s e => s.join e.staticness) Staticness.local
+        let staticness := if !signature.pure_ then Staticness.dynamic else if signature.primitive.isSome then joined else Staticness.global.join joined
+        let expression : Expr := {type, subtype := some result, term := .call (.declaration id) args, staticness, origin}
+        let expression := match context with
+          | some target => if adapt && target != type then
+              {type := target, term := .convert target expression, staticness, origin} else expression
+          | none => expression
+        let mut selected := expression
+        for indices in selections do
+          selected ← resolveArray point selected indices origin
+        successes := successes ++ [(← expectType point tree expected selected, ← get)]
+      catch failure => errors := errors ++ failure
   set baseline
   match successes with
   | [(expr, state)] => set state; return expr
@@ -1155,6 +1320,20 @@ private partial def resolveApplied (point : Names.Point) (tree : CST.Tree) (expe
   let candidates ← try pure (some (← resolvedNames point head)) catch _ => set saved; pure none
   let actuals := View.children .association (← View.required origin.source .associationList tree)
   if candidates.isNone then
+    -- For f(3)(1), resolving f(3) alone can discard the information that
+    -- its result must itself be an array. Keep all trailing index lists.
+    let mut root := head
+    let mut lists := [actuals]
+    for _ in [:tree.tokens.length] do
+      let some inner := View.child? .appliedName root | break
+      let args ← View.required origin.source .associationList inner
+      lists := View.children .association args :: lists
+      root := .node .name (inner.children.filter (·.kind? != some .associationList))
+    if let firstArgs :: later@(_ :: _) := lists then
+      let ids ← try resolvedNames point root catch _ => set saved; pure []
+      let library ← lib
+      if !ids.isEmpty && ids.all (fun id => library.names.declarations[id.index]!.kind == .function_) then
+        return ← applyCandidates point tree ids firstArgs expected origin later
     let value ← resolveExpr point head
     return ← resolveArray point value actuals origin
   let candidates := candidates.getD []
@@ -1184,9 +1363,9 @@ private partial def resolveApplied (point : Names.Point) (tree : CST.Tree) (expe
 
 private partial def resolveArray (point : Names.Point) (array : Expr) (actuals : List CST.Tree) (origin : Origin) : AnalyzeM Expr := do
   let .array indices element ← shape array.type | fail origin .typeMismatch "indexed object is not an array"
-  if actuals.length == 1 && !(actuals[0]!.find .range).isEmpty then
+  if actuals.length == 1 && (View.child? .range actuals[0]!).isSome then
     if indices.length != 1 then fail origin .typeMismatch "slice requires a one-dimensional array"
-    let range ← resolveRange point (actuals[0]!.find .range).head! (some (← subtype indices[0]!).base)
+    let range ← resolveRange point (View.child? .range actuals[0]!).get! (some (← subtype indices[0]!).base)
     let sid ← addSubtype {base := array.type, constraint := .array [some range], resolution := (← subtype (array.subtype.getD (← first array.type))).resolution}
     return {type := array.type, subtype := some sid, term := .slice array range, staticness := array.staticness, origin}
   if actuals.length != indices.length then fail origin .typeMismatch "wrong number of array indices"
@@ -1654,7 +1833,7 @@ private def checkAttributes : AnalyzeM Unit := do
 
 private def bootstrap (index : Units.Index) : Result Library := do
   let mut library ← bootstrapStandard index
-  if let some link := index.packageLinks[0]? then
+  if let some link := index.packageLinks.find? (!·.specialized) then
     let d ← index.names.getDeclaration link.declaration
     errorAt d.origin .unsupported "generic package specialization is pending"
   let names := index.names
@@ -1679,6 +1858,30 @@ private def checkRegion (kind : Names.ScopeKind) (d : Names.Declaration) : Resul
   if [.signal, .component].contains d.kind && [.process_, .subprogram].contains kind then
     errorAt d.origin .typeMismatch "a process or subprogram cannot declare signals or components"
 
+/-- Compare the two sets of bindings for an interface package with an explicit
+map or the default map. Equal spellings alone cannot establish identity. -/
+private def checkGenericMaps : AnalyzeM Unit := do
+  let library ← lib
+  for (required, supplied) in library.index.genericChecks do
+    let d ← declaration required
+    let other ← declaration supplied
+    if d.kind == .package_ && d.memberScope == other.memberScope then continue
+    let matchesMap ← match ← resolveDecl required, ← resolveDecl supplied with
+      | .subtype a, .subtype b => do
+        let left ← subtype a
+        let right ← subtype b
+        pure (left.base == right.base && left.constraint == right.constraint)
+      | .alias_ a, .alias_ b => pure (a == b)
+      | .object a, .object b => do
+        let some x := a.initial.bind (staticValue library)
+          | fail d.origin .unsupported "nonstatic package generic constraint"
+        let some y := b.initial.bind (staticValue library)
+          | fail other.origin .unsupported "nonstatic package generic actual"
+        pure (x == y)
+      | _, _ => pure false
+    unless matchesMap do
+      fail other.origin .typeMismatch "actual does not match the interface package generic map"
+
 /-- Resolve source declarations, subtype constraints, object initializers and
 subprogram profiles without instantiation. Statement bodies remain pending. -/
 def analyzeIndex (index : Units.Index) : Result Library := do
@@ -1695,6 +1898,7 @@ def analyzeIndex (index : Units.Index) : Result Library := do
           .alias_, .overloadAlias].contains d.kind then
         let _ ← resolveDecl ⟨id⟩
         pure ()
+    checkGenericMaps
     checkAttributes
   let (_, state) ← action.run {library, resolved := preResolved}
   validateLibrary state.library

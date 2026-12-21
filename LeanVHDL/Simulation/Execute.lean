@@ -39,7 +39,7 @@ private inductive Outcome where
   /-- The next activation resumes after the wait. -/
   | suspended (process : ProcessState) (pending : Pending)
   /-- The caller continues evaluating its expression in the same delta. -/
-  | returned (value : Operand)
+  | returned (value : Operand) (locals : Locals)
 
 /-- STRING elements use the predefined CHARACTER enumeration positions. -/
 private def messageText (value : Value) (origin : Origin) : Result String := do
@@ -96,6 +96,7 @@ private def execute (process : ProcessState) (snapshot : Snapshot) (scheduled : 
   let mut locals := process.locals
   let mut pending := scheduled
   for _ in [: (← get).remaining + 1] do
+    locals ← flushLocals locals
     if rest.isEmpty then
       if isFunction then
         errorAt process.origin .missingReturn "function completed without returning a value"
@@ -136,6 +137,7 @@ private def execute (process : ProcessState) (snapshot : Snapshot) (scheduled : 
     | .suspend sensitivity condition duration =>
       if isFunction then errorAt process.origin .invalidCore "function attempted to suspend"
       let wakeAt ← duration.mapM fun read => do return now + (← read snapshot locals)
+      locals ← flushLocals locals
       return .suspended {process with rest, locals, sensitivity, condition, wakeAt} pending
     | .forLoop scope id bounds body =>
       let range ← bounds snapshot locals
@@ -161,13 +163,19 @@ private def execute (process : ProcessState) (snapshot : Snapshot) (scheduled : 
           | .endLoop id .. => id != scope
           | _ => true)
           | errorAt process.origin .invalidCore "missing loop continuation"
-        locals := leave locals size
+        locals := leave (← flushLocals locals) size
         rest := if again then next ++ after else after
-    | .call enter body =>
+    | .call owner enter code =>
+      if (rest.countP fun inst => inst matches .endCall ..) ≥ 256 then
+        errorAt process.origin .executionLimit "procedure call depth exceeded"
+      let some body := code.orElse fun _ => rest.findSome? fun
+          | .endCall _ _ active body => if active == owner then some body else none
+          | _ => none
+        | errorAt process.origin .invalidCore "no enclosing recursive procedure frame"
       let (frame, outputs) ← enter snapshot locals
-      rest := body ++ (.endCall locals.length outputs :: rest)
+      rest := body ++ (.endCall locals.length outputs owner body :: rest)
       locals := frame
-    | .endCall size outputs =>
+    | .endCall size outputs _ _ =>
       let mut caller := leave locals size
       for (id, write) in outputs do
         let some value := locals.lookup id
@@ -179,15 +187,26 @@ private def execute (process : ProcessState) (snapshot : Snapshot) (scheduled : 
         | .endCall .. => false
         | _ => true
       if rest.isEmpty then errorAt process.origin .invalidCore "missing procedure continuation"
-    | .return_ (some read) => return .returned (← read snapshot locals)
+    | .return_ (some read) =>
+      let value ← read snapshot locals
+      return .returned value (← flushLocals locals)
   errorAt process.origin .executionLimit s!"instruction limit reached at {now} fs"
 
-/-- Execute a pure function in its own local frame with the caller's remaining budget. -/
+/-- Give each invocation its own parameters and local declarations. Discard
+those on return, retaining writes to captured variables in the caller. -/
 def runFunction (enter : EnterFrame) (body : List Instruction) (origin : Origin) : ReadOperand :=
   fun snapshot caller => do
+    let depth := (← get).depth
+    if depth ≥ 64 then errorAt origin .executionLimit "function call depth exceeded"
+    modify fun state => {state with depth := depth + 1}
+    let original := caller
+    let caller ← flushLocals caller
     let (locals, _) ← enter snapshot caller
-    let .returned value ← execute {origin, body, rest := body, locals} snapshot {} true
+    let .returned value final ← execute {origin, body, rest := body, locals} snapshot {} true
       | errorAt origin .invalidCore "function suspended without returning"
+    let enclosing := leave final caller.length
+    let changed := (original.zip enclosing).any fun (old, new) => old.2.value != new.2.value
+    modify fun state => {state with depth, effects := if changed then some enclosing else none}
     return value
 
 /-- Run one process activation. A zero timeout suspends until the next delta. -/

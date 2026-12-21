@@ -7,6 +7,7 @@ Authors: LeanVHDL Contributors
 import LeanVHDLTest.Differential.Numeric
 import LeanVHDLTest.Simulation.Aggregates
 import LeanVHDLTest.Simulation.Arrays
+import LeanVHDLTest.Simulation.Generics
 import LeanVHDLTest.Simulation.Records
 import LeanVHDLTest.Simulation.Signals
 import LeanVHDLTest.Standard.Conformance
@@ -247,12 +248,14 @@ private def arrays (version : String) : IO Unit := do
         else throw (IO.userError (describe result))
   IO.println s!"Checked {ArrayTests.cases.length} local array simulations."
 
-/-- Recognize the two LLVM translation failures recorded in the ledger.
+/-- Recognize the LLVM translation failures recorded in the ledger.
 A successful compilation must still execute the entire bench. -/
 private def targetFailure (version label : String) (analysis : IO.Process.Output) : Bool :=
   let log := analysis.stdout ++ analysis.stderr
   version.startsWith "GHDL 6.0.0 " && analysis.exitCode == 1 &&
     log.contains "GHDL Bug occurred" && log.contains "ghdl1-llvm" && match label with
+    | "nested" => log.contains "CONSTRAINT_ERROR : trans-chap8.adb:3461 access check failed"
+    | "genericentity" => log.contains "CONSTRAINT_ERROR : trans-chap9.adb:2312 access check failed"
     | "named-target" => log.contains "translate_variable_array_aggr: cannot handle IIR_KIND_CHOICE_BY_EXPRESSION"
     | "slice-target" | "overlap" => log.contains "CONSTRAINT_ERROR : trans-chap3.adb:1191 access check failed"
     | _ => false
@@ -264,6 +267,21 @@ private def composites (version : String) (cases : List Composite.Case) : IO Uni
     withDesign test.label test.source fun dir => do
       Composite.check test
       let analysis ← analyze dir
+      if version.startsWith "GHDL 6.0.0 " && analysis.exitCode == 1 then
+        if ["constrained", "badmap"].contains test.label &&
+            analysis.stderr.contains "GHDL Bug occurred" &&
+            analysis.stderr.contains "TYPES.INTERNAL_ERROR : vhdl-sem_assocs.adb:1651" then
+          IO.println s!"GHDL cannot check the explicit interface package map in {test.label}."
+          return
+        if test.label == "defaultmap" && !analysis.stderr.contains "GHDL Bug occurred" &&
+            analysis.stderr.contains "unexpected token 'default' in a primary" then
+          IO.println "GHDL parses default as a primary in an interface package map."
+          return
+      if test.label == "deferred" && version.startsWith "GHDL 6.0.0 " &&
+          analysis.exitCode == 1 && !analysis.stderr.contains "GHDL Bug occurred" &&
+          analysis.stderr.contains "full constant declaration must appear in package body" then
+        IO.println "GHDL rejects the full declaration in a nested package body."
+        return
       if test.label == "parts-port" && version.startsWith "GHDL 6.0.0 " &&
           analysis.exitCode == 1 && analysis.stderr.contains "unexpected token 'inertial'" &&
           !analysis.stderr.contains "GHDL Bug occurred" then
@@ -298,14 +316,15 @@ private def composites (version : String) (cases : List Composite.Case) : IO Uni
         unless result.exitCode == 0 && lines.length == 1 &&
             lines.all (·.endsWith "(report note): completed") do
           throw (IO.userError (describe result))
-  IO.println s!"Checked {cases.length} composite cases."
+  IO.println s!"Checked {cases.length} composite and subprogram cases."
 
 /-- Compare the small regressions, controls on both sides of expiry and the
 full operand sweeps. The native expectations must hold before allowing an exception. -/
 def run (version : String) : IO Unit := do
   Conformance.run
   arrays version
-  composites version (RecordTests.cases ++ AggregateTests.cases ++ SignalTests.cases)
+  composites version (RecordTests.cases ++ AggregateTests.cases ++ SignalTests.cases ++
+    GenericTests.cases)
   booleanPrefix version
   Numeric.compareBench version "conditions" LeanVHDLTest.Upstream.Semantics.conditions
     (rowCount := some 1)

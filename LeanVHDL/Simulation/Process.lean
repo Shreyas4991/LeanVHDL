@@ -159,6 +159,25 @@ private def caseChoice (ctx : Context) (choice : Choice) : Result (Value → Boo
       if bounds.direction == .to then left ≤ n && n ≤ right else right ≤ n && n ≤ left
   | .field _ => errorAt {} .invalidCore "record field used as a case choice"
 
+/-- Compile a nonrecursive call once. At a back edge capture the lexical
+environment and delay compilation until the branch is actually taken.
+Recursive calls share the implicit signals already allocated at the site. -/
+private def prepareCall (ctx : Context) (id : DeclId)
+    (build : Unit → Compile (EnterFrame × List Instruction)) :
+    Compile (Unit → Result (EnterFrame × List Instruction)) := do
+  let behavior := ctx.kernel.design.program.behavior
+  if let some body := behavior.bodyFor? id then
+    if let .subprogram owner := body.owner then
+      if ctx.calls.contains owner then
+        let signals ← get
+        return fun _ => do
+          let (call, updated) ← (build ()).run signals
+          if updated.size != signals.size then
+            errorAt body.origin .unsupported "recursive call requires a new implicit signal"
+          return call
+  let call ← build ()
+  return fun _ => pure call
+
 /-- Compile statement sequences without unrolling loops or evaluating actuals early. -/
 private def statements (compile : CompileOperand) (ctx : Context) :
     Nat → List Behavior.Statement → Compile (List Instruction)
@@ -178,7 +197,7 @@ private def statements (compile : CompileOperand) (ctx : Context) :
         code := code.push (.store fun snapshot locals => do
           let writes ← dest.mapM (· snapshot locals)
           let parts ← distribute ctx.kernel.design.program.behavior.library target (← rhs snapshot locals)
-          let mut next := locals
+          let mut next ← flushLocals locals
           for write in writes, part in parts do next ← write part next
           return next)
       | .assert_ condition message severity =>
@@ -237,8 +256,11 @@ private def statements (compile : CompileOperand) (ctx : Context) :
           code := code.push (.terminate action status stmt.origin)
           continue
         let sub ← subprogram compile ctx id args stmt.origin
-        let block ← statements compile sub.context fuel sub.body.statements
-        code := code.push (.call sub.enter block)
+        let .subprogram owner := sub.body.owner
+          | errorAt stmt.origin .invalidCore "procedure has no body owner"
+        let block ← if ctx.calls.contains owner then pure none
+          else some <$> statements compile sub.context fuel sub.body.statements
+        code := code.push (.call owner sub.enter block)
       | _ => errorAt stmt.origin .unsupported "unsupported sequential statement during simulation"
     return code.toList
 
@@ -432,20 +454,20 @@ private def expression (ctx : Context) : Nat → Expr → Compile ReadOperand
     | .reference id =>
       if (ctx.objects.lookup id).isSome || ctx.loopParameters.contains id then
         return fun _ locals => do
-          let some value := locals.lookup id | errorAt e.origin .invalidCore "unbound local object"
+          let some value := (← currentLocals locals).lookup id | errorAt e.origin .invalidCore "unbound local object"
           return value
     | .aggregate items => return ← aggregate compile ctx e items
     | .call (.declaration id) arguments =>
       if let .callable signature ← Behavior.binding library id then
         if signature.primitive.isNone && !nativeProcedure library id &&
             (textIOName? library id).isNone && !isNow library id then
-          unless signature.pure_ do
-            errorAt e.origin .unsupported "impure function calls require side-effect handling"
-          let sub ← subprogram compile ctx id arguments e.origin
-          let code ← statements compile sub.context 1024 sub.body.statements
+          let prepare ← prepareCall ctx id fun _ => do
+            let sub ← subprogram compile ctx id arguments e.origin
+            return (sub.enter, ← statements compile sub.context 1024 sub.body.statements)
           let result ← Concurrent.specialize design ctx.owner sid
           return fun snapshot locals => do
-            let obj ← runFunction sub.enter code sub.body.origin snapshot locals
+            let (enter, code) ← prepare ()
+            let obj ← runFunction enter code e.origin snapshot locals
             let concrete ← withBounds result obj.indices e.origin
             checkValue ctx concrete e.origin obj.value
             return {obj with indices := concrete.indices}
@@ -534,6 +556,8 @@ private def readSet (ctx : Context) : Nat → List Behavior.Statement → Compil
           ids := (← reads args) ++ ids
           continue
         let sub ← subprogram (fun c => expression c 1024) ctx id args stmt.origin
+        if let .subprogram owner := sub.body.owner then
+          if ctx.calls.contains owner then continue
         let init := sub.initializers.flatMap (Concurrent.expressionSignals library 1024)
         ids := (← sensitivity sub.context init) ++
           (← readSet sub.context fuel sub.body.statements) ++ ids

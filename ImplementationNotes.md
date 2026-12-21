@@ -257,7 +257,7 @@ def busTrace := LeanVHDL.trace bench (imports := [transceiver])
 
 The simulator supports scalar, array and record signals, dynamic indices
 and slices, direct ports including `inout`, delayed
-assignments, loops and nonrecursive procedures. IEEE `std_logic` and
+assignments, loops and procedures that can suspend. IEEE `std_logic` and
 `std_logic_vector` resolve competing drivers per element. A driver can put
 `Z` on a line to release it. Unresolved signals reject multiple sources.
 
@@ -267,11 +267,46 @@ explicit `on` list. A failed condition leaves the original timeout in place.
 Signal history includes `'event`, `'active`, `'last_value`, `'last_event`,
 `'last_active` and the current process's `'driving_value`.
 
-The simulator also executes process variables, ordinary `case` statements,
-nonrecursive procedures and nonrecursive pure functions. Signal
-parameters and explicit sensitivity lists require static names.
-Impure function calls, recursive calls and guarded disconnections
-remain unsupported in simulation.
+### Generics and subprograms
+
+Open the [generic operator bench](LeanVHDLTest/Examples/LeanFiles/GenericOperator/Bench.lean)
+to inspect two instances of one package. The count changes at 5 and 15 ns.
+The bit changes at 10 and 20 ns. Each instance selects a different operator
+from its own argument types. The [pipeline](CompilationPipeline.md#specialize-a-generic-declaration)
+explains where the compiler resolves the names.
+
+The [native and comparison fixtures](LeanVHDLTest/Simulation/Generics.lean)
+cover generic packages and subprograms, direct entity specialization,
+deferred constants, indexed function results, individual associations,
+converted ports and recursive calls. Run `lake test` for the native suite
+and `lake exe ghdl_tests` for the optional comparison. The
+[decision table](VHDL2008StandardVsGHDL.md#generic-instances-and-package-bodies)
+lists cases for which GHDL cannot supply a simulation result.
+
+Functions can read signals and impure functions can update captured
+process variables. Procedure calls can suspend and resume through
+recursive frames. The interpreter limits function depth to 64 and
+procedure depth to 256. Elaboration also limits function depth to 64.
+Exceeding a depth limit gives an execution diagnostic. Signal parameters
+and explicit sensitivity lists require static names.
+
+The following boundaries still apply.
+
+- Nonobject entity generics require direct instantiation. Component
+  binding and top-level CLI overrides for these generics remain open.
+  The quoted catalog retains unbound templates for inspection.
+- Explicit signatures selecting overloaded generic templates and
+  nonstatic value comparisons for constrained package maps remain open.
+  Full checking of unused templates and shared storage for package
+  signals are also pending.
+- Individual associations cover record fields and single array indices
+  for value and variable parameters. Nested and multidimensional paths,
+  individual signal parameters and converted procedure outputs need
+  further work. Port conversions currently cover pure functions on
+  whole output and bidirectional signals.
+- Function calls cannot suspend or schedule signal assignments. Recursive
+  functions requiring new implicit signals are unsupported. Guarded
+  disconnections remain open.
 
 ### IEEE logic and custom resolution
 
@@ -1009,8 +1044,9 @@ lake exe ghdl_tests
 
 The `audit` command runs 17 [array simulations](LeanVHDLTest/Simulation/Arrays.lean),
 24 [record cases](LeanVHDLTest/Simulation/Records.lean), 32 [aggregate cases](LeanVHDLTest/Simulation/Aggregates.lean)
-and 17 [signal cases](LeanVHDLTest/Simulation/Signals.lean). The
-[comparison rules](LeanVHDLTest/Differential/README.md#composite-comparison-rules)
+17 [signal cases](LeanVHDLTest/Simulation/Signals.lean) and
+28 [generic and subprogram cases](LeanVHDLTest/Simulation/Generics.lean). The
+[comparison rules](LeanVHDLTest/Differential/README.md#composite-and-subprogram-comparison-rules)
 distinguish expected errors from GHDL failures. Use
 `lake exe ghdl_tests timed --filter "lane selector"` to compare all 14
 waveforms in that example.

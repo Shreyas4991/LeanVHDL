@@ -113,9 +113,41 @@ structure PackageLink where
   declaration : DeclId
   /-- Generic package declaration selected by the name following `new`. -/
   template : DeclId
+  /-- True once this instance has its own declarations or a bound package view. -/
+  specialized : Bool := false
   deriving Repr, BEq, Inhabited
 
+/-- Syntax supplied for one generic, with visibility fixed at its point of association. -/
+structure GenericActual where
+  /-- The formal declaration in a fresh instance scope. -/
+  declaration : DeclId
+  /-- Caller visibility for explicit arguments, template visibility for defaults. -/
+  point : Names.Point
+  /-- Expression or name to check against the formal. -/
+  tree : CST.Tree
+  deriving Repr, Inhabited
+
+/-- A direct instantiation whose nonobject generics require fresh type identities. -/
+structure EntityBinding where
+  /-- Caller region, distinguishing repeated elaborations of the same syntax. -/
+  scope : ScopeId
+  /-- Instantiation node in the caller's concurrent statements. -/
+  tree : CST.Tree
+  /-- Private entity declaration with its own ports and architecture scopes. -/
+  entity : DeclId
+  /-- Only object associations remain for ordinary elaboration. -/
+  objectMap : CST.Tree
+  deriving Repr, Inhabited
+
 structure Index where
+  /-- Specialized entities keyed by the direct instantiation site. -/
+  entityBindings : Array EntityBinding := #[]
+  /-- Unspecialized entities cannot be selected as executable roots. -/
+  templates : List DeclId := []
+  /-- Instance bindings, keyed by fresh declaration identities. -/
+  actuals : Array GenericActual := #[]
+  /-- Pairs of required and supplied generics for constrained package formals. -/
+  genericChecks : Array (DeclId × DeclId) := #[]
   sources : Array SourceFile
   names : Names.Environment
   libraries : Array Library := #[]
@@ -143,7 +175,7 @@ inductive AnalysisTask where
 def Index.pending (index : Index) : List AnalysisTask :=
   (index.names.declarations.toList.zipIdx.filterMap fun (decl, id) =>
     if decl.signature == .pending then some (.overloadProfile ⟨id⟩) else none) ++
-  (index.packageLinks.toList.map AnalysisTask.specializePackage) ++
+  ((index.packageLinks.toList.filter (!·.specialized)).map AnalysisTask.specializePackage) ++
   (List.range index.units.size).map (fun id => .unitBody ⟨id⟩)
 
 private def require (condition : Bool) (message : String) : Result Unit :=
@@ -210,16 +242,29 @@ def Index.validate (index : Index) : Result Unit := do
       require (unit.dependencies.contains primary) "missing primary dependency"
     available := unit.declaration :: available
   for link in index.packageLinks do
+    let separate := index.units.any (·.declaration == link.template)
     require (index.units.any fun u => u.declaration == link.owner &&
-      u.dependencies.contains link.template) "missing generic package dependency"
-    require (index.units.any fun u => u.declaration == link.template && u.kind == .package_ &&
-      u.tree.children.any (·.kind? == some .genericClause)) "invalid generic package template"
+      (!separate || u.dependencies.contains link.template)) "missing generic package dependency"
+    require (index.declarations.any fun site => site.declaration == link.template &&
+      site.tree.kind? == some .packageDecl &&
+      site.tree.children.any (·.kind? == some .genericClause)) "invalid generic package template"
     let instanceDecl ← index.names.getDeclaration link.declaration
     require (instanceDecl.kind == .package_ && instanceDecl.memberScope.isSome)
       "invalid generic package declaration"
-    let kind := if link.owner == link.declaration then CST.Kind.packageInstantiation else .interfacePackage
     require (index.declarations.any fun site => site.declaration == link.declaration &&
-      site.tree.kind? == some kind) "missing package map source"
+      [some .packageInstantiation, some .interfacePackage].contains site.tree.kind?)
+      "missing package map source"
+  for binding in index.entityBindings do
+    discard (getScope binding.scope)
+    require (index.units.any fun u => u.kind == .entity && u.declaration == binding.entity)
+      "missing specialized entity"
+  for (required, supplied) in index.genericChecks do
+    require (index.actuals.any (·.declaration == required) &&
+      index.actuals.any (·.declaration == supplied)) "unbound interface package generic"
+  for actual in index.actuals do
+    discard (index.names.getDeclaration actual.declaration)
+    discard (getScope actual.point.scope)
+    require (actual.point.before ≤ index.names.nextOrdinal) "invalid generic visibility point"
   for site in index.declarations do
     let declaration ← index.names.getDeclaration site.declaration
     if site.tree.kind? == some .packageInstantiation || site.tree.kind? == some .interfacePackage then

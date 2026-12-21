@@ -38,7 +38,7 @@ structure Context where
   objects : List (DeclId × Concurrent.SubtypeInstance) := []
   /-- Sequential loop parameters, distinct from elaborated generate parameters. -/
   loopParameters : List DeclId := []
-  /-- Active subprogram declarations, used to reject recursive expansion. -/
+  /-- Active subprogram declarations, used to defer recursive calls. -/
   calls : List DeclId := []
 
 /-- Parameter association can insert a subtype check around an actual.
@@ -300,7 +300,9 @@ def variableTarget (read : CompileRead) (ctx : Context) (e : Expr) : Compile Tar
       let some old := current.lookup id | errorAt e.origin .invalidCore "unbound variable"
       let value ← SelectionStep.update e.origin replacement path old.value
       checkValue ctx {subtype with indices := old.indices} e.origin value
-      return current.map fun (key, previous) => (key, if key == id then {previous with value} else previous)
+      -- A recursive caller can have the same declaration ID in an older frame.
+      return current.modify (current.findIdx (·.1 == id)) fun (key, previous) =>
+        (key, {previous with value})
 
 /-- Values of process variables are computed once when their instance is elaborated. -/
 def processLocals (ctx : Context) : Result (Context × Locals) := do
@@ -346,8 +348,6 @@ def subprogram (compile : CompileOperand) (ctx : Context) (id : DeclId) (args : 
   let some body := design.program.behavior.bodyFor? id
     | errorAt origin .unsupported "subprogram body is unavailable during simulation"
   let .subprogram owner := body.owner | errorAt origin .invalidCore "expected a subprogram body"
-  if ctx.calls.contains owner then
-    errorAt origin .unsupported "recursive subprogram calls are not supported"
   let .callable signature ← Behavior.binding library owner
     | errorAt origin .invalidCore "missing subprogram signature"
   unless signature.parameters.length == args.length do
@@ -368,13 +368,24 @@ def subprogram (compile : CompileOperand) (ctx : Context) (id : DeclId) (args : 
       errorAt origin .unsupported "expected a constant, signal or variable parameter"
     let subtype ← Concurrent.specialize design ctx.owner formal.subtype
     let input ← if formal.mode == .out then do
-        let actualBounds ← targetIndices read ctx (actualName actual)
+        let actualBounds ← if actual.term matches .aggregate _ then
+            pure (fun _ _ => pure subtype.indices)
+          else targetIndices read ctx (actualName actual)
         pure fun snapshot locals => do
           let concrete ← withBounds subtype (← actualBounds snapshot locals) origin
           let load ← defaultRead ctx concrete origin
           return ({value := ← load snapshot locals, indices := concrete.indices} : Operand)
       else compile ctx actual
     let output ← if formal.mode == .in_ then pure none
+      else if actual.term matches .aggregate _ then do
+        let targets ← (Behavior.destinations actual).mapM (variableTarget read ctx)
+        pure (some fun snapshot locals => do
+          let writers ← targets.mapM (· snapshot locals)
+          return fun value caller => do
+            let parts ← distribute library actual value
+            let mut updated := caller
+            for write in writers, part in parts do updated ← write part updated
+            return updated)
       else some <$> variableTarget read ctx actual
     parameters := parameters.push (key, subtype, input, output)
     nested := {nested with objects := (key, subtype) :: nested.objects}
@@ -414,7 +425,7 @@ def subprogram (compile : CompileOperand) (ctx : Context) (id : DeclId) (args : 
       let concrete ← withBounds subtype value.indices site
       checkValue ctx concrete site value.value
       locals := (key, {value with indices := concrete.indices}) :: locals
-    return (locals, outputs.reverse)
+    return (← flushLocals locals, outputs.reverse)
   return {context := nested, enter, body, initializers}
 
 end LeanVHDL.Simulation.Compiler

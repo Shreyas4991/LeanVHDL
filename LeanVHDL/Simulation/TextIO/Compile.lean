@@ -49,7 +49,7 @@ private def transfer (read : CompileRead) (ctx : Context) (name : String) (file 
       if record.toList.any (fun c => c.toNat > 255 || c == '\n' || c == '\r') then
         errorAt origin .invalidLiteral "expected one record of VHDL CHARACTER values"
       modify fun state => {state with streams.remaining := tail}
-      return ← write (characters record) locals
+      return ← write (characters record) (← flushLocals locals)
     let record ← lineText (← load snapshot locals) origin
     -- TEE writes both payloads before either newline. Here the two
     -- destinations are the same stream, so the second record is empty.
@@ -59,7 +59,7 @@ private def transfer (read : CompileRead) (ctx : Context) (name : String) (file 
       pure ((streams.written.push (record ++ record)).push "")
     else pure (streams.written.push record)
     modify fun state => {state with streams.written := written}
-    liftM <| write (characters "") locals
+    liftM <| write (characters "") (← flushLocals locals)
 
 /-- Append a field after checking the space left in this LINE. -/
 private def appendField (read : CompileRead) (ctx : Context) (name : String)
@@ -77,7 +77,7 @@ private def appendField (read : CompileRead) (ctx : Context) (name : String)
     let limit := (← get).streams.maxLength - text.length
     let raw ← formatField name value.type data extra limit origin
     let formatted ← justify raw side width limit origin
-    liftM <| write (characters (text ++ formatted)) locals
+    liftM <| write (characters (text ++ formatted)) (← flushLocals locals)
 
 /-- READ takes VALUE in mode OUT. As for an ordinary procedure, initialize
 the formal from its own subtype. Only array bounds come from the actual. -/
@@ -107,6 +107,7 @@ private def consumeField (read : CompileRead) (ctx : Context) (name : String)
     let setValue ← valueTarget snapshot locals
     let setStatus ← statusTarget.mapM (· snapshot locals)
     let text ← lineText (← load snapshot locals) origin
+    let locals ← flushLocals locals
     if value.type == Builtin.logic || Builtin.logicArray value.type then
       let (data, rest) := readLogic name initial text (value.type == Builtin.signed)
       let locals ← setValue (data.getD initial) locals

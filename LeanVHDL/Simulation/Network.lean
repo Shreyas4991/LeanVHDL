@@ -86,6 +86,16 @@ private def connect (kernel : Kernel) : Result Kernel := do
       routes := routes.modify formal fun r => {r with input := some actual}
     if port.mode != .in_ then
       routes := routes.modify actual fun r => {r with outputs := formal :: r.outputs}
+  for connection in design.converted do
+    let some last := (← Concurrent.objectLeaves design connection.actual).getLast?
+      | errorAt {} .unsupported "null signal in port conversion"
+    routes := routes.modify (kernel.slot last) fun route =>
+      {route with outward := connection :: route.outward}
+    if connection.conversion.inward.isSome then
+      let some first := (← Concurrent.objectLeaves design connection.formal).head?
+        | errorAt {} .unsupported "null formal in reverse port conversion"
+      routes := routes.modify (kernel.slot first) fun route =>
+        {route with inward := some connection}
   return {kernel with routes}
 
 /-- Allocate one slot per scalar leaf. An implicit input assignment starts at
@@ -164,24 +174,46 @@ structure Update where
   active : Bool := false
   deriving Inhabited
 
+/-- Reassemble one driving or effective value, evaluate the conversion once,
+then distribute its result to the destination leaves in declaration order. -/
+private def convertPort (kernel : Kernel) (updates : Array Update) (owner : InstanceId)
+    (source target : ObjectId) (expression : Semantic.Expr) : Result (List Update) := do
+  let design := kernel.design
+  let domain := design.objects[source.index]!.subtype
+  let result := design.objects[target.index]!.subtype
+  let inputs := (← Concurrent.objectLeaves design source).map (updates[kernel.slot ·]!)
+  let value ← selectionValue (some domain) (inputs.map (·.value)) expression.origin
+  let term ← match expression.term with
+    | .call callee [arg] => pure (Semantic.Term.call callee [{arg with term := .literal value}])
+    | .convert type arg => pure (.convert type {arg with term := .literal value})
+    | _ => errorAt expression.origin .invalidCore "expected a unary port conversion"
+  let output ← Concurrent.evaluate design owner {expression with term}
+  unless Concurrent.valueInSubtype design.program.behavior.library 1024 result output do
+    errorAt expression.origin .typeMismatch "converted port value violates destination subtype"
+  let active := inputs.any (·.active)
+  return (← Concurrent.flattenValue design.limits.maxDepth result output).map fun v =>
+    {value := v, active}
+
 /-- Reverse the scalar distribution for a whole-composite resolver.
 Driver discovery orders each leaf by process and connection binding
 orders outputs by child. Each column therefore denotes one source. -/
 private def resolveGroup (kernel : Kernel) (drivers : Array Value) (active : Std.TreeSet Nat)
-    (updates : Array Update) (start width : Nat) (subtype : Concurrent.SubtypeInstance)
+    (updates : Array Update) (extra : Array (List Update)) (start width : Nat) (subtype : Concurrent.SubtypeInstance)
     (resolve : List Value → Result Value) : Result (Array Update) := do
   let first := kernel.routes[start]!
-  let count := first.drivers.length + first.outputs.length
+  let count := first.drivers.length + first.outputs.length + (extra[start]?.getD []).length
   if count == 0 then return updates
   let mut columns := Array.replicate count []
   let mut touched := false
   for i in [start:start + width] do
     let route := kernel.routes[i]!
-    let sources := route.drivers.map (drivers[·]!) ++ route.outputs.map (updates[·]!.value)
+    let converted := extra[i]?.getD []
+    let sources := route.drivers.map (drivers[·]!) ++ route.outputs.map (updates[·]!.value) ++
+      converted.map (·.value)
     unless sources.length == count do errorAt {} .invalidDriver "incomplete composite source"
     for source in sources, j in [:count] do
       columns := columns.modify j (source :: ·)
-    touched := touched || route.drivers.any active.contains || route.outputs.any (updates[·]!.active)
+    touched := touched || route.drivers.any active.contains || route.outputs.any (updates[·]!.active) || converted.any (·.active)
   let inputs ← columns.toList.mapM fun values => selectionValue (some subtype) values.reverse {}
   let leaves ← Concurrent.flattenValue 1024 subtype (← resolve inputs)
   let mut result := updates
@@ -194,25 +226,38 @@ excluded multiple sources on unresolved leaves. The IEEE resolver preserves a si
 def Kernel.propagate (kernel : Kernel) (drivers : Array Value) (active : Std.TreeSet Nat) :
     Result (Array Update) := do
   let mut updates : Array Update := kernel.routes.map fun r => {value := r.initial}
+  let mut extra : Array (List Update) :=
+    if kernel.design.converted.isEmpty then #[] else Array.replicate kernel.routes.size []
   let mut stop := kernel.routes.size
   for n in [:kernel.routes.size] do
     let i := kernel.routes.size - 1 - n
     if i ≥ stop then continue
     let route := kernel.routes[i]!
+    for c in route.outward do
+      let values ← convertPort kernel updates c.caller c.formal c.actual c.conversion.outward
+      for value in values, j in [kernel.offsets[c.actual.index]!:i+1] do
+        extra := extra.modify j (value :: ·)
     if let some (subtype, width) := route.group then
       let some resolve := route.resolve | errorAt {} .invalidCore "missing composite resolver"
       stop := i + 1 - width
-      updates ← resolveGroup kernel drivers active updates stop width subtype resolve
+      updates ← resolveGroup kernel drivers active updates extra stop width subtype resolve
       continue
-    let sources := route.drivers.map (drivers[·]!) ++ route.outputs.map (updates[·]!.value)
+    let converted := extra[i]?.getD []
+    let sources := route.drivers.map (drivers[·]!) ++ route.outputs.map (updates[·]!.value) ++
+      converted.map (·.value)
     let value ← match sources, route.resolve with
       | [], _ => pure route.initial
       | _, some resolve => resolve sources
       | [single], none => pure single
       | _, none => errorAt {} .invalidDriver "multiple sources on an unresolved signal"
-    let touched := route.drivers.any active.contains || route.outputs.any (updates[·]!.active)
+    let touched := route.drivers.any active.contains || route.outputs.any (updates[·]!.active) || converted.any (·.active)
     updates := updates.set! i {value, active := touched}
   for route in kernel.routes, i in [:kernel.routes.size] do
+    if let some c := route.inward then
+      let some expression := c.conversion.inward | errorAt {} .invalidCore "missing inverse conversion"
+      let values ← convertPort kernel updates c.caller c.actual c.formal expression
+      for value in values, j in [i:kernel.routes.size] do
+        updates := updates.set! j value
     if let some parent := route.input then
       updates := updates.set! i updates[parent]!
   return updates

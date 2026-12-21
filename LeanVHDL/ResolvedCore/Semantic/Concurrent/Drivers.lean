@@ -122,6 +122,9 @@ def checkDriverConflicts (design : Design) : Result Unit := do
   let mut initial : List (SignalLeaf × Sum ProcessId SignalLeaf) := design.drivers.toList.map (fun d => (d.target,.inl d.process))
   for connection in design.connections do
     if outputPort design connection.formal then initial := initial ++ [(connection.actual,.inr connection.formal)]
+  for connection in design.converted do
+    for actual in ← objectLeaves design connection.actual do
+      initial := (actual, .inr {object := connection.formal}) :: initial
   checkCompositeSources design initial
   for (target,sourceId) in initial do
     let mut leaf := target
