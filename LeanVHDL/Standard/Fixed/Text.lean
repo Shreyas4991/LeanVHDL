@@ -31,7 +31,7 @@ private def text (value : Value) : Except String String := do
   return String.ofList chars
 
 /-- Round the number of bits up to a whole number of digits. -/
-private def digits (width size : Nat) : Nat := (width + size - 1) / size
+def digits (width size : Nat) : Nat := (width + size - 1) / size
 
 /-- Fixed-point output includes at least one digit on each side of the
 point, even when the operand contains only whole or fractional bits. -/
@@ -56,7 +56,7 @@ def formatText (name : String) (signed : Bool) (w : Word) : Except String String
 
 /-- A binary digit can carry any logic level. A grouped X or Z applies
 to every represented position. -/
-private def digit (size : Nat) (c : Char) : Option (List Value) := do
+def digit (size : Nat) (c : Char) : Option (List Value) := do
   if size == 1 then return [bit (← Logic.ofChar? c)]
   if c == 'X' || c == 'Z' then return List.replicate size (bit (← Logic.ofChar? c))
   let n ← "0123456789ABCDEF".toList.idxOf? c.toUpper

@@ -227,7 +227,7 @@ private def bindProfile (id : DeclId) (signature : Callable) : AnalyzeM Unit := 
 
   let candidate := originals.find? fun other =>
     (library.names.declarations[other.index]?).any (fun old => old.name.key == d.name.key && old.kind == d.kind &&
-      old.signature == .resolved profile && old.ordinal < d.ordinal && old.completionOf.isNone)
+      old.signature == .resolved profile && !old.predefined && old.ordinal < d.ordinal && old.completionOf.isNone)
   if body && candidate.isSome then
     let original := candidate.getD id
     if let some (.callable old) := library.bindings[original.index]! then
@@ -245,7 +245,7 @@ private def bindProfile (id : DeclId) (signature : Callable) : AnalyzeM Unit := 
     modifyLibrary fun library => {library with names := {library.names with declarations := library.names.declarations.set! id.index {d with signature := .resolved profile, completionOf := some original}}}
     setBinding id (.callable {signature with completionOf := some original})
   else
-    let env ← library.names.bindProfile id profile
+    let env ← library.names.bindProfile id profile (predefined := library.index.implicitOperators.any (·.declaration == id))
     modifyLibrary fun library => {library with names := env}
     setBinding id (.callable signature)
 
@@ -314,16 +314,7 @@ private partial def visibleNames (point : Names.Point) (name : Names.Designator)
     if (← declaration id).signature == .pending then discard (resolveDecl id)
   let library ← lib
   let ids ← library.names.lookup point name
-  if ids.length < 2 then return ids
-  -- §12.4(b). Lexical hiding has already run. Among use-visible
-  -- homographs an explicit declaration hides the implicit one. For
-  -- example, NUMERIC_BIT_UNSIGNED replaces BIT_VECTOR's positional "=".
-  let implicit := fun id => library.index.implicitOperators.any (·.declaration == id)
-  let explicit := ids.filter fun id => !implicit id
-  return ids.filter fun id =>
-    !implicit id || !explicit.any fun other =>
-      Names.homographs library.names.declarations[id.index]!
-        library.names.declarations[other.index]! id other == some true
+  return library.names.preferExplicit ids
 
 /-- Apply visibility to the alias spelling first. From here on calls and references
 use the original declaration, even if its own spelling is hidden at the use site. -/
@@ -912,6 +903,24 @@ private partial def resolveObject (id : DeclId) : AnalyzeM Binding := do
       let value ← resolveExpr source.visibleAt tree (some sid)
       modify fun state => {state with defaultPoint := saved}
       return value
+  if class_ == .constant && (← lib).mathRealScope == some d.scope &&
+      (← subtype sid).base == Builtin.real then
+    -- The decimal expansions of MATH_2_PI and twice MATH_PI differ
+    -- in their final digit. Round at declaration time so principal
+    -- angles and elementary functions use the same REAL precision.
+    let some expr := initial | fail d.origin .invalidCore "missing MATH_REAL constant"
+    let some (.number x) := staticValue (← lib) expr | fail d.origin .invalidCore "invalid MATH_REAL constant"
+    let .ok rounded := Floating.realValue x | fail d.origin .invalidCore "MATH_REAL constant out of range"
+    initial := some (numberExpr Builtin.real rounded expr.origin)
+  if initial.isNone && d.name.key == "id:fphdlsynth_or_real" &&
+      (← lib).floatScopes.contains d.scope then
+    -- The native body has no separate region. Keep its one deferred
+    -- constant tied to the initializer in the embedded VHDL source.
+    let [full] := (Standard.IEEE.floatGenericPkgBody.find .constantDecl).filter fun t =>
+        t.tokens[1]?.any (·.canonical == "fphdlsynth_or_real")
+      | fail d.origin .invalidCore "missing FLOAT_GENERIC_PKG implementation flag"
+    let expr ← View.required d.origin.source .expression full
+    initial := some (← resolveExpr source.visibleAt expr (some sid))
   if class_ == .constant && initial.isNone then
     -- A deferred constant's full declaration is private to the package body.
     -- Resolve it there so that its initializer can reference private helpers.
@@ -1010,7 +1019,8 @@ private partial def resolveCallable (id : DeclId) : AnalyzeM Binding := do
     unless d.name.acceptsAlias (if function then .function_ else .procedure) parameters.length do
       fail d.origin .typeMismatch "invalid operator symbol or parameter count"
   let primitive := if (library.logicScope == some d.scope || library.numericScope == some d.scope ||
-      library.numericBitScope == some d.scope || library.fixedScopes.contains d.scope) && d.kind == .function_ then
+      library.numericBitScope == some d.scope || library.fixedScopes.contains d.scope ||
+      library.floatScopes.contains d.scope || library.mathRealScope == some d.scope) && d.kind == .function_ then
       match d.name with
       | .operatorSymbol op => some op
       | .identifier name => some name.key
@@ -1039,6 +1049,14 @@ private partial def resolveImplicit (implicitOp : Units.ImplicitOperator) : Anal
   let mut enabled := true
   match implicitOp.layout with
   | .toString => result ← first Builtin.string
+  | .deallocate =>
+    let .access _ := kind | fail {} .invalidCore "DEALLOCATE requires an access type"
+    let signature : Callable := {
+      parameters := [{subtype := ownerSubtype, class_ := .variable, mode := .inout, name := some (.identifier (.basic "p"))}]
+      result := none
+      pure_ := false }
+    bindProfile implicitOp.declaration signature
+    return .callable signature
   | .endfile =>
     let .file _ := kind | fail {} .invalidCore "ENDFILE requires a file type"
     let signature : Callable := {

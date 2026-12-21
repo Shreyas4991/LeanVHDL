@@ -6,6 +6,8 @@ Authors: LeanVHDL Contributors
 
 import LeanVHDLTest.Differential.Scalar
 import LeanVHDLTest.Differential.Fixed
+import LeanVHDLTest.Differential.Floating
+import LeanVHDLTest.Differential.Math
 import LeanVHDLTest.Differential.Audit
 import LeanVHDLTest.Differential.Declarations
 import LeanVHDLTest.Differential.Behavior
@@ -40,6 +42,8 @@ def run (version : String) : IO Unit := do
   Scalar.run
   Numeric.run version
   FixedPoint.run version
+  FloatingPoint.run
+  MathPackages.run
   Audit.run version
   Declarations.run
   Behavior.run

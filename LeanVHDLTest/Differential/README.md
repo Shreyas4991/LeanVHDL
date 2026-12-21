@@ -17,7 +17,7 @@ for commands, fixture filters and the GitHub workflow. Lake builds the
 The [upstream commands](Upstream/README.md) inventory external sources,
 replay the Billowitch manifests and compare IEEE-SA numeric test cases.
 They require local checkouts. Inventory commands also need a new TSV
-path. `upstream ieee-unsigned` and `upstream ieee-fixed` check messages directly. The default comparison
+path. `upstream ieee-unsigned`, `upstream ieee-fixed`, `upstream ieee-float` and `upstream ieee-math` check messages directly. The default comparison
 suite never downloads or reads these files.
 
 ## How the runner checks a design
@@ -63,6 +63,25 @@ guard count, rounding, overflow and all nine logic states. It compares
 the time, kind, severity, order and text of every message. The
 [selected-name exception](../../VHDL2008StandardVsGHDL.md#fixed-point-package-decisions)
 requires a specific analysis diagnostic and a second run using `TO_SLV`.
+
+## Floating-point comparisons
+
+Run `lake exe ghdl_tests math` for the
+[real and complex comparisons](Math.lean). The source uses explicit
+accuracy bounds on elementary functions and exact comparisons for
+integer samples, seeds and diagnostics. The one expected EXP severity
+difference is checked separately against the
+[standard](../../VHDL2008StandardVsGHDL.md#math-package-decisions).
+
+Run `lake exe ghdl_tests float` for the
+[direct comparison](Floating.lean). It checks every seven-bit operand pair,
+including all NaN payloads, and compares all reports and assertions.
+The unary and conversion sweeps also cover both signs of zero, all
+rounding modes, short destination widths, subnormals and logic levels.
+The [nine standalone benches](../Standard/Floating.lean) include a
+binary128 quotient and a REAL value widened to the same format.
+See the [package decisions](../../VHDL2008StandardVsGHDL.md#floating-point-package-decisions)
+for examples where intermediate rounding is observable.
 
 ## Numeric comparison rules
 

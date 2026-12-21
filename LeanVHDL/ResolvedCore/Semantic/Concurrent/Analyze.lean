@@ -648,7 +648,7 @@ private def checkCompletions (library : Library) : Result Unit := do
     if index.isLogicBody unit.origin.source unit.primary ||
         index.isNumericBody unit.origin.source unit.primary ||
         index.isNumericBitBody unit.origin.source unit.primary ||
-        index.isFixedBody unit.origin.source unit.primary then continue
+        index.isArithmeticBody unit.origin.source unit.primary then continue
     if let some primary := unit.primary then
       if let some region := (← library.names.getDeclaration primary).memberScope then
         completePackages := region :: completePackages
@@ -659,6 +659,7 @@ private def checkCompletions (library : Library) : Result Unit := do
     if index.completedTemplates.contains site.declaration then continue
     if library.names.scopes[d.scope.index]!.kind == .package_ &&
         !completePackages.contains d.scope then continue
+    if library.mathRealScope == some d.scope && d.kind == .function_ then continue
     if library.foreignBodies.contains site.declaration then continue
     unless library.names.declarations.any (·.completionOf == some site.declaration) do
       errorAt d.origin .invalidBinding s!"missing body for '{d.name.spelling}' in its declarative region"

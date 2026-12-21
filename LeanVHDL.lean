@@ -62,8 +62,14 @@ import LeanVHDL.Standard.Fixed.Conversions
 import LeanVHDL.Standard.Fixed.Core
 import LeanVHDL.Standard.Fixed.Operations
 import LeanVHDL.Standard.Fixed.Text
+import LeanVHDL.Standard.Floating.Arithmetic
+import LeanVHDL.Standard.Floating.Conversions
+import LeanVHDL.Standard.Floating.Core
+import LeanVHDL.Standard.Floating.Operations
+import LeanVHDL.Standard.Floating.Text
 import LeanVHDL.Standard.LogicOperations
 import LeanVHDL.Standard.LogicTables
+import LeanVHDL.Standard.MathReal
 import LeanVHDL.Standard.NumericPackage
 import LeanVHDL.Standard.NumericStd
 import LeanVHDL.Standard.Operations

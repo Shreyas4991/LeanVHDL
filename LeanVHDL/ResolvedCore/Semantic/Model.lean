@@ -202,8 +202,12 @@ structure Library where
   numericScope : Option ScopeId := none
   /-- Declaration scope linked to the embedded IEEE.NUMERIC_BIT body. -/
   numericBitScope : Option ScopeId := none
+  /-- Public scope of the verified MATH_REAL declaration and body pair. -/
+  mathRealScope : Option ScopeId := none
   /-- FIXED_GENERIC_PKG and its distinct instantiations with the verified embedded body. -/
   fixedScopes : List ScopeId := []
+  /-- The embedded FLOAT_GENERIC_PKG template and its specializations. -/
+  floatScopes : List ScopeId := []
   /-- Declaration bodies/statements have not yet been analyzed by this pass. -/
   pendingBodies : List UnitId := []
   /-- Treat statically provable runtime bounds failures as analysis errors.

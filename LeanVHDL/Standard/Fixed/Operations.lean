@@ -19,7 +19,7 @@ namespace LeanVHDL.ResolvedCore.Semantic.Fixed
 
 /-- Return a position in the original range, including the out-of-range
 sentinel specified separately for each direction. -/
-private def search (w : Word) (key : Value) (right : Bool) : Except String Output := do
+def search (w : Word) (key : Value) (right : Bool) : Except String Output := do
   let .enumeration n := key | throw "expected a logic key"
   let some level := Logic.all[n]? | throw "invalid logic key"
   let mut result := if right then w.format.hi + 1 else w.format.lo - 1
@@ -33,7 +33,7 @@ private def search (w : Word) (key : Value) (right : Bool) : Except String Outpu
 
 /-- Operations that retain their binary point delegate to the IEEE vector
 implementation after checking the fixed-point range constraints. -/
-private def structural (op : String) (signed : Bool) (args : List Input)
+def structural (op : String) (signed : Bool) (args : List Input)
     (result : TypeId) (p : Policy) : Except String Output := do
   let some arg := args.find? (·.format.isSome) | throw "missing fixed-point operand"
   let w ← arg.word

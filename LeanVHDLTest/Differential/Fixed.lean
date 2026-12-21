@@ -4,7 +4,7 @@ SPDX-License-Identifier: GPL-3.0-only
 Authors: LeanVHDL Contributors
 -/
 
-import LeanVHDLTest.Differential.Ghdl
+import LeanVHDLTest.Differential.NumericMessages
 import LeanVHDLTest.Standard.Fixed
 
 /-!
@@ -20,40 +20,17 @@ namespace LeanVHDLTest.Differential.FixedPoint
 
 open LeanVHDL LeanVHDL.ResolvedCore
 
-/-- Run one unchanged VHDL source in each simulator. The LLVM linker can
-write host diagnostics, so elaboration and simulation run separately. -/
+/-- The selected-name exception is restricted to this fixture and the
+two conflicting declarations in GHDL 6.0.0. -/
 private def check (version label source : String) (rows : Nat) : IO Unit :=
-    withDesign label source fun dir => do
-  let file ← IO.ofExcept (SourceFile.ofText "fixture.vhdl" source)
-  let trace ← IO.ofExcept (LeanVHDL.trace file.tree (limits := {maxStatements := 5000000}))
-  let notes := trace.messages.filter (·.severity == .note)
-  unless notes.size == rows && notes.back?.any (·.text == "completed") &&
-      trace.hasErrors == (["diagnostics", "logic levels"].contains label) do
-    throw (IO.userError s!"{label} unexpected simulation result {notes.size} reports")
-  let analysis ← analyze dir
-  if analysis.exitCode != 0 then
-    let log := analysis.stdout ++ analysis.stderr
-    if label == "instances" && version.startsWith "GHDL 6.0.0 " && analysis.exitCode == 1 &&
-        (log.splitOn "can't resolve overload").length == 5 &&
-        (log.splitOn "function to_string [unresolved_sfixed return string]").length == 9 &&
-        log.contains "fixed_generic_pkg.vhdl:68:8" && log.contains "fixed_generic_pkg.vhdl:1275:12" &&
-        !log.contains "GHDL Bug occurred" then
-      IO.println "Known difference in selected TO_STRING. GHDL retains the hidden implicit homograph."
-      return
-    throw (IO.userError (describe analysis))
-  discard (checkedGhdl dir #["-e", "--std=08", "bench"])
-  let result ← checkedGhdl dir #["-r", "--std=08", "bench", "--assert-level=failure"]
-  let output := (result.stdout ++ result.stderr).replace "\r\n" "\n"
-  let lines := (output.splitOn "\n").filter (!·.isEmpty)
-  unless lines.length == trace.messages.size do
-    throw (IO.userError s!"{label} produced {trace.messages.size} messages, GHDL produced {lines.length}")
-  for m in trace.messages, line in lines do
-    let ns := m.instant.timeFs / 1000000
-    let instant := if ns == 0 then "0ms" else s!"{ns}ns"
-    let suffix := s!":@{instant}:({m.kind} {m.severity}): {m.text}"
-    unless ns * 1000000 == m.instant.timeFs && line.endsWith suffix do
-      throw (IO.userError s!"{label} LeanVHDL {suffix}, GHDL {line}")
-  IO.println s!"{label} matched {lines.length} fixed-point messages."
+  checkNumericMessages "fixed-point" label source rows (["diagnostics", "logic levels"].contains label)
+    fun analysis =>
+      let log := analysis.stdout ++ analysis.stderr
+      label == "instances" && version.startsWith "GHDL 6.0.0 " && analysis.exitCode == 1 &&
+          (log.splitOn "can't resolve overload").length == 5 &&
+          (log.splitOn "function to_string [unresolved_sfixed return string]").length == 9 &&
+          log.contains "fixed_generic_pkg.vhdl:68:8" && log.contains "fixed_generic_pkg.vhdl:1275:12" &&
+          !log.contains "GHDL Bug occurred"
 
 /-- Cross all encodings at a given pair of ranges. Each loop has a
 physical time advance so a mismatch identifies the dividend. -/

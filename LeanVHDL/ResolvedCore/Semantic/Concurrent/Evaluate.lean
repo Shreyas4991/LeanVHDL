@@ -185,24 +185,59 @@ def matchingDimensions (left right : List Bounds) (compareNull := false) : Bool 
   let b := right.map (·.length)
   a == b || (compareNull && a.contains (some 0) && b.contains (some 0))
 
-/-- Keep the binary exponents of a fixed-point operand at the evaluation boundary. -/
-def fixedInput (library : Library) (type : TypeId) (value : Value) (indices : List Bounds)
+/-- Arithmetic package selected by the callable's declaration scope. -/
+inductive ArithmeticPackage where
+  | fixed | floating
+  deriving BEq
+
+/-- Return the evaluator and the generic values of this particular instance. -/
+def arithmeticSettings (library : Library) (id : DeclId) :
+    Option (ArithmeticPackage × List Expr) := do
+  -- CLASSFP returns a package-local enumeration. Its predefined
+  -- equality compares literals, not the bits of a floating-point word.
+  guard (!(← library.names.declarations[id.index]?).predefined)
+  ((Fixed.settings library id).map (ArithmeticPackage.fixed, ·)).orElse fun _ =>
+    (Floating.settings library id).map (ArithmeticPackage.floating, ·)
+
+/-- Package names are also used as prefixes on package diagnostics. -/
+def ArithmeticPackage.name : ArithmeticPackage → String
+  | .fixed => "fixed_generic_pkg"
+  | .floating => "float_generic_pkg"
+
+/-- Share the package dispatch between elaboration and process execution. -/
+def ArithmeticPackage.evaluate (pkg : ArithmeticPackage) (library : Library) (op : String)
+    (result : TypeId) (args : List Fixed.Input) (generics : List Value) : Except String Fixed.Output :=
+  match pkg with
+  | .fixed => Fixed.evaluate library op result args generics
+  | .floating => Floating.evaluate library op result args generics
+
+/-- Fixed and floating arrays both derive their interpretation from the actual indices. -/
+def needsBounds (library : Library) (type : TypeId) : Bool :=
+  (Fixed.signed? library type).isSome || Floating.isFloat library type
+
+/-- Preserve the actual bounds of fixed and floating operands across evaluation. -/
+def arithmeticInput (library : Library) (type : TypeId) (value : Value) (indices : List Bounds)
     (origin : Origin) : Result Fixed.Input := do
-  if (Fixed.signed? library type).isNone then return {type, value}
-  let [range] := indices | errorAt origin .typeMismatch "fixed-point operand requires bounds"
+  if !needsBounds library type then return {type, value}
+  let [range] := indices | errorAt origin .typeMismatch "numeric operand requires bounds"
   let (some hi, some lo) := (rank? range.left, rank? range.right)
-    | errorAt origin .typeMismatch "invalid fixed-point bounds"
+    | errorAt origin .typeMismatch "invalid numeric bounds"
+  if range.direction != .downto && Floating.isFloat library type then
+    return {type, value, ascending := true}
   if range.direction != .downto then
-    errorAt origin .typeMismatch "fixed-point arithmetic requires a downto range"
+    errorAt origin .typeMismatch "fixed and floating arithmetic require a downto range"
   return {type, value, format := some ⟨hi, lo⟩}
 
-/-- Fixed functions also return ordinary integer vectors and one-based strings. -/
-def fixedIndices (result : TypeId) (out : Fixed.Output) : List Bounds :=
+/-- Arithmetic functions also return ordinary integer vectors and one-based strings. -/
+def arithmeticIndices (result : TypeId) (out : Fixed.Output) : List Bounds :=
   match out.format, out.value with
   | some f, _ => [{left := .number (Rat.ofInt f.hi), right := .number (Rat.ofInt f.lo),
                    direction := .downto}]
   | none, .array xs =>
-    if result == Builtin.string then [{left := .number 1, right := .number xs.length, direction := .to}]
+    if out.ascending then
+      [{left := .number (-2147483648), right := .number (Rat.ofInt (Int.ofNat xs.length - 2147483649)),
+        direction := .to}]
+    else if result == Builtin.string then [{left := .number 1, right := .number xs.length, direction := .to}]
     else [numericBounds "" xs.length]
   | _, _ => []
 
@@ -239,7 +274,7 @@ private partial def eval (context : EvaluationContext) (expression : Expr) : Eva
     fail expression.origin "object has no elaboration-time value"
   | .call callee args =>
     if let .declaration id := callee then
-      if let some result ← fixedCall context expression id args then return result.value
+      if let some result ← arithmeticCall context expression id args then return result.value
     let values ← args.mapM (eval context)
     match callee with
     | .primitive op =>
@@ -249,6 +284,13 @@ private partial def eval (context : EvaluationContext) (expression : Expr) : Eva
     | .declaration id =>
       let .callable callable ← Behavior.binding library id | fail expression.origin "callee is not a function"
       if let some op := callable.primitive then
+        if MathReal.owns library id then
+          let first :: _ := args | fail expression.origin "missing real operand"
+          match MathReal.evaluate op first.type values with
+          | .error message => fail expression.origin message
+          | .ok out =>
+            if let some message := out.message then fail expression.origin message
+            return .number out.value
         let domain := operationDomain args expression.type
         if Numeric.handles op domain expression.type then
           let mut bounds := none
@@ -376,29 +418,29 @@ private partial def bounds (context : EvaluationContext) (range : DiscreteRange)
       direction := if direction == .to then .downto else .to
   return {left := ← eval context range.left, right := ← eval context range.right, direction}
 
-/-- Resolve nested fixed calls once, carrying their value and shape together. -/
-private partial def fixedCall (context : EvaluationContext) (e : Expr) (id : DeclId)
+/-- Resolve nested arithmetic calls once, carrying their value and shape together. -/
+private partial def arithmeticCall (context : EvaluationContext) (e : Expr) (id : DeclId)
     (args : List Expr) : EvalM (Option Fixed.Output) := do
   let library := context.design.program.behavior.library
-  let some settings := Fixed.settings library id | return none
+  let some (pkg, settings) := arithmeticSettings library id | return none
   let .callable signature ← Behavior.binding library id | return none
   let some op := signature.primitive.filter (· != "&") | return none
   let generics ← settings.mapM (eval context)
   let inputs ← args.mapM fun arg => do
     if let .call (.declaration nested) children := arg.term then
-      if let some out ← fixedCall context arg nested children then
-        return ← liftM (fixedInput library arg.type out.value (fixedIndices arg.type out) arg.origin)
+      if let some out ← arithmeticCall context arg nested children then
+        return ← liftM (arithmeticInput library arg.type out.value (arithmeticIndices arg.type out) arg.origin)
     let value ← eval context arg
-    let indices ← if (Fixed.signed? library arg.type).isSome then do
+    let indices ← if needsBounds library arg.type then do
         pure (← expressionSubtype context arg).indices
       else pure []
-    liftM (fixedInput library arg.type value indices arg.origin)
-  match Fixed.evaluate library op e.type inputs generics with
-  | .error message => fail e.origin s!"FIXED_GENERIC_PKG.{op}: {message}"
+    liftM (arithmeticInput library arg.type value indices arg.origin)
+  match pkg.evaluate library op e.type inputs generics with
+  | .error message => fail e.origin s!"{pkg.name.toUpper}.{op}: {message}"
   | .ok out =>
     for (kind, message) in out.prior do
       if kind != .warning then fail e.origin message
-    if out.kind != .warning then fail e.origin (out.message.getD "fixed-point conversion failed")
+    if out.kind != .warning then fail e.origin (out.message.getD "numeric conversion failed")
     return some out
 
 private partial def expressionSubtype (context : EvaluationContext) (expression : Expr) : EvalM SubtypeInstance := do
@@ -413,8 +455,8 @@ private partial def expressionSubtype (context : EvaluationContext) (expression 
     if let .call (.declaration id) args := expression.term then
       if let .array .. := library.types[expression.type.index]!.shape then
         let .callable signature ← Behavior.binding library id | fail expression.origin "invalid call"
-        if let some out ← fixedCall context expression id args then
-          return {subtype with indices := fixedIndices expression.type out}
+        if let some out ← arithmeticCall context expression id args then
+          return {subtype with indices := arithmeticIndices expression.type out}
         if signature.pure_ && signature.primitive.isNone then
           let (result, frame) ← functionResult context id args (← args.mapM (eval context)) expression.origin
           return {subtype with indices := (← expressionSubtype frame result).indices}
@@ -533,10 +575,22 @@ private partial def executeOne (context : EvaluationContext) (statement : Behavi
   | .null_ => return (.normal,context)
   | .return_ (some expression) => return (.return_ expression,context)
   | .assignVariable target value =>
-    let .reference id := target.term | fail statement.origin "elaboration function assignment requires a calleeContext variable name"
+    -- A record field assignment updates just its owning local. Rebuild
+    -- enclosing records from the inside out without changing the caller.
+    let mut root := target
+    let mut updated ← eval context value
+    for _ in [:1024] do
+      let .field parent field := root.term | break
+      let .record values ← eval context parent | fail statement.origin "expected a record variable"
+      let library := context.design.program.behavior.library
+      let .record fields := library.types[parent.type.index]!.shape | fail statement.origin "invalid record type"
+      let some i := fields.findIdx? (·.1 == field) | fail statement.origin "unknown record field"
+      unless i < values.length do fail statement.origin "missing record field value"
+      updated := .record (values.set i updated)
+      root := parent
+    let .reference id := root.term | fail statement.origin "elaboration assignment requires a local variable"
     if !context.locals.any (fun (key,_) => key == id) then fail statement.origin "elaboration function cannot modify an external object"
-    let value ← eval context value
-    return (.normal,{context with locals := context.locals.map (fun (key,old) => (key,if key == id then value else old))})
+    return (.normal,{context with locals := context.locals.map (fun (key,old) => (key,if key == id then updated else old))})
   | .branch condition yes no => execute context (if ← boolean (← eval context condition) condition.origin then yes else no)
   | .case_ selector alternatives =>
     let value ← eval context selector

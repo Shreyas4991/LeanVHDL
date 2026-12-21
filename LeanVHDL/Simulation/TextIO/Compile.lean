@@ -141,6 +141,11 @@ private def consumeField (read : CompileRead) (ctx : Context) (name : String)
 def procedure (read : CompileRead) (ctx : Context) (name : String) (args : List Expr)
     (origin : Origin) : Compile Instruction := do
   match name, args with
+  | "deallocate", [line] => do
+    let target ← variableTarget read ctx line
+    return .store fun snapshot locals => do
+      let write ← target snapshot locals
+      liftM <| write .null_ (← flushLocals locals)
   | "readline", [file, line] | "writeline", [file, line] | "tee", [file, line] =>
     transfer read ctx name file line origin
   | "write", l :: v :: opts | "owrite", l :: v :: opts | "hwrite", l :: v :: opts =>

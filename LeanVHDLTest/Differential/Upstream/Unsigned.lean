@@ -8,7 +8,7 @@ import LeanVHDL.Evaluate
 import LeanVHDLTest.Differential.Upstream.IEEE
 
 /-!
-# IEEE unsigned vector and fixed-point package comparisons
+# IEEE numeric package testbench adapters
 
 The upstream benches dispatch named VUnit tests to VHDL worker
 processes. A local selector drives the same handshakes in source order.
@@ -40,7 +40,8 @@ private def workerDesign (source top : String) (count : Nat) (vector : Option St
     return name
   unless names.length == count && names.eraseDups.length == count do
     throw (IO.userError s!"{top} expected {count} distinct cases")
-  let header := s!"architecture testbench of {top} is"
+  let math := top == "REAL_TESTS" || top == "COMPLEX_TESTS"
+  let header := if math then s!"architecture ARCH of {top} is" else s!"architecture testbench of {top} is"
   let selector := "\n  signal selected_test : integer := 0;"
   let helpers := match vector with
     | none => selector
@@ -50,7 +51,12 @@ private def workerDesign (source top : String) (count : Nat) (vector : Option St
   begin
     return v'length;
   end function;"
-  let mut code := s!"entity {top} is\nend entity;\n\n" ++ decls.replace header (header ++ helpers) ++
+  let entity := if math then
+      "library ieee; use ieee.math_real.all; use std.textio.all;" ++
+      (if top == "COMPLEX_TESTS" then " use ieee.math_complex.all;" else "") ++
+      s!"\n\nentity {top} is\n  generic (FULL_RESULTS : boolean := false);\nend entity;\n\n"
+    else s!"entity {top} is\nend entity;\n\n"
+  let mut code := entity ++ decls.replace header (header ++ helpers) ++
     s!"for k in 1 to {count} loop
       selected_test <= k;
       wait for 1 ns;
@@ -58,12 +64,20 @@ private def workerDesign (source top : String) (count : Nat) (vector : Option St
 {dispatch}
     end loop;
     report \"completed\";
+    wait;
 {workers}"
   for name in names, i in [1:count+1] do
     code := code.replace s!"run(\"{name}\")" s!"(selected_test = {i})"
     code := code.replace s!"running_test_case = \"{name}\"" s!"selected_test = {i} "
   if code.contains "running_test_case" || code.contains "run(\"" then
     throw (IO.userError s!"{top} contains an unmapped VUnit case")
+  if math then
+    -- Replace VUnit reporting only. Keep the upstream accuracy thresholds.
+    for condition in ["WORST_ACCURACY >= 6", "WORST_RELATIVE_ACCURACY <= REQUIRED_ACCURACY"] do
+      code := code.replace s!"check_relation({condition}, result(\"for \" & FUNC_NAME));"
+        s!"assert {condition} report FUNC_NAME severity failure;"
+    code := code.replace "check_equal(FAIL_COUNT, 0, result(\"for FAIL_COUNT\"));"
+      "assert FAIL_COUNT = 0 report \"FAIL_COUNT\" severity failure;"
   if vector.isSome then adaptLengthAssertions top code else pure code
 
 /-- Discard source locations only. GHDL reports these tests at integral nanoseconds. -/
@@ -82,7 +96,8 @@ private def checkWorkers (top source : String) (count errors : Nat) : IO Unit :=
     let file ← IO.ofExcept (SourceFile.ofText "fixture.vhdl" source)
     let trace ← IO.ofExcept (LeanVHDL.trace file.tree (limits := {maxStatements := 5000000}))
     let notes := trace.messages.filter (·.severity == .note)
-    let expected := (List.range count).map (fun i => s!"case {i+1}") ++ ["completed"]
+    let expected := (List.range count).map (fun i => s!"case {i+1}") ++
+      (if top == "REAL_TESTS" then ["MATH_REAL test completed"] else []) ++ ["completed"]
     unless notes.toList.map (·.text) == expected &&
         (trace.messages.filter (·.severity == .error)).size == errors &&
         !trace.messages.any (·.severity == .failure) do
@@ -98,7 +113,7 @@ private def checkWorkers (top source : String) (count errors : Nat) : IO Unit :=
       let line := s!"{ns}ns:({m.kind} {m.severity}): {m.text}"
       unless ns * 1000000 == m.instant.timeFs && line == reference do
         throw (IO.userError s!"LeanVHDL {line}, GHDL {reference}")
-    IO.println s!"{top} matched GHDL on {count} cases and {messages.size} messages."
+    IO.println s!"{top} matched GHDL on {count} {if count == 1 then "case" else "cases"} and {messages.size} messages."
 
 
 /-- The logic benches intentionally compare a don't-care in four ordering predicates. -/
@@ -109,13 +124,39 @@ def ieeeUnsigned (root : FilePath) : IO Unit := do
     let source ← workerDesign (← IO.FS.readFile (root / s!"{top}.vhdl")) top count (some vector)
     checkWorkers top source count errors
 
-/-- Run all three workers in the IEEE truncating, wrapping instance.
-This bench imports MATH_REAL but uses none of its declarations. -/
+/-- Run all three workers in the IEEE truncating, wrapping instance. -/
 def ieeeFixed (root : FilePath) : IO Unit := do
   let packageSource ← IO.FS.readFile (root / "fixed_noround_pkg.vhdl")
   let bench ← IO.FS.readFile (root / "test_fixed_nr.vhdl")
-  let (before, after) ← splitRunner bench "use ieee.math_real.all;"
-  let source ← workerDesign (before ++ after) "test_fixed_nr" 3 none
+  let source ← workerDesign bench "test_fixed_nr" 3 none
   checkWorkers "test_fixed_nr" (packageSource ++ "\n" ++ source) 3 0
+
+/-- Compare the original binary128 assertions, then the five custom
+format workers, four fixed/float conversion workers and the 14 groups
+of the negative-rounding instance. -/
+def ieeeFloat (root : FilePath) : IO Unit := do
+  let source ← IO.FS.readFile (root / "test_fphdl128.vhdl")
+  let (_, architecture) ← splitRunner source "end entity test_fphdl128;"
+  let (before, body) ← splitRunner architecture "test_runner_setup(runner, runner_cfg);"
+  let (tests, after) ← splitRunner body "test_runner_cleanup(runner);"
+  let design := "entity test_fphdl128 is\nend entity;\n" ++ before ++
+    "wait for 1 ns;\n    report \"case 1\";" ++ tests ++ "report \"completed\";" ++ after
+  checkWorkers "test_fphdl128" design 1 0
+  for (top, count) in [("test_fphdl16", 5), ("test_fpfixed", 4), ("test_fphdl", 14)] do
+    let bench ← IO.FS.readFile (root / s!"{top}.vhdl")
+    let worker ← workerDesign bench top count none
+    let dependencies ← if top == "test_fphdl16" then
+        IO.FS.readFile (root / "float_noround_pkg.vhdl")
+      else if top == "test_fphdl" then
+        IO.FS.readFile (root / "float_roundneg_pkg.vhdl")
+      else pure ""
+    checkWorkers top (dependencies ++ "\n" ++ worker) count 0
+
+/-- Run every active IEEE real and complex test using its own accuracy criterion. -/
+def ieeeMath (root : FilePath) : IO Unit := do
+  for (top, count) in [("REAL_TESTS", 31), ("COMPLEX_TESTS", 58)] do
+    let bench ← IO.FS.readFile (root / s!"{top.toLower}.vhdl")
+    let source ← workerDesign bench top count none
+    checkWorkers top source count 0
 
 end LeanVHDLTest.Differential.Upstream

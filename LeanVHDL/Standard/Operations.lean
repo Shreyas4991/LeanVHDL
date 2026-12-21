@@ -265,7 +265,7 @@ Their runtime implementation still checks supported services and arguments. -/
 def nativeProcedure (library : Library) (id : DeclId) : Bool :=
   environmentProcedure library id ||
     library.names.declarations[id.index]?.any (fun d =>
-      d.kind == .procedure && library.fixedScopes.contains d.scope) ||
+      d.kind == .procedure && (library.fixedScopes.contains d.scope || library.floatScopes.contains d.scope)) ||
     (library.names.declarations[id.index]?.any (·.kind == .procedure) &&
       (textIOName? library id).isSome)
 

@@ -18,6 +18,8 @@ clients use the same type IDs, values and operators as the analyzer.
 | [NumericPackage](NumericPackage.lean) | Public NUMERIC_STD and NUMERIC_BIT profiles, linked completions and the STD_MATCH table |
 | [NumericStd](NumericStd.lean) | Signed and unsigned arithmetic, comparisons, shifts, conversions and resizing |
 | [Fixed](Fixed/Operations.lean) | IEEE fixed-point instances, exponent ranges, exact arithmetic, rounding, saturation and text conversions |
+| [MathReal](MathReal.lean) | Real elementary functions and domain diagnostics for both IEEE math packages |
+| [Floating](Floating/Operations.lean) | FLOAT_GENERIC_PKG instances, binary formats, special values, rounding and conversions |
 | [Decimal](Decimal.lean) | Decimal formatting shared by TEXTIO and numeric diagnostics |
 | [StdLogic1164](StdLogic1164.lean) | Nine-valued logic, edge detection and resolution |
 | [Builtins](Builtins.lean) and [Scalar](Scalar.lean) | Primitive identifiers, scalar types, subtype bounds, exact time units, overloaded signatures and evaluation |
@@ -147,6 +149,19 @@ shows both overflow policies on the same product.
 catalog in reverse order. A separate test checks calls to `BREAD` and `BWRITE`
 against the full package, including INPUT and OUTPUT. Foreign attributes in
 ENV and TEXTIO remain source text and never invoke an external simulator.
+
+`FLOAT_PKG` specializes `FLOAT_GENERIC_PKG` with the embedded `FIXED_PKG`.
+[The precision example](../../LeanVHDLTest/Examples/LeanFiles/Arithmetic/FloatingPrecision.lean)
+shows the difference between binary32 and binary64 addition. See
+[floating-point arithmetic](../../ImplementationNotes.md#floating-point-arithmetic)
+for bit positions, conversions and supported ranges.
+
+The [real](VHDL2008/IEEE/MathReal.lean) and
+[complex](VHDL2008/IEEE/MathComplex.lean) packages expose their quoted
+interfaces. UNIFORM and all complex operations execute the embedded VHDL
+bodies. The pure real functions share a [Lean evaluator](MathReal.lean).
+See the [math pipeline](../../CompilationPipeline.md#evaluate-real-and-complex-math)
+for the precision boundary and declaration checks.
 
 ## Source provenance and licenses
 

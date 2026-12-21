@@ -4,12 +4,15 @@ import LeanVHDLTest.Differential.Audit
 import LeanVHDLTest.Differential.Behavior
 import LeanVHDLTest.Differential.Declarations
 import LeanVHDLTest.Differential.Fixed
+import LeanVHDLTest.Differential.Floating
 import LeanVHDLTest.Differential.Ghdl
 import LeanVHDLTest.Differential.Hierarchy
 import LeanVHDLTest.Differential.HierarchyCases
 import LeanVHDLTest.Differential.Histories
+import LeanVHDLTest.Differential.Math
 import LeanVHDLTest.Differential.Netlist
 import LeanVHDLTest.Differential.Numeric
+import LeanVHDLTest.Differential.NumericMessages
 import LeanVHDLTest.Differential.Scalar
 import LeanVHDLTest.Differential.Timed
 import LeanVHDLTest.Differential.Upstream.Execution
@@ -20,7 +23,9 @@ import LeanVHDLTest.Differential.Upstream.Vests
 import LeanVHDLTest.Differential.Vcd
 import LeanVHDLTest.Examples.LeanFiles.Arithmetic.BitAccumulator
 import LeanVHDLTest.Examples.LeanFiles.Arithmetic.FixedGain
+import LeanVHDLTest.Examples.LeanFiles.Arithmetic.FloatingPrecision
 import LeanVHDLTest.Examples.LeanFiles.Arithmetic.MultiplyAccumulate
+import LeanVHDLTest.Examples.LeanFiles.Arithmetic.Quadrature
 import LeanVHDLTest.Examples.LeanFiles.Arrays.GrayCode
 import LeanVHDLTest.Examples.LeanFiles.Arrays.Scratchpad
 import LeanVHDLTest.Examples.LeanFiles.Clock
@@ -85,8 +90,10 @@ import LeanVHDLTest.Simulation.Viewer
 import LeanVHDLTest.Standard.Bootstrap
 import LeanVHDLTest.Standard.Conformance
 import LeanVHDLTest.Standard.Fixed
+import LeanVHDLTest.Standard.Floating
 import LeanVHDLTest.Standard.Index
 import LeanVHDLTest.Standard.Logic
+import LeanVHDLTest.Standard.Math
 import LeanVHDLTest.Standard.Numeric
 import LeanVHDLTest.Standard.NumericFamilies
 import LeanVHDLTest.Standard.Sources

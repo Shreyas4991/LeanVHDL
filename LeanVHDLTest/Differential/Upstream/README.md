@@ -7,8 +7,8 @@ SPDX-License-Identifier: GPL-3.0-only
 # Comparing external test suites
 
 The upstream driver records what each compiler did with each input. A
-successful TSV command means it wrote the inventory. The `ieee-unsigned`
-and `ieee-fixed` commands compare messages directly and fail on a difference. Check the rows before
+successful TSV command means it wrote the inventory. The `ieee-unsigned`,
+`ieee-fixed` and `ieee-float` commands compare messages directly and fail on a difference. Check the rows before
 drawing conclusions about agreement. The [comparison ledger](../../../VHDL2008StandardVsGHDL.md#upstream-test-suites)
 explains the findings. The [native tests](../../Upstream) keep small
 regressions runnable without GHDL or either source tree.
@@ -42,6 +42,8 @@ runner=.lake/build/bin/ghdl_tests
 "$runner" upstream ieee-bit-length "$ieee_src/testbench" "$out/ieee-bit-length.tsv"
 "$runner" upstream ieee-unsigned "$ieee_src/testbench"
 "$runner" upstream ieee-fixed "$ieee_src/testbench"
+"$runner" upstream ieee-float "$ieee_src/testbench"
+"$runner" upstream ieee-math "$ieee_src/testbench"
 ```
 
 The report path must be new. Each TSV has one header line. To group the
@@ -101,10 +103,20 @@ error reports per logic bench.
 
 The `ieee-fixed` command uses the same worker selector for all three
 active groups of `test_fixed_nr`. It includes the upstream
-`fixed_noround_pkg.vhdl` instantiation and removes an unused
-`use ieee.math_real.all` clause. The arithmetic and assertions are
-unchanged. The other three fixed-point benches require `MATH_REAL`.
+`fixed_noround_pkg.vhdl` instantiation and the original math import.
+The arithmetic and assertions are unchanged.
 See the [coverage limits](../../../VHDL2008StandardVsGHDL.md#ieee-sa-package-tests).
+
+The `ieee-float` command runs `test_fphdl128` as a single process, then
+the five `test_fphdl16` groups, the four `test_fpfixed` groups and
+the 14 `test_fphdl` groups. It keeps the original assertions, imports
+and the `float_noround_pkg` and `float_roundneg_pkg` instantiations.
+
+The `ieee-math` command runs all 31 real and 58 complex groups. The
+adapter keeps the default summary mode and replaces VUnit's two check
+procedures with assertions on the same predicates. The original error
+calculations and thresholds remain in the workers. Every group and the
+final completion report must appear in both traces.
 
 [Execution](Execution.lean) keeps a short diagnostic for each tool.
 A `witness` requires a successful exit and the expected note, either

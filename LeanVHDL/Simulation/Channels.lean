@@ -63,7 +63,7 @@ def signalParts (library : Library) (origin : Origin) :
             suffix := "." ++ name ++ part.suffix,
             positions := i :: part.positions}
     | .array indices _ =>
-      if Builtin.packedVector type || (Fixed.signed? library type).isSome then
+      if Builtin.packedVector type || Floating.isFloat library type || (Fixed.signed? library type).isSome then
         let [range] := subtype.indices | errorAt origin .invalidCore "missing vector bounds"
         let some left := rank? range.left | errorAt origin .invalidCore "missing left bound"
         let some right := rank? range.right | errorAt origin .invalidCore "missing right bound"

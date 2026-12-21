@@ -7,7 +7,8 @@ This file is part of LeanVHDL and is licensed under the GNU General Public
 License v3.0. See LICENSE in the project root for the full license text.
 -/
 
-import LeanVHDL.Standard.Fixed.Operations
+import LeanVHDL.Standard.Floating.Operations
+import LeanVHDL.Standard.MathReal
 
 /-!
 # Static expression evaluation
@@ -77,6 +78,13 @@ def staticValue (library : Library) (expression : Expr) : Option Value :=
       | .call (.declaration id) args =>
         let some (.callable signature) := library.bindings[id.index]?.bind (fun x => x) | none
         let operator ← signature.primitive
+        if MathReal.owns library id then
+          let first ← args.head?
+          let out ← (MathReal.evaluate operator first.type (← args.mapM (evaluate fuel))).toOption
+          guard out.message.isNone
+          return .number out.value
+        if library.floatScopes.contains library.names.declarations[id.index]!.scope &&
+            operator != "&" then return ← none
         -- Fixed-point operators require exponents and the enclosing package
         -- instance. Folding the raw bits as an ordinary array loses both.
         if library.fixedScopes.contains library.names.declarations[id.index]!.scope &&

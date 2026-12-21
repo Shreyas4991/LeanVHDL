@@ -103,6 +103,8 @@ structure Declaration where
   scope : ScopeId
   ordinal : Nat
   signature : Signature := .ordinary
+  /-- A predefined operator can be hidden by an explicit homograph in its own region. -/
+  predefined : Bool := false
   /-- Region exported by libraries, packages, components, records, etc. -/
   memberScope : Option ScopeId := none
   /-- Canonical entity of a resolved subprogram or literal alias, used for homography. -/
@@ -223,15 +225,16 @@ def Environment.declare (env : Environment) (scope : ScopeId) (name : Designator
 /-- Resolve a pending overload profile and check for duplicate homographs.
 An alias must identify the original declaration at the same time. -/
 def Environment.bindProfile (env : Environment) (id : DeclId) (profile : Profile)
-    (overloadTarget : Option DeclId := none) : Result Environment := do
+    (overloadTarget : Option DeclId := none) (predefined := false) : Result Environment := do
   let declaration ← env.getDeclaration id
   if !declaration.kind.overloadable then fail .invalidCore "cannot bind an ordinary declaration's profile" declaration.origin
   if declaration.signature != .pending then fail .invalidCore "overload profile is already bound" declaration.origin
-  let updated := {declaration with signature := .resolved profile, overloadTarget}
+  let updated := {declaration with signature := .resolved profile, overloadTarget, predefined}
   checkOverloadTarget env updated
   for otherId in (← getScope env declaration.scope).declarations do
     if otherId != id then
-      if homographs updated (← env.getDeclaration otherId) id otherId == some true then
+      let other ← env.getDeclaration otherId
+      if predefined == other.predefined && homographs updated other id otherId == some true then
         fail .duplicate s!"duplicate overload of '{declaration.name.spelling}'" declaration.origin
   return {env with declarations := env.declarations.set! id.index updated}
 
@@ -350,6 +353,16 @@ def Environment.selectOverload (env : Environment) (candidates : List DeclId)
   | [] => fail .typeMismatch "no matching overload"
   | _ => fail .ambiguous "multiple matching overloads"
 
+/-- Among otherwise visible homographs, an explicit subprogram hides its
+predefined counterpart. Apply this after the visibility point is known so
+earlier uses can still denote the implicit operation. -/
+def Environment.preferExplicit (env : Environment) (ids : List DeclId) : List DeclId :=
+  ids.filter fun id =>
+    let d := env.declarations[id.index]!
+    !d.predefined || !ids.any fun other =>
+      let o := env.declarations[other.index]!
+      !o.predefined && homographs d o id other == some true
+
 /-- Inspect declarations immediately within an indexed member region. Type-directed
 analysis must additionally check whether a given expression/name may select it. -/
 def Environment.selectMember (env : Environment) (headId : DeclId) (name : Designator)
@@ -358,8 +371,9 @@ def Environment.selectMember (env : Environment) (headId : DeclId) (name : Desig
   let some scope := declaration.memberScope
     | fail .unresolvedName s!"'{declaration.name.spelling}' has no member region" declaration.origin
   let region ← getScope env scope
-  return region.declarations.filter fun id =>
+  let matchesName := region.declarations.filter fun id =>
     (env.declarations[id.index]?).any (fun d => d.name.key == name.key && d.signature != .disabled && d.completionOf.isNone)
+  return env.preferExplicit matchesName
 
 /-- Resolve a structured selected name, without splitting extended identifiers at dots. -/
 def Environment.resolveSelected (env : Environment) (point : Point)
@@ -430,7 +444,8 @@ def Environment.validate (env : Environment) : Result Unit := do
     let key := (declaration.scope.index,declaration.name.key)
     let previous := homographGroups.getD key []
     for otherId in previous do
-      if homographs declaration (← env.getDeclaration otherId) id otherId == some true then
+      let other ← env.getDeclaration otherId
+      if declaration.predefined == other.predefined && homographs declaration other id otherId == some true then
         invalid "duplicate homographs in declaration region"
     homographGroups := homographGroups.insert key (id :: previous)
 

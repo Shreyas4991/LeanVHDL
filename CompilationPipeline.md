@@ -610,6 +610,99 @@ supplies zero bits. Both traces retain the error.
    [Procedure execution](LeanVHDL/Simulation/Fixed.lean) captures the
    input operands before writing `ADD_CARRY` outputs or updating a line.
 
+### Evaluate floating-point expressions
+
+1. A reference to `FLOAT_PKG` brings in the quoted default instantiation,
+   `FLOAT_GENERIC_PKG` and its fixed-point dependencies. The indexer
+   verifies the embedded declaration and body identity before selecting
+   native execution. [Bootstrap](LeanVHDL/Standard/Bootstrap.lean) follows
+   specialization links to register the template and its instances.
+   The analyzer obtains the deferred `fphdlsynth_or_real` initializer
+   from the quoted body. A [build check](LeanVHDL/Standard/Floating/Core.lean)
+   matches all 231 public subprogram profiles and the private completions.
+2. The first seven generic constants belong to the selected instance.
+   The eighth formal is a package. Its actual supplies the nominal types
+   of the fixed-point conversion profiles. The ordinary resolver binds
+   named arguments and defaults before dispatch. `arithmeticSettings`
+   chooses the evaluator by declaration scope. A user function called
+   `divide` cannot acquire a native body merely by matching the name.
+3. [Instance evaluation](LeanVHDL/ResolvedCore/Semantic/Concurrent/Evaluate.lean)
+   and [simulation](LeanVHDL/Simulation/Process.lean) transfer the operand
+   bits and their actual indices together. A nested call supplies the
+   range of its own result. Each array assignment checks lengths and
+   copies elements by position. In particular, assigning the ascending
+   concatenation returned by `copysign` to `float32` reindexes the bits.
+   Numeric channels and VCD preserve the destination's declared range.
+4. For `float(e downto -f)` the bias is `2^(e-1) - 1`. The integer
+   fraction field `m` and normal exponent field `k` give a magnitude
+   `(2^f + m) × 2^(k − bias − f)`. Subnormal magnitudes use
+   `m × 2^(1 − bias − f)`. Class and sign are recorded independently
+   of the rational value so negative zero, infinities, both NaN classes
+   and unknown logic survive classification. `check_error` and
+   `denormalize` affect the interpretation of the exponent fields.
+5. [Arithmetic](LeanVHDL/Standard/Floating/Arithmetic.lean) chooses the
+   larger exponent width and larger fraction width independently.
+   Addition aligns significands and combines discarded bits into the
+   low guard position. Division carries the package's sticky bit into
+   normalization. Remainder shifts the divisor into the dividend's
+   finite register before computing the integer remainder. `mac` aligns
+   the product and addend at guard precision. Unsigned subtraction in
+   this register wraps before normalization. `sqrt` iterates on
+   fixed-point quantities and truncates the iteration register each time.
+6. [Normalization](LeanVHDL/Standard/Floating/Core.lean) locates the
+   leading bit using integer logarithms and an exact comparison. It
+   rounds to nearest with ties to even, toward either infinity or toward
+   zero. Carry can promote a subnormal to the first normal binade.
+   [Conversions](LeanVHDL/Standard/Floating/Conversions.lean) apply
+   binary64 precision at this package's REAL boundary. The general
+   scalar evaluator still uses rational values. Direct binary128
+   operations retain their full fraction throughout.
+7. [Procedures](LeanVHDL/Simulation/Fixed.lean) read inputs and capture
+   all variable destinations before writing the fraction, exponent and
+   sign of `break_number`. Its exponent is one below the usual unbiased
+   exponent. `normalize` accounts for this offset and the guard count.
+   TEXTIO and the string functions share a [codec](LeanVHDL/Standard/Floating/Text.lean).
+   The process records each diagnostic with its original severity.
+   For example, nonzero division by zero reports an error and supplies
+   the signed infinity if simulation continues.
+
+### Evaluate real and complex math
+
+1. The [indexer](LeanVHDL/ResolvedCore/Index.lean) adds the quoted pair
+   for `MATH_REAL` when either math package is referenced. The context of
+   `MATH_COMPLEX` uses `WORK.MATH_REAL` in the IEEE library. This dependency
+   does not import the real functions into the user's scope.
+2. [Bootstrap](LeanVHDL/Standard/Bootstrap.lean) checks both source trees
+   and records the public scope. The [profile check](LeanVHDL/Standard/MathReal.lean)
+   pairs the 30 functions and one procedure with their completions. A user
+   declaration named `sqrt` or `log` has no special treatment.
+3. The declaration analyzer rounds the real constants to binary64 once.
+   This keeps twice `MATH_PI` identical to `MATH_2_PI`, even though the
+   quoted decimals differ in their last place. Otherwise reducing
+   `-MATH_PI` by a full turn can cross the positive endpoint and return
+   the excluded negative endpoint.
+4. Static evaluation, elaboration and process execution call the same
+   [real evaluator](LeanVHDL/Standard/MathReal.lean). Rounding, truncation,
+   comparisons and real modulus operate on rationals. The elementary
+   functions receive a binary64 argument rounded to nearest, ties to even.
+   Their finite results are decoded directly from the sign, exponent and
+   significand. Exact quadrant rules precede trigonometric approximation.
+   An invalid domain prevents static folding. Elaboration rejects the
+   invalid call. A process emits the assertion at the call site and uses
+   the fallback result if the configured severity permits continuation.
+5. The original [UNIFORM procedure](LeanVHDL/Standard/VHDL2008/IEEE/MathReal.lean#L1040)
+   uses normal variable formals. Its two local seed copies and the output
+   live in the call frame. Returning writes back to the actual variables
+   selected on entry. There is no global generator state.
+6. All [MATH_COMPLEX bodies](LeanVHDL/Standard/VHDL2008/IEEE/MathComplex.lean)
+   use the regular subprogram compiler. The resolver distinguishes the
+   predefined equality of a record from an explicit homograph. In the
+   polar representation two zero magnitudes compare equal even if their
+   arguments differ. Rectangular equality still compares both fields.
+   In constant initializers the elaborator rebuilds each enclosing record
+   after a field write and verifies that the root belongs to the call
+   frame. The caller's actual and sibling fields remain unchanged.
+
 ### Preserve the selected arithmetic overload
 
 The static evaluator, instance evaluator and process compiler pass the

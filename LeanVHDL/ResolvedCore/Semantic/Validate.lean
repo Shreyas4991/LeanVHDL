@@ -334,6 +334,11 @@ def validateLibrary (library : Library) : Result Unit := do
     require ((← library.names.getDeclaration pkg).memberScope == some scope &&
       library.index.units.any (fun unit => unit.kind == .packageBody &&
         library.index.isNumericBitBody unit.origin.source unit.primary)) "invalid NUMERIC_BIT body link"
+  if let some scope := library.mathRealScope then
+    let some pkg := library.index.mathRealPackage? | errorAt {} .invalidCore "missing MATH_REAL"
+    require ((← library.names.getDeclaration pkg).memberScope == some scope &&
+      library.index.units.any (fun unit => unit.kind == .packageBody &&
+        library.index.isMathRealBody unit.origin.source unit.primary)) "invalid MATH_REAL body link"
   unless library.fixedScopes.isEmpty do
     let some template := library.index.fixedTemplate? | errorAt {} .invalidCore "missing fixed package"
     require (library.index.units.any (fun unit => unit.kind == .packageBody &&
@@ -343,6 +348,15 @@ def validateLibrary (library : Library) : Result Unit := do
         library.index.packageLinks.any (fun link => link.specialized && link.template == template &&
           library.names.declarations[link.declaration.index]?.any (·.memberScope == some scope)))
         "unrelated package linked to the fixed-point evaluator"
+  unless library.floatScopes.isEmpty do
+    let some template := library.index.floatTemplate? | errorAt {} .invalidCore "missing float package"
+    require (library.index.units.any (fun unit => unit.kind == .packageBody &&
+      library.index.isFloatBody unit.origin.source unit.primary)) "invalid floating-point body link"
+    for scope in library.floatScopes do
+      require ((← library.names.getDeclaration template).memberScope == some scope ||
+        library.index.packageLinks.any (fun link => link.specialized && link.template == template &&
+          library.names.declarations[link.declaration.index]?.any (·.memberScope == some scope)))
+        "unrelated package linked to the floating-point evaluator"
   require (library.bindings.size == library.names.declarations.size) "binding table size mismatch"
   for n in [:library.types.size] do
     let type := library.types[n]!
@@ -430,8 +444,8 @@ def validateLibrary (library : Library) : Result Unit := do
         require (result == profile.result) "signature/profile result mismatch" d.origin
         if let some op := signature.primitive then
           let implicit := library.index.implicitOperators.any (·.declaration.index == n)
-          require (implicit || library.logicScope == some d.scope || library.numericScope == some d.scope ||
-            library.numericBitScope == some d.scope || library.fixedScopes.contains d.scope ||
+          require (implicit || library.mathRealScope == some d.scope || library.logicScope == some d.scope || library.numericScope == some d.scope ||
+            library.numericBitScope == some d.scope || library.fixedScopes.contains d.scope || library.floatScopes.contains d.scope ||
             !library.index.declarations.any (·.declaration.index == n)) "user function has a primitive body" d.origin
           let spelling := match d.name with | .operatorSymbol op => op | .identifier i => i.key | _ => ""
           require (op == spelling) "primitive binding differs from its declaration name" d.origin
@@ -439,7 +453,7 @@ def validateLibrary (library : Library) : Result Unit := do
             require (result.isNone && !signature.pure_ && (profile.parameters.isEmpty || profile.parameters == [Builtin.integer])) "invalid STD.ENV procedure signature" d.origin
           else
             let some result := result | errorAt d.origin .invalidCore "primitive has no result"
-            require (library.fixedScopes.contains d.scope || primitiveSignature library op profile.parameters result) s!"invalid primitive declaration signature {op} {repr profile.parameters} → {repr result}" d.origin
+            require (library.mathRealScope == some d.scope || library.fixedScopes.contains d.scope || library.floatScopes.contains d.scope || primitiveSignature library op profile.parameters result) s!"invalid primitive declaration signature {op} {repr profile.parameters} → {repr result}" d.origin
   for unit in library.pendingBodies do require (unit.index < library.index.units.size) "invalid pending body reference"
 
 /-- Acceptance proves these stage-specific invariants, not full VHDL legality. -/

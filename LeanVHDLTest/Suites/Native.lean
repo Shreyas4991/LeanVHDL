@@ -36,6 +36,8 @@ import LeanVHDLTest.Standard.Conformance
 import LeanVHDLTest.Standard.Numeric
 import LeanVHDLTest.Standard.NumericFamilies
 import LeanVHDLTest.Standard.Fixed
+import LeanVHDLTest.Standard.Floating
+import LeanVHDLTest.Standard.Math
 import LeanVHDLTest.Standard.Sources
 import LeanVHDLTest.Standard.TextIO
 import LeanVHDLTest.Upstream.Analysis
@@ -87,6 +89,8 @@ def run : IO Unit := do
   StandardNumeric.run
   NumericFamilies.run
   FixedTests.run
+  FloatingTests.run
+  MathTests.run
   Conformance.run
   Upstream.Analysis.run
   Upstream.Grammar.run

@@ -250,8 +250,8 @@ private def statements (compile : CompileOperand) (ctx : Context) :
       | .call id args =>
         let library := ctx.kernel.design.program.behavior.library
         let decl := library.names.declarations[id.index]!
-        if library.fixedScopes.contains decl.scope then
-          code := code.push (← fixedProcedure compile ctx decl.name.spelling.toLower args stmt.origin)
+        if library.fixedScopes.contains decl.scope || library.floatScopes.contains decl.scope then
+          code := code.push (← arithmeticProcedure compile ctx id decl.name.spelling.toLower args stmt.origin)
           continue
         if let some name := textIOName? library id then
           code := code.push (← TextIO.procedure read ctx name args stmt.origin)
@@ -342,6 +342,12 @@ private def plainExpression (compile : CompileOperand) (ctx : Context) (e : Expr
           errorAt e.origin .unsupported "shared variables are not supported"
       let value ← Concurrent.evaluate design owner e
       return fun _ _ => pure value
+    | .allocate _ (some initial) =>
+      -- A TEXTIO LINE owns a string value. Evaluate the qualified
+      -- initializer once, before replacing the previous line.
+      unless isLine library e.type do
+        errorAt e.origin .unsupported "only STD.TEXTIO.LINE allocation is supported"
+      return ← read ctx initial
     | .dereference base =>
       unless isLine library base.type do
         errorAt e.origin .unsupported "only STD.TEXTIO.LINE can be dereferenced"
@@ -461,24 +467,35 @@ private def expression (ctx : Context) : Nat → Expr → Compile ReadOperand
     | .call (.declaration id) arguments =>
       if let .callable signature ← Behavior.binding library id then
         if let some op := signature.primitive.filter (· != "&") then
-          if let some settings := Fixed.settings library id then
+          if MathReal.owns library id then
+            let first :: _ := arguments | errorAt e.origin .invalidCore "missing real operand"
+            let reads ← arguments.mapM (compile ctx)
+            return fun snapshot locals => do
+              let values ← reads.mapM fun read => do return (← read snapshot locals).value
+              match MathReal.evaluate op first.type values with
+              | .error message => errorAt e.origin .invalidLiteral message
+              | .ok out =>
+                if let some message := out.message then
+                  recordMessage snapshot.now .assertion .error message e.origin
+                return {value := .number out.value}
+          if let some (pkg, settings) := Concurrent.arithmeticSettings library id then
             let generics ← liftM (settings.mapM (Concurrent.evaluate design ctx.owner))
             let inputs : List (Snapshot → Locals → Runtime Fixed.Input) ← arguments.mapM fun arg => do
               let load ← compile ctx arg
               return fun snapshot locals => do
                 let obj ← load snapshot locals
-                liftM (Concurrent.fixedInput library arg.type obj.value obj.indices arg.origin)
+                liftM (Concurrent.arithmeticInput library arg.type obj.value obj.indices arg.origin)
             return fun snapshot locals => do
               let actuals ← inputs.mapM (· snapshot locals)
-              match Fixed.evaluate library op e.type actuals generics with
-              | .error message => errorAt e.origin .invalidLiteral s!"FIXED_GENERIC_PKG.{op}: {message}"
+              match pkg.evaluate library op e.type actuals generics with
+              | .error message => errorAt e.origin .invalidLiteral s!"{pkg.name.toUpper}.{op}: {message}"
               | .ok out =>
                 for (kind, message) in out.prior ++ out.message.toList.map (out.kind, ·) do
                   let message := if message.startsWith "NUMERIC_STD." then message
-                    else ":ieee:fixed_generic_pkg:" ++ message
+                    else s!":ieee:{pkg.name}:" ++ message
                   recordMessage snapshot.now (if kind == .reportError then .report else .assertion)
                     (if kind == .warning then .warning else .error) message e.origin
-                return {value := out.value, indices := Concurrent.fixedIndices e.type out}
+                return {value := out.value, indices := Concurrent.arithmeticIndices e.type out}
         if signature.primitive.isNone && !nativeProcedure library id &&
             (textIOName? library id).isNone && !isNow library id then
           let prepare ← prepareCall ctx id fun _ => do
