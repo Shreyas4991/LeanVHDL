@@ -1,0 +1,80 @@
+<!doctype html>
+<!--
+Copyright (c) 2026 LeanVHDL Contributors.
+Authors: LeanVHDL Contributors
+SPDX-License-Identifier: GPL-3.0-only
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LeanVHDL · VHDL simulation in Lean</title>
+  <meta name="description" content="Explore LeanVHDL example code and interactive waveforms from VHDL testbenches simulated in Lean.">
+  <link rel="icon" href="mark.svg">
+  <link rel="stylesheet" href="site.css">
+  <script defer src="react.js"></script>
+  <script defer src="react-dom.js"></script>
+  <script defer src="waveforms.js"></script>
+  <script defer src="site.js"></script>
+</head>
+<body>
+  <header>
+    <nav class="wrap" aria-label="Main">
+      <a class="brand" href="./"><img src="mark.svg" width="32" height="32" alt="">LeanVHDL</a>
+      <a href="#examples">Examples</a>
+      <a href="#setup">Setup</a>
+      <a href="https://github.com/Shreyas4991/LeanVHDL/blob/main/ImplementationNotes.md">Docs ↗</a>
+      <a class="github" href="https://github.com/Shreyas4991/LeanVHDL">GitHub ↗</a>
+    </nav>
+  </header>
+  <main class="wrap">
+    <section class="intro" aria-labelledby="title">
+      <div>
+        <h1 id="title">LeanVHDL</h1>
+        <p>A VHDL simulator written in Lean, with partial VHDL-2008 support.</p>
+      </div>
+    </section>
+    <section id="examples" aria-label="Circuit examples">
+      <div class="examples-bar">
+        <h2>Examples</h2>
+        <div id="choices" role="group" aria-label="Choose a circuit"></div>
+      </div>
+      <div class="workspace">
+        <section class="source" aria-label="Lean source">
+          <div class="panel-top">
+            <a id="filename" aria-label="Open example on GitHub"></a>
+            <button type="button" class="copy" data-copy="code">Copy code</button>
+          </div>
+          <pre tabindex="0"><code id="code"></code></pre>
+        </section>
+        <section class="output" aria-label="Interactive waveform">
+          <div class="panel-top">
+            <h3>Waveform</h3>
+            <button type="button" id="reset">↺ Reset view</button>
+          </div>
+          <div id="wave"><noscript>Enable JavaScript to view the examples.</noscript></div>
+          <p id="hint" aria-live="polite"></p>
+        </section>
+      </div>
+    </section>
+    <section id="setup">
+      <h2>Run locally</h2>
+      <div>
+        <p>Install <a href="https://lean-lang.org/install/">Lean</a> and the Lean 4 extension for VS Code.</p>
+        <div class="shell">
+          <pre tabindex="0"><code id="commands">git clone https://github.com/Shreyas4991/LeanVHDL.git
+cd LeanVHDL
+lake build</code></pre>
+          <button type="button" class="copy" data-copy="commands">Copy</button>
+        </div>
+        <p>Open the project in VS Code. In <a id="local-file"></a>, place the cursor on <code>#trace_vhdl</code> to see the waveform.</p>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">
+    <span>LeanVHDL Contributors</span>
+    <a href="https://github.com/Shreyas4991/LeanVHDL/blob/main/LICENSE">GPL-3.0-only</a>
+    <a href="react-LICENSE.txt">React license</a>
+  </footer>
+</body>
+</html>

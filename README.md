@@ -13,6 +13,8 @@ You can put VHDL directly in a Lean file or include an existing `.vhdl`
 file. The simulator runs in Lean and displays waveforms in the Infoview.
 You don’t need GHDL to run it.
 
+[Try the interactive examples](https://shreyas4991.github.io/LeanVHDL/)
+
 ## Getting started
 
 [Install Lean](https://lean-lang.org/install/) and the Lean 4 extension for

@@ -607,6 +607,30 @@ lake --wfail build
 lake --wfail test
 ```
 
+### Project page
+
+The [interactive examples](https://shreyas4991.github.io/LeanVHDL/) use the
+same [waveform component](LeanVHDL/Widgets/Viewer.lean) as the Infoview.
+[The generator](tools/BuildSite.lean) simulates each quotation once during
+the build. The browser receives the code, waveform samples and downloadable
+VCD and JSON. To change the circuit and simulate it again, copy the example
+into Lean.
+
+After `lake test`, build a preview in a fresh directory. The script downloads
+React and React DOM and checks their SHA-256 digests before packaging them.
+The browser test needs Chrome on the path or its executable in `CHROME`.
+
+```sh
+site=$(mktemp -d)/site
+bash tools/build-site.sh "$site"
+bash tools/test-site.sh "$site"
+python3 -m http.server 8000 --bind 127.0.0.1 --directory "$site"
+```
+
+The [native workflow](.github/workflows/ci.yml) builds and checks the page
+on pull requests. Only successful runs on `main` publish the tested directory
+to GitHub Pages. A manual run on `main` can redeploy it.
+
 ### Check the generated imports
 
 [`LeanVHDL.lean`](LeanVHDL.lean) and [`LeanVHDLTest.lean`](LeanVHDLTest.lean)

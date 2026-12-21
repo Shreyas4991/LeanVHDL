@@ -1,0 +1,6 @@
+<!-- Copyright (c) 2026 LeanVHDL Contributors. Authors: LeanVHDL Contributors. SPDX-License-Identifier: GPL-3.0-only -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">
+  <rect width="36" height="36" rx="8" fill="#22242a"/>
+  <path d="M5 23H12V12H23V23H31" stroke="#fff" stroke-width="3" fill="none"/>
+  <path d="M10.5 24.5V10.5" stroke="#ff7031" stroke-width="3" transform="translate(1.5)"/>
+</svg>

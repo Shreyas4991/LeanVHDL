@@ -1,0 +1,107 @@
+/*
+Copyright (c) 2026 LeanVHDL Contributors.
+Authors: LeanVHDL Contributors
+SPDX-License-Identifier: GPL-3.0-only
+*/
+:root {
+  --paper: #f9f8f5;
+  --ink: #20232a;
+  --muted: #545962;
+  --line: #dedfdc;
+  --orange: #e85a20;
+  --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  color: var(--ink);
+  background: var(--paper);
+  font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+body, h1, h2, h3, p, pre { margin: 0 }
+a { color: inherit; text-underline-offset: 3px }
+a:hover { color: #b64313 }
+button { cursor: pointer; color: inherit; font: inherit; border: 0; background: none }
+button:focus-visible, a:focus-visible { outline: 2px solid #3476cf; outline-offset: 2px }
+.wrap { width: min(1190px, 91%); margin: auto }
+header { border-bottom: 1px solid var(--line) }
+nav, .brand, .examples-bar, .panel-top, footer { display: flex; align-items: center }
+nav { height: 70px; gap: 30px; font-size: 14px; font-weight: 500 }
+nav a, footer a, .panel-top a { text-decoration: none }
+.brand { margin-right: auto; gap: 10px; font-weight: 680; font-size: 20px; letter-spacing: -.8px }
+.github { border: 1px solid #c9caca; padding: 6px 13px; border-radius: 6px }
+.intro { padding: 46px 0 42px }
+h1 { font-size: clamp(48px, 5vw, 66px); line-height: 1.1; letter-spacing: 0; font-weight: 680 }
+.intro p { margin-top: 10px; color: var(--muted); font-size: clamp(17px, 1.6vw, 20px);
+  line-height: 1.4; text-wrap: balance }
+h2 { font-size: 25px; letter-spacing: -.9px; font-weight: 650 }
+.examples-bar { justify-content: space-between; gap: 12px; margin-bottom: 16px }
+#choices { display: flex; gap: 3px; padding: 3px; border-radius: 9px;
+  background: #eaeae7; font-size: 14px; font-weight: 550; color: var(--muted) }
+#choices button { padding: 6px 17px; border-radius: 6px }
+#choices button:hover { color: #131519 }
+#choices button[aria-pressed=true] { background: white; color: #181a20;
+  box-shadow: 0 1px 3px #1e20282b }
+#choices button[aria-pressed=true]::before { content: ""; display: inline-block;
+  background: var(--orange); width: 7px; height: 7px; border-radius: 50%; margin: 0 7px 2px 0 }
+.workspace { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); gap: 18px }
+.source, .output { border-radius: 12px; overflow: hidden; box-shadow: 0 2px 4px #20252b07 }
+.panel-top { justify-content: space-between; padding: 0 20px; height: 49px;
+  font-size: 14px; border-bottom: 1px solid var(--line) }
+.panel-top button, .copy { font-size: 13px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 5px }
+.panel-top button:hover, .copy:hover { background: #939bb82b }
+.source, .shell { background: #20232b; color: #e2e5ef }
+.source { --line: #414550 }
+.source .panel-top { background: #282b35 }
+#filename { font: 13px var(--mono) }
+#filename::before { content: "λ"; color: #ff9064; font-weight: bold; margin-right: 9px; font-size: 16px }
+#filename:hover { color: #ffbe9f }
+pre, code { font: 13px/1.56 var(--mono) }
+pre { overflow: auto; tab-size: 2 }
+.source pre { padding: 15px 0; max-height: 383px }
+#code { display: block; min-width: max-content; counter-reset: line }
+#code .line { display: block; padding-right: 20px; min-height: 1.56em }
+.line::before { display: inline-block; width: 29px; text-align: right; margin-right: 17px;
+  color: #9298a9; user-select: none; counter-increment: line; content: counter(line) }
+.lean { color: #b7adff }
+.keyword { color: #ff9970 }
+.literal { color: #8ce2c4 }
+.output { background: white; border: 1px solid var(--line); display: flex; flex-direction: column }
+h3 { font: 610 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif }
+#wave { padding: 12px 16px; font-size: 14px; min-width: 0; overflow-wrap: anywhere;
+  --vscode-panel-border: #d3dae2; --vscode-textLink-foreground: #0668b3;
+  --vscode-editorWarning-foreground: #d65110; --vscode-editor-font-family: var(--mono);
+  --vscode-list-activeSelectionBackground: #1d5e92 }
+#hint { font-size: 14px; color: var(--muted); margin: auto 18px 17px;
+  padding-left: 12px; border-left: 3px solid var(--orange) }
+#setup { display: grid; grid-template-columns: 30% minmax(0,1fr); margin: 58px 0;
+  padding-top: 38px; border-top: 1px solid var(--line) }
+#setup p { color: var(--muted) }
+#setup a { color: var(--ink) }
+.shell { padding: 17px 18px; border-radius: 9px; display: flex; align-items: flex-start;
+  justify-content: space-between; margin: 16px 0; gap: 14px; --line: #545862 }
+footer.wrap { gap: 22px; color: var(--muted); border-top: 1px solid var(--line);
+  padding: 24px 0; font-size: 13px }
+footer span { margin-right: auto }
+@media (max-width: 960px) {
+  .workspace { grid-template-columns: minmax(0, 1fr) }
+  #setup { grid-template-columns: minmax(0,1fr); gap: 12px }
+}
+@media (max-width: 640px) {
+  nav { height: 59px; gap: 14px; font-size: 13px }
+  nav a[href="#examples"] { display: none }
+  .brand { font-size: 17px; gap: 7px }
+  .brand img { width: 26px; height: 26px }
+  .github { padding: 0; border: 0 }
+  .intro { padding: 32px 0 29px }
+  .intro p { max-width: 320px; font-size: 16px }
+  .examples-bar { align-items: flex-start; flex-direction: column; gap: 9px; margin-bottom: 12px }
+  h2 { font-size: 22px }
+  #choices { font-size: 13px; align-self: stretch }
+  #choices button { padding: 7px 3px; flex: 1 }
+  .workspace .output { grid-row: 1 }
+  #choices button[aria-pressed=true]::before { display: none }
+  .panel-top { padding: 0 13px }
+  pre, code { font-size: 12px }
+  .line::before { width: 22px; margin-right: 10px }
+  #wave { padding: 6px; font-size: 13px; --plot-min: 165px }
+  #wave input[type=text] { max-width: 75px }
+  #setup { margin: 36px 0; padding-top: 24px }
+  footer.wrap { flex-wrap: wrap; gap: 8px 18px; font-size: 12px }
+}

@@ -7,18 +7,17 @@ Authors: LeanVHDL Contributors
 /-!
 # Interactive waveform viewer
 
-The ProofWidgets component draws a window into a sparse simulation trace.
-Viewport, cursor, hierarchy and display settings live in the Infoview. The
-editor handles navigation and explicit export requests. Cursor positions refer
-to original trace indices so changing the time unit or expanding a delta preserves the selection.
+The Infoview and the project website share a React component that draws a
+window into a sparse simulation trace. The host supplies export and optional
+source navigation. Cursor positions refer to original trace indices so
+changing the time unit or expanding a delta preserves the selection.
 -/
 
 namespace LeanVHDL.Widgets
 
-/-- React module supplied directly to Lean's widget loader, with no external build step. -/
-def viewerScript : String := r###"
-import { EditorContext, useRpcSession } from '@leanprover/infoview'
-import * as React from 'react'
+/-- Shared waveform components. The host binds `React` and supplies a save
+callback. Only the Infoview supplies an editor for source navigation. -/
+def viewerCore : String := r###"
 const h = React.createElement
 // Keep arithmetic exact even when the absolute time is above 2^53 fs.
 function formatTime(fs, scale, unit) {
@@ -257,9 +256,8 @@ function bitRow(row, offset) {
   return {...row, path: row.path + '(' + index + ')', vectorRange: null, samples, binary}
 }
 
-// Save the server's original trace, independently of signal and delta filters.
-function ExportBar({source}) {
-  const rpc = useRpcSession()
+// Save the complete run, independently of signal and delta filters.
+function ExportBar({saveTrace, destination}) {
   const [stem, setStem] = React.useState('waveform')
   const [busy, setBusy] = React.useState(false)
   const [message, setMessage] = React.useState('')
@@ -269,8 +267,7 @@ function ExportBar({source}) {
     setFailed(false)
     setMessage('Saving ' + format.toUpperCase() + '…')
     try {
-      const path = await rpc.call('LeanVHDL.Widgets.saveTrace', {source, stem, format})
-      setMessage('Saved ' + path)
+      setMessage(await saveTrace(stem, format))
     } catch (e) {
       setFailed(true)
       setMessage(e.message || String(e))
@@ -282,7 +279,7 @@ function ExportBar({source}) {
   return h('div', {style: bar, role: 'group', 'aria-label': 'Export full simulation'},
     h('label', {style: flex}, 'Export',
       h('input', {type: 'text', value: stem, disabled: busy, 'aria-label': 'Export file name',
-        title: 'Name without extension, saved beside this Lean file',
+        title: destination,
         style: {...field, cursor: 'text', width: '10em', minWidth: 48},
         onChange: e => { setStem(e.target.value); setMessage('') }})),
     button('Save VCD', 'Save all signals at settled physical times', () => save('vcd'), disabled),
@@ -291,9 +288,8 @@ function ExportBar({source}) {
       style: {color: failed ? amber : ink, overflowWrap: 'anywhere'}}, message))
 }
 
-function Viewer({source, rows, ticks, expanded, status, units, autoUnit, unit,
-    messages, exitSite}) {
-  const editor = React.useContext(EditorContext)
+function Viewer({editor, saveTrace, destination, rows, ticks, expanded, status,
+    units, autoUnit, unit, messages, exitSite}) {
   const [error, setError] = React.useState('')
   const [choice, setChoice] = React.useState(unit)
   const symbol = choice === 'auto' ? autoUnit : choice
@@ -535,10 +531,11 @@ function Viewer({source, rows, ticks, expanded, status, units, autoUnit, unit,
         () => setOrder(rows.map((_, i) => i))))
   return h('div', {style: {border: line, borderRadius: 6, color: ink, fontSize: '0.95em',
     margin: '5px 0', whiteSpace: 'normal', textAlign: 'left'}},
-    toolbar, measure, h(ExportBar, {source}),
+    toolbar, measure, h(ExportBar, {saveTrace, destination}),
     showTree && h(SignalBrowser, {rows, order, setOrder}), pan,
     h('div', {style: {overflowX: 'auto'}},
-      h('div', {style: {minWidth: headWidth + 246}}, ruler, plots)),
+      h('div', {style: {minWidth: 'calc(' + headWidth + 'px + var(--plot-min, 246px))'}},
+        ruler, plots)),
     messages.length > 0 && h(Messages, {key: messages.length, messages, time, jump,
       reveal: editor && reveal}),
     error && h('div', {role: 'alert', style: {padding: 6, color: amber}}, error),
@@ -554,11 +551,28 @@ function Viewer({source, rows, ticks, expanded, status, units, autoUnit, unit,
 }
 
 // Discard UI state tied to the previous design when Lean replaces the trace.
-export default function Waveform({wave, source}) {
+function WaveformView({wave, editor, saveTrace, destination}) {
   const key = JSON.stringify([wave.rows.map(r => [r.path, r.vectorRange]),
     wave.unit, wave.expanded,
     wave.ticks.length, wave.ticks[wave.ticks.length - 1].timeFs])
-  return h(Viewer, {...wave, source, key})
+  return h(Viewer, {...wave, editor, saveTrace, destination, key})
+}
+"###
+
+/-- Bind the shared viewer to Infoview navigation and the Lean export handler. -/
+def viewerScript : String := r###"
+import { EditorContext, useRpcSession } from '@leanprover/infoview'
+import * as React from 'react'
+"### ++ viewerCore ++ r###"
+export default function Waveform({wave, source}) {
+  const editor = React.useContext(EditorContext)
+  const rpc = useRpcSession()
+  async function saveTrace(stem, format) {
+    const path = await rpc.call('LeanVHDL.Widgets.saveTrace', {source, stem, format})
+    return 'Saved ' + path
+  }
+  return h(WaveformView, {wave, editor, saveTrace,
+    destination: 'Name without extension, saved beside this Lean file'})
 }
 "###
 
