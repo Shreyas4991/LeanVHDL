@@ -193,10 +193,16 @@ private def statements (read : CompileRead) (ctx : Context) :
         | .for_ id range =>
           let left ← read ctx range.left
           let right ← read ctx range.right
+          let mut direction := range.direction
+          if let some key := range.directionOf then
+            let some actual := (ctx.objects.lookup key).bind (·.indices.head?)
+              | errorAt stmt.origin .unsupported "formal RANGE lacks actual bounds"
+            if actual.direction == .downto then
+              direction := if direction == .to then .downto else .to
           let bounds := fun values locals => do
             let a ← left values locals
             let b ← right values locals
-            return Concurrent.Bounds.mk a b range.direction
+            return Concurrent.Bounds.mk a b direction
           code := code.push (.forLoop scope id bounds block)
       | .next_ scope condition =>
         code := code.push (.transfer scope true (← condition.mapM (read ctx)))

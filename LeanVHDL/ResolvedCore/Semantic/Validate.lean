@@ -230,6 +230,11 @@ def validateExpression (library : Library) : Nat → Expr → Result Unit
 def validateLibrary (library : Library) : Result Unit := do
   library.index.validate
   library.names.validate
+  if let some scope := library.logicScope then
+    let some pkg := library.index.logicPackage? | errorAt {} .invalidCore "missing IEEE package"
+    require ((← library.names.getDeclaration pkg).memberScope == some scope &&
+      library.index.units.any (fun unit => unit.kind == .packageBody &&
+        library.index.isLogicBody unit.origin.source unit.primary)) "invalid IEEE body link"
   require (library.bindings.size == library.names.declarations.size) "binding table size mismatch"
   for n in [:library.types.size] do
     let type := library.types[n]!
@@ -316,7 +321,7 @@ def validateLibrary (library : Library) : Result Unit := do
         require (result == profile.result) "signature/profile result mismatch" d.origin
         if let some op := signature.primitive then
           let implicit := library.index.implicitOperators.any (·.declaration.index == n)
-          require (implicit || !library.index.declarations.any (·.declaration.index == n)) "user function has a primitive body" d.origin
+          require (implicit || library.logicScope == some d.scope || !library.index.declarations.any (·.declaration.index == n)) "user function has a primitive body" d.origin
           let spelling := match d.name with | .operatorSymbol op => op | .identifier i => i.key | _ => ""
           require (op == spelling) "primitive binding differs from its declaration name" d.origin
           if environmentProcedure library ⟨n⟩ then

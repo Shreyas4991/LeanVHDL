@@ -412,9 +412,12 @@ private partial def resolveType (id : DeclId) : AnalyzeM Binding := do
 /-- Resolve a subtype in its lexical context, retaining constraints and resolution. -/
 private partial def resolveSubtype (point : Names.Point) (tree : CST.Tree) (allowIncomplete : Bool := false) : AnalyzeM SubtypeId := do
   let origin ← originAt point tree
-  if (View.child? .elementResolution tree).isSome then
-    fail origin .unsupported "array element resolution requires a per-element resolver"
-  let marks := View.children .name tree
+  let elementResolution := View.child? .elementResolution tree
+  let mut marks := View.children .name tree
+  if let some element := elementResolution then
+    let some resolver := View.child? .name element
+      | fail origin .unsupported "nested element resolution is unsupported"
+    marks := resolver :: marks
   let mark ← match marks with
     | [mark] => pure mark
     | [_, mark] => pure mark
@@ -453,6 +456,11 @@ private partial def resolveSubtype (point : Names.Point) (tree : CST.Tree) (allo
     constraint := .scalar range
   let mut resolution := parent.resolution
   if let [resolver, _] := marks then
+    let target ← if elementResolution.isSome then do
+      let .array _ element ← shape parent.base
+        | fail origin .typeMismatch "element resolution requires an array"
+      pure (← subtype element).base
+    else pure parent.base
     let candidates ← resolvedNames point resolver
     let mut eligible := []
     for id in candidates do
@@ -460,12 +468,12 @@ private partial def resolveSubtype (point : Names.Point) (tree : CST.Tree) (allo
         if signature.pure_ && signature.parameters.length == 1 then
           if let some result := signature.result then
             let parameter := signature.parameters[0]!
-            if parameter.class_ == .constant && parameter.mode == .in_ && (← subtype result).base == parent.base then
+            if parameter.class_ == .constant && parameter.mode == .in_ && (← subtype result).base == target then
               if let .array [_] element ← shape (← subtype parameter.subtype).base then
                 let openInput := match (← subtype parameter.subtype).constraint with | .array [none] => true | _ => false
-                if openInput && (← subtype element).base == parent.base then eligible := eligible ++ [id]
+                if openInput && (← subtype element).base == target then eligible := eligible ++ [id]
     let [id] := eligible | fail origin .typeMismatch "resolution indication requires one pure function on an unconstrained one-dimensional array of the base type"
-    resolution := some (.function_ id)
+    resolution := some (if elementResolution.isSome then .element (.function_ id) else .function_ id)
   if constraint == parent.constraint && resolution == parent.resolution then return baseId
   return ← addSubtype {parent with constraint, resolution, declaration := none}
 
@@ -498,8 +506,18 @@ private partial def resolveRange (point : Names.Point) (tree : CST.Tree) (expect
               if n ≤ 0 then fail origin .typeMismatch "range dimension must be positive"
               pure (n.toNat-1)
             | _ => fail origin .typeMismatch "range attribute has too many dimensions"
-          let some (some range) := ranges[dimension]? | fail origin .unsupported "range attribute awaits constrained bounds or has an invalid dimension"
-          pure range
+          if let some (some range) := ranges[dimension]? then pure range
+          else do
+            let .object obj := binding | fail origin .typeMismatch "unconstrained subtype has no bounds"
+            let .array [index] _ ← shape context.base
+              | fail origin .unsupported "dynamic RANGE requires a one-dimensional array"
+            unless dimension == 0 && obj.class_ == .parameter do
+              fail origin .unsupported "range attribute awaits constrained bounds or has an invalid dimension"
+            let base : Expr := {type := context.base, subtype := some sid, term := .reference id, origin}
+            let type := (← subtype index).base
+            let bound := fun attr => ({
+              type, term := .attribute_ (.value base) attr [], staticness := .dynamic, origin } : Expr)
+            pure {left := bound "left", right := bound "right", direction := .to, directionOf := some id}
         | .none =>
           let .enumeration literals ← shape context.base | fail origin .unsupported "range bounds are not available"
           pure {
@@ -508,7 +526,7 @@ private partial def resolveRange (point : Names.Point) (tree : CST.Tree) (expect
             direction := Direction.to}
         | _ => fail origin .typeMismatch "range attribute prefix has no scalar or array bounds"
       if expected.any (· != range.left.type) then fail origin .typeMismatch "range has a different nominal bound type"
-      return if name == "reverse_range" then {left := range.right, right := range.left, direction := if range.direction == .to then .downto else .to} else range
+      return if name == "reverse_range" then {range with left := range.right, right := range.left, direction := if range.direction == .to then .downto else .to} else range
     let sid ← resolveSubtype point (.node .subtypeIndication (View.nodes expression))
     let context ← subtype sid
     return ← match context.constraint with
@@ -600,8 +618,14 @@ private partial def resolveCallable (id : DeclId) : AnalyzeM Binding := do
   let result ← if d.kind == .procedure then pure none else do
     let resultTree ← View.required d.origin.source .subtypeIndication source.tree
     pure (some (← resolveSubtype source.visibleAt resultTree))
+  let primitive := if library.logicScope == some d.scope && d.kind == .function_ then
+      match d.name with
+      | .operatorSymbol op => some op
+      | .identifier name => some name.key
+      | _ => none
+    else none
   let signature : Callable := {
-    parameters, result, pure_ := d.kind == .function_ && !View.hasToken "impure" source.tree && !isNow library id}
+    parameters, result, primitive, pure_ := d.kind == .function_ && !View.hasToken "impure" source.tree && !isNow library id}
   bindProfile id signature
   let some binding := (← lib).bindings[id.index]?.bind (fun x => x) | fail d.origin .invalidCore "signature binding disappeared"
   return binding
@@ -622,6 +646,7 @@ private partial def resolveImplicit (implicitOp : Units.ImplicitOperator) : Anal
   let mut args := List.replicate implicitOp.arity owner
   let mut enabled := true
   match implicitOp.layout with
+  | .toString => result ← first Builtin.string
   | .endfile =>
     let .file _ := kind | fail {} .invalidCore "ENDFILE requires a file type"
     let signature : Callable := {
@@ -642,7 +667,7 @@ private partial def resolveImplicit (implicitOp : Units.ImplicitOperator) : Anal
       let library ← lib
       enabled := [Builtin.boolean, Builtin.bit].contains type ||
         arrayElement.any (fun sid => (library.subtypes[sid.index]?).any (fun s =>
-          [Builtin.boolean, Builtin.bit, Builtin.logic].contains s.base))
+          [Builtin.boolean, Builtin.bit].contains s.base))
     else if implicitOp.operator == "&" then
       enabled := match kind with | .array indices _ => indices.length == 1 | _ => false
   | .exponent => enabled := isNumeric; args := [owner, integer]

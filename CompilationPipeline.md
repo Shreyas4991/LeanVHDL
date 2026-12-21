@@ -299,10 +299,11 @@ on prior analysis. The index represents one batch of files.
 
 Ordinary analysis appends the [STANDARD quotation](LeanVHDL/Standard/README.md)
 after the input files. This keeps the original source numbers stable. If
-a file mentions `TEXTIO`, the indexer also appends its complete package
-declaration. Loading the package makes it available for lookup. A use clause
-or a selected name still determines visibility. The remaining IEEE and
-STD.ENV interfaces come from Lean declarations.
+a file mentions `TEXTIO` or `STD_LOGIC_1164`, the indexer also appends the
+TEXTIO declaration. The logic package needs it for its READ and WRITE
+overloads. Mentioning `STD_LOGIC_1164` adds its declaration and body in
+library IEEE. A use clause or a selected name still determines visibility.
+STD.ENV and the remaining placeholder interfaces come from Lean declarations.
 
 For a custom set of packages, `indexStandardFiles` takes the quoted STANDARD
 declaration in STD and any other required packages explicitly. Both paths feed
@@ -314,6 +315,35 @@ design with a different set of packages.
 The [catalog test](LeanVHDLTest/Standard/Index.lean) checks that all 29
 units index successfully. Passing that entire index to semantic analysis
 currently stops at a pending generic package specialization.
+
+### Bind IEEE logic to the quoted package
+
+1. [Indexing](LeanVHDL/ResolvedCore/Index.lean) gives each public declaration
+   its own ID, scope and span. The package body links to its primary unit.
+   We retain the complete syntax tree for this particular body and give it
+   to a dedicated compiler. Ordinary package bodies still go through the
+   general indexer for nested scopes.
+2. [Bootstrap](LeanVHDL/Standard/Bootstrap.lean) reserves the two nominal
+   type IDs used by the evaluator for `STD_ULOGIC` and `STD_ULOGIC_VECTOR`.
+   Declaration analysis fills these slots from the source. It resolves
+   `STD_LOGIC` as a subtype of `STD_ULOGIC` and reads `(resolved)` on
+   `STD_LOGIC_VECTOR` as a resolution indication for each element. The
+   resolved and unresolved forms therefore share overloads. They differ
+   when a signal acquires drivers.
+3. [LogicTables](LeanVHDL/Standard/LogicTables.lean) matches 79 public
+   subprogram profiles to their completions and checks the names of the
+   three private I/O helpers. It checks the enumeration order and dimensions
+   of eight positional tables. It extracts the resolution seed, the table,
+   initial value and final negation for each reduction, and the two levels
+   tested by each edge predicate. A failed check rejects the Lean build.
+4. The analyzer enables specialized execution only for the checked-in
+   declaration and body in IEEE. A selected declaration must belong to the
+   linked package scope and have a supported profile. The evaluator uses
+   [Lean routines](LeanVHDL/Standard/LogicOperations.lean) for vector traversal,
+   shifts, rotations, conversions and formatting. The simulator supplies
+   signal history and line buffers. These routines implement the remaining
+   body algorithms directly. The profile checks do not type-check every
+   private statement or prove equivalence to the VHDL implementation.
 
 ### Bind the predefined services
 
@@ -579,6 +609,22 @@ order. A signal occupies one history slot per scalar leaf. For a supported
 vector, `Kernel.slot` adds its element position to the object's base offset.
 A range of `7 downto 0` puts element 7 at offset zero. Treating the VHDL
 index as a position would reverse the vector.
+
+[Network preparation](LeanVHDL/Simulation/Network.lean) binds each leaf
+to the resolver declaration stored in its subtype. At propagation time
+the resolver receives the current driver contributions and connected outputs.
+An unresolved leaf accepts one source. The IEEE resolver returns a single
+value unchanged, even `'-'`, and folds multiple contributions from `'Z'`.
+A user resolver runs through the bounded pure function evaluator even for
+one source. Its unconstrained array formal gets bounds derived from the
+index subtype and source count. The callee keeps these bounds alongside
+its own parameter bindings so `drivers'range` has the right limits and
+direction. The result must satisfy the target subtype.
+
+The [wired-OR example](LeanVHDLTest/Examples/LeanFiles/SharedBus/Resolution.lean)
+declares a local function named `resolved`. It affects only the subtype
+that selects that declaration. At 3 ns the same two sources produce `X`
+on the IEEE wire and `1` on the locally resolved wire.
 
 The [simulation structures](LeanVHDL/Simulation/Basic.lean) keep distinct
 tables because one signal may have several drivers, and each driver may

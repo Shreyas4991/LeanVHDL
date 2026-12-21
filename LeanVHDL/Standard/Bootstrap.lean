@@ -36,21 +36,17 @@ private def standardTypes : List (String × TypeId) := [
   ("real", Builtin.real), ("time", Builtin.time), ("string", Builtin.string),
   ("bit_vector", Builtin.bitVector)]
 
-/-- Reserve the predefined type slots for the actual members of STD.STANDARD.
-The bindings remain pending, just like reservations for user-defined types. -/
-private def reserveStandard (library : Library) (standard : DeclId) : Result Library := do
-  let pkg ← library.names.getDeclaration standard
-  let some file := library.index.sources[pkg.origin.source]?
-    | errorAt pkg.origin .invalidCore "missing source for STD.STANDARD"
-  unless file.tree == Standard.STD.standard && file.library.toLower == "std" do
-    errorAt pkg.origin .invalidCore "expected the embedded STD.STANDARD declaration"
+/-- Only the original type declarations can occupy the reserved slots. -/
+private def reserveTypes (library : Library) (pkgId : DeclId)
+    (types : List (String × TypeId)) : Result Library := do
+  let pkg ← library.names.getDeclaration pkgId
   let mut result := library
-  for (name, tid) in standardTypes do
-    let [id] ← library.names.selectMember standard (.identifier (.basic name))
-      | errorAt pkg.origin .invalidCore s!"expected one STD.STANDARD.{name} declaration"
+  for (name, tid) in types do
+    let [id] ← library.names.selectMember pkgId (.identifier (.basic name))
+      | errorAt pkg.origin .invalidCore s!"expected one {pkg.name.spelling}.{name} declaration"
     let decl ← library.names.getDeclaration id
     unless decl.kind == .type_ && decl.origin.source == pkg.origin.source do
-      errorAt decl.origin .invalidCore s!"expected a type declaration for STD.STANDARD.{name}"
+      errorAt decl.origin .invalidCore s!"expected a type declaration for {pkg.name.spelling}.{name}"
     let nominal := library.types[tid.index]!
     let sid := nominal.firstSubtype
     result := {result with
@@ -60,8 +56,8 @@ private def reserveStandard (library : Library) (standard : DeclId) : Result Lib
         {ty with name := decl.name.spelling, declaration := some id}}
   return result
 
-/-- Initialize the semantic tables for built-in interfaces or a quoted STANDARD.
-Only built-in indexes need synthetic bindings for literals, operators and IEEE resolution. -/
+/-- Reserve the embedded package types and supply profiles for the remaining
+native declarations. Source subtype analysis supplies both IEEE resolvers. -/
 def bootstrapStandard (index : Units.Index) : Result Library := do
   let (_, standard) ← index.standardDeclarations
   let names := index.names
@@ -69,52 +65,31 @@ def bootstrapStandard (index : Units.Index) : Result Library := do
   -- incomplete shapes. Only IEEE logic and universal literals need initial shapes.
   let shapes : Array TypeShape := #[
     .incomplete, .incomplete, .enumeration (Logic.all.map (fun l => .characterLiteral l.toChar)),
-    .incomplete, .incomplete, .array [⟨13⟩] ⟨2⟩, .incomplete, .incomplete,
+    .incomplete, .incomplete, .array [⟨3⟩] ⟨2⟩, .incomplete, .incomplete,
     .incomplete, .incomplete, .incomplete, .universalInteger, .universalReal]
   let mut library : Library := {
     index, names, types := shapes.mapIdx (fun index shape => {shape, firstSubtype := ⟨index⟩, baseSubtype := ⟨index⟩}),
     subtypes := (List.range shapes.size).toArray.map (fun index => {base := ⟨index⟩}),
     bindings := Array.replicate names.declarations.size none,
     pendingBodies := (List.range index.units.size).map (fun n => ⟨n⟩) }
-  let intRange (left right : Int) : Constraint := .scalar {
-    left := numberExpr Builtin.integer (Rat.ofInt left), right := numberExpr Builtin.integer (Rat.ofInt right), direction := .to}
-  library := {library with subtypes := library.subtypes.push {base := Builtin.integer, constraint := intRange 0 2147483647}}
-  library := ← reserveStandard library standard
-  let logic := index.externalPackages.find? fun pkg =>
-    names.declarations[pkg.index]?.any (·.name.key == "id:std_logic_1164")
-  if let some pkg := logic then
-    let [resolver] ← names.selectMember pkg (.identifier (.basic "resolved"))
-      | errorAt {} .invalidCore "bootstrap lacks IEEE resolution function"
-    let subtypes := library.subtypes.modify Builtin.logicVector.index fun s =>
-      {s with constraint := .array [none]}
-    library := {library with subtypes := subtypes.push {
-      base := Builtin.logic, resolution := some (.function_ resolver)}}
-    library := {library with subtypes := library.subtypes.push {
-      base := Builtin.logicVector, constraint := .array [none],
-      resolution := some (.element (.function_ resolver))}}
+  let pkg ← names.getDeclaration standard
+  let some source := index.sources[pkg.origin.source]?
+    | errorAt pkg.origin .invalidCore "missing source for STD.STANDARD"
+  unless source.library.toLower == "std" && source.tree == Standard.STD.standard do
+    errorAt pkg.origin .invalidCore "expected the embedded STD.STANDARD declaration"
+  library := ← reserveTypes library standard standardTypes
+  if let some logic := index.logicPackage? then
+    if let some body := index.units.findIdx? (fun unit => unit.kind == .packageBody &&
+        index.isLogicBody unit.origin.source unit.primary) then
+      library := {library with
+        logicScope := (← names.getDeclaration logic).memberScope
+        pendingBodies := library.pendingBodies.filter (·.index != body)}
+    library := ← reserveTypes library logic
+      [("std_ulogic", Builtin.logic), ("std_ulogic_vector", Builtin.logicVector)]
   for (d, position) in names.declarations.toList.zipIdx do
     let id : DeclId := ⟨position⟩
     if index.declarations.any (·.declaration == id) || index.implicitOperators.any (·.declaration == id) then continue
-    if [.type_, .subtype_].contains d.kind then
-      let sid : Option SubtypeId := match d.name.key with
-        | "id:std_ulogic" => some ⟨2⟩
-        | "id:std_ulogic_vector" => some ⟨5⟩
-        | "id:std_logic" => some ⟨14⟩
-        | "id:std_logic_vector" => some ⟨15⟩
-        | _ => none
-      let some sid := sid | errorAt d.origin .unsupported "unmodeled bootstrap type"
-      library := {library with bindings := library.bindings.set! position (some (.subtype sid))}
-      library := {library with subtypes := library.subtypes.modify sid.index (fun s => {s with declaration := some id})}
-      if d.kind == .type_ then
-        library := {library with types := library.types.modify library.subtypes[sid.index]!.base.index (fun t => {t with declaration := some id, name := d.name.spelling})}
-    else if d.kind == .enumerationLiteral then
-      let .resolved profile := d.signature | errorAt d.origin .invalidCore "unresolved bootstrap enumeration"
-      let some type := profile.result | errorAt d.origin .invalidCore "enumeration has no type"
-      let .enumeration literals := library.types[type.index]!.shape | errorAt d.origin .invalidCore "enumeration has non-enumeration type"
-      let some (_, value) := literals.zipIdx.find? (fun (literal,_) => literal.key == d.name.key)
-        | errorAt d.origin .invalidCore "enumeration literal not in its type"
-      library := {library with bindings := library.bindings.set! position (some (.enumeration type value))}
-    else if d.kind == .function_ || d.kind == .procedure then
+    if d.kind == .function_ || d.kind == .procedure then
       let .resolved profile := d.signature | errorAt d.origin .invalidCore "unresolved bootstrap signature"
       let parameters := profile.parameters.zipIdx.map fun (type, p) => {
         subtype := library.types[type.index]!.firstSubtype,

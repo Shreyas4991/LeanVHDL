@@ -32,20 +32,38 @@ private def hierarchy (design : Concurrent.Design) (owner : InstanceId) : Array 
     id := parent
   return names.toArray
 
-/-- Admit only the IEEE scalar resolver and its element-wise vector form.
-A user function with the same spelling has no built-in implementation. -/
-private def checkResolution (library : Library) (subtype : Concurrent.SubtypeInstance)
-    (origin : Origin) : Result Unit := do
-  let some indication := library.subtypes[subtype.template.index]!.resolution | return ()
-  let resolver := match indication with
-    | .function_ id => if subtype.type.template == Builtin.logic then some id else none
-    | .element (.function_ id) =>
-      if subtype.type.template == Builtin.logicVector then some id else none
-    | _ => none
-  if let some id := resolver then
-    if let .callable signature ← Behavior.binding library id then
-      if signature.primitive == some "resolved" then return ()
-  errorAt origin .unsupported "simulation requires the IEEE STD_LOGIC_1164 resolver"
+/-- Bind the actual resolution declaration once per signal. The IEEE
+table fold has a direct implementation. Other pure scalar resolvers use
+the same bounded function evaluator as elaboration. -/
+private def bindResolver (design : Concurrent.Design) (owner : InstanceId)
+    (subtype : Concurrent.SubtypeInstance) (origin : Origin) :
+    Result (Option (List Value → Result Value)) := do
+  let library := design.program.behavior.library
+  let some indication := library.subtypes[subtype.template.index]!.resolution | return none
+  let (id, target) ← match indication, subtype.components with
+    | .function_ id, [] => pure (id, subtype)
+    | .element (.function_ id), [element] => pure (id, element)
+    | _, _ => errorAt origin .unsupported "expected scalar or element-wise resolution"
+  let .callable signature ← Behavior.binding library id
+    | errorAt origin .invalidCore "resolver is not callable"
+  let [formal] := signature.parameters | errorAt origin .invalidCore "invalid resolver arity"
+  let domain := library.subtypes[formal.subtype.index]!.base
+  let result := target.type.template
+  if signature.primitive.isNone && (design.program.behavior.bodyFor? id).isNone then
+    errorAt origin .unsupported "resolution function has no implementation"
+  return some fun sources => do
+    let arg : Semantic.Expr := {
+      type := domain, subtype := some formal.subtype, term := .literal (.array sources), origin }
+    let value ← if let some op := signature.primitive then do
+      let some value := evalOperation library op domain result [.array sources]
+        | errorAt origin .invalidDriver "invalid arguments to resolution function"
+      pure value
+    else
+      Concurrent.evaluate design owner {
+        type := result, term := .call (.declaration id) [arg], origin }
+    unless Concurrent.valueInSubtype library 1024 target value do
+      errorAt origin .typeMismatch "resolution result violates signal subtype"
+    return value
 
 /-- Bind drivers and direct port connections. Enclosing objects precede the
 corresponding instance ports, so the slot order also orders dependencies. -/
@@ -96,7 +114,7 @@ def prepareNetwork (design : Concurrent.Design) (maxStatements : Nat) :
     let type := obj.subtype.type.template
     unless scalar library type || type == Builtin.logicVector || type == Builtin.bitVector do
       errorAt decl.origin .unsupported "expected a scalar, bit vector or logic vector signal"
-    checkResolution library obj.subtype decl.origin
+    let resolve ← bindResolver design obj.owner obj.subtype decl.origin
     let some initial := values[i]!
       | errorAt decl.origin .unsupported "signal has no supported initial value"
     unless Concurrent.valueInSubtype library 1024 obj.subtype initial do
@@ -104,7 +122,7 @@ def prepareNetwork (design : Concurrent.Design) (maxStatements : Nat) :
     let items := match initial with
       | .array elements => elements
       | value => [value]
-    for item in items do routes := routes.push {initial := item}
+    for item in items do routes := routes.push {initial := item, resolve}
     let element := obj.subtype.components.head?.map (·.type.template) |>.getD type
     let literals := match library.types[element.index]!.shape with
       | .enumeration entries => entries.toArray.map fun
@@ -133,7 +151,7 @@ structure Update where
   deriving Inhabited
 
 /-- Resolve all sources of each leaf together. The checked design has already
-excluded multiple sources on unresolved leaves. Single drivers preserve '-'. -/
+excluded multiple sources on unresolved leaves. The IEEE resolver preserves a single '-'. -/
 def Kernel.propagate (kernel : Kernel) (drivers : Array Value) (active : Std.TreeSet Nat) :
     Result (Array Update) := do
   let mut updates : Array Update := kernel.routes.map fun r => {value := r.initial}
@@ -141,14 +159,11 @@ def Kernel.propagate (kernel : Kernel) (drivers : Array Value) (active : Std.Tre
     let i := kernel.routes.size - 1 - n
     let route := kernel.routes[i]!
     let sources := route.drivers.map (drivers[·]!) ++ route.outputs.map (updates[·]!.value)
-    let value ← match sources with
-      | [] => pure route.initial
-      | [single] => pure single
-      | many => do
-        let some value := evalOperation kernel.design.program.behavior.library
-            "resolved" Builtin.logicVector Builtin.logic [.array many]
-          | errorAt {} .invalidDriver "invalid IEEE driver value"
-        pure value
+    let value ← match sources, route.resolve with
+      | [], _ => pure route.initial
+      | _, some resolve => resolve sources
+      | [single], none => pure single
+      | _, none => errorAt {} .invalidDriver "multiple sources on an unresolved signal"
     let touched := route.drivers.any active.contains || route.outputs.any (updates[·]!.active)
     updates := updates.set! i {value, active := touched}
   for route in kernel.routes, i in [:kernel.routes.size] do

@@ -73,6 +73,9 @@ structure DiscreteRange where
   left : Expr
   right : Expr
   direction : Direction
+  /-- RANGE on an unconstrained formal inherits the actual direction.
+  A REVERSE_RANGE reverses that direction. -/
+  directionOf : Option DeclId := none
   deriving Repr, BEq
 
 inductive AttributePrefix where
@@ -186,6 +189,8 @@ structure Library where
   types : Array NominalType := #[]
   subtypes : Array Subtype := #[]
   bindings : Array (Option Binding) := #[]
+  /-- Public scope of the exact IEEE interface when its compiled body is linked. -/
+  logicScope : Option ScopeId := none
   /-- Declaration bodies/statements have not yet been analyzed by this pass. -/
   pendingBodies : List UnitId := []
   deriving Repr, Inhabited

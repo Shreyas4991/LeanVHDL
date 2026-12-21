@@ -93,6 +93,34 @@ private def vector (name : String) (width : Nat) (source : List Char) :
   guard (extra.all (· == .enumeration 0))
   return (.array (bits.take width).reverse, rest)
 
+/-- READ on a logic vector accepts all nine symbols. In octal and hex,
+X and Z each stand for a whole group. A separator must lie between digits.
+The IEEE procedures read characters individually, so even a failed read
+returns the suffix after the offending character. -/
+def readLogic (name : String) (initial : Value) (text : String) : Option Value × String := Id.run do
+  let size := groupSize name
+  let width := match initial with | .array xs => xs.length | _ => 1
+  let count := (width + size - 1) / size
+  let mut rest := text.toList.dropWhile blank
+  let mut bits := []
+  for i in [:count] do
+    if i > 0 && rest.head? == some '_' then rest := rest.drop 1
+    let c :: tail := rest | return (none, "")
+    rest := tail
+    if size == 1 || c == 'Z' || c == 'X' then
+      let some state := Logic.ofChar? c | return (none, String.ofList rest)
+      bits := List.replicate size state ++ bits
+    else
+      let some digit := "0123456789ABCDEF".toList.idxOf? c.toUpper
+        | return (none, String.ofList rest)
+      if digit ≥ 2 ^ size then return (none, String.ofList rest)
+      for j in [:size] do
+        bits := (if digit.testBit (size - j - 1) then Logic.one else Logic.zero) :: bits
+  if (bits.drop width).contains .one then return (none, String.ofList rest)
+  let result := (bits.take width).reverse.map fun state => Value.enumeration state.index
+  let value := match initial with | .array _ => some (.array result) | _ => result.head?
+  return (value, String.ofList rest)
+
 /-- Parse one field. The third result is STRLEN for SREAD and unused for READ. -/
 def parseField (name : String) (type : TypeId) (initial : Value) (text : String) :
     Option (Value × String × Nat) := do
@@ -204,6 +232,14 @@ def justify (text : String) (side width : Value) (limit : Nat) (origin : Origin)
 /-- Format the selected WRITE overload before applying its common FIELD argument. -/
 def formatField (name : String) (type : TypeId) (value : Value) (extra : List Value)
     (limit : Nat) (origin : Origin) : Result String := do
+  if type == Builtin.logic || type == Builtin.logicVector then
+    let op := match name with
+      | "hwrite" => "to_hstring"
+      | "owrite" => "to_ostring"
+      | _ => "to_string"
+    let some chars := IEEE.evaluate op type Builtin.string [value]
+      | errorAt origin .typeMismatch "invalid logic field"
+    return ← lineText chars origin
   match value with
   | .enumeration n =>
     if type == Builtin.boolean then return if n == 0 then "false" else "true"

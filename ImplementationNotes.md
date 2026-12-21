@@ -92,8 +92,15 @@ operations [in Lean](LeanVHDL/Simulation/TextIO/Compile.lean).
 | `SREAD`, `SWRITE`, `JUSTIFY` | Read a token into a fixed-length string, append a string, or pad a field. FIELD specifies a minimum width. |
 | `WRITELINE`, `TEE` | Commit the buffer and clear it. With OUTPUT as both TEE destinations the text is written twice before the two line endings. |
 
-After a failed read, check GOOD before inspecting VALUE. The unread line is
-unchanged. The embedded package provides the DIGITS overload for REAL.
+With `ieee.std_logic_1164.all` in scope, READ and WRITE also accept logic
+scalars and vectors. BREAD, OREAD and HREAD and their writes support logic
+vectors. Binary fields preserve all nine states. Whole octal or hex groups
+can represent X and Z.
+
+After a failed read, check GOOD before inspecting VALUE. STD.TEXTIO leaves
+the unread line unchanged. The IEEE overloads consume characters through
+the offending character and report severity `error` if GOOD is omitted.
+The embedded TEXTIO package provides the DIGITS overload for REAL.
 The additional FORMAT overload in [§16.4](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=288)
 is absent from this snapshot and remains unsupported.
 
@@ -253,8 +260,24 @@ Signal history includes `'event`, `'active`, `'last_value`, `'last_event`,
 
 The simulator also executes process variables, ordinary `case` statements,
 nonrecursive procedures and nonrecursive pure functions. Dynamic signal
-selections, impure function calls, recursive calls, custom resolution functions
-and guarded disconnections remain unsupported in simulation.
+selections, impure function calls, recursive calls and guarded disconnections
+remain unsupported in simulation.
+
+### IEEE logic and custom resolution
+
+The [logic package](LeanVHDL/Standard/VHDL2008/IEEE/StdLogic1164.lean)
+supplies the declarations and lookup tables. Its scalar and vector operations
+include reductions, mixed scalar/vector operands, shifts, rotations and
+strength conversions. See [the compilation pipeline](CompilationPipeline.md#bind-ieee-logic-to-the-quoted-package)
+for how Lean executes the package.
+
+Open [Resolution.lean](LeanVHDLTest/Examples/LeanFiles/SharedBus/Resolution.lean)
+to compare IEEE resolution with a wired-OR function. Inspect the interval
+from 2 ns to 4 ns. The drivers disagree, so `standard_wire` reads `X` and
+`or_wire` reads `1`. A custom resolver must be a supported pure function
+taking an unconstrained array of contributions and returning a scalar.
+The kernel supports scalar and per-element resolution. Whole composite
+resolvers and nested resolution indications remain unsupported.
 
 Default safety bounds are 1,000 deltas per physical time, 10,000 total updates
 and 10,000 instructions per process activation. Exceeding a safety bound reports
@@ -759,7 +782,7 @@ In the editor, put the `import` and `#eval` lines in a Lean file instead.
 To select another suite, replace the module name in both commands and
 use the corresponding function.
 
-| Module under `LeanVHDLTest.Simulation` | Function | Coverage |
+| Test module | Function | Coverage |
 | --- | --- | --- |
 | [Time](LeanVHDLTest/Simulation/Time.lean) | `LeanVHDLTest.TimeTests.run` | Unit conversions and exact durations |
 | [Scalar](LeanVHDLTest/Simulation/Scalar.lean) | `LeanVHDLTest.SimulationTests.run` | Timed assignments, deltas, waits, loops and procedures |
@@ -767,6 +790,7 @@ use the corresponding function.
 | [Clocked](LeanVHDLTest/Simulation/Clocked.lean) | `LeanVHDLTest.ClockedTests.run` | Clock edges, signal history and resolution |
 | [Delay](LeanVHDLTest/Simulation/Delay.lean) | `LeanVHDLTest.DelayTests.run` | Pulse rejection, cancellation and driver queues |
 | [Scheduling](LeanVHDLTest/Simulation/Scheduling.lean) | `LeanVHDLTest.SchedulingTests.run` | Attribute timers, postponed execution and diagnostics |
+| [IEEE logic](LeanVHDLTest/Standard/Logic.lean) | `LeanVHDLTest.StandardLogic.run` | All 81 ordered pairs, operators, edge detection, resolution, vector conversions and IEEE streams |
 | [TEXTIO](LeanVHDLTest/Standard/TextIO.lean) | `LeanVHDLTest.StandardTextIO.run` | Stream isolation, aliases, field conversion, failures and output order |
 | [Export](LeanVHDLTest/Simulation/Export.lean) | `LeanVHDLTest.ExportTests.run` | Settled VCD histories, exact JSON, vector ranges and Infoview file creation |
 | [Comparison](LeanVHDLTest/Simulation/Comparison.lean) | `LeanVHDLTest.ComparisonTests.run` | Delta-only pulses, synthetic VCD data and timed comparison rules |

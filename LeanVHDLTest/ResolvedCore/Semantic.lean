@@ -276,7 +276,7 @@ private def librarySyntax : IO Unit := do
   ensure (Semantic.staticValue updated initial == some (.number 42)) "allocator value changed"
   badExpression library "new bit'('1')" .typeMismatch (some sid)
   let wire ← file (design "subtype wire is (resolve_bit) bit_vector;")
-  expectError .unsupported (Semantic.analyzeFiles [wire])
+  expectError .unresolvedName (Semantic.analyzeFiles [wire])
   let pkg ← file "package p is generic (package i is new work.template generic map (<>)); end;"
   expectError .unresolvedName (indexFiles [pkg])
 

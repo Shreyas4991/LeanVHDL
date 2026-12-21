@@ -11,6 +11,7 @@ import LeanVHDL.ResolvedCore.Units
 import LeanVHDL.Standard.Declarations
 import LeanVHDL.Standard.VHDL2008.STD.Standard
 import LeanVHDL.Standard.VHDL2008.STD.TextIO
+import LeanVHDL.Standard.VHDL2008.IEEE.StdLogic1164
 import LeanVHDL.ResolvedCore.SourceView
 
 /-!
@@ -27,6 +28,24 @@ syntax and pending work for later stages.
 
 namespace LeanVHDL.ResolvedCore
 open VHDLFrontEnd
+
+/-- The embedded IEEE declaration alone owns the simulator's logic type IDs.
+A similarly named user package keeps its own nominal types and functions. -/
+def Units.Index.logicPackage? (index : Units.Index) : Option DeclId := do
+  let ieee ← index.libraries.find? (·.name.key == "ieee")
+  let [pkg] ← (index.names.selectMember ieee.declaration
+    (.identifier (.basic "std_logic_1164"))).toOption | none
+  let decl ← index.names.declarations[pkg.index]?
+  let source ← index.sources[decl.origin.source]?
+  guard (source.library.toLower == "ieee" && source.tree == Standard.IEEE.stdLogic1164)
+  return pkg
+
+/-- The dedicated IEEE compiler consumes the original body as a single unit.
+The full tree and its primary link remain available in the source index. -/
+def Units.Index.isLogicBody (index : Units.Index) (source : Nat) (primary : Option DeclId) : Bool :=
+  primary.isSome && primary == index.logicPackage? &&
+    index.sources[source]?.any (fun file => file.library.toLower == "ieee" &&
+      file.tree == Standard.IEEE.stdLogic1164Body)
 
 /-- Resolve the STD library and its unique STANDARD package by declaration identity.
 Both the indexer and semantic bootstrap use these IDs to distinguish STANDARD from
@@ -178,6 +197,17 @@ private def addImplicitOperators (scope : ScopeId) (owner : DeclId) (tree : CST.
     modify fun state => {state with index := {state.index with
       implicitOperators := state.index.implicitOperators.push {
         declaration := id, owner, operator := "endfile", arity := 1, layout := .endfile}}}
+  -- The IEEE aliases TO_BSTRING and TO_BINARY_STRING refer to the
+  -- implicit TO_STRING declared alongside the two logic types.
+  let index := (← get).index
+  let ownerDecl ← index.names.getDeclaration owner
+  if ["id:std_ulogic", "id:std_ulogic_vector"].contains ownerDecl.name.key then
+    if let some pkg := index.logicPackage? then
+      if (← index.names.getDeclaration pkg).memberScope == some scope then
+        let id ← declare scope (.identifier (.basic "to_string")) .function_ ownerDecl.origin
+        modify fun state => {state with index := {state.index with
+          implicitOperators := state.index.implicitOperators.push {
+            declaration := id, owner, operator := "to_string", arity := 1, layout := .toString}}}
   let comparison := ["=", "/=", "<", "<=", ">", ">="]
   let equalOnly := ["=", "/="]
   let numeric := (View.child? .rangeType tree).isSome
@@ -247,7 +277,10 @@ private partial def indexUnit (declaration : DeclId) (stack : List DeclId) :
   dependencies := dependencies ++ (← contextItems contextScope header.library header.origin.source header.context stack)
   let scope ← openRegion (scopeKind header.kind) contextScope
   setMembers declaration scope
-  if header.kind == .packageInstance || header.kind == .context_ then
+  if header.kind == .packageBody && (← get).index.isLogicBody header.origin.source header.primary then
+    modify fun state => {state with index := {state.index with
+      regions := state.index.regions.push {scope, tree := header.tree}}}
+  else if header.kind == .packageInstance || header.kind == .context_ then
     let imports ← if header.kind == .packageInstance then
         linkPackage ((← names).point contextScope) header.origin.source declaration header.tree stack
       else contextItems scope header.library header.origin.source header.tree stack
@@ -566,10 +599,12 @@ The indexer follows dependencies before analyzing each consumer. -/
 def indexFiles (files : List SourceFile) : Result Units.Index := do
   let standard : SourceFile := ⟨"std/v08/standard.vhdl", Standard.STD.standard, "std"⟩
   let textIO : SourceFile := ⟨"std/v08/textio.vhdl", Standard.STD.textIO, "std"⟩
-  -- Load TEXTIO only for designs that mention the package. Normal lookup
-  -- still decides whether any given reference is visible.
-  let needed := files.any fun file => file.tree.tokens.any (·.canonical == "textio")
-  let packages := if needed then [standard, textIO] else [standard]
+  let logic : SourceFile := ⟨"ieee2008/std_logic_1164.vhdl", Standard.IEEE.stdLogic1164, "ieee"⟩
+  let body : SourceFile := ⟨"ieee2008/std_logic_1164-body.vhdl", Standard.IEEE.stdLogic1164Body, "ieee"⟩
+  let mentions := fun name => files.any fun file => file.tree.tokens.any (·.canonical == name)
+  -- The IEEE interface imports TEXTIO for its LINE parameters.
+  let packages := if mentions "std_logic_1164" then [standard, textIO, logic, body]
+    else if mentions "textio" then [standard, textIO] else [standard]
   UnitIndex.run (files ++ packages) .builtin
 
 /-- Index the embedded standard library and its consumers without installing synthetic

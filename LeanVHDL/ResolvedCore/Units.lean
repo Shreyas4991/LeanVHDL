@@ -72,6 +72,8 @@ inductive ImplicitLayout where
   | ratio | elementLeft | elementRight | elementPair
   /-- The impure ENDFILE function declared implicitly for a file type. -/
   | endfile
+  /-- The implicit character conversion for IEEE scalar and vector logic. -/
+  | toString
   deriving Repr, BEq, Inhabited
 
 structure ImplicitOperator where

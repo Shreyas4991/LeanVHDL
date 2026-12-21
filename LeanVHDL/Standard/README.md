@@ -13,6 +13,8 @@ clients use the same type IDs, values and operators as the analyzer.
 | Module | Responsibility |
 | --- | --- |
 | [Sources](Sources.lean) | Parsed STD and IEEE quotations with logical libraries and original file names |
+| [LogicTables](LogicTables.lean) | Body profile checks, lookup tables, reductions and edge predicates from the IEEE quotation |
+| [LogicOperations](LogicOperations.lean) | Scalar and vector operations, conversions and formatting |
 | [StdLogic1164](StdLogic1164.lean) | Nine-valued logic, edge detection and resolution |
 | [Builtins](Builtins.lean) and [Scalar](Scalar.lean) | Primitive identifiers, scalar types, subtype bounds, exact time units, overloaded signatures and evaluation |
 | [Types](Types.lean) and [Declarations](Declarations.lean) | Semantic type IDs, package scopes, declarations and operator profiles |
@@ -105,6 +107,15 @@ reads one input record per nanosecond and writes its running total.
 [Native procedures](../Simulation/TextIO/Compile.lean) implement the stream
 operations in Lean. See the [usage notes](../../ImplementationNotes.md#textio-streams)
 for the supported types and limits.
+
+When a design mentions `STD_LOGIC_1164`, the index also includes TEXTIO and
+both [IEEE quotations](VHDL2008/IEEE/StdLogic1164.lean). The analyzer uses
+the public declarations for overload selection and subtype resolution.
+[The package compiler](../../CompilationPipeline.md#bind-ieee-logic-to-the-quoted-package)
+checks profiles and extracts executable tables from the body. Specialized
+Lean routines supply vector loops, conversions, signal history and I/O.
+[The logic suite](../../LeanVHDLTest/Standard/Logic.lean) checks every ordered
+pair of logic states against independent expectations.
 
 `indexStandardFiles Standard.sources` indexes all 29 embedded units. The index
 includes 14 package declarations, 11 bodies, two package instances and two

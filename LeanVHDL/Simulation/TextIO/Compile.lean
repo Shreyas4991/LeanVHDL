@@ -92,8 +92,9 @@ private def outputDefault (ctx : Context) (value : Expr) : Result Value := do
     | errorAt value.origin .unsupported "READ requires a definite destination"
   return initial
 
-/-- Capture all targets before modifying any variables. A failed READ leaves
-LINE unchanged. SREAD returns the number of characters copied. -/
+/-- Capture all targets before modifying any variables. STD.TEXTIO preserves
+a failed field. IEEE logic procedures consume through the invalid character
+and report an error when the caller omits GOOD. -/
 private def consumeField (read : CompileRead) (ctx : Context) (name : String)
     (line value : Expr) (status : Option Expr) (origin : Origin) : Compile Instruction := do
   let lineTarget ← variableTarget read ctx line
@@ -106,6 +107,16 @@ private def consumeField (read : CompileRead) (ctx : Context) (name : String)
     let setValue ← valueTarget snapshot locals
     let setStatus ← statusTarget.mapM (· snapshot locals)
     let text ← lineText (← load snapshot locals) origin
+    if value.type == Builtin.logic || value.type == Builtin.logicVector then
+      let (data, rest) := readLogic name initial text
+      let locals ← setValue (data.getD initial) locals
+      let locals ← setLine (characters rest) locals
+      if let some write := setStatus then
+        return ← write (boolValue data.isSome) locals
+      if data.isNone then
+        recordMessage snapshot.now .report .error
+          s!"STD_LOGIC_1164.{name.toUpper} failed to read a logic field" origin
+      return locals
     let some (data, rest, count) := parseField name value.type initial text
       | match setStatus with
         | some write => do

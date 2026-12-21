@@ -52,6 +52,8 @@ import LeanVHDL.Simulation.Vcd
 import LeanVHDL.Standard.Bootstrap
 import LeanVHDL.Standard.Builtins
 import LeanVHDL.Standard.Declarations
+import LeanVHDL.Standard.LogicOperations
+import LeanVHDL.Standard.LogicTables
 import LeanVHDL.Standard.Operations
 import LeanVHDL.Standard.Scalar
 import LeanVHDL.Standard.Sources

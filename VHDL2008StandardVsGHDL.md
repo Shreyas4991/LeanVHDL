@@ -62,6 +62,17 @@ names also work as filters for the comparison runner.
 | [two undriven output ports](LeanVHDLTest/Differential/HierarchyCases.lean#L637) | Each associated output port is a source. An unresolved signal can have at most one. [§6.4.2.3][sources] | Accepts two undriven outputs connected to one `bit`. | ✓ Reject the multiple sources even when neither output is assigned. |
 | [two unbound output ports](LeanVHDLTest/Differential/HierarchyCases.lean#L645) | The output ports of component instances count as sources. [§6.4.2.3][sources] | Accepts two unbound outputs connected to one `bit`. | ✓ Reject the multiple sources even when the components are unbound. |
 
+## IEEE logic conversions
+
+| Case | VHDL-2008 package | GHDL 6.0.0 | LeanVHDL decision |
+| --- | --- | --- | --- |
+| [Scalar `TO_UX01`](LeanVHDLTest/Standard/Logic.lean) with a static `'U'` | The [conversion table](LeanVHDL/Standard/VHDL2008/IEEE/StdLogic1164.lean#L1035) preserves `'U'`. | The LLVM build aborts with `unhandled (static) function: IIR_PREDEFINED_IEEE_1164_TO_UX01_LOG`. | ✓ Evaluate the lookup and return `'U'`. |
+
+The `vectors` bench keeps `to_ux01(std_ulogic'('U'))` in its assertions.
+For the GHDL comparison, declare `variable u : std_ulogic := 'U'` in the
+process and use `to_ux01(u)`. Both runs then pass the assertions and
+produce the same 18 reports.
+
 ## TEXTIO and REAL arithmetic
 
 The [`realOutput` test](LeanVHDLTest/Standard/TextIO.lean) writes the sum

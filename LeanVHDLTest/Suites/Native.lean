@@ -25,6 +25,7 @@ import LeanVHDLTest.Simulation.Time
 import LeanVHDLTest.Simulation.Viewer
 import LeanVHDLTest.Standard.Bootstrap
 import LeanVHDLTest.Standard.Index
+import LeanVHDLTest.Standard.Logic
 import LeanVHDLTest.Standard.Sources
 import LeanVHDLTest.Standard.TextIO
 
@@ -63,5 +64,6 @@ def run : IO Unit := do
   StandardIndex.run
   StandardBootstrap.run
   StandardTextIO.run
+  StandardLogic.run
 
 end LeanVHDLTest

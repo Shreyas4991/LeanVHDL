@@ -437,6 +437,8 @@ carry driving values out of the instance and effective values into it. -/
 structure Route where
   /-- Value used in the absence of sources and to initialize process drivers. -/
   initial : Value
+  /-- Resolution function selected by this signal's scalar or element subtype. -/
+  resolve : Option (List Value → Result Value) := none
   /-- Local driver indices for this element. -/
   drivers : List Nat := []
   /-- Slots of child ports contributing their driving values. -/

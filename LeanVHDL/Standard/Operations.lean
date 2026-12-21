@@ -7,7 +7,7 @@ This file is part of LeanVHDL and is licensed under the GNU General Public
 License v3.0. See LICENSE in the project root for the full license text.
 -/
 
-import LeanVHDL.ResolvedCore.Semantic.Model
+import LeanVHDL.Standard.LogicOperations
 
 /-!
 # Predefined operations on typed VHDL values
@@ -102,16 +102,7 @@ private def evalNumeric (operator : String) (values : List Value) : Option Value
 
 private def evalLogic (type : TypeId) (operator : String) (values : List Value) : Option Value := do
   let bits ← values.mapM fun | .enumeration p => some p | _ => none
-  if type == Builtin.logic then
-    let bits ← bits.mapM (fun p => Logic.all[p]?)
-    let result ← match operator, bits with
-      | "not", [a] => some a.not
-      | "and", [a,b] => some (a.and b) | "nand", [a,b] => some (a.and b).not
-      | "or", [a,b] => some (a.or b) | "nor", [a,b] => some (a.or b).not
-      | "xor", [a,b] => some (a.xor b) | "xnor", [a,b] => some (a.xor b).not
-      | _ , _ => none
-    return .enumeration ((Logic.all.zipIdx.find? (fun (l, _) => l == result)).getD (.x, 1)).2
-  else if type == Builtin.bit || type == Builtin.boolean then
+  if type == Builtin.bit || type == Builtin.boolean then
     match operator, bits with
     | "not", [a] => return boolValue (a == 0)
     | "and", [a,b] => return boolValue (a == 1 && b == 1)
@@ -129,11 +120,10 @@ def evalOperation (library : Library) (operator : String) (domain result : TypeI
   if operator == "=" || operator == "/=" then
     let [a,b] := values | none
     return boolValue (if operator == "=" then a == b else a != b)
-  if operator == "resolved" then
-    let [.array values] := values | none
-    let logic ← values.mapM fun | .enumeration p => Logic.all[p]? | _ => none
-    let resolved := Logic.resolve logic
-    return .enumeration (Logic.all.zipIdx.find? (fun (l,_) => l == resolved) |>.getD (.x,1)).2
+  if !["<", "<=", ">", ">=", "&"].contains operator &&
+      ([Builtin.logic, Builtin.logicVector].contains domain ||
+       [Builtin.logic, Builtin.logicVector].contains result) then
+    return ← IEEE.evaluate operator domain result values
   if let some (.array _ element) := (library.types[domain.index]?).map NominalType.shape then
     if ["not", "and", "or", "nand", "nor", "xor", "xnor"].contains operator then
       let elementType ← (library.subtypes[element.index]?).map Subtype.base
@@ -199,11 +189,13 @@ def stdMember (library : Library) (id : DeclId) (packageName name : String) : Bo
 def isNow (library : Library) (id : DeclId) : Bool :=
   stdMember library id "standard" "now"
 
-/-- Return the designator only for a member of the embedded TEXTIO interface.
+/-- Return the designator for STD.TEXTIO and IEEE logic I/O procedures.
 The scope and source checks exclude homonyms and user-defined package bodies. -/
 def textIOName? (library : Library) (id : DeclId) : Option String := do
   let decl ← library.names.declarations[id.index]?
   let .identifier (.basic name) := decl.name | none
+  if decl.kind == .procedure && library.logicScope == some decl.scope then
+    return name.toLower
   let pkg ← library.index.units.find? (fun u => u.scope == decl.scope && u.kind == .package_)
   let file ← library.index.sources[pkg.origin.source]?
   guard (file.library.toLower == "std" && file.tree == Standard.STD.textIO)
@@ -216,11 +208,12 @@ def nativeProcedure (library : Library) (id : DeclId) : Bool :=
     (library.names.declarations[id.index]?.any (·.kind == .procedure) &&
       (textIOName? library id).isSome)
 
-def primitiveSignature (library : Library) (op : String) (args : List TypeId) (result : TypeId) : Bool :=
+def primitiveSignature (library : Library) (op : String) (args : List TypeId) (result : TypeId) : Bool := Id.run do
+  if IEEE.signature op args result then return true
   let same := args.all (· == result)
   let numericResult := numeric library result
   let physical (id : TypeId) := match (library.types[id.index]?).map NominalType.shape with | some (.physical _) => true | _ => false
-  if ["=", "/=", "<", "<=", ">", ">="].contains op then
+  return if ["=", "/=", "<", "<=", ">", ">="].contains op then
     match args with
     | [a,b] => result == Builtin.boolean && a == b
     | _ => false
@@ -247,7 +240,6 @@ def primitiveSignature (library : Library) (op : String) (args : List TypeId) (r
     | _ => false
   else if ["rising_edge", "falling_edge"].contains op then
     [[Builtin.bit], [Builtin.boolean], [Builtin.logic]].contains args && result == Builtin.boolean
-  else if op == "resolved" then args == [Builtin.logicVector] && result == Builtin.logic
   else false
 
 end LeanVHDL.ResolvedCore.Semantic

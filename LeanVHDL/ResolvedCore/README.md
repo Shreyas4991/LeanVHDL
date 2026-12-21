@@ -60,8 +60,8 @@ unit bodies awaiting analysis. Instance scopes remain empty until specialization
 The type checker reports pending specialization at the source declaration.
 
 The ordinary `indexFiles` path appends the embedded STD.STANDARD declaration,
-loads STD.TEXTIO when mentioned and installs the remaining IEEE and STD.ENV
-interfaces. [`indexStandardFiles`](../Standard/README.md#indexing-the-quoted-standard-package)
+loads STD.TEXTIO when mentioned and adds the quoted IEEE.STD_LOGIC_1164
+declaration, body and TEXTIO dependency for designs using logic. [`indexStandardFiles`](../Standard/README.md#indexing-the-quoted-standard-package)
 builds a separate declaration index from the quoted STD.STANDARD package and
 other supplied units. `Semantic.analyzeIndex` checks the declarations in
 either index. `Semantic.Concurrent.elaborateIndex` preserves the selected
@@ -114,7 +114,7 @@ Implemented declaration/expression analysis includes:
   constrained/unconstrained arrays, records, access types, and unopened file
   objects. Incomplete types can be completed for access-mediated recursion.
 - Separate base types, first subtypes, constraints, inherited resolution
-  descriptors, and explicit scalar resolution-function indications. Intermediate arithmetic uses base subtypes. Array bounds retain
+  descriptors, and scalar and array element resolution indications. Intermediate arithmetic uses base subtypes. Array bounds retain
   their direction and expressions; generic defaults are never substituted as
   actual generic values. Constants can infer array bounds from their initializer.
 - Object classes and modes; subprogram parameter/result profiles and defaults;
@@ -152,13 +152,14 @@ or of semantic preservation of analysis.
 
 This is a general source-level pass under active development, with explicit
 unsupported diagnostics. Remaining work includes protected/shared types, package
-instantiation and generic subprogram/package interfaces, element/record resolution
+instantiation and generic subprogram/package interfaces, nested and record resolution
 indications, record constraints, multidimensional aggregates,
 explicit-length/signed bit strings, deferred constants, object alias views with
 explicit subtype indications, file opening interfaces,
 and remaining statement forms described below. Some named aggregates and
-attributes type-check without a constant value being available. Standard/1164
-interfaces are bootstrapped; numeric_std bodies and arithmetic are not supplied.
+attributes type-check without a constant value being available. The embedded
+STANDARD and STD_LOGIC_1164 declarations supply their interfaces. The
+NUMERIC_STD body is available as source and its arithmetic awaits execution.
 Real/physical constant arithmetic is exact rational analysis, not a floating-point
 or quantized physical-time simulator. Builtin integer/natural/positive use the
 current fixed bounds; user numeric base types do not model implementation-specific

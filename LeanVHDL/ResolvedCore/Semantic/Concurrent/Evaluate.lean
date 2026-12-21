@@ -48,6 +48,8 @@ structure EvaluationContext where
   design : Design
   owner : InstanceId
   locals : List (DeclId × Value) := []
+  /-- Bounds of array parameters captured in the current call frame. -/
+  arrays : List (DeclId × SubtypeInstance) := []
   deriving Inhabited
 
 private abbrev EvalM := StateT Nat (Except Diagnostics)
@@ -122,9 +124,14 @@ private partial def eval (context : EvaluationContext) (expression : Expr) : Eva
         | fail expression.origin "function body is unavailable during elaboration"
       let .subprogram bodyId := body.owner | fail expression.origin "invalid function body owner"
       let .callable signature ← Behavior.binding library bodyId | fail expression.origin "function body has no profile"
-      let mut calleeContext := {context with locals := []}
-      for (formal,value) in signature.parameters.zip values do
-        if let some id := formal.declaration then calleeContext := {calleeContext with locals := calleeContext.locals ++ [(id,value)]}
+      let mut calleeContext := {context with locals := [], arrays := []}
+      for formal in signature.parameters, value in values, actual in args do
+        if let some key := formal.declaration then
+          calleeContext := {calleeContext with locals := (key, value) :: calleeContext.locals}
+          if let .array _ := value then
+            let inferred ← expressionSubtype context actual
+            let subtype ← concrete context formal.subtype (some inferred)
+            calleeContext := {calleeContext with arrays := (key, subtype) :: calleeContext.arrays}
       for id in (library.names.scopes[body.scope.index]!).declarations do
         if let some (.object object) := library.bindings[id.index]?.join then
           if object.class_ != .parameter then
@@ -215,14 +222,37 @@ private partial def eval (context : EvaluationContext) (expression : Expr) : Eva
   | _ => fail expression.origin "expression has no supported elaboration-time evaluation"
 
 private partial def bounds (context : EvaluationContext) (range : DiscreteRange) : EvalM Bounds := do
-  return {left := ← eval context range.left, right := ← eval context range.right, direction := range.direction}
+  let mut direction := range.direction
+  if let some key := range.directionOf then
+    let some actual := (context.arrays.lookup key).bind (·.indices.head?)
+      | fail range.left.origin "formal RANGE lacks actual bounds"
+    if actual.direction == .downto then
+      direction := if direction == .to then .downto else .to
+  return {left := ← eval context range.left, right := ← eval context range.right, direction}
 
 private partial def expressionSubtype (context : EvaluationContext) (expression : Expr) : EvalM SubtypeInstance := do
   if let .checkSubtype _ value := expression.term then return ← expressionSubtype context value
   if let .reference id := expression.term then
+    if let some actual := context.arrays.lookup id then return actual
     if let some oid := findObject context.design context.owner id then return context.design.objects[oid.index]!.subtype
   let library := context.design.program.behavior.library
-  concrete context (expression.subtype.getD (library.types[expression.type.index]!).firstSubtype) none
+  let sid := expression.subtype.getD (library.types[expression.type.index]!).firstSubtype
+  let subtype ← concrete context sid none
+  -- A resolver receives an anonymous vector in the index subtype's direction.
+  if subtype.indices.isEmpty then
+    if let .literal (.array values) := expression.term then
+      if let .array [index] _ := library.types[expression.type.index]!.shape then
+        let some range := (← concrete context index none).scalarRange
+          | fail expression.origin "resolver index subtype has no bounds"
+        let some left := rank? range.left | fail expression.origin "invalid resolver index"
+        let distance := Int.ofNat values.length - 1
+        let last := if range.direction == .to then left + distance else left - distance
+        if values.length > range.length.getD 0 then fail expression.origin "too many sources for resolver"
+        let right := match range.left with
+          | .enumeration _ => Value.enumeration last.toNat
+          | _ => Value.number (Rat.ofInt last)
+        return {subtype with indices := [{range with right}]}
+  return subtype
 
 private partial def concrete (context : EvaluationContext) (sid : SubtypeId) (inferred : Option SubtypeInstance) : EvalM SubtypeInstance := do
   tick {}
