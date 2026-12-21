@@ -141,12 +141,12 @@ private def rejections : IO Unit := do
   reject "" "exit;"
   reject "" "loop exit absent; end loop;"
   reject "" "wait on q(1);"
-  reject "" "wait until i;"
+  reject "" "wait until 1;"
   reject "" "wait for -1 ns;"
   reject "" "q <= '1' after -1 ns;"
   reject "" "q <= '0' after 2 ns, '1' after 1 ns;"
   reject "" "q <= reject 2 ns inertial '1' after 1 ns;"
-  reject "" "assert i;"
+  reject "" "assert 1;"
   reject "" "report 1;"
   reject declarations "case state is when idle => null; when idle => null; when others => null; end case;"
   reject declarations "case state is when idle => null; when sample => null; end case;"
@@ -163,6 +163,13 @@ def run : IO Unit := do
   let postponed ← must (Behavior.analyzeFiles [postponed])
   ensure (postponed.program.bodies.any (fun body => match body.owner with | .process_ true _ => true | _ => false)) "postponed process metadata was lost"
   let result ← sequential
+  -- §9.2.9 supplies the implicit BIT condition operator only in a condition.
+  let _ ← accept "" "wait until i; assert i;"
+  let _ ← accept "" "if '1' then null; end if; while '1' and '0' loop null; end loop;"
+  let _ ← accept "" "while not '0' loop exit when i; end loop;"
+  let _ ← accept "function pick return boolean is begin return true; end;
+    function pick return bit is begin return '0'; end;" "assert pick;"
+  reject "variable b : boolean;" "b := i;"
   let _ ← accept "type drivers is array(natural range <>) of bit;
     function choose(x : drivers) return bit is begin return x(x'left); end;
     subtype wire is choose bit; variable temporary : wire := '0';" "wait;"

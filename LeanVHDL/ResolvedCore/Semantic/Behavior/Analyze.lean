@@ -132,13 +132,13 @@ private partial def statementWithLabel (context : Context) (tree : CST.Tree) (la
     set library
     pure (.call call.1 call.2)
   | some .ifStmt =>
-    let condition ← typed context.point (← required context .expression tree) Builtin.boolean
+    let condition ← analyzeCondition context.point (← required context .expression tree)
     let yes ← statements context (← required context .sequentialStatements tree)
     let mut no := []
     if let some alternative := View.child? .elseBranch tree then
       no ← statements context (← required context .sequentialStatements alternative)
     for alternative in (View.children .elsifBranch tree).reverse do
-      let condition ← typed context.point (← required context .expression alternative) Builtin.boolean
+      let condition ← analyzeCondition context.point (← required context .expression alternative)
       let yes ← statements context (← required context .sequentialStatements alternative)
       no := [{origin := origin context alternative, node := .branch condition yes no}]
     pure (.branch condition yes no)
@@ -159,14 +159,14 @@ private partial def statementWithLabel (context : Context) (tree : CST.Tree) (la
       let .object object ← binding library parameter | fail location .invalidCore "loop parameter was not typed"
       let .scalar range := (← subtype library object.subtype).constraint | fail location .invalidCore "loop parameter lacks its range"
       pure (LoopScheme.for_ parameter range)
-    else if View.hasToken "while" tree then pure (.while_ (← typed context.point (← required context .expression tree) Builtin.boolean))
+    else if View.hasToken "while" tree then pure (.while_ (← analyzeCondition context.point (← required context .expression tree)))
     else pure .forever
     let child := {context with point := region.statementsAt.getD (library.names.point region.scope), loops := (region.scope,label) :: context.loops}
     let body ← statements child (← required context .sequentialStatements tree)
     pure (.loop_ region.scope scheme body)
   | some .nextStmt | some .exitStmt =>
     let target ← loopTarget context tree
-    let condition ← expressions.head?.mapM (fun tree => typed context.point tree Builtin.boolean)
+    let condition ← expressions.head?.mapM (fun tree => analyzeCondition context.point tree)
     pure (if tree.kind? == some .nextStmt then .next_ target condition else .exit_ target condition)
   | some .returnStmt =>
     if let .process_ .. := context.owner then fail location .typeMismatch "return is only permitted in a subprogram"
@@ -179,12 +179,12 @@ private partial def statementWithLabel (context : Context) (tree : CST.Tree) (la
     if let .process_ _ sensitivity := context.owner then
       if sensitivity != .absent then fail location .typeMismatch "a process with sensitivity cannot contain wait"
     let signals ← (View.children .name tree).mapM (fun tree => expr context.point tree)
-    let condition ← if View.hasToken "until" tree then expressions.head?.mapM (fun tree => typed context.point tree Builtin.boolean) else pure none
+    let condition ← if View.hasToken "until" tree then expressions.head?.mapM (fun tree => analyzeCondition context.point tree) else pure none
     let timeout ← if View.hasToken "for" tree then expressions.getLast?.mapM (staticDelay context) else pure none
     pure (.wait signals condition timeout)
   | some .assertionStmt =>
     let some condition := expressions.head? | fail location .invalidCore "assertion lacks condition"
-    let condition ← typed context.point condition Builtin.boolean
+    let condition ← analyzeCondition context.point condition
     let message ← if View.hasToken "report" tree then expressions[1]?.mapM (fun tree => typed context.point tree Builtin.string) else pure none
     let severity ← if View.hasToken "severity" tree then expressions.getLast?.mapM (fun tree => typed context.point tree Builtin.severity) else pure none
     pure (.assert_ condition message severity)
@@ -198,6 +198,8 @@ private partial def statementWithLabel (context : Context) (tree : CST.Tree) (la
 
 private partial def assignment (context : Context) (tree : CST.Tree) : Build StatementNode := do
   let location := origin context tree
+  if (View.child? .aggregate tree).isSome then
+    fail location .unsupported "aggregate assignment targets require positional distribution"
   let target ← expr context.point (← required context .name tree)
   let isVariable := tree.kind? == some .variableAssignment
   checkTarget (← get) (if isVariable then .variable else .signal) target
@@ -224,7 +226,7 @@ private partial def assignment (context : Context) (tree : CST.Tree) : Build Sta
         expectingValue := false
       else
         let some value := pending | fail location .invalidCore "conditional assignment lacks a value"
-        branches := branches ++ [(value, some (← typed context.point child Builtin.boolean))]
+        branches := branches ++ [(value, some (← analyzeCondition context.point child))]
         pending := none
         expectingValue := true
   if let some value := pending then branches := branches ++ [(value, none)]
@@ -241,6 +243,8 @@ private partial def selectedAssignment (context : Context) (tree : CST.Tree) : B
   let location := origin context tree
   if View.hasToken "?" tree then fail location .unsupported "matching selected assignments require matching-operator semantics"
   let selector ← expr context.point (← required context .expression tree)
+  if (View.child? .aggregate tree).isSome then
+    fail location .unsupported "aggregate assignment targets require positional distribution"
   let target ← expr context.point (← required context .name tree)
   let isVariable := View.hasToken ":=" tree
   checkTarget (← get) (if isVariable then .variable else .signal) target

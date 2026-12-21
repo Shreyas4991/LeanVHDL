@@ -86,10 +86,20 @@ private def takeWhile (p : Char → Bool) : L String := do
   return String.ofList cs.toList
 
 private partial def trivia : L String := do
-  let ws ← takeWhile Char.isWhitespace
+  let ws ← takeWhile fun c => c.isWhitespace || c.toNat == 160
   match (← get).rest with
   | '-' :: '-' :: _ =>
     let comment ← takeWhile (· != '\n')
+    return ws ++ comment ++ (← trivia)
+  | '/' :: '*' :: _ =>
+    let mut comment := (String.singleton (← pop)).push (← pop)
+    repeat
+      match (← get).rest with
+      | [] => failLex "unterminated delimited comment"
+      | '*' :: '/' :: _ =>
+        comment := (comment.push (← pop)).push (← pop)
+        break
+      | _ => comment := comment.push (← pop)
     return ws ++ comment ++ (← trivia)
   | _ => return ws
 
@@ -134,6 +144,13 @@ private def number : L String := do
     | _ => pure ()
   return result ++ (← exponent)
 
+/-- The separators in a bit string cannot be adjacent or appear at either end. -/
+private def bitDigits : L String := do
+  let text ← quoted '"'
+  if text.startsWith "\"_" || text.endsWith "_\"" || text.contains "__" then
+    failLex "expected a single underscore between bit string digits"
+  return text
+
 /-- A type mark before the apostrophe in `bit'('1')` distinguishes qualification
 from the standalone character literal for an opening parenthesis. -/
 private def nextToken (previous : Option Token) (leading : String) : L Token := do
@@ -158,14 +175,14 @@ private def nextToken (previous : Option Token) (leading : String) : L Token := 
         if word.endsWith "_" || (word.splitOn "__").length > 1 then
           failLex "basic identifiers cannot end with '_' or contain '__'"
         if bitBase word && (← peek) == some '"' then
-          pure (.bitString, word ++ (← quoted '"'))
+          pure (.bitString, word ++ (← bitDigits))
         else pure (if keywords.contains word.toLower then .keyword else .identifier, word)
       else if c.isDigit then
         let n ← number
         let s ← get
         let base ← takeWhile letter
         if bitBase base && (← peek) == some '"' then
-          pure (.bitString, n ++ base ++ (← quoted '"'))
+          pure (.bitString, n ++ base ++ (← bitDigits))
         else
           set s
           pure (.numeric, n)
@@ -179,7 +196,7 @@ private def nextToken (previous : Option Token) (leading : String) : L Token := 
         if !matched.isEmpty then
           for _ in matched.toList do discard pop
           pure (.delimiter, matched)
-        else if "&'()*+,-./:;<=>|[]?".contains c then
+        else if "&'()*+,-./:;<=>|[]?@^".contains c then
           pure (.delimiter, String.singleton (← pop))
         else failLex s!"unexpected character '{c}'"
   return { kind, text, leading, span := { start, stop := (← get).offset } }

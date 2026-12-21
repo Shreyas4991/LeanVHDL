@@ -80,6 +80,8 @@ private def counterRun (dir : FilePath) : IO Unit := do
     "--json", "-"] 0
   ensure (early.completion == .timeLimit && partialRun.stdout == early.jsonText)
     "fractional stop time or streamed JSON changed the observation window"
+  let limited ← invoke #["simulate", "bench", file.toString, "--max-statements", "1"] 3
+  ensure (limited.stderr.contains "instruction limit") "ignored per-activation instruction budget"
   let edge ← invoke #["simulate", "bench", "--until", "25ns", "--vcd", "-", file.toString] 0
   ensure (edge.stdout == (← IO.ofExcept embedded.toVcd)) "lost the final delta at the bound"
   let collision ← invoke #["simulate", "bench", file.toString, "--json", file.toString] 4
@@ -179,7 +181,8 @@ private def rejection (dir : FilePath) : IO Unit := do
   let malformed ← invoke args 3
   ensure (malformed.stderr.contains "input:" && malformed.stderr.contains "unsupported.vhdl:")
     "malformed design has no parse diagnostic"
-  for flags in #[#["--until", "0.1fs"], #["--until", "1ns", "--until", "2ns"],
+  for flags in #[#["--max-statements", "0"], #["--max-statements", "abc"],
+      #["--until", "0.1fs"], #["--until", "1ns", "--until", "2ns"],
       #["--stop-severity", "bad"], #["--invalid"], #["--vcd", "-", "--json", "-"],
       #["--json"]] do
     let bad ← invoke (#["simulate", "bench", file.toString] ++ flags) 2

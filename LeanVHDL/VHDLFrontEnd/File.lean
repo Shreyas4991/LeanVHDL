@@ -17,10 +17,13 @@ namespace LeanVHDL.VHDLFrontEnd
 
 /-- Decode UTF-8 when possible. Older VHDL files may use Latin-1, in which case every
 byte denotes its corresponding Unicode code point. -/
-def readSourceText (path : System.FilePath) : IO String := do
-  let bytes ← IO.FS.readBinFile path
+def decodeSourceText (bytes : ByteArray) : String := Id.run do
   if let some source := String.fromUTF8? bytes then
     return source
   return String.ofList (bytes.data.toList.map (fun b => Char.ofNat b.toNat))
+
+/-- Read a file using the same character decoding as quoted VHDL sources. -/
+def readSourceText (path : System.FilePath) : IO String := do
+  return decodeSourceText (← IO.FS.readBinFile path)
 
 end LeanVHDL.VHDLFrontEnd

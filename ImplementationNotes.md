@@ -195,6 +195,7 @@ begin with a dash. All files belong to `work`.
 | --- | --- |
 | `--input PATH` | Supply records for [STD.TEXTIO.INPUT](#textio-streams). |
 | `--until TIME` | Include every delta through this physical time unless the simulation terminates earlier. A free-running clock otherwise runs into the scheduler's step limit. |
+| `--max-statements N` | Limit the instructions executed per process activation. The default is 10,000. Large self-checking loops may need more. |
 | `--stop-severity LEVEL` | Stop at or above `note`, `warning`, `error` or `failure`. The default is `failure`. Use `none` to record all messages and continue. |
 | `--json PATH` | Save the [full trace](#full-json-result) with messages, status and source spans. |
 | `--vcd PATH` | Save [settled signal values](#settled-vcd) for an external waveform viewer. |
@@ -888,6 +889,13 @@ applies to the external files. Omitting the path runs only the default suite.
 
 ### Optional GHDL comparisons
 
+The [upstream audit](LeanVHDLTest/Differential/Upstream/README.md) runs
+against local copies of GHDL's testsuite and the IEEE-SA package tests.
+Its separate commands produce a row for each input or test configuration.
+Only the [reduced regressions](LeanVHDLTest/Upstream) run in `lake test`.
+The comparison [ledger](VHDL2008StandardVsGHDL.md#upstream-test-suites)
+records the decisions and remaining gaps.
+
 For each implementation checkpoint, run a live comparison against GHDL
 for the affected behavior. Reduce any mismatch to a fixture, identify its
 cause and record the results and decision in
@@ -915,7 +923,7 @@ lake exe ghdl_tests
 | [`lake exe ghdl_tests timed`](LeanVHDLTest/Differential/Timed.lean) | Settled initial values and physical transitions on every signal in 15 testbenches |
 
 The [boundary audit](VHDL2008StandardVsGHDL.md#boundary-audit) contains
-41 designs. It checks 11 small native examples, four timing controls,
+45 designs. It checks 15 small native examples, four timing controls,
 two null-vector probes and 24 generated sweeps. The 3,766 sweep records include 740 mixed-width
 pairs, 1,216 shifts and resizes, 765 scalar/vector pairs, 324 logic-state
 pairs, 666 integer pairs and 55 physical scaling cases. Each record

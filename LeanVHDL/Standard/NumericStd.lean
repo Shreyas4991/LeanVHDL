@@ -269,6 +269,14 @@ private def arithmetic (op : String) (signed : Bool) (args : List Value) :
     | "/" => xs.length
     | "rem" | "mod" => ys.length
     | _ => size
+  -- The mixed overloads convert the scalar before the vector operation
+  -- propagates metavalues. Even an all-X result can carry a warning.
+  let mut conversionWarning := none
+  if !division && !compare && !matching then
+    for arg in args do
+      if let .number scalar := arg then
+        if !fits signed size scalar.num then
+          conversionWarning := (← convert signed scalar.num size).message
   let read := fun (raw : Value) (bits : List Value) =>
     if empty then none
     else if (division || compare) && raw matches .number _ then (number raw).toOption
@@ -281,7 +289,7 @@ private def arithmetic (op : String) (signed : Bool) (args : List Value) :
     if matching then
       let message := if empty then some s!"NUMERIC_STD.\"{op}\": null detected, returning X" else none
       return {value := bit .x, message}
-    return {value := .array (List.replicate width (bit .x))}
+    return {value := .array (List.replicate width (bit .x)), message := conversionWarning}
   if compare then return {value := truth (relation op l r)}
   if matching then return {value := bit (if relation op l r then .one else .zero)}
   if division && r == 0 then
@@ -302,14 +310,6 @@ private def arithmetic (op : String) (signed : Bool) (args : List Value) :
     | "minimum" => pure (min l r)
     | "maximum" => pure (max l r)
     | _ => throw s!"unsupported arithmetic operation {op}"
-  -- Scalar operands of +, -, *, MINIMUM and MAXIMUM pass through
-  -- TO_SIGNED or TO_UNSIGNED at the other operand's width.
-  if !division then
-    for operand in args do
-      if let .number scalar := operand then
-        if !fits signed size scalar.num then
-          let conversion ← convert signed scalar.num size
-          return {conversion with value := .array (encode width n)}
   if op == "/" && a matches .number _ then return scalarQuotient signed width l n
   if ["rem", "mod"].contains op && (b matches .number _) && !fits signed width n then
     -- Preserve the sign when the package narrows a wider intermediate.
@@ -317,7 +317,7 @@ private def arithmetic (op : String) (signed : Bool) (args : List Value) :
       else encode width n
     let what := if op == "mod" then "Modulus" else "Remainder"
     return {value := .array bits, message := some s!"NUMERIC_STD.\"{op}\": {what} Truncated"}
-  return {value := .array (encode width n)}
+  return {value := .array (encode width n), message := conversionWarning}
 
 /-- Execute the selected overload with operands in formal parameter order. -/
 def evaluate (op : String) (input result : TypeId) (args : List Value)

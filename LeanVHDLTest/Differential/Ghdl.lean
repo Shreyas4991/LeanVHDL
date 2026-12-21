@@ -32,8 +32,8 @@ def command (cmd : String) (dir : FilePath) (args : Array String) (timeoutMs : N
     stream.putStr input
     stream.flush
     pure child
-  let stdout ← IO.asTask child.stdout.readToEnd .dedicated
-  let stderr ← IO.asTask child.stderr.readToEnd .dedicated
+  let stdout ← IO.asTask child.stdout.readBinToEnd .dedicated
+  let stderr ← IO.asTask child.stderr.readBinToEnd .dedicated
   let deadline := (← IO.monoMsNow) + timeoutMs
   while (← child.tryWait).isNone do
     if (← IO.monoMsNow) ≥ deadline then
@@ -44,8 +44,8 @@ def command (cmd : String) (dir : FilePath) (args : Array String) (timeoutMs : N
     IO.sleep 5
   return {
     exitCode := ← child.wait
-    stdout := ← IO.ofExcept (← IO.wait stdout)
-    stderr := ← IO.ofExcept (← IO.wait stderr) }
+    stdout := LeanVHDL.VHDLFrontEnd.decodeSourceText (← IO.ofExcept (← IO.wait stdout))
+    stderr := LeanVHDL.VHDLFrontEnd.decodeSourceText (← IO.ofExcept (← IO.wait stderr)) }
 
 /-- Run GHDL with a wall-clock limit, retaining output for negative test cases. -/
 def ghdl (dir : FilePath) (args : Array String) (timeoutMs : Nat := 30000) :

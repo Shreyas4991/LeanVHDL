@@ -14,6 +14,11 @@ See [Running the optional comparisons](../../ImplementationNotes.md#optional-ghd
 for commands, fixture filters and the GitHub workflow. Lake builds the
 `leanvhdl` CLI used for netlist comparisons alongside the [driver](../../TestDrivers/Ghdl.lean).
 
+The [upstream commands](Upstream/README.md) inventory external sources,
+replay the Billowitch manifests and compare IEEE-SA numeric test cases.
+They require local checkouts and a new report path. The default comparison
+suite never downloads or reads these files.
+
 ## How the runner checks a design
 
 Each design gets an isolated temporary WORK library. The [process runner](Ghdl.lean)

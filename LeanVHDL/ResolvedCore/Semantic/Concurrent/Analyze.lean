@@ -256,7 +256,7 @@ private def analyzeStatement (point : Names.Point) (source : Nat) (raw : CST.Tre
     let guard ← (View.child? .expression tree).mapM fun tree => do
       let library ← get
       let id ← library.names.lookupOne (library.names.point region.scope) (.identifier (.basic "guard"))
-      let value ← expr (library.names.point region.scope) tree (some (← first Builtin.boolean))
+      let value ← analyzeCondition (library.names.point region.scope) tree
       pure (id,value)
     pure (.block_ region.scope generics ports guard)
   | some .forGenerate =>
@@ -272,12 +272,12 @@ private def analyzeStatement (point : Names.Point) (source : Nat) (raw : CST.Tre
   | some .ifGenerate =>
     checkAlternativeLabels source (tree :: (View.nodes tree |>.filter (fun t => [.elsifBranch,.elseBranch].any (fun k => t.kind? == some k))))
     let region ← childRegion (← get) point.scope tree
-    let condition ← expr point (← View.required source .expression tree) (some (← first Builtin.boolean))
+    let condition ← analyzeCondition point (← View.required source .expression tree)
     requireStatic condition
     let mut alternatives := [GenerateAlternative.mk region.scope (some condition) []]
     for alternative in View.nodes tree |>.filter (fun child => [.elsifBranch,.elseBranch].any (fun k => child.kind? == some k)) do
       let region ← childRegion (← get) point.scope alternative
-      let condition ← (View.child? .expression alternative).mapM (fun tree => do expr point tree (some (← first Builtin.boolean)))
+      let condition ← (View.child? .expression alternative).mapM (analyzeCondition point)
       if let some condition := condition then requireStatic condition
       alternatives := alternatives ++ [{scope := region.scope, condition}]
     pure (.ifGenerate alternatives)

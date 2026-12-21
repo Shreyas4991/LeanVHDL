@@ -5,6 +5,8 @@ Authors: LeanVHDL Contributors
 -/
 
 import LeanVHDLTest.Differential.All
+import LeanVHDLTest.Differential.Upstream.IEEE
+import LeanVHDLTest.Differential.Upstream.Vests
 
 /-!
 # Optional GHDL test driver
@@ -18,7 +20,8 @@ open LeanVHDLTest.Differential
 
 /-- Command syntax printed for help and invalid invocations. -/
 private def usage : String :=
-  "usage: lake exe ghdl_tests [scalar|numeric|audit|semantic|behavior|netlist|timed [--filter TEXT]|" ++
+  "usage: lake exe ghdl_tests [scalar|numeric|audit|upstream (syntax|vests|ieee|ieee-length) ROOT REPORT|" ++
+  "semantic|behavior|netlist|timed [--filter TEXT]|" ++
   "concurrent [--filter TEXT] [--jobs N]]"
 
 /-- Parse hierarchy options before starting any external tools. -/
@@ -34,6 +37,10 @@ private def concurrentArgs : List String → String → Nat → Except String (I
 /-- Resolve the requested suite without loading the external simulator. -/
 private def selectSuite : List String → Except String (String → IO Unit)
   | [] => .ok LeanVHDLTest.Differential.run
+  | ["upstream", "syntax", root, report] => .ok (fun _ => Upstream.scan root report)
+  | ["upstream", "vests", root, report] => .ok (fun _ => Upstream.vests root report)
+  | ["upstream", "ieee", root, report] => .ok (fun _ => Upstream.ieee root report)
+  | ["upstream", "ieee-length", root, report] => .ok (fun _ => Upstream.ieee root report true)
   | ["scalar"] => .ok (fun _ => Scalar.run)
   | ["numeric"] => .ok Numeric.run
   | ["audit"] => .ok Audit.run

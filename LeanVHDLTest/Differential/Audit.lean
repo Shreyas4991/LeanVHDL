@@ -6,6 +6,7 @@ Authors: LeanVHDL Contributors
 
 import LeanVHDLTest.Differential.Numeric
 import LeanVHDLTest.Standard.Conformance
+import LeanVHDLTest.Upstream.Semantics
 
 /-!
 # Comparing VHDL-2008 boundary cases and operand sweeps
@@ -196,10 +197,36 @@ begin
 end architecture;"
   Numeric.compareBench version (kind ++ "-null") tree (rowCount := some 1)
 
+/-- Check the reduced tc1735 assertion. Only the known parser rejection
+is accepted as a difference. A fixed compiler must produce one note. -/
+private def booleanPrefix (version : String) : IO Unit := do
+  LeanVHDLTest.Upstream.Semantics.checkBooleanPrefix
+  withDesign "booleanPrefix" LeanVHDLTest.Upstream.Semantics.booleanPrefix.source fun dir => do
+    let analysis ← analyze dir
+    if analysis.exitCode != 0 then
+      if version.startsWith "GHDL 6.0.0 " && analysis.exitCode == 1 &&
+          analysis.stderr.contains "unexpected token 'boolean' in a primary" &&
+          !analysis.stderr.contains "GHDL Bug occurred" then
+        IO.println "Known difference in booleanPrefix. GHDL reads BOOLEAN as a PSL keyword."
+        return
+      throw (IO.userError (describe analysis))
+    let result ← ghdl dir #["--elab-run", "--std=08", "bench", "--assert-level=error"]
+    let lines := (result.stdout.splitOn "\n").filter (!·.isEmpty)
+    unless result.exitCode == 0 && lines.length == 1 &&
+        lines.all (·.endsWith "(assertion note): initial left") do
+      throw (IO.userError (describe result))
+    IO.println "Checked booleanPrefix. One assertion note."
+
 /-- Compare the small regressions, controls on both sides of expiry and the
 full operand sweeps. The native expectations must hold before allowing an exception. -/
 def run (version : String) : IO Unit := do
   Conformance.run
+  booleanPrefix version
+  Numeric.compareBench version "conditions" LeanVHDLTest.Upstream.Semantics.conditions
+    (rowCount := some 1)
+  Numeric.compareBench version "positional" LeanVHDLTest.Upstream.Semantics.positional (rowCount := some 1)
+  Numeric.compareBench version "mixedOperands" LeanVHDLTest.Upstream.Semantics.mixedOperands
+    (rowCount := some 1)
   for test in ← cases do compareCase version test
   for time in [3, 5] do
     for repeated in [false, true] do

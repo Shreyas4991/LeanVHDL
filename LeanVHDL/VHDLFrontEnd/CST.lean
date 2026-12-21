@@ -61,7 +61,7 @@ inductive Kind where
   | externalName | literal | physicalLiteral | expression | unaryExpr | binaryExpr
   | parenthesizedExpr | aggregate | association | associationList | choice
   | range | subtypeIndication | elementResolution | constraint | qualifiedExpr | allocator
-  | signature | interfacePackage
+  | signature | interfacePackage | interfaceType | interfaceSubprogram
   | genericClause | portClause | interfaceDecl
   | signalDecl | constantDecl | variableDecl | fileDecl | subtypeDecl | typeDecl
   | enumerationType | arrayType | recordType | accessType | physicalType

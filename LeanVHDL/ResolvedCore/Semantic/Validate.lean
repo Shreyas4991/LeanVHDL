@@ -187,6 +187,8 @@ def validateExpression (library : Library) : Nat → Expr → Result Unit
             | errorAt expr.origin .invalidCore "signal attribute prefix is not an object"
           require (object.parameterClass.getD object.class_ == .signal)
             "signal attribute prefix is not a signal" expr.origin
+          require (!(object.parameterClass == some .signal && implicitSignalName name))
+            "implicit signal attribute on a formal signal parameter" expr.origin
         require (expr.type == expected) "signal attribute result mismatch" expr.origin
         require (args.length ≤ (if timedSignalAttribute name then 1 else 0))
           "signal attribute argument count mismatch" expr.origin

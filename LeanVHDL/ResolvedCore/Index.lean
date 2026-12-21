@@ -245,6 +245,8 @@ private def addImplicitOperators (scope : ScopeId) (owner : DeclId) (tree : CST.
     if ["id:bit", "id:boolean"].contains decl.name.key then
       let (_, standard) ← (← get).index.standardDeclarations
       scalarLogic := (← env.getDeclaration standard).memberScope == some scope
+      if scalarLogic && decl.name.key == "id:bit" then
+        specs := specs ++ [("??", 1, .condition)]
   if numeric then
     specs := specs ++ ["+", "-", "*", "/", "mod", "rem"].map (fun op => (op, 2, .same)) ++
       ["+", "-", "abs"].map (fun op => (op, 1, .same)) ++ [("**", 2, .exponent)]
@@ -381,6 +383,8 @@ private partial def addInterface (scope : ScopeId) (source : Nat) (tree : CST.Tr
   let mut dependencies := []
   for parameterList in View.children .parameterList tree do
     for item in View.children .interfaceDecl parameterList do
+      if (View.child? .interfaceType item).isSome || (View.child? .interfaceSubprogram item).isSome then
+        raise (View.origin source item) .unsupported "generic type and subprogram binding is not implemented"
       if let some formal := View.child? .interfacePackage item then
         let point := (← names).point scope
         let id ← declare scope (← declaredName source formal) .package_

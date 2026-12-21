@@ -90,8 +90,29 @@ private partial def name : P Unit := node .name do
   let start := (← get).output.size
   if ← accept "<<" then
     node .externalName do
-      -- External pathname syntax is deliberately not guessed from arbitrary tokens.
-      fail "external names are not implemented yet"
+      unless ["signal", "constant", "variable"].contains (← current).canonical do
+        fail "expected an external object class"
+      take
+      if ← accept "@" then
+        identifier
+        expect "."
+        identifier
+        expect "."
+        identifier
+        while ← accept "." do identifier
+      else
+        if !(← accept ".") then
+          while ← accept "^" do expect "."
+        repeat
+          identifier
+          if ← accept "(" then
+            expression
+            expect ")"
+            expect "."
+          else if !(← accept ".") then break
+      expect ":"
+      subtype
+      expect ">>"
   else if (← current).kind == .string || (← current).kind == .character then take
   else identifier
   repeat
@@ -272,8 +293,29 @@ private partial def interfacePackage : P Unit := node .interfacePackage do
       expect ")"
     else associations
 
+/-- The subprogram specification in a generic list has no trailing
+semicolon. Its default is either a selected name or a box (§6.5.4). -/
+private partial def interfaceSubprogram : P Unit := node .interfaceSubprogram do
+  let purity := (← isAt "pure") || (← isAt "impure")
+  if purity then take
+  let function ← accept "function"
+  if !function then
+    if purity then fail "purity applies only to functions"
+    expect "procedure"
+  if function && (← current).kind == .string then take else identifier
+  if ← isAt "(" then interfaceList
+  if function then expect "return"; name
+  if ← accept "is" then
+    if !(← accept "<>") then name
+
 /-- Parse one interface declaration, retaining its object class and mode. -/
 private partial def interface (isGeneric : Bool) : P Unit := node .interfaceDecl do
+  if isGeneric && (← isAt "type") then
+    node .interfaceType do take; identifier
+    return
+  if isGeneric && ["pure", "impure", "function", "procedure"].contains (← current).canonical then
+    interfaceSubprogram
+    return
   if isGeneric && (← isAt "package") then
     interfacePackage
     return
@@ -344,8 +386,12 @@ private partial def declaration : P Unit := do
     if ← accept ":" then name
     else
       expect "of"
-      name
-      while ← accept "," do name
+      if (← isAt "all") || (← isAt "others") then take
+      else
+        repeat
+          name
+          if ← isAt "[" then signature
+          if !(← accept ",") then break
       expect ":"
       take
       expect "is"
@@ -383,12 +429,17 @@ private partial def typeDeclaration : P Unit := node .typeDecl do
     take
     expect "("
     discreteOrChoice
-    while ← accept "," do discreteOrChoice
+    let unbounded := (← get).output.back!.tokens.getLast?.any (·.text == "<>")
+    while ← accept "," do
+      discreteOrChoice
+      if unbounded != (← get).output.back!.tokens.getLast?.any (·.text == "<>") then
+        fail "array indices must be either all constrained or all unconstrained"
     expect ")"
     expect "of"
     subtype
   | "record" => node .recordType do
     take
+    if ← isAt "end" then fail "record type requires at least one element"
     while !(← isAt "end") do
       identifiers
       expect ":"
@@ -413,7 +464,21 @@ private partial def typeDeclaration : P Unit := node .typeDecl do
       expect "end"
       expect "units"
       optionalEndName
-  | "protected" => fail "protected type declarations are not implemented yet"
+  | "protected" => node .protectedType do
+    take
+    let body ← accept "body"
+    if body then declarations
+    else
+      while !(← isAt "end") do
+        unless ["procedure", "function", "pure", "impure", "attribute", "use"].contains
+            (← current).canonical do fail "expected protected type member"
+        declaration
+        if (← get).output.back!.kind? == some .subprogramBody then
+          fail "subprogram body belongs in the protected type body"
+    expect "end"
+    expect "protected"
+    if body then expect "body"
+    optionalEndName
   | _ => fail "expected a supported type definition"
   expect ";"
 
@@ -702,12 +767,20 @@ private partial def assertion : P Unit := node .assertionStmt do
   if ← accept "severity" then expression
   expect ";"
 
+/-- Keep aggregate targets distinct from calls and ordinary names.
+A parenthesized expression alone is not an assignment target. -/
+private partial def assignmentTarget : P Bool := do
+  if !(← isAt "(") then name; return false
+  primary
+  unless (← get).output.back!.kind? == some .aggregate do fail "expected an aggregate target"
+  return true
+
 private partial def selectedAssignment : P Unit := node .selectedAssignment do
   expect "with"
   expression
   expect "select"
   discard (accept "?")
-  name
+  discard assignmentTarget
   let isVariable ← accept ":="
   if !isVariable then expect "<="; delayMechanism
   repeat
@@ -720,12 +793,13 @@ private partial def selectedAssignment : P Unit := node .selectedAssignment do
 
 private partial def simpleStatement (concurrent : Bool) : P Unit := do
   let start := (← get).output.size
-  name
+  let aggregate ← assignmentTarget
   if ← accept "<=" then assignmentTail; wrap start .signalAssignment
   else if ← accept ":=" then
     if concurrent then fail "variable assignments are sequential statements"
     assignmentTail true
     wrap start .variableAssignment
+  else if aggregate then fail "expected an assignment after an aggregate target"
   else if concurrent && ((← isAt "port") || (← isAt "generic")) then
     if ← isAt "generic" then mapClause true
     if ← isAt "port" then mapClause false

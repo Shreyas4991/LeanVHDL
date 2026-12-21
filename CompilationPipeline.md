@@ -279,6 +279,17 @@ For named blocks and includes, Lean records the source location after the
 definition is accepted. Source metadata is used for navigation. Simulation
 can still run on a computed tree with no editor location.
 
+### What a successful parse establishes
+
+The frontend retains the complete source, including comments and whitespace.
+The [upstream scan](LeanVHDLTest/Differential/Upstream/README.md) reconstructs
+each successfully parsed file and checks that text against the decoded input.
+For example, the parser recognizes protected bodies, external names, type
+and subprogram generics and aggregate targets. Later passes can still
+reject a feature. Indexing reports unsupported generic bindings, and
+statement analysis stops on an aggregate assignment target before it can
+be mistaken for a write to just one signal.
+
 ## Visibility and name resolution
 
 ### Build the index before allocating instances
@@ -594,6 +605,41 @@ The result of `Concurrent.analyzeFiles` is a reusable `Concurrent.Program`.
 validates it before creating the hierarchy. This is the point at which a
 caller can reuse the same analysis with another `Top` or generic map.
 
+### Conditions
+
+A condition first resolves with `STANDARD.BOOLEAN` as its expected type.
+If that interpretation fails with a type mismatch, `analyzeCondition`
+restores the original inference state and resolves `??` on the entire
+expression. Overload resolution sees the predefined `BIT` operator and
+any visible overloads, including `STD_ULOGIC` from `STD_LOGIC_1164`.
+An ambiguous Boolean interpretation remains an error. This rule applies
+to conditions such as `wait until enable`. Assigning `enable` to a
+Boolean variable still requires an explicit conversion when `enable`
+has type `BIT`.
+
+### Declaration regions and array aggregates
+
+[Declaration analysis](LeanVHDL/ResolvedCore/Semantic/Analyze.lean) checks
+the owning scope of each declaration. An ordinary local variable belongs
+in a process, a subprogram or a protected body. A subprogram can receive a
+signal parameter, but cannot declare a local signal. Parameters have their
+own declaration kind. We also reject implicit signal attributes such as
+`s'stable` on signal parameters before creating a simulation dependency.
+
+When matching a subprogram body to a declaration, the analyzer looks up
+the resolved profile and then checks how the parameters were written.
+For example, grouping two identifiers under a single subtype indication
+has the same profile as separate parameter declarations. A body cannot
+switch between the two spellings. The parser retains that distinction
+even after the type checker has allocated one binding per parameter.
+
+For a one-dimensional array, a positional prefix can precede a final
+`others` association. Analysis checks the count and disallows mixing that
+prefix with explicit index choices. [Evaluation](LeanVHDL/ResolvedCore/Semantic/Concurrent/Evaluate.lean)
+starts at the declared left bound and fills the remaining positions.
+Thus `('1', others => '0')` sets the sign bit of a descending signed
+vector. The same code sets the first element of an ascending array.
+
 ## Instance construction and drivers
 
 ### Structural parents and lexical parents
@@ -764,6 +810,15 @@ have their own sensitivity rules. For example, a concurrent assignment
 does not wake solely because a signal in an `after` expression changed.
 An implicit signal such as `a'stable(5 ns)` can change on expiry even
 when `a` is idle. Its reader listens to the implicit signal's slot.
+
+### Reading vector values
+
+The [process compiler](LeanVHDL/Simulation/Process.lean) selects elements
+of constants and generics using their elaborated bounds. Signal reads
+continue to use the current driver network. A vector expression passed
+to an unconstrained function parameter may have no static bounds. Its
+`'length` comes from the actual value at each call, including an empty
+array. Length alone cannot supply an index origin or direction.
 
 ## Execution and suspension
 

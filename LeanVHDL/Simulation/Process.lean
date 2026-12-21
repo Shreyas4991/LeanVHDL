@@ -280,6 +280,16 @@ private def scalarImage (library : Library) (type : TypeId) (value : Value) (ori
     | _, _ => errorAt origin .unsupported "unsupported scalar IMAGE argument"
   return .array (text.toList.map fun ch => .enumeration ch.toNat)
 
+/-- Resolve bounds for a vector read from a local frame or an elaborated
+constant. A signal must use its live slots even if its bounds are static. -/
+private def valueBounds? (ctx : Context) (base : Expr) : Option Concurrent.SubtypeInstance := do
+  let id ← denotedObject base
+  if let some localType := ctx.objects.lookup id then return localType
+  let design := ctx.kernel.design
+  let .object obj ← design.program.behavior.library.bindings[id.index]?.join | none
+  guard ([ObjectClass.constant, .generic_].contains obj.class_)
+  (Concurrent.inferExpressionSubtype design ctx.owner base).toOption
+
 /-- Bind signal references to live object slots. Only immutable references may
 use the elaboration evaluator's initial values. -/
 private def expression (ctx : Context) :
@@ -316,7 +326,7 @@ private def expression (ctx : Context) :
         if value == .null_ then errorAt e.origin .typeMismatch "dereference of a null LINE"
         return value
     | .index base [index] =>
-      if let some subtype := (denotedObject base).bind (ctx.objects.lookup ·) then
+      if let some subtype := valueBounds? ctx base then
         let [bounds] := subtype.indices | errorAt base.origin .unsupported "expected a constrained vector"
         let vector ← expression ctx fuel base
         let atIndex ← expression ctx fuel index
@@ -328,7 +338,7 @@ private def expression (ctx : Context) :
           return value
       readSignal ctx e
     | .slice base range =>
-      if let some subtype := (denotedObject base).bind (ctx.objects.lookup ·) then
+      if let some subtype := valueBounds? ctx base then
         let (start, length) ← sliceSpan ctx subtype range e.origin
         let vector ← expression ctx fuel base
         return fun snapshot locals => do
@@ -346,13 +356,15 @@ private def expression (ctx : Context) :
       let value ← Concurrent.evaluate design owner e
       return fun _ _ => pure value
     | .attribute_ (.value base) name _ =>
-      if let .dereference _ := base.term then
-        if name == "length" then
-          let load ← expression ctx fuel base
-          return fun snapshot locals => do
-            let .array chars ← load snapshot locals
-              | errorAt e.origin .typeMismatch "expected a designated STRING"
-            return .number chars.length
+      -- A function result passed to an unconstrained formal can acquire
+      -- its length only at run time. No direction or origin is needed.
+      if name == "length" && ((base.term matches .dereference _) ||
+          ((denotedObject base).bind (ctx.objects.lookup ·)).any (·.indices.isEmpty)) then
+        let load ← expression ctx fuel base
+        return fun snapshot locals => do
+          let .array items ← load snapshot locals
+            | errorAt e.origin .typeMismatch "expected an array value"
+          return .number items.length
       if ["left", "right", "high", "low", "ascending", "length"].contains name then
         let value ← boundAttribute ctx base name e
         return fun _ _ => pure value

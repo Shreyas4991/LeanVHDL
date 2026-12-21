@@ -30,6 +30,8 @@ import LeanVHDLTest.Standard.Conformance
 import LeanVHDLTest.Standard.Numeric
 import LeanVHDLTest.Standard.Sources
 import LeanVHDLTest.Standard.TextIO
+import LeanVHDLTest.Upstream.Grammar
+import LeanVHDLTest.Upstream.Semantics
 
 /-!
 # LeanVHDL regression suites
@@ -69,5 +71,7 @@ def run : IO Unit := do
   StandardLogic.run
   StandardNumeric.run
   Conformance.run
+  Upstream.Grammar.run
+  Upstream.Semantics.run
 
 end LeanVHDLTest

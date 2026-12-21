@@ -28,6 +28,7 @@ private def usage : String := "usage:
 
 Simulation options:
   --until TIME           Include all updates through TIME, e.g. 12.5ns
+  --max-statements N     Process instruction budget per activation (default 10000)
   --stop-severity LEVEL  note, warning, error, failure (default), or none
   --input PATH           Supply records for STD.TEXTIO.INPUT
   --vcd PATH             Save settled values to a new VCD file
@@ -74,6 +75,10 @@ private def parseOptions (args : List String) : Except String Options := do
         let some t := Duration.parse? arg
           | throw s!"invalid duration '{arg}', expected whole femtoseconds, e.g. 12.5ns"
         options := {options with limits.untilFs := some t.timeFs}
+      | "--max-statements" =>
+        let some n := arg.toNat? | throw "expected a positive instruction budget"
+        if n == 0 then throw "expected a positive instruction budget"
+        options := {options with limits.maxStatements := n}
       | "--stop-severity" =>
         options := {options with limits.stopSeverity := ← parseSeverity arg}
       | "--input" => options := {options with textInput := some arg}
@@ -85,7 +90,7 @@ private def parseOptions (args : List String) : Except String Options := do
     else if arg == "--" then
       positional := true
     else
-      unless ["--until", "--stop-severity", "--input", "--vcd", "--json"].contains arg do
+      unless ["--until", "--max-statements", "--stop-severity", "--input", "--vcd", "--json"].contains arg do
         throw s!"unknown simulation option '{arg}'"
       if seen.contains arg then throw s!"duplicate option {arg}"
       seen := arg :: seen

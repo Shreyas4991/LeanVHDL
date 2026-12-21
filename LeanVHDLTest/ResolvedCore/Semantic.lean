@@ -118,7 +118,11 @@ private def userTypes : IO Semantic.Library := do
     constant p : packet := (state => red, data => \"1100\");
     constant delay : duration := 3 double_tick;
     constant limit : integer := n-1;
-    variable pointer : link := null;
+    procedure inspect is
+      variable pointer : link := null;
+    begin
+      null;
+    end procedure;
     file log : log_file;
     signal sample : std_logic;
     function f(x : color) return color;
@@ -144,7 +148,10 @@ private def userTypes : IO Semantic.Library := do
   ensure (slice.type == library.subtypes[(← subtypeOf library "bits").index]!.base) "slice changed nominal identity"
   let (nestedIndex, library) ← expression library "p.data(2)"
   ensure (Semantic.staticValue library nestedIndex == some (.enumeration 1)) "record-array indexing failed"
-  let (deref, library) ← expression library "pointer.all.state"
+  let some pointer := library.names.declarations.find? (·.name.spelling == "pointer")
+    | throw (IO.userError "missing local pointer")
+  let .ok tree := parse .expression "pointer.all.state" | throw (IO.userError "invalid dereference")
+  let (deref, library) ← must (Semantic.analyzeExpression library (library.names.point pointer.scope) tree)
   ensure (deref.type == library.subtypes[color.index]!.base) "explicit dereference lost its designated record"
   let (length, library) ← expression library "nibble'length"
   ensure (Semantic.staticValue library length == some (.number 4)) "array length attribute is incorrect"
@@ -232,15 +239,23 @@ private def numericAndConstraints : IO Unit := do
     "type v is array(boolean range <>) of bit; signal x : v(0 to 1);",
     "type v is array(natural range <>) of bit; signal x : v(3 downto 0) := \"101\";",
     "type v is array(real range <>) of bit;",
-    "type f is file of integer; variable v : f;",
+    "procedure p is type f is file of integer; variable v : f; begin null; end procedure;",
     "file f : integer;",
     "signal unconstrained : bit_vector := \"10\";",
-    "variable unconstrained : bit_vector := \"10\";",
+    "procedure p is variable unconstrained : bit_vector := \"10\"; begin null; end procedure;",
     "type f is file of integer; type r is record bad : f; end record;",
     "function f(variable v : integer) return integer;",
-    "type x; variable bad : x; type x is record value : integer; end record;"
+    "procedure p is type x; variable bad : x; type x is record value : integer; end record; begin null; end procedure;"
   ]
   for text in badCases do expectError .typeMismatch (Semantic.analyzeFiles [← file (design text)])
+  -- The mode and nominal parameter types agree in all three bodies.
+  -- Conformance also requires matching grouping and explicit keywords.
+  for params in ["x : integer; y : integer", "x, y : in integer", "constant x, y : integer"] do
+    let mismatch ← file (design s!"procedure p(x, y : integer);
+      procedure p({params}) is begin null; end procedure;")
+    expectError .invalidBinding (Semantic.analyzeFiles [mismatch])
+  let _ ← analyze "procedure p(x, y : integer);
+    procedure p(X, Y : INTEGER) is begin null; end procedure;"
   let duplicate ← file (design "type x is (a,a);")
   expectError .duplicate (Semantic.analyzeFiles [duplicate])
 
@@ -260,7 +275,11 @@ private def completionsAndPackages : IO Unit := do
   ensure ((← constant library "value") == some (.enumeration 1)) "selected package type was not analyzed"
   let forward ← analyze "type node; type node_link is access node;
     type node is record tail : node_link; value : integer; end record;
-    variable root : node_link := null;"
+    procedure inspect is
+      variable root : node_link := null;
+    begin
+      null;
+    end procedure;"
   ensure (!forward.types.any (fun t => t.shape == .incomplete)) "legal access recursion left an incomplete type"
   let body ← analyze "function f(x : integer) return integer;
     function f(x : integer) return integer is begin return x+1; end; constant c : integer := f(2);"

@@ -70,6 +70,8 @@ structure IndexedUnit where
 inductive ImplicitLayout where
   | same | comparison | exponent | integerLeft | integerRight | realLeft | realRight
   | ratio | elementLeft | elementRight | elementPair
+  /-- The condition conversion from STANDARD.BIT to BOOLEAN. -/
+  | condition
   /-- The impure ENDFILE function declared implicitly for a file type. -/
   | endfile
   /-- The implicit character conversion for IEEE scalar and vector logic. -/

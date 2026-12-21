@@ -169,6 +169,13 @@ private partial def eval (context : EvaluationContext) (expression : Expr) : Eva
       let [bounds] := subtype.indices | fail expression.origin "named aggregate needs one dimension"
       let some length := bounds.length | fail expression.origin "invalid aggregate bounds"
       if length > context.design.limits.maxLeaves then fail expression.origin "aggregate exceeds elaboration resource bound"
+      -- Positional associations start at the left bound in either direction.
+      -- The analyzer permits only a final others after a positional prefix.
+      let positional := (items.takeWhile (·.choices.isEmpty)).length
+      if positional > 0 then
+        if positional > length then fail expression.origin "too many positional elements in aggregate"
+        let some fill := values.getLast? | fail expression.origin "missing others element"
+        return .array (values.take positional ++ List.replicate (length - positional) fill)
       let some left := rank? bounds.left | fail expression.origin "invalid aggregate index"
       let mut result := []
       for offset in [:length] do

@@ -104,6 +104,7 @@ private def evalLogic (type : TypeId) (operator : String) (values : List Value) 
   let bits ← values.mapM fun | .enumeration p => some p | _ => none
   if type == Builtin.bit || type == Builtin.boolean then
     match operator, bits with
+    | "??", [a] => if type == Builtin.bit then return boolValue (a == 1) else none
     | "not", [a] => return boolValue (a == 0)
     | "and", [a,b] => return boolValue (a == 1 && b == 1)
     | "nand", [a,b] => return boolValue (!(a == 1 && b == 1))
@@ -259,6 +260,7 @@ def nativeProcedure (library : Library) (id : DeclId) : Bool :=
       (textIOName? library id).isSome)
 
 def primitiveSignature (library : Library) (op : String) (args : List TypeId) (result : TypeId) : Bool := Id.run do
+  if op == "??" && args == [Builtin.bit] && result == Builtin.boolean then return true
   if Numeric.signature op args result || IEEE.signature op args result then return true
   let same := args.all (· == result)
   let numericResult := numeric library result

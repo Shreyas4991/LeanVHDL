@@ -152,12 +152,18 @@ places can supply `DIGITS` explicitly.
 Run `lake exe ghdl_tests audit` to reproduce these results. The
 [native regressions](LeanVHDLTest/Standard/Conformance.lean) check the
 expected output without GHDL. The [comparison driver](LeanVHDLTest/Differential/Audit.lean)
-also runs controls and operand sweeps. On GHDL 6.0.0 the 41 designs
-produce 3,827 identical records, 28 different records and one bounds
-failure before `remWide` can write its result.
+also runs controls and operand sweeps. On GHDL 6.0.0 the 45 designs
+produce 3,830 identical records, 28 different records, a bounds
+failure before `remWide` can write its result and the `booleanPrefix`
+[parser rejection](#decisions-from-reduced-cases).
 Several rows can expose the same defect.
 
 ### Timers and physical literals
+
+GHDL's [physical literal evaluator](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-evaluation.adb#L65-L77)
+converts the scaled floating-point product directly to Ada `Int64`.
+That conversion rounds to the nearest integer. It explains the difference
+in the `literal` row below.
 
 | Case | VHDL-2008 | GHDL 6.0.0 | LeanVHDL decision |
 | --- | --- | --- | --- |
@@ -225,6 +231,133 @@ the failing operation for a wider dividend.
 Both implementations originally rejected some valid TEXTIO fields.
 The new native expectations cover the standard-required behavior even
 where the GHDL package still differs.
+
+## Upstream test suites
+
+The [reproduction guide](LeanVHDLTest/Differential/Upstream/README.md)
+identifies both input revisions and the commands. These results separate
+syntax, acceptance at analysis, and evidence that a simulation reached its
+expected report. A historical test label alone cannot settle a VHDL-2008
+question.
+
+### Decisions from reduced cases
+
+| Case | Evidence | LeanVHDL decision |
+| --- | --- | --- |
+| Billowitch `tc1238`, `tc1264`, `tc1454`, `tc1525`, `tc1528` | These are negative VHDL-93 tests. Under [§9.2.9](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=144), the condition operator converts `BIT` if a direct Boolean interpretation is unavailable. GHDL accepts them in 2008 mode. | ✓ Accept the conditions. Keep rejecting implicit `BIT` to `BOOLEAN` assignment. |
+| Billowitch `tc2933`, `tc2941`–`tc2944` | [§4.10](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=48) distinguishes lexical conformance from matching parameter profiles. GHDL rejects regrouped formals and adding explicit `in` in the body in both strict 93 and 08 modes. | ✓ Compare the formal groups and explicit keywords as well as the resolved profile. Ignore comments, whitespace and basic identifier case. |
+| Billowitch `tc1735` | GHDL rejects `boolean'left` in a concurrent assertion but accepts the sequential form. [§11.5](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=187) gives the concurrent assertion an equivalent process and resolves ambiguity in favor of VHDL. | ✓ Accept the ordinary subtype attribute. The Lean simulation reaches the test's success report. |
+| Billowitch `tc2463` and IEEE `numeric_std_tb2` A.1 and A.2 | A positional element followed by `others` sets the leftmost element before filling the rest under §9.3.3.3. LeanVHDL formerly discarded the prefix and changed the sign of a 200-bit operand. GHDL preserved it. | ✓ Fixed aggregate evaluation and constant indexing. The [native check](LeanVHDLTest/Upstream/Semantics.lean) exercises ascending and descending bounds, negation and absolute value. |
+| IEEE `numeric_std_tb4` A.5–A.8 and A.11–A.14 | The mixed overloads in the [embedded package](LeanVHDL/Standard/VHDL2008/IEEE/NumericStd.lean#L2171) convert the integer to the width of the vector first. LeanVHDL used to skip the truncation warning if a metavalue made the result unknown. | ✓ Report the conversion warning even for an `XX` result, as GHDL does. |
+| IEEE direct `f(x)'length` assertions | [§16.2.3](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=258) requires an array object, an alias of one or a constrained array subtype. GHDL diagnoses the bad prefix. LeanVHDL stops at its unsupported-name check. | ✓ Keep the direct form out of VHDL-2008 execution. The legal version reads the length of an unconstrained formal from each actual value. LeanVHDL previously required static bounds. |
+| Billowitch `tc787`, `tc818`, `tc1664`, `tc2923`, `tc2926` | GHDL rejects non-shared variables outside their allowed regions and local signals and components in subprograms. See §§3.2, 3.3, 4.3, 6.4 and 11.2. | ✓ Check the declaration's lexical region. Signal formals are separate interface declarations. |
+
+For `tc1735`, GHDL's [concurrent parser](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-parse.adb#L11036-L11043)
+takes the PSL path in 2008 mode. That [path enables PSL scanning](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-parse.adb#L10849-L10856),
+where the [scanner](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-scanner.adb#L1197-L1198)
+turns `boolean` into a PSL token. The failure occurs before type resolution.
+
+### Source inventory
+
+| GHDL 6.0.0 testsuite, 9,668 VHDL files | Files |
+| --- | ---: |
+| Both parsers accepted | 8,465 |
+| Both rejected | 831 |
+| GHDL alone accepted | 162 |
+| LeanVHDL alone accepted | 103 |
+| GHDL failed internally | 107 |
+
+The GHDL-only group fell from 523 to 162 after frontend changes. Examples
+include external names, protected types, aggregate targets and generic
+interfaces. Remaining differences include PSL syntax, disconnection
+specifications and generic subprograms. Some inputs are deliberately
+malformed or target other revisions. The inventory compares the Lean
+parser with `ghdl -f --std=08`, so it cannot establish that either tool
+accepts a complete legal design.
+
+Of the 107 listing failures, 105 reach the null-node assertion in
+[Get_Identifier](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-nodes.adb#L3842).
+One reproducer is `gna/bug090/crash2.vhdl`. The other two,
+`gna/issue2110/conf1.vhdl` and `gna/issue2116/name01.vhdl`, reach
+`get_entity_identifier_of_architecture` with a string literal and an
+attribute name respectively. In the separate VESTs analysis run, `tc45`
+hits `eval_scalar_compare` on an array type after ambiguity diagnostics.
+These are GHDL internal failures. None provides a language verdict or an
+exception to the native test expectations.
+
+### Billowitch VESTs
+
+The run included 3,096 enabled manifest entries. The simulator used the
+2008 language rules even though these tests were written for VHDL-93.
+The last change concerned subprogram declarations. We replayed 333
+entries after that fix, including all sources with at least two subprogram
+keywords and all 15 expected simulation failures. Only the five lexical
+conformance outcomes changed. Counts below include those corrections.
+A success report cannot establish waveform equivalence.
+
+| Group | Entries | Observation |
+| --- | ---: | --- |
+| Compliant, independent | 1,427 | 693 identical success reports. LeanVHDL alone reached the success report for `tc1735`. |
+| File producers and consumers | 182 | Analysis only. LeanVHDL reported unsupported constructs for all 182. GHDL accepted 177. |
+| Expected analysis error | 1,472 | 1,285 rejected by both, 108 unsupported in LeanVHDL and rejected by GHDL, 46 accepted only by LeanVHDL, 30 accepted by both, 3 accepted only by GHDL. |
+| Expected simulation error | 15 | Both tools stopped in all cases. LeanVHDL stopped at analysis in one and elaboration in two. |
+
+For the independent compliant cases, 705 reached the success report only
+in GHDL. Among those, 439 reached an explicit unsupported diagnostic in
+LeanVHDL. Common gaps include composite values, multidimensional
+aggregates, deferred constants and component binding. Another 80 cases
+use a conversion on the formal side of a port association, for example
+`scalar_complex(F1) => S1` in `tc406`. Our analyzer looks for a direct
+object or subelement and rejects that form. The remaining cases need
+individual review. Eleven successful GHDL runs lacked the expected note,
+16 designs failed before execution in both tools, and GHDL aborted on `tc45`.
+
+The following table indexes all 46 analysis cases that reached native
+elaboration while GHDL rejected them. The diagnostics identify what to
+check next. They do not by themselves establish that analysis is the
+required phase for a check.
+
+| Billowitch case numbers | Open issue |
+| --- | --- |
+| 184–186, 3088, 3094–3098, 3103–3108 | Attribute declarations, target classes, visibility, repeated specifications, value types and scope |
+| 793, 797 | Passive entity statements and assignments |
+| 1068, 1124, 1127, 1136, 1141–1144, 1416, 1481–1482 | Index and slice constraints, array lengths and case choice ranges |
+| 1202–1203, 1712, 2919 | Static names in sensitivity lists and signal associations |
+| 2059, 2405, 2447 | Character element types, association syntax and duplicate aggregate choices |
+| 2362, 2571 | Negative exponents on integer powers and integer literal limits |
+| 2931, 2934–2938, 2940 | Missing subprogram bodies or bodies in a different region |
+| 3028, 3031 | Ordering of primary and secondary units in one file |
+
+A second run without `-Werror=runtime-error` narrowed this group.
+GHDL still rejected 41. It accepted five with warnings, then stopped at
+a bound check during execution. LeanVHDL also diagnosed the violation
+at execution in `tc1068` and `tc1124`, and at elaboration in `tc2362`.
+In `tc1127` and `tc1416` unsupported composite expressions prevented
+the native simulation from reaching the bound check. The five differences
+in analysis outcome depend on the GHDL warning policy.
+
+All 33 historical analyzer failures accepted by GHDL in 2008 mode were
+rejected with `--std=93c` in the same build. The three cases accepted only by GHDL (`tc789`, `tc2927`, `tc2993`)
+use nested package declarations. LeanVHDL reports that feature as
+unsupported. Several shared acceptances reflect changes since 1993,
+including readable `out` ports, the condition operator and conditional
+signal assignments inside processes.
+
+### IEEE-SA package tests
+
+Both parsers accepted all 39 files in the testbench directory. We ran
+the five `NUMERIC_STD` benches using the [standalone adapter](LeanVHDLTest/Differential/Upstream/IEEE.lean).
+The other 31 benches and three support files received syntax checks only.
+The IEEE-SA snapshot contains working group materials from 2019.
+
+| Experiment | Configurations | Both completed | Same expected warning stopped both | Blocked before execution |
+| --- | ---: | ---: | ---: | ---: |
+| Original test statements | 271 | 111 | 60 | 100 |
+| Separate legal length probe for the blocked cases | 100 | 61 | 39 | 0 |
+
+All 100 blocked configurations contain the direct length prefix above.
+The second row repeats those cases using a typed formal. It does not add
+100 independent tests. The original runs still record the diagnostic.
 
 ## Comparing hierarchy listings
 
