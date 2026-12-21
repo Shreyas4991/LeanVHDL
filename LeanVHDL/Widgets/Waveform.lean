@@ -58,6 +58,47 @@ structure Row where
   samples : Array Sample
   deriving Lean.ToJson, Lean.FromJson
 
+/-- A message attached to the waveform, independent of the selected signal
+or whether the viewer currently collapses delta cycles. -/
+structure Notice where
+  /-- Exact femtoseconds as a decimal string for the JavaScript viewer. -/
+  timeFs : String
+  /-- Physical time in the original display unit for the terminal. -/
+  time : String
+  /-- Simulation delta at which the statement executed. -/
+  delta : Nat
+  /-- VHDL report or failed assertion. -/
+  kind : String
+  /-- VHDL severity level. -/
+  severity : String
+  /-- Full instance and process path. -/
+  path : String
+  /-- Raw report text. -/
+  text : String
+  /-- Human-readable source position, falling back to the design index and byte offset. -/
+  site : String
+  /-- Editor target for the statement when source metadata is available. -/
+  location : Option Lean.Lsp.Location
+  deriving Lean.ToJson, Lean.FromJson
+
+/-- Format a message using the document of its statement, which may belong
+to a package imported by the design that owns the process. -/
+private def notice (m : Simulation.Message) (unit : TimeUnit)
+    (documents : Array (Option SourceDocument)) : Notice :=
+  let location := do
+    let doc ← documents[m.origin.source]?.join
+    doc.spanLocation? (← m.origin.span)
+  let site := match location with
+    | some loc =>
+      let file := (System.Uri.fileUriToPath? loc.uri).bind (·.fileName)
+      s!"{file.getD loc.uri}:{loc.range.start.line + 1}:{loc.range.start.character + 1}"
+    | none =>
+      let offset := m.origin.span.map (fun span => s!", byte {span.start}")
+      s!"source {m.origin.source}{offset.getD ""}"
+  { timeFs := toString m.instant.timeFs, time := m.instant.time.format unit
+    delta := m.instant.delta, kind := toString m.kind, severity := toString m.severity
+    path := m.path, text := m.text, site, location }
+
 /-- Display data shared by the Infoview and terminal renderers. -/
 structure Waveform where
   /-- Ordered physical times or individual delta cycles. -/
@@ -77,6 +118,8 @@ structure Waveform where
   status : String
   /-- Selected signals in elaboration order. -/
   rows : Array Row
+  /-- All simulation messages, including those from processes without any signal rows. -/
+  messages : Array Notice := #[]
   deriving Lean.ToJson, Lean.FromJson
 
 /-- Render scalar literals and vector elements in the declared left-to-right order. -/
@@ -110,6 +153,7 @@ def Waveform.ofTrace (result : Trace) (name : Option String := none)
     | .active => "Active"
     | .quiescent => "Quiescent"
     | .timeLimit => "Time limit"
+    | .severityLimit => "Stopped on severity"
   let mut ticks : Array Tick := #[]
   let mut positions : Std.HashMap (Nat × Nat) Nat := {}
   for instant in result.instants do
@@ -153,11 +197,12 @@ def Waveform.ofTrace (result : Trace) (name : Option String := none)
         {row with binary := row.samples.all (fun s => s.value == "0" || s.value == "1")}
   return {
     ticks, expanded, axis, status, rows
+    messages := result.messages.map (notice · display documents)
     autoUnit := automatic.symbol
     unit := (unit.map TimeUnit.symbol).getD "auto" }
 
 /-- Show the first and last cycles of long runs without expanding the whole trace. -/
-def Waveform.toText (wave : Waveform) : String := Id.run do
+private def Waveform.table (wave : Waveform) : String := Id.run do
   if wave.rows.isEmpty then return s!"{wave.ticks.back!.label}  (no signals)"
   let mut indices := #[]
   for i in [:wave.ticks.size] do
@@ -179,6 +224,14 @@ def Waveform.toText (wave : Waveform) : String := Id.run do
       cells := cells.push (if i == 0 then cell ++ pad else pad ++ cell)
     return String.intercalate "  " cells.toList
 
+/-- Print each message with its exact delta even when the signal table
+shows only settled values. A severity stop leaves the partial table visible. -/
+def Waveform.toText (wave : Waveform) : String := Id.run do
+  if wave.messages.isEmpty then return wave.table
+  let lines := wave.messages.toList.map fun m =>
+    s!"{m.time} Δ{m.delta}  [{m.severity}] {m.path}  {m.kind}: {m.text}  ({m.site})"
+  return String.intercalate "\n" (wave.table :: lines ++ [wave.status])
+
 /-- Interactive signal plots with a shared viewport, two cursors and a hierarchy browser. -/
 @[widget_module]
 def waveform : ProofWidgets.Component Waveform where
@@ -199,10 +252,11 @@ def showTrace (result : Except String Trace) (name : Option String)
 def showDesign (source : VHDLFrontEnd.CST.Tree) (ref : Option SourceReference)
     (top name : Option String) (stop : Option Nat) (deltas : Option Bool)
     (unit : Option TimeUnit)
-    (imports : List (VHDLFrontEnd.CST.Tree × Option SourceReference) := []) : Lean.CoreM Unit := do
+    (imports : List (VHDLFrontEnd.CST.Tree × Option SourceReference) := [])
+    (stopSeverity : Option Severity := some .failure) : Lean.CoreM Unit := do
   let doc ← SourceDocument.resolve source ref
   let docs ← imports.mapM fun (tree, loc) => SourceDocument.resolve tree loc
-  let result := LeanVHDL.trace source top {untilFs := stop} (imports.map Prod.fst)
+  let result := LeanVHDL.trace source top {untilFs := stop, stopSeverity} (imports.map Prod.fst)
   showTrace result name deltas unit doc docs.toArray
 
 end LeanVHDL.Widgets
@@ -217,6 +271,7 @@ syntax "(" &"top" " := " str ")" : vhdlTraceOption
 syntax "(" &"until" " := " num ppSpace ident ")" : vhdlTraceOption
 syntax "(" &"until" " := " scientific ppSpace ident ")" : vhdlTraceOption
 syntax "(" &"unit" " := " ident ")" : vhdlTraceOption
+syntax "(" &"stopSeverity" " := " term ")" : vhdlTraceOption
 syntax "(" &"deltas" " := " term ")" : vhdlTraceOption
 
 /-- Validate a physical unit at the command site before elaborating the design. -/
@@ -248,6 +303,10 @@ largest unit that keeps all times integral. Timed runs show settled values
 by default. Use `(deltas := true)` to inspect every update at a given time.
 Zero-time designs display delta cycles by default.
 
+Reports and failed assertions appear below the signals. Simulation stops at
+`failure` by default. Use `(stopSeverity := some .error)` to stop on errors
+or `(stopSeverity := none)` to keep recording through every severity.
+
 Click the plot to position cursor A. Shift-click to measure an interval with
 cursor B. Use Expand Δ at a cursor to inspect the updates at that time. The
 Signals browser filters by instance or path. Arrange reorders or hides rows.
@@ -268,6 +327,7 @@ macro_rules
     let mut imports ← `([])
     let mut selected ← `(none)
     let mut stop ← `(none)
+    let mut severity ← `(some LeanVHDL.Simulation.Severity.failure)
     let mut expand ← `(none)
     let mut display ← `(none)
     let mut seen := []
@@ -280,6 +340,7 @@ macro_rules
         let entries ← sources.getElems.mapM fun tree => `(($tree, vhdlLocation% $tree))
         imports ← `([$entries,*])
       | `(vhdlTraceOption| (top := $top:str)) => selected ← `(some $top)
+      | `(vhdlTraceOption| (stopSeverity := $level:term)) => severity := level
       | `(vhdlTraceOption| (deltas := $flag:term)) => expand ← `(some $flag)
       | `(vhdlTraceOption| (unit := $id:ident)) =>
         let unit ← traceUnit id
@@ -295,6 +356,6 @@ macro_rules
       | some path => `(some $path)
       | none => `(none)
     `(#eval LeanVHDL.Widgets.showDesign $source (vhdlLocation% $source)
-        $selected $name $stop $expand $display $imports)
+        $selected $name $stop $expand $display $imports $severity)
 
 end LeanVHDL

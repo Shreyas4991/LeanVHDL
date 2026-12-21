@@ -376,7 +376,9 @@ private partial def expandRegion (owner : InstanceId) (scope : ScopeId) (depth :
       let _ ← addProcess {owner := id,code := .body scope,postponed,sensitivity}
       pure ()
     | .equivalent code postponed guard =>
-      let _ ← addProcess {owner,code := .equivalent code guard,postponed,sensitivity := equivalentSensitivity (← library) code guard}
+      let _ ← addProcess {
+        owner, statementPath := some path, code := .equivalent code guard, postponed
+        sensitivity := equivalentSensitivity (← library) code guard }
       pure ()
     | .instance template =>
       match template.target with

@@ -18,7 +18,7 @@ procedure can temporarily have a different value for a formal associated
 with that variable. The [worked example](#two-workers-one-process-body)
 lets you inspect all four values while two calls are suspended.
 
-This document describes the code through checkpoint 7d. For installation
+This document describes the code through checkpoint 8a. For installation
 and examples see the [README](README.md). For commands, resource limits
 and test procedures see [Implementation notes](ImplementationNotes.md).
 For decisions where a simulator disagrees with a language rule see
@@ -626,6 +626,42 @@ the expression. Reaching the end without a value gives `missingReturn`.
 A function cannot suspend or schedule a signal assignment here. The
 simulator rejects recursive calls and impure functions in this subset.
 
+### Messages inside an activation
+
+The [behavior analyzer](LeanVHDL/ResolvedCore/Semantic/Behavior/Analyze.lean)
+checks the assertion condition against `BOOLEAN`, the message against
+`STRING` and the level against `SEVERITY_LEVEL`. The process compiler lowers
+both statements to `Instruction.emit`. A missing condition denotes an
+unconditional report. Each operand is a compiled read, so it sees the
+current local values and the signal snapshot when the instruction runs.
+If the assertion succeeds, neither optional expression executes.
+
+For `process(all)`, the read set includes signals mentioned in the report
+and severity expressions, including arguments to attributes such as
+`integer'image(count)`. A concurrent assertion has its own equivalent
+process, sensitive to the condition. Elaboration retains its statement
+path so two assertions in the same architecture can be distinguished.
+
+[Execution](LeanVHDL/Simulation/Execute.lean) appends messages to the
+activation that owns the current process ID and path. Nested function
+calls share the activation. The statement supplies the source index and
+byte span. Consequently a call to a procedure defined in a different
+unit reports the caller's instance path and the callee's statement site.
+The scheduler also keeps messages from functions in wait predicates,
+even when the predicate is false and the process stays suspended.
+
+The severity stop can unwind an arbitrary expression. The runtime keeps
+the activation log outside that control transfer, so the scheduler can
+append it to the trace before returning `severityLimit`. Earlier signal
+updates remain visible. The scheduler skips later processes and refuses
+to step the stopped state. A simulator diagnostic such as an illegal index
+still follows the ordinary `Result` error path. These rules concern timed
+execution. Compile-time evaluation of static expressions is a separate pass.
+
+See [assertions and reports](ImplementationNotes.md#assertions-and-reports)
+for the default policy and [message regressions](LeanVHDLTest/Simulation/Messages.lean)
+for the checks on nested calls, source paths and immediate stops.
+
 ## Signal updates and scheduling
 
 ### Build the projected waveform
@@ -698,8 +734,9 @@ Each call to `step` then performs the following operations in order.
    that would force another immediate delta gives `postponedDelta`.
 
 [`Simulation.run`](LeanVHDL/Simulation.lean) repeats this cycle until the
-design is quiescent or the next event would exceed `untilFs`. It completes
-all deltas at the requested time. If the bound falls between updates,
+design is quiescent, a message stops execution or the next event would
+exceed `untilFs`. Unless stopped by severity, it completes all deltas
+at the requested time. If the bound falls between updates,
 the trace includes an observation at the bound. Quiescence can finish a
 run earlier.
 

@@ -37,9 +37,10 @@ private def exhausted (state : State) (next : Nat) (code : ErrorCode) (message :
     | errorAt {} .invalidCore "scheduled work has no driver or process"
   errorAt process.origin code message
 
-/-- Run until quiescence or the inclusive physical time limit. Complete all
-deltas at the requested time before returning. Exceeding the total step or
-per-time delta budget produces a diagnostic instead of a partial trace. -/
+/-- Run to quiescence, a severity stop or the inclusive physical time limit.
+A triggering message ends the run immediately and remains in the trace.
+Otherwise all deltas at the requested time complete. Exceeding the total
+step or per-time delta budget produces a diagnostic. -/
 def run (checked : Concurrent.CheckedDesign) (limits : Limits := {}) : Result Trace := do
   let mut state ← start checked limits
   for i in [:limits.maxSteps + 1] do

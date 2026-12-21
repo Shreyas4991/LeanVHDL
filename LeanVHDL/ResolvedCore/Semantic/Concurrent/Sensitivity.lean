@@ -52,6 +52,7 @@ def expressionSignals (library : Library) : Nat → Expr → List Expr
       | .index value indices => expressionSignals library fuel value ++ indices.flatMap (expressionSignals library fuel)
       | .slice value range => expressionSignals library fuel value ++ expressionSignals library fuel range.left ++ expressionSignals library fuel range.right
       | .aggregate items => items.flatMap (fun item => expressionSignals library fuel item.value)
+      | .attribute_ (.subtype _) _ args => args.flatMap (expressionSignals library fuel)
       | .attribute_ (.value value) _ args =>
         if expression.staticness != .dynamic then [] else expressionSignals library fuel value ++ args.flatMap (expressionSignals library fuel)
       | _ => []

@@ -91,17 +91,21 @@ def SourceDocument.resolve (tree : CST.Tree) (ref : Option SourceReference) :
     return some (ofTree tree (System.Uri.pathToUri absolute) start)
   catch _ => return none
 
-/-- Resolve a declaration in this source. Only its first line inherits the
-column of the opening quotation. Subsequent lines begin at column zero. -/
-def SourceDocument.location? (doc : SourceDocument) (signal : Simulation.Signal)
-    (sourceIndex : Nat := 0) : Option Lsp.Location := do
-  guard (signal.origin.source == sourceIndex)
-  let span ← signal.origin.span
-  let target := doc.names.getD (span.start, signal.name) span
+/-- Map a VHDL span to its host document. Only the first line inherits
+the column of the opening quotation. -/
+def SourceDocument.spanLocation? (doc : SourceDocument) (target : CST.Span) :
+    Option Lsp.Location := do
   guard (target.stop ≤ doc.text.source.utf8ByteSize)
   let position (offset : Nat) : Lsp.Position :=
     let p := doc.text.utf8PosToLspPos ⟨offset⟩
     ⟨doc.start.line + p.line, p.character + if p.line == 0 then doc.start.character else 0⟩
   return ⟨doc.uri, ⟨position target.start, position target.stop⟩⟩
+
+/-- Resolve the identifier of a particular signal within its declaration. -/
+def SourceDocument.location? (doc : SourceDocument) (signal : Simulation.Signal)
+    (sourceIndex : Nat := 0) : Option Lsp.Location := do
+  guard (signal.origin.source == sourceIndex)
+  let span ← signal.origin.span
+  doc.spanLocation? (doc.names.getD (span.start, signal.name) span)
 
 end LeanVHDL.Widgets

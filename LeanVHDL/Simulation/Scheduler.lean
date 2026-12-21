@@ -26,8 +26,10 @@ namespace LeanVHDL.Simulation
 open ResolvedCore hiding Value
 open ResolvedCore.Semantic
 
-/-- The earliest transaction or timeout. Equal times form a single batch. -/
+/-- The earliest transaction or timeout that can still run. Equal times form
+a single batch. A severity stop leaves the trace at its triggering instant. -/
 def State.nextTime? (state : State) : Option Nat := Id.run do
+  if state.trace.completion == .severityLimit then return none
   let mut next : Option Nat := none
   for pending in [state.pending, state.timers] do
     for (_, queue) in pending do
@@ -38,58 +40,74 @@ def State.nextTime? (state : State) : Option Nat := Id.run do
       next := some (min time (next.getD time))
   return next
 
-/-- True when no transaction, attribute timer or process timeout can advance the simulation. -/
+/-- True for natural settlement. A severity stop can leave future work queued. -/
 def State.quiescent (state : State) : Bool :=
-  state.nextTime?.isNone
+  state.trace.completion != .severityLimit && state.nextTime?.isNone
 
 /-- Test the wait at the instant of resumption. A postponed process can
 execute several deltas later, after its condition has become false again. -/
-private def resumes (process : ProcessState) (snapshot : Snapshot) (budget : Nat) : Result Bool := do
+private def resumes (process : ProcessState) (snapshot : Snapshot) : Runtime Bool := do
   if process.wakeAt == some snapshot.now.timeFs then return true
   unless process.sensitivity.any (fun i => snapshot.history[i]!.lastEvent == some snapshot.now) do
     return false
   let some test := process.condition | return true
-  return (← (test snapshot process.locals).run' budget) == boolValue true
+  return (← test snapshot process.locals) == boolValue true
 
-/-- Run postponed continuations once at initialization and once per settled
-physical time if awakened. Only initialization may create an immediate delta. -/
-private def runPostponed (state : State) (snapshot : Snapshot) (initial : Bool) : Result State := do
+/-- Test the wait and evaluate the continuation in one message context.
+A postponed process records readiness now and executes after settlement.
+Condition evaluation and the resumed body each retain their own budget. -/
+private def dispatch (process : ProcessState) (snapshot : Snapshot) (pending : Pending)
+    (initial postponed : Bool) : Runtime (ProcessState × Pending) := do
+  let budget := (← get).remaining
+  if !initial && !postponed then
+    unless ← resumes process snapshot do return (process, pending)
+  if process.postponed && !postponed then
+    return ({process with ready := true, wakeAt := none}, pending)
+  modify fun a => {a with remaining := budget}
+  let (suspended, updates) ← process.resume snapshot pending
+  if postponed && !initial then
+    let now := snapshot.now.timeFs
+    if suspended.wakeAt == some now || updates.any (fun _ q => q.head?.any (·.timeFs == now)) then
+      errorAt process.origin .postponedDelta
+        s!"postponed process caused a delta cycle at {now} fs, delta {snapshot.now.delta}"
+  return ({suspended with ready := false}, updates)
+
+/-- Preserve messages even when a condition is false or a nested function
+hits the severity limit. A stopped state cannot dispatch another process. -/
+private def runPhase (state : State) (snapshot : Snapshot) (initial postponed : Bool) :
+    Result State := do
   let mut processes := state.processes
   let mut pending := state.pending
+  let mut messages := state.trace.messages
   for process in state.processes, i in [:state.processes.size] do
-    unless process.ready do continue
-    let (suspended, updates) ← process.resume snapshot pending state.kernel.maxStatements
-    if !initial then
-      let now := snapshot.now.timeFs
-      if suspended.wakeAt == some now || updates.any (fun _ q => q.head?.any (·.timeFs == now)) then
-        errorAt process.origin .postponedDelta
-          s!"postponed process caused a delta cycle at {now} fs, delta {snapshot.now.delta}"
-    processes := processes.set! i {suspended with ready := false}
+    if process.ready != postponed then continue
+    let design := state.kernel.design
+    let proc := design.processes[i]!
+    let path := proc.statementPath.getD design.instances[proc.owner.index]!.path
+    let activation : Activation := {
+      remaining := state.kernel.maxStatements, process := ⟨i⟩, path
+      stopSeverity := state.kernel.stopSeverity }
+    let (result, log) ← (dispatch process snapshot pending initial postponed).run.run activation
+    messages := messages ++ log.messages
+    let .ok (suspended, updates) := result
+      | return {state with
+          processes, pending, trace := {state.trace with messages, completion := .severityLimit}}
+    processes := processes.set! i suspended
     pending := updates
-  return {state with processes, pending}
+  return {state with processes, pending, trace := {state.trace with messages}}
 
-/-- Resume each eligible process against one immutable snapshot. Remove a
-postponed process's old timeout immediately so it cannot block settlement. -/
+/-- Every eligible process reads the same snapshot. A severity stop ends
+the current phase immediately, including during initialization. -/
 private def activate (state : State) (initial := false) : Result State := do
   let now : Instant := {timeFs := state.trace.timeFs, delta := state.trace.lastDelta}
   let snapshot : Snapshot := {now, history := state.history, drivers := state.drivers}
-  let mut pending := state.pending
-  let mut processes := state.processes
-  let mut postponed := false
-  for process in state.processes, i in [:state.processes.size] do
-    if !initial && !process.ready then
-      unless ← resumes process snapshot state.kernel.maxStatements do continue
-    if process.postponed then
-      postponed := true
-      processes := processes.set! i {process with ready := true, wakeAt := none}
-    else
-      let (suspended, updates) ← process.resume snapshot pending state.kernel.maxStatements
-      processes := processes.set! i suspended
-      pending := updates
-  let ordinary := {state with processes, pending}
-  let result ← if postponed && (initial || ordinary.nextTime? != some now.timeFs) then
-      runPostponed ordinary snapshot initial
-    else pure ordinary
+  let ordinary ← runPhase state snapshot initial false
+  if ordinary.trace.completion == .severityLimit then return ordinary
+  let result ← if (initial || ordinary.nextTime? != some now.timeFs) &&
+      ordinary.processes.any (·.ready) then
+    runPhase ordinary snapshot initial true
+  else pure ordinary
+  if result.trace.completion == .severityLimit then return result
   let completion := if result.quiescent then Completion.quiescent else .active
   return {result with trace := {result.trace with completion}}
 
@@ -98,7 +116,7 @@ take effect only in subsequent updates, including those due at time zero. -/
 def start (checked : Concurrent.CheckedDesign) (limits : Limits := {}) : Result State := do
   let design := checked.design
   let (kernel, channels) ← prepareNetwork design limits.maxStatements
-  let (kernel, processes) ← prepareProcesses kernel
+  let (kernel, processes) ← prepareProcesses {kernel with stopSeverity := limits.stopSeverity}
   let drivers := design.drivers.map fun d => kernel.routes[kernel.slot d.target]!.initial
   let updates ← kernel.propagate drivers {}
   let history : Array History := updates.map fun u => {current := u.value, previous := u.value}

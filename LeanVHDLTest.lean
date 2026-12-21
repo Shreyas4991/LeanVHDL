@@ -30,6 +30,8 @@ import LeanVHDLTest.Examples.LeanFiles.Sequential.Controller
 import LeanVHDLTest.Examples.LeanFiles.Sequential.Counter
 import LeanVHDLTest.Examples.LeanFiles.SharedBus.Bench
 import LeanVHDLTest.Examples.LeanFiles.SharedBus.Transceiver
+import LeanVHDLTest.Examples.LeanFiles.Verification.AndGate
+import LeanVHDLTest.Examples.LeanFiles.Verification.Sampling
 import LeanVHDLTest.Frontend.Include
 import LeanVHDLTest.Frontend.Parser
 import LeanVHDLTest.ResolvedCore.Behavior
@@ -41,6 +43,7 @@ import LeanVHDLTest.ResolvedCore.Semantic
 import LeanVHDLTest.Simulation.Clocked
 import LeanVHDLTest.Simulation.Comparison
 import LeanVHDLTest.Simulation.Delay
+import LeanVHDLTest.Simulation.Messages
 import LeanVHDLTest.Simulation.Scalar
 import LeanVHDLTest.Simulation.Scheduling
 import LeanVHDLTest.Simulation.Sequential

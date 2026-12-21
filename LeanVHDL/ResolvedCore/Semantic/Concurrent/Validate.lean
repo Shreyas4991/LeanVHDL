@@ -238,7 +238,17 @@ private def hierarchyCoverage (design : Design) : Result Unit := do
             (design.instances[child.index]?).filter (·.source == some reference))
           match statement.node with
           | .equivalent code postponed guard =>
-            require (children.isEmpty && (design.processes.toList.filter (fun p => p.owner == owner && p.code == .equivalent code guard && p.postponed == postponed)).length == 1) "concurrent process coverage mismatch" statement.origin
+            let segment ← match statement.label with
+              | some id => do
+                let decl ← design.program.behavior.library.names.getDeclaration id
+                pure decl.name.spelling
+              | none => pure s!"$concurrent{position}"
+            let path := inst.path ++ "." ++ segment
+            let matching := design.processes.toList.filter fun p =>
+              p.owner == owner && p.code == .equivalent code guard &&
+                p.postponed == postponed && p.statementPath == some path
+            require (children.isEmpty && matching.length == 1)
+              "concurrent process coverage mismatch" statement.origin
           | .process_ scope =>
             require (children.length == 1 && children.all (fun i => i.kind == .process_ && i.scopes == [scope])) "explicit process instance coverage mismatch" statement.origin
           | .instance target =>
@@ -366,6 +376,8 @@ def validateDesign (design : Design) : Result Unit := do
       current := next.actual
   for process in design.processes do
     require (process.owner.index < design.instances.size) "invalid process owner"
+    unless process.code matches .equivalent .. do
+      require process.statementPath.isNone "unexpected concurrent statement path"
     match process.code with
     | .body scopeId =>
       let some body := design.program.behavior.bodies.find? (·.scope == scopeId) | errorAt {} .invalidCore "process body is missing"

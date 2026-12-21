@@ -14,6 +14,7 @@ import LeanVHDLTest.ResolvedCore.Semantic
 import LeanVHDLTest.Simulation.Clocked
 import LeanVHDLTest.Simulation.Comparison
 import LeanVHDLTest.Simulation.Delay
+import LeanVHDLTest.Simulation.Messages
 import LeanVHDLTest.Simulation.Scalar
 import LeanVHDLTest.Simulation.Scheduling
 import LeanVHDLTest.Simulation.Sequential
@@ -44,6 +45,7 @@ def run : IO Unit := do
   SimulationTests.run
   ClockedTests.run
   DelayTests.run
+  MessageTests.run
   SchedulingTests.run
   ComparisonTests.run
   SequentialTests.run

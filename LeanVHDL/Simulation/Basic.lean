@@ -24,7 +24,26 @@ namespace LeanVHDL.Simulation
 open ResolvedCore hiding Value Expr
 open ResolvedCore.Semantic
 
-/-- Resource bounds for one simulation run. -/
+/-- The levels of STD.STANDARD.SEVERITY_LEVEL in declaration order. -/
+inductive Severity where
+  /-- Informational output, the default for a report statement. -/
+  | note
+  /-- A condition worth investigating. -/
+  | warning
+  /-- A test error, the default for a failed assertion. -/
+  | error
+  /-- A serious error that stops simulation under the default policy. -/
+  | failure
+  deriving Repr, BEq, Ord, Inhabited
+
+instance : ToString Severity where
+  toString
+    | .note => "note"
+    | .warning => "warning"
+    | .error => "error"
+    | .failure => "failure"
+
+/-- Resource bounds and diagnostic policy for one simulation run. -/
 structure Limits where
   /-- Maximum number of update cycles at one physical time. Initialization costs zero. -/
   maxDeltas : Nat := 1000
@@ -34,6 +53,8 @@ structure Limits where
   maxSteps : Nat := 10000
   /-- Maximum instructions a process may execute without suspending. -/
   maxStatements : Nat := 10000
+  /-- Stop immediately at this severity or higher. `none` records all messages and continues. -/
+  stopSeverity : Option Severity := some .failure
   deriving Repr, Inhabited
 
 /-- Run through the given inclusive stop time using the default safety bounds.
@@ -72,6 +93,38 @@ structure Instant where
 /-- Physical time of this instant, independent of its delta index. -/
 def Instant.time (instant : Instant) : Duration := ⟨instant.timeFs⟩
 
+/-- The statement that emitted a simulation message. Successful assertions are silent. -/
+inductive MessageKind where
+  /-- An unconditional VHDL report. -/
+  | report
+  /-- An assertion whose condition evaluated to false. -/
+  | assertion
+  deriving Repr, BEq, Inhabited
+
+instance : ToString MessageKind where
+  toString
+    | .report => "report"
+    | .assertion => "assertion"
+
+/-- An observation made while executing a VHDL statement. The process identifies
+the caller even when the statement belongs to an imported subprogram. -/
+structure Message where
+  /-- Exact physical time and delta at which the message was emitted. -/
+  instant : Instant
+  /-- Distinguishes unconditional reports from failed assertions. -/
+  kind : MessageKind
+  /-- The evaluated severity or the statement's default. -/
+  severity : Severity
+  /-- The evaluated VHDL string, without simulator formatting. -/
+  text : String
+  /-- Process identity in the checked design. -/
+  process : ProcessId
+  /-- Full instance path including the process or concurrent statement. -/
+  path : String
+  /-- Source index and byte span of the emitting statement. -/
+  origin : Origin
+  deriving Repr, BEq, Inhabited
+
 /-- Reason that the trace currently ends at its last instant. -/
 inductive Completion where
   /-- Stepping can continue from the current state. -/
@@ -80,6 +133,8 @@ inductive Completion where
   | quiescent
   /-- The next scheduled work lies beyond the requested physical time. -/
   | timeLimit
+  /-- A message reached the configured severity threshold. The trace includes it. -/
+  | severityLimit
   deriving Repr, BEq, Inhabited
 
 /-- A change of effective value. A transaction that rewrites the current value
@@ -104,12 +159,19 @@ structure Trace where
   signals : Array Signal
   /-- Changes in chronological order. Events at one time and delta are simultaneous. -/
   events : Array Event := #[]
+  /-- Reports and failed assertions in execution order, including message-only instants. -/
+  messages : Array Message := #[]
   /-- Initial instant and each completed update, including wake-ups with no changes.
   A requested stop between updates adds a final observation at the bound. -/
   instants : Array Instant := #[{}]
   /-- Current execution status, including whether the run reached its time limit. -/
   completion : Completion := .active
   deriving Repr, BEq, Inhabited
+
+/-- Whether a report or failed assertion reached error or failure severity,
+independently of the configured stopping policy. -/
+def Trace.hasErrors (trace : Trace) : Bool :=
+  trace.messages.any fun message => compare message.severity Severity.error != .lt
 
 /-- Physical time at the end of the observation window, in femtoseconds. -/
 def Trace.timeFs (trace : Trace) : Nat :=
@@ -215,8 +277,22 @@ structure Snapshot where
   /-- Current values of individual process drivers for the driving_value attribute. -/
   drivers : Array Value
 
-/-- Instructions and nested function calls share the remaining activation budget. -/
-abbrev Runtime := StateT Nat Result
+/-- Execution state shared by one process activation and its nested calls. -/
+structure Activation where
+  /-- Number of instructions still allowed before suspension. -/
+  remaining : Nat
+  /-- Index of the process that owns the activation. -/
+  process : ProcessId
+  /-- Instance-qualified name of that process. -/
+  path : String
+  /-- The configured cutoff for reports and assertions. -/
+  stopSeverity : Option Severity
+  /-- Messages produced by this activation, including nested function calls. -/
+  messages : Array Message := #[]
+
+/-- Severity stops unwind expression evaluation while preserving the message
+log. Simulator errors still propagate through the outer `Result`. -/
+abbrev Runtime := ExceptT Severity (StateT Activation Result)
 
 /-- An expression bound to its elaborated instance and lexical scope. -/
 abbrev ReadValue := Snapshot → Locals → Runtime Value
@@ -233,6 +309,9 @@ abbrev EnterFrame := Snapshot → Locals → Runtime (Locals × List CopyBack)
 /-- Process instructions retain the rest of each loop and call across waits.
 An assignment evaluates against a shared signal snapshot and the current frame. -/
 inductive Instruction where
+  /-- A report, or an assertion with a condition. Evaluate the optional
+  message and severity only if the assertion fails. -/
+  | emit (condition message severity : Option ReadValue) (origin : Origin)
   /-- Schedule transactions on the bound driver at the current time. -/
   | assign (schedule : Snapshot → Locals → Pending → Runtime Pending)
   /-- Update a variable immediately so the following statement sees the new value. -/
@@ -311,6 +390,8 @@ structure Kernel where
   implicitSignals : Array ImplicitSignal := #[]
   /-- Per-activation execution bound. -/
   maxStatements : Nat
+  /-- Threshold passed to every activation, including postponed processes. -/
+  stopSeverity : Option Severity := some .failure
 
 /-- Translate an elaborated scalar or one-dimensional vector element to its slot.
 Kernel construction rejects other shapes before routing any leaves. -/

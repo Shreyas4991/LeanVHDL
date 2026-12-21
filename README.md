@@ -15,7 +15,7 @@ LeanVHDL supports a growing subset of VHDL-2008, including combinational
 circuits, clocked processes, hierarchical designs, shared `std_logic` buses,
 transport and inertial delays, signal attributes and postponed processes.
 Testbenches can use persistent process variables, `case` statements,
-procedures and nonrecursive pure functions.
+procedures, nonrecursive pure functions, `assert` and `report`.
 See the [implementation notes](ImplementationNotes.md#timed-simulation)
 for current limits.
 
@@ -129,6 +129,8 @@ Browse the [Lean examples](LeanVHDLTest/Examples/LeanFiles) and
 
 | Example | What to look for |
 | --- | --- |
+| [Self-checking AND gate](LeanVHDLTest/Examples/LeanFiles/Verification/AndGate.lean) | Check the output at 5 ns and 10 ns and read the reports below the waveform. |
+| [Early sampling](LeanVHDLTest/Examples/LeanFiles/Verification/Sampling.lean) | Click the warning time to inspect the failed assertion, then advance one delta to see the corrected value. |
 | [Delta chain](LeanVHDLTest/Examples/LeanFiles/DeltaChain.lean) | Follow a change through three signals without advancing physical time. |
 | [Register](LeanVHDLTest/Examples/LeanFiles/Register.lean) | See which input values the register captures on rising clock edges. |
 | [Counter](LeanVHDLTest/Examples/LeanFiles/Sequential/Counter.lean) | Watch a procedure increment a process variable and the count wrap at 35 ns. |

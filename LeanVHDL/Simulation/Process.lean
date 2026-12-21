@@ -157,6 +157,12 @@ private def statements (read : CompileRead) (ctx : Context) :
         code := code.push (.store fun snapshot locals => do
           let write ← dest snapshot locals
           liftM <| write (← rhs snapshot locals) locals)
+      | .assert_ condition message severity =>
+        code := code.push (.emit (some (← read ctx condition)) (← message.mapM (read ctx))
+          (← severity.mapM (read ctx)) stmt.origin)
+      | .report message severity =>
+        code := code.push (.emit none (some (← read ctx message))
+          (← severity.mapM (read ctx)) stmt.origin)
       | .case_ selector alternatives =>
         let arms ← alternatives.mapM fun alternative => do
           let tests ← liftM <| alternative.choices.mapM (caseChoice ctx)
@@ -223,6 +229,27 @@ private def boundAttribute (ctx : Context) (base : Expr) (name : String) (e : Ex
     return .number (Rat.ofInt n)
   | _ => errorAt e.origin .unsupported "unknown bound attribute"
 
+/-- Format the supported scalar IMAGE attributes as VHDL STRING values.
+Character literals retain their quotes and ordinary identifiers use lower case. -/
+private def scalarImage (library : Library) (type : TypeId) (value : Value) (origin : Origin) :
+    Result Value := do
+  let text ← match library.types[type.index]!.shape, value with
+    | .enumeration entries, .enumeration i => do
+      let some literal := entries[i]? | errorAt origin .invalidLiteral "invalid IMAGE argument"
+      match literal with
+      | .identifier (.basic name) => pure name.toLower
+      | _ => pure literal.spelling
+    | .integer, .number n => do
+      unless n.den == 1 do errorAt origin .typeMismatch "nonintegral integer IMAGE argument"
+      pure (toString n.num)
+    | .physical _, .number n => do
+      unless type == Builtin.time do
+        errorAt origin .unsupported "IMAGE of a user-defined physical type"
+      unless n.den == 1 do errorAt origin .typeMismatch "fractional femtoseconds in TIME'IMAGE"
+      pure s!"{n.num} fs"
+    | _, _ => errorAt origin .unsupported "unsupported scalar IMAGE argument"
+  return .array (text.toList.map fun ch => .enumeration ch.toNat)
+
 /-- Bind signal references to live object slots. Only immutable references may
 use the elaboration evaluator's initial values. -/
 private def expression (ctx : Context) :
@@ -232,7 +259,8 @@ private def expression (ctx : Context) :
     let design := ctx.kernel.design
     let owner := ctx.owner
     let library := design.program.behavior.library
-    unless scalar library e.type || e.type == Builtin.logicVector || e.type == Builtin.bitVector do
+    unless scalar library e.type || e.type == Builtin.logicVector ||
+        e.type == Builtin.bitVector || e.type == Builtin.string do
       errorAt e.origin .unsupported "expected a scalar or vector expression"
     match e.term with
     | .literal value => return fun _ _ => pure value
@@ -270,6 +298,10 @@ private def expression (ctx : Context) :
             | errorAt base.origin .typeMismatch "expected a vector"
           return .array ((items.drop start).take length)
       readSignal ctx e
+    | .attribute_ (.subtype _) "image" [arg] =>
+      let read ← expression ctx fuel arg
+      return fun snapshot locals => do
+        liftM <| scalarImage library arg.type (← read snapshot locals) e.origin
     | .attribute_ (.value base) name _ =>
       if ["left", "right", "high", "low", "ascending", "length"].contains name then
         let value ← boundAttribute ctx base name e
@@ -339,6 +371,10 @@ private def readSet (ctx : Context) : Nat → List Behavior.Statement → Compil
       match stmt.node with
       | .branch test yes no =>
         ids := (← reads [test]) ++ (← readSet ctx fuel (yes ++ no)) ++ ids
+      | .assert_ _ message severity =>
+        ids := (← reads (message.toList ++ severity.toList)) ++ ids
+      | .report message severity =>
+        ids := (← reads (message :: severity.toList)) ++ ids
       | .assignVariable target value =>
         ids := (← reads [target, value]) ++ ids
       | .next_ _ condition | .exit_ _ condition =>

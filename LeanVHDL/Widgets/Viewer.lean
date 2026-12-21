@@ -210,7 +210,38 @@ function Plot({row, visible, x, marks, cursors, choose, describe}) {
     }), cursors)
 }
 
-function Viewer({rows, ticks, expanded, status, units, autoUnit, unit}) {
+// Keep the newest messages visible on long runs. Page through earlier
+// entries without mounting thousands of statement links on every zoom.
+function Messages({messages, time, jump, reveal}) {
+  const size = 25
+  const [page, setPage] = React.useState(0)
+  const end = messages.length - page * size
+  const start = Math.max(0, end - size)
+  const color = severity => severity === 'note' ? ink : severity === 'warning' ? amber
+    : 'var(--vscode-editorError-foreground, #d55)'
+  return h('section', {'aria-label': 'Simulation messages', style: {borderTop: line}},
+    h('div', {style: bar},
+      h('strong', null, 'Messages · ' + messages.length),
+      messages.length > size && h(React.Fragment, null,
+        button('Earlier', 'Earlier messages', () => setPage(page + 1), !start),
+        (start + 1) + '–' + end,
+        button('Later', 'Later messages', () => setPage(page - 1), !page))),
+    h('div', {style: {maxHeight: 220, overflowY: 'auto'}},
+      messages.slice(start, end).map((m, i) => {
+        const when = time(BigInt(m.timeFs)) + ' Δ' + m.delta
+        return h('div', {key: start + i, style: {...bar, overflowWrap: 'anywhere'}},
+          button(when, 'Move cursor A to ' + when, () => jump(m)),
+          h('strong', {style: {color: color(m.severity)}}, m.severity),
+          h('code', null, m.path),
+          h('span', {style: {whiteSpace: 'pre-wrap'}}, m.kind + ': ' + m.text),
+          m.location && reveal
+            ? h('button', {type: 'button', title: 'Reveal VHDL statement',
+                style: {...plain, color: accent}, onClick: () => reveal(m)}, m.site)
+            : h('span', {style: {opacity: 0.8}}, m.site))
+      })))
+}
+
+function Viewer({rows, ticks, expanded, status, units, autoUnit, unit, messages}) {
   const editor = React.useContext(EditorContext)
   const [error, setError] = React.useState('')
   const [choice, setChoice] = React.useState(unit)
@@ -280,12 +311,27 @@ function Viewer({rows, ticks, expanded, status, units, autoUnit, unit}) {
     ids.splice(i + by, 0, ...ids.splice(i, 1))
     setOrder(ids)
   }
+  function jump(message) {
+    const fs = BigInt(message.timeFs)
+    const group = groups[lowerBound(groups.length, i => groups[i].fs >= fs)]
+    const raw = group.first + message.delta
+    const point = index(group.first)
+    if (!points[point].open && group.first !== group.last) {
+      const next = new Set(exceptions)
+      if (allDeltas) next.delete(group.first)
+      else next.add(group.first)
+      setExceptions(next)
+    }
+    setA(raw)
+    setEditB(false)
+    setOffset(Math.max(0, point + message.delta - Math.floor(count / 2)))
+  }
   async function reveal(row) {
     try {
       setError('')
       await editor.revealLocation(row.location)
     } catch {
-      setError('Could not open the declaration of ' + row.path)
+      setError('Could not open the source of ' + row.path)
     }
   }
   const toolbar = h('div', {style: bar},
@@ -404,6 +450,8 @@ function Viewer({rows, ticks, expanded, status, units, autoUnit, unit}) {
     toolbar, showTree && h(SignalBrowser, {rows, order, setOrder}), measure, pan,
     h('div', {style: {overflowX: 'auto'}},
       h('div', {style: {minWidth: headWidth + 246}}, ruler, plots)),
+    messages.length > 0 && h(Messages, {key: messages.length, messages, time, jump,
+      reveal: editor && reveal}),
     error && h('div', {role: 'alert', style: {padding: 6, color: amber}}, error),
     h('div', {style: {...flex, flexWrap: 'wrap', padding: '6px 8px', opacity: 0.85}},
       h('span', null, isDeltaView ? 'Update order' : 'Physical time'),

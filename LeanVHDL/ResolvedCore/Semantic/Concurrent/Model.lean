@@ -212,6 +212,9 @@ inductive ProcessCode where
 
 structure Process where
   owner : InstanceId
+  /-- Full label or generated path for reporting a concurrent statement.
+  Explicit processes use their own instance path. -/
+  statementPath : Option String := none
   code : ProcessCode
   postponed : Bool
   sensitivity : Behavior.Sensitivity

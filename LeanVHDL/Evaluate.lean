@@ -49,7 +49,9 @@ Omit the top for a single entity. For a clock, use
 through 100 ns. Supply other quoted designs in dependency order with
 `(imports := [device])`. The top entity is inferred from the final source.
 Read one signal with `result.history "clk"` or inspect
-`result.events` for all changes in simulation order. -/
+`result.events` for all changes in simulation order. Reports and failed
+assertions appear in `result.messages`. Use `result.hasErrors` to check
+the run even when the configured severity threshold allowed it to continue. -/
 def trace (source : CST.Tree) (top : Option String := none) (limits : Simulation.Limits := {})
     (imports : List CST.Tree := []) :
     Except String Simulation.Trace := do

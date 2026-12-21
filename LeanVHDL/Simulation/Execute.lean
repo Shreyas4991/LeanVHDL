@@ -41,6 +41,46 @@ private inductive Outcome where
   /-- The caller continues evaluating its expression in the same delta. -/
   | returned (value : Value)
 
+/-- STRING elements use the predefined CHARACTER enumeration positions. -/
+private def messageText (value : Value) (origin : Origin) : Result String := do
+  let .array chars := value | errorAt origin .typeMismatch "expected a STRING report"
+  let mut text := ""
+  for item in chars do
+    let .enumeration n := item | errorAt origin .typeMismatch "expected a CHARACTER"
+    if n ≥ 256 then errorAt origin .invalidLiteral "invalid CHARACTER in report"
+    text := text.push (Char.ofNat n)
+  return text
+
+/-- Decode the checked SEVERITY_LEVEL enumeration without using its spelling. -/
+private def level (value : Value) (origin : Origin) : Result Severity := do
+  match value with
+  | .enumeration 0 => return .note
+  | .enumeration 1 => return .warning
+  | .enumeration 2 => return .error
+  | .enumeration 3 => return .failure
+  | _ => errorAt origin .typeMismatch "expected SEVERITY_LEVEL"
+
+/-- A successful assertion skips both optional expressions. Record a stop
+before unwinding so that even a failure inside a function reaches the trace. -/
+private def emit (snapshot : Snapshot) (locals : Locals)
+    (condition message severity : Option ReadValue) (origin : Origin) : Runtime Unit := do
+  if let some test := condition then
+    if (← test snapshot locals) == boolValue true then return
+  let kind : MessageKind := if condition.isSome then .assertion else .report
+  let text ← match message with
+    | some read => do liftM <| messageText (← read snapshot locals) origin
+    | none => pure "Assertion violation"
+  let severity ← match severity with
+    | some read => do liftM <| level (← read snapshot locals) origin
+    | none => pure (if kind == .assertion then Severity.error else Severity.note)
+  let state ← get
+  let entry : Message := {
+    instant := snapshot.now, kind, severity, text, origin
+    process := state.process, path := state.path }
+  set {state with messages := state.messages.push entry}
+  if state.stopSeverity.any (fun cutoff => compare severity cutoff != .lt) then
+    throw severity
+
 /-- Run a process or function until it suspends, returns or exceeds its budget.
 A function has no enclosing process loop, so falling off its end is an error. -/
 private def execute (process : ProcessState) (snapshot : Snapshot) (scheduled : Pending)
@@ -49,17 +89,19 @@ private def execute (process : ProcessState) (snapshot : Snapshot) (scheduled : 
   let mut rest := process.rest
   let mut locals := process.locals
   let mut pending := scheduled
-  for _ in [: (← get) + 1] do
+  for _ in [: (← get).remaining + 1] do
     if rest.isEmpty then
       if isFunction then
         errorAt process.origin .missingReturn "function completed without returning a value"
       rest := process.body
     let inst :: tail := rest | break
-    let remaining ← get
+    let remaining := (← get).remaining
     if remaining == 0 then break
-    set (remaining - 1)
+    modify fun state => {state with remaining := remaining - 1}
     rest := tail
     match inst with
+    | .emit condition message severity origin =>
+      emit snapshot locals condition message severity origin
     | .assign schedule =>
       if isFunction then errorAt process.origin .unsupported "signal assignment in a function"
       pending ← schedule snapshot locals pending
@@ -131,8 +173,8 @@ def runFunction (enter : EnterFrame) (body : List Instruction) (origin : Origin)
 
 /-- Run one process activation. A zero timeout suspends until the next delta. -/
 def ProcessState.resume (process : ProcessState) (snapshot : Snapshot)
-    (scheduled : Pending) (budget : Nat) : Result (ProcessState × Pending) := do
-  let .suspended next pending ← (execute process snapshot scheduled false).run' budget
+    (scheduled : Pending) : Runtime (ProcessState × Pending) := do
+  let .suspended next pending ← execute process snapshot scheduled false
     | errorAt process.origin .invalidCore "process returned a function value"
   return (next, pending)
 

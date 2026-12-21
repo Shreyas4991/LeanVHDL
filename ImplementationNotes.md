@@ -91,8 +91,9 @@ Errors go to standard error and return a nonzero exit status.
 
 [`LeanVHDL.trace`](LeanVHDL/Evaluate.lean) passes the design to
 [`Simulation.runFiles`](LeanVHDL/Simulation.lean). The simulator initializes
-the elaborated hierarchy and steps until the design settles or reaches the
-requested time bound. The Infoview and headless tests consume the same trace.
+the elaborated hierarchy and steps until the design settles, a message
+reaches the configured severity or the requested time window ends.
+The Infoview and headless tests consume the same trace.
 
 To use a device defined in another Lean module, import that module and pass
 its VHDL quotation in `imports`. Dependencies are analyzed in list order in
@@ -131,6 +132,60 @@ and guarded disconnections remain unsupported in simulation.
 Default safety bounds are 1,000 deltas per physical time, 10,000 total updates
 and 10,000 instructions per process activation. Exceeding a safety bound reports
 an error. Configure them with `maxDeltas`, `maxSteps` and `maxStatements`.
+
+### Assertions and reports
+
+The [self-checking AND gate](LeanVHDLTest/Examples/LeanFiles/Verification/AndGate.lean)
+reports progress and checks the output twice. To run it in another Lean
+file and fail a headless check if the trace contains errors, use
+
+```lean
+import LeanVHDLTest.Examples.LeanFiles.Verification.AndGate
+
+open LeanVHDLTest.Examples.Verification.AndGate
+
+#trace_vhdl source (stopSeverity := some .error)
+
+#eval show IO Unit from do
+  let result ← IO.ofExcept (LeanVHDL.trace source (limits := {stopSeverity := some .error}))
+  if result.hasErrors then
+    throw (IO.userError s!"AND gate failed with {repr result.messages}")
+```
+
+| Statement | When a message is emitted | Default severity |
+| --- | --- | --- |
+| `report expression` | Whenever the statement executes | `note` |
+| `assert condition report expression` | Only if the condition is false | `error` |
+| `assert condition` | On failure, with text `Assertion violation` | `error` |
+
+Both statements support an explicit `severity` expression. A successful
+assertion skips the message and severity expressions. Supported message
+expressions include string literals, concatenation and `'image` for integers,
+enumerations and time. Time images use the simulation resolution of 1 fs.
+Real and user-defined physical type images remain unsupported.
+
+`Simulation.Limits.stopSeverity` sets the lowest severity that stops
+execution. The order is `note`, `warning`, `error`, `failure`. LeanVHDL
+defaults to `some .failure` so several errors can be inspected together.
+Use `some .error` to stop on the first error or failure, or `none` to record
+all messages and continue subject to the other limits.
+
+- A severity stop returns a trace with `completion == .severityLimit`.
+  The triggering message and signal changes already committed are available.
+  Later statements and queued updates do not execute.
+- `Trace.hasErrors` counts both reports and failed assertions at severity
+  `error` or `failure`, independent of the cutoff. Check this flag explicitly
+  when using a trace as a test result. `#trace_vhdl` displays the result
+  without turning a VHDL message into a Lean elaboration failure.
+- Each entry in `Trace.messages` records the instant, statement kind,
+  severity, text, process ID, hierarchical path and statement origin.
+  Source indices refer to the imported designs in order, then the main design.
+
+Open [Sampling.lean](LeanVHDLTest/Examples/LeanFiles/Verification/Sampling.lean).
+Click a message time to move cursor A to that delta. Click a source location
+to reveal the statement. The warning at 2 ns Δ0 links to the package body.
+The note at Δ1 links to the caller. The terminal table preserves both
+messages even when the signal columns show only settled values.
 
 ### Sequential execution
 
@@ -445,6 +500,7 @@ use the corresponding function.
 | [Delay](LeanVHDLTest/Simulation/Delay.lean) | `LeanVHDLTest.DelayTests.run` | Pulse rejection, cancellation and driver queues |
 | [Scheduling](LeanVHDLTest/Simulation/Scheduling.lean) | `LeanVHDLTest.SchedulingTests.run` | Attribute timers, postponed execution and diagnostics |
 | [Comparison](LeanVHDLTest/Simulation/Comparison.lean) | `LeanVHDLTest.ComparisonTests.run` | Delta-only pulses, synthetic VCD data and timed comparison rules |
+| [Messages](LeanVHDLTest/Simulation/Messages.lean) | `LeanVHDLTest.MessageTests.run` | Assertions, reports, source locations, threshold stops and wait predicates |
 | [Sequential](LeanVHDLTest/Simulation/Sequential.lean) | `LeanVHDLTest.SequentialTests.run` | Local state, case choices, functions, procedures, loops and copy-back |
 | [Viewer](LeanVHDLTest/Simulation/Viewer.lean) | `LeanVHDLTest.ViewerTests.run` | Cursors, hidden deltas, hierarchy and source locations |
 
