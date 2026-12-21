@@ -6,14 +6,12 @@ SPDX-License-Identifier: GPL-3.0-only
 
 # LeanVHDL
 
-Write VHDL-2008 inside Lean, simulate a testbench, and inspect its signals
-in the Lean Infoview with ProofWidgets. You can also load existing VHDL
-files and run tests from the terminal. The standard library sources are
-bundled with LeanVHDL. Building, simulating and testing require no GHDL installation.
+LeanVHDL is a VHDL simulator written in Lean. It currently supports a
+subset of VHDL-2008. Our goal is to implement the full standard.
 
-We’re working towards full VHDL-2008 support. You can already write and
-simulate circuits ranging from a [half adder](LeanVHDLTest/Examples/LeanFiles/HalfAdder.lean)
-to [two devices sharing a bus](LeanVHDLTest/Examples/LeanFiles/SharedBus/Bench.lean).
+You can put VHDL directly in a Lean file or include an existing `.vhdl`
+file. The simulator runs in Lean and displays waveforms in the Infoview.
+You don’t need GHDL to run it.
 
 ## Getting started
 
@@ -31,8 +29,8 @@ Infoview, `clk` and `mirror`.
 
 ## Simulate your first circuit
 
-Here’s a shorter version of the same example. Copy it into a new Lean file
-in the project to simulate the first 20 ns.
+Let’s take a closer look at how the clock works. Copy this example into a
+new Lean file in the project and place your cursor on `#trace_vhdl`.
 
 ```lean
 import LeanVHDL
@@ -84,9 +82,12 @@ see what changes.
 
 ## More examples
 
-- [Self-checking AND gate](LeanVHDLTest/Examples/LeanFiles/Verification/AndGate.lean) shows how to check a circuit’s output with `assert` and read reports below the waveform.
-- [Four-bit ALU](LeanVHDLTest/Examples/LeanFiles/Sequential/ALU/Bench.lean) shows how to use a VHDL package defined in [another Lean file](LeanVHDLTest/Examples/LeanFiles/Sequential/ALU/Operations.lean).
-- [Shared bus](LeanVHDLTest/Examples/LeanFiles/SharedBus/Export.lean) shows what happens when two devices drive different values. Expand the bus at 15 ns to find the two bits they disagree on.
+- Check an [AND gate](LeanVHDLTest/Examples/LeanFiles/Verification/AndGate.lean)
+  with `assert` and read the reports below the waveform.
+- Build a [four-bit ALU](LeanVHDLTest/Examples/LeanFiles/Sequential/ALU/Bench.lean)
+  with a VHDL package defined in [another Lean file](LeanVHDLTest/Examples/LeanFiles/Sequential/ALU/Operations.lean).
+- Watch two devices drive a [shared bus](LeanVHDLTest/Examples/LeanFiles/SharedBus/Export.lean).
+  Expand the bus at 15 ns to find the two bits they disagree on.
 
 You can find the rest of the [Lean examples](LeanVHDLTest/Examples/LeanFiles)
 and [VHDL files](LeanVHDLTest/Examples/VHDLfiles) in the test library.
