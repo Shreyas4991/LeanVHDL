@@ -302,6 +302,13 @@ def benches : List (String × VHDLFrontEnd.CST.Tree) :=
    ("signed_io", signedIO), ("logic_textio", logicTextIO),
    ("positional_equality", positionalEquality), ("bit_accumulator", Examples.BitAccumulator.source)]
 
+/-- Verify that implicit conversions across numeric packages are rejected at the use site. -/
+def checkMixedFamilies : IO Unit := do
+  let .error [bad] := Simulation.runFiles [{name := "mixed", tree := mixedFamilies}] {entity := "bench"}
+    | throw (IO.userError "implicit conversion between numeric packages was accepted")
+  unless bad.code == .typeMismatch && bad.origin.span.isSome do
+    throw (IO.userError s!"unexpected mixed-family diagnostic {repr bad}")
+
 /-- Check the installed package identities, arithmetic and diagnostic paths. -/
 def run : IO Unit := do
   let file : SourceFile := {name := "both", tree := bothFamilies}
@@ -310,10 +317,7 @@ def run : IO Unit := do
   unless lib.numericBitScope.isSome && lib.numericScope.isSome &&
       lib.numericBitScope != lib.numericScope do
     throw (IO.userError "the two numeric packages must retain distinct scopes")
-  let .error [bad] := Simulation.runFiles [{name := "mixed", tree := mixedFamilies}] {entity := "bench"}
-    | throw (IO.userError "implicit conversion between numeric packages was accepted")
-  unless bad.code == .typeMismatch && bad.origin.span.isSome do
-    throw (IO.userError s!"unexpected mixed-family diagnostic {repr bad}")
+  checkMixedFamilies
   StandardNumeric.checkPairs (← bitPairs)
   let zero ← IO.ofExcept (LeanVHDL.trace (← bitZeroDivisor))
   let errors := zero.messages.filter (·.severity == .error)

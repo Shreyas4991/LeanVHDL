@@ -1,0 +1,8 @@
+{
+  "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
+  "rows": [
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fixed_nr", "test": "Test the resize functions"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fixed_nr", "test": "Test the signed and unsigned functions"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fixed_nr", "test": "Test the divide and reciprocal functions"}
+  ]
+}

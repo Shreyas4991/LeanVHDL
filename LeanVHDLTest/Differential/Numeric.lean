@@ -43,7 +43,7 @@ private def checkRows (label : String) (actual expected : List String) : IO Unit
 passes through the ordinary comparison, without a version exception. -/
 def compareBench (version label : String) (source : VHDLFrontEnd.CST.Tree)
     (input : List String := []) (rowCount : Option Nat := none)
-    (expectedErrors : Nat := 0) : IO Unit :=
+    (expectedErrors : Nat := 0) (suite : String := "Numeric") : IO Unit :=
     withDesign label source.source fun dir => do
   let lean ← IO.ofExcept (LeanVHDL.trace source (limits := {inputLines := input}))
   let errors := lean.messages.filter (·.severity == .error)
@@ -57,6 +57,7 @@ def compareBench (version label : String) (source : VHDLFrontEnd.CST.Tree)
     if knownVersion version && label == "negativeOrder" && notes == ["1011"] &&
         log.contains "GHDL Bug occurred" &&
         log.contains "raised CONSTRAINT_ERROR : synth-vhdl_eval.adb:642 range check failed" then
+      Results.record suite label "1011" "Compiler crash"
       IO.println "Known difference in negativeOrder. GHDL treats ARG = -5 as SIZE and aborts at line 642."
       return
     throw (IO.userError (describe analysis))
@@ -98,6 +99,11 @@ def compareBench (version label : String) (source : VHDLFrontEnd.CST.Tree)
   let messages := lean.messages.toList.filterMap fun m =>
     if m.severity != .note then some m.text else none
   checkRows label messages.mergeSort diagnostics.mergeSort
+  if notes == observed then
+    Results.matched suite label "Completed"
+      s!"{records.length} records, {notes.length} reports, {messages.length} diagnostics"
+  else
+    Results.record suite label (String.intercalate ", " notes) (String.intercalate ", " observed)
   IO.println s!"Checked {label}. Records {records.length}, reports {notes.length}."
 
 /-- Compare the arithmetic, boundary, I/O and static evaluation fixtures. -/
@@ -106,8 +112,10 @@ def run (version : String) : IO Unit := do
   compareBench version "bitPairs" (← NumericFamilies.bitPairs) (rowCount := some 256)
   for (label, bench) in NumericFamilies.benches do compareBench version label bench
   withDesign "mixedFamilies" NumericFamilies.mixedFamilies.source fun dir => do
+    NumericFamilies.checkMixedFamilies
     if ← accepted (← analyze dir) then
       throw (IO.userError "GHDL accepted incompatible numeric vector types")
+    Results.matched "Numeric" "mixedFamilies" "Rejected"
   compareBench version "mixed" mixed
   compareBench version "constants" constants
   compareBench version "wide" wide
@@ -120,6 +128,7 @@ def run (version : String) : IO Unit := do
       | throw (IO.userError "implicit signed/unsigned mixing was accepted")
     unless bad.code == .typeMismatch && !(← accepted (← analyze dir)) do
       throw (IO.userError "different acceptance of implicit signed/unsigned mixing")
+    Results.matched "Numeric" "mixedTypes" "Rejected"
     IO.println "Both analyzers rejected implicit signed/unsigned mixing."
   compareBench version "namedOrder" namedOrder
   compareBench version "negativeOrder" negativeOrder

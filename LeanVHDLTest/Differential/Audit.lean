@@ -57,7 +57,7 @@ bounds failure can replace a normal exit, and only on the affected release. -/
 private def compareCase (version : String) (test : Case) : IO Unit := do
   let label := test.label
   if (observed label).isNone && label != "remWide" then
-    return ← Numeric.compareBench version label test.tree test.input (some test.expected.length)
+    return ← Numeric.compareBench (suite := "Audit") version label test.tree test.input (some test.expected.length)
   withDesign label test.tree.source fun dir => do
     let analysis ← analyze dir
     unless analysis.exitCode == 0 do throw (IO.userError (describe analysis))
@@ -68,6 +68,7 @@ private def compareCase (version : String) (test : Case) : IO Unit := do
       let log := result.stdout ++ result.stderr
       if known && label == "remWide" && result.exitCode == 1 &&
           log.contains "bound check failure at " && log.contains "numeric_std-body.vhdl:909" then
+        Results.record "Conformance" label (String.join test.expected) "Bounds failure"
         IO.println "Known difference in remWide. GHDL fails the length check in NUMERIC_STD A.30."
         return
       throw (IO.userError (describe result))
@@ -82,6 +83,10 @@ private def compareCase (version : String) (test : Case) : IO Unit := do
           IO.println s!"Known difference in {label} row {i+1}. LeanVHDL {expected}, GHDL {actual}"
     else
       throw (IO.userError s!"{label} expected {test.expected}, GHDL produced {rows}")
+
+    for actual in rows, expected in test.expected, i in [:rows.length] do
+      let input := test.input[i]?.map (fun value => "Input " ++ value) |>.getD ""
+      Results.record "Conformance" s!"{label} {i+1}" expected actual input
 
 /-- Emit one delimited record per operand tuple so a width change cannot
 be masked by the adjacent result. Each outer iteration advances time. -/
@@ -112,7 +117,7 @@ begin
     wait;
   end process;
 end architecture;"
-  Numeric.compareBench version label tree (rowCount := some count) (expectedErrors := expectedErrors)
+  Numeric.compareBench (suite := "Audit") version label tree (rowCount := some count) (expectedErrors := expectedErrors)
 
 /-- Cross every pair of bit patterns except a zero divisor. Use opposite
 directions and include one-bit signed operands. -/
@@ -209,7 +214,7 @@ begin
   end process;
 end architecture;"
   let label := if bit then "bit-" ++ kind else kind
-  Numeric.compareBench version (label ++ "-null") tree (rowCount := some 1)
+  Numeric.compareBench (suite := "Audit") version (label ++ "-null") tree (rowCount := some 1)
 
 /-- Check the reduced tc1735 assertion. Only the known parser rejection
 is accepted as a difference. A fixed compiler must produce one note. -/
@@ -221,6 +226,7 @@ private def booleanPrefix (version : String) : IO Unit := do
       if version.startsWith "GHDL 6.0.0 " && analysis.exitCode == 1 &&
           analysis.stderr.contains "unexpected token 'boolean' in a primary" &&
           !analysis.stderr.contains "GHDL Bug occurred" then
+        Results.record "Audit" "booleanPrefix" "Completed" "Rejected"
         IO.println "Known difference in booleanPrefix. GHDL reads BOOLEAN as a PSL keyword."
         return
       throw (IO.userError (describe analysis))
@@ -229,6 +235,7 @@ private def booleanPrefix (version : String) : IO Unit := do
     unless result.exitCode == 0 && lines.length == 1 &&
         lines.all (·.endsWith "(assertion note): initial left") do
       throw (IO.userError (describe result))
+    Results.matched "Audit" "booleanPrefix" "Completed"
     IO.println "Checked booleanPrefix. One assertion note."
 
 /-- Use ordinary simulation for array errors so an analyzer warning cannot
@@ -246,13 +253,15 @@ private def arrays (version : String) : IO Unit := do
           (log.contains "out of bounds" && log.contains "at fixture.vhdl:")
         unless result.exitCode == 1 && bounds && !log.contains "GHDL Bug occurred" do
           throw (IO.userError (describe result))
+        Results.matched "Arrays" test.label "Bounds error" (test.failure.getD "")
       else
         unless result.exitCode == 0 do throw (IO.userError (describe result))
         let lines := (result.stdout.splitOn "\n").filter (!·.isEmpty)
         let notes := lines.map fun line => (line.splitOn "(report note): ").getLast?
-        if notes == [some "completed"] then pure ()
+        if notes == [some "completed"] then Results.matched "Arrays" test.label "Completed"
         else if version.startsWith "GHDL 6.0.0 " && test.label == "nullMatrices" &&
             notes == [some "unequal null matrices", some "completed"] then
+          Results.record "Arrays" test.label "Equal" "Unequal"
           IO.println "Known difference in nullMatrices. GHDL compares lengths before checking for null arrays."
         else throw (IO.userError (describe result))
   IO.println s!"Checked {ArrayTests.cases.length} local array simulations."
@@ -272,21 +281,30 @@ private def targetFailure (version label : String) (analysis : IO.Process.Output
 
 /-- Compare analysis rejections, runtime bounds errors and completion
 reports separately. The composite fixtures use ordinary warning settings. -/
-private def composites (version : String) (cases : List Composite.Case) : IO Unit := do
+private def composites (version suite : String) (cases : List Composite.Case) : IO Unit := do
   for test in cases do
     withDesign test.label test.source fun dir => do
       Composite.check test
+      let (status, note) := match test.expected with
+        | .complete => ("Completed", "")
+        | .reject reason => ("Rejected", reason)
+        | .initialization reason => ("Initialization error", reason)
+        | .bounds reason => ("Bounds error", reason)
+        | .drivers reason _ => ("Driver conflict", reason)
+      let record := fun result => Results.record suite test.label status result note
       let analysis ← analyze dir
       if version.startsWith "GHDL 6.0.0 " && analysis.exitCode == 1 then
         if test.label == "mappedfunc" && !analysis.stderr.contains "GHDL Bug occurred" &&
             analysis.stderr.contains "'return' expected" &&
             analysis.stderr.contains "';' is expected instead of 'generic'" then
           IO.println "GHDL skips the generic map in a function header."
+          record "Rejected"
           return
         if ["mappedblock", "compmap"].contains test.label &&
             !analysis.stderr.contains "GHDL Bug occurred" &&
             analysis.stderr.contains "expression associated before its type" then
           IO.println s!"GHDL has no associated type for ports in {test.label}."
+          record "Rejected"
           return
         if ["pick", "mark"].contains test.label && analysis.stderr.contains "GHDL Bug occurred" &&
             analysis.stderr.contains "TYPES.INTERNAL_ERROR : vhdl-sem.adb:2423" then
@@ -295,32 +313,39 @@ private def composites (version : String) (cases : List Composite.Case) : IO Uni
               semantic.stderr.contains "TYPES.INTERNAL_ERROR : vhdl-sem.adb:2423" do
             throw (IO.userError (describe semantic))
           IO.println s!"GHDL fails in signature analysis for {test.label}. No simulation comparison."
+          record "Compiler crash"
           return
         if ["constrained", "badmap", "funcmap", "wrongfuncmap"].contains test.label &&
             analysis.stderr.contains "GHDL Bug occurred" &&
             analysis.stderr.contains "TYPES.INTERNAL_ERROR : vhdl-sem_assocs.adb:1651" then
           IO.println s!"GHDL cannot check the explicit interface package map in {test.label}."
+          record "Compiler crash"
           return
         if test.label == "defaultmap" && !analysis.stderr.contains "GHDL Bug occurred" &&
             analysis.stderr.contains "unexpected token 'default' in a primary" then
           IO.println "GHDL parses default as a primary in an interface package map."
+          record "Rejected"
           return
       if test.label == "deferred" && version.startsWith "GHDL 6.0.0 " &&
           analysis.exitCode == 1 && !analysis.stderr.contains "GHDL Bug occurred" &&
           analysis.stderr.contains "full constant declaration must appear in package body" then
         IO.println "GHDL rejects the full declaration in a nested package body."
+        record "Rejected"
         return
       if test.label == "parts-port" && version.startsWith "GHDL 6.0.0 " &&
           analysis.exitCode == 1 && analysis.stderr.contains "unexpected token 'inertial'" &&
           !analysis.stderr.contains "GHDL Bug occurred" then
         IO.println "GHDL rejects explicit inertial in parts-port. Comparing expr-port separately."
+        record "Rejected"
         return
       if targetFailure version test.label analysis then
         discard <| checkedGhdl dir #["-s", "--std=08", "fixture.vhdl"]
         IO.println s!"Known GHDL analysis or translation failure in {test.label}. No simulation comparison."
+        record "Compiler crash"
         return
       if let .reject _ := test.expected then
         if ← accepted analysis then throw (IO.userError "GHDL accepted an invalid composite assignment")
+        record status
         return
       unless analysis.exitCode == 0 do throw (IO.userError (describe analysis))
       let result ← ghdl dir #["--elab-run", "--std=08", "bench", "--assert-level=error"]
@@ -328,6 +353,7 @@ private def composites (version : String) (cases : List Composite.Case) : IO Uni
         let log := result.stdout ++ result.stderr
         unless result.exitCode == 1 && log.contains diagnostic && !log.contains "GHDL Bug occurred" do
           throw (IO.userError (describe result))
+        record status
         return
       if test.expected matches .bounds _ | .initialization _ then
         let log := result.stdout ++ result.stderr
@@ -344,6 +370,7 @@ private def composites (version : String) (cases : List Composite.Case) : IO Uni
         unless result.exitCode == 0 && lines.length == 1 &&
             lines.all (·.endsWith "(report note): completed") do
           throw (IO.userError (describe result))
+      record status
   IO.println s!"Checked {cases.length} composite and subprogram cases."
 
 /-- Compare the small regressions, controls on both sides of expiry and the
@@ -351,18 +378,21 @@ full operand sweeps. The native expectations must hold before allowing an except
 def run (version : String) : IO Unit := do
   Conformance.run
   arrays version
-  composites version (RecordTests.cases ++ AggregateTests.cases ++ SignalTests.cases ++
-    GenericTests.cases ++ SubprogramTests.cases)
+  composites version "Records" RecordTests.cases
+  composites version "Aggregates" AggregateTests.cases
+  composites version "Signals" SignalTests.cases
+  composites version "Generics" GenericTests.cases
+  composites version "Subprograms" SubprogramTests.cases
   booleanPrefix version
-  Numeric.compareBench version "conditions" LeanVHDLTest.Upstream.Semantics.conditions
+  Numeric.compareBench (suite := "Audit") version "conditions" LeanVHDLTest.Upstream.Semantics.conditions
     (rowCount := some 1)
-  Numeric.compareBench version "positional" LeanVHDLTest.Upstream.Semantics.positional (rowCount := some 1)
-  Numeric.compareBench version "mixedOperands" LeanVHDLTest.Upstream.Semantics.mixedOperands
+  Numeric.compareBench (suite := "Audit") version "positional" LeanVHDLTest.Upstream.Semantics.positional (rowCount := some 1)
+  Numeric.compareBench (suite := "Audit") version "mixedOperands" LeanVHDLTest.Upstream.Semantics.mixedOperands
     (rowCount := some 1)
   for test in ← cases do compareCase version test
   for time in [3, 5] do
     for repeated in [false, true] do
-      Numeric.compareBench version s!"expiry-{time}-{repeated}" (← expiry repeated time)
+      Numeric.compareBench (suite := "Audit") version s!"expiry-{time}-{repeated}" (← expiry repeated time)
         (rowCount := some 7)
   for bit in [true, false] do
     for kind in ["signed", "unsigned"] do

@@ -17,7 +17,8 @@ of a process from name resolution through a suspended procedure call and
 the signal updates on return. It explains how to inspect local values and
 which invariants the compiler and simulator check. The
 [VHDL-2008 and GHDL comparison](VHDL2008StandardVsGHDL.md) records decisions
-where a reference run differs from our implementation.
+where a reference run differs from our implementation. The
+[test reports](tests/README.md) list the observations for each suite.
 
 [ProofWidgets](lakefile.toml) is the only external Lake dependency. The
 project enables Lean’s built-in extra linters through `weak.linter.extra`.
@@ -972,6 +973,59 @@ errors, run both commands with `--wfail`.
 lake --wfail build
 lake --wfail test
 ```
+
+### Test reports
+
+The [test index](tests/README.md) links to the tables and their
+[JSON snapshots](tests/data). To run a set and update its snapshot and
+tables, use Python 3.9 or later from the repository root. The generator
+uses only the Python standard library.
+
+| Command | What it runs |
+| --- | --- |
+| `python3 tools/test_reports.py native` | `lake test` with one result per suite |
+| `python3 tools/test_reports.py local` | The full local GHDL comparison suite |
+| `python3 tools/test_reports.py ghdl` | File listing across the GHDL testsuite and the enabled Billowitch VESTs |
+| `python3 tools/test_reports.py ieee` | IEEE package file listing, numeric configurations, separate length probes and adapted worker tests |
+| `python3 tools/test_reports.py all` | All four sets above |
+| `python3 tools/test_reports.py render` | Rebuild Markdown from the stored snapshots and annotations offline |
+| `python3 tools/test_reports.py check` | Verify that Markdown agrees with the snapshots without writing files |
+
+Only the last two commands and the native suite work without GHDL.
+For the external inventories use GHDL 6.0.0 and the
+[pinned source trees](LeanVHDLTest/Differential/Upstream/README.md#reproducing-the-audit).
+The default roots are `notes/upstream/ghdl-6.0.0` and
+`notes/upstream/IEEE-1076-Packages-master`. Supply other checkout paths
+with `--ghdl-src` and `--ieee-src`. Each root should contain the corresponding
+`testsuite` or `testbench` directory. Only use trusted checkouts.
+
+`lake test` and `lake exe ghdl_tests` save complete runs as
+`.lake/test-results/native.json` and `.lake/test-results/local.json`.
+Add `--reuse` to the generator's `native` or `local` command to publish
+that last complete run without repeating it. A failed or filtered run
+leaves the previous complete snapshot in place. Check the exit status
+before reusing a result. CI runs `check --reuse` after `lake test` to
+compare the new native snapshot and verify all tables. CI does not
+require upstream checkouts or GHDL.
+
+The upstream commands retain the raw TSV inventories and worker JSON
+under `.lake/test-results/`. TSV diagnostics may include local paths.
+The generator keeps portable outcomes and short diagnostic excerpts
+in `tests/data/`. It verifies the pinned inventory sizes and rejects
+duplicate cases, unexpected tool failures and unreviewed local differences
+before publishing. The [six additional IEEE experiments](tests/IEEE/exploratory.md)
+are historical observations from local dispatchers. Their JSON is maintained
+separately and excluded from automated reruns.
+
+Keep reviewed explanations in [annotations.json](tests/annotations.json)
+and the reasoning in [the comparison ledger](VHDL2008StandardVsGHDL.md).
+Use `comments` for context that applies even when both tools agree.
+Local differences use `suite/test` keys in `bugs` or `notes`. Numbered conformance records can
+share a fixture explanation or override it for one record. Upstream issues
+use identifiers assigned from the observed failure. A matching result
+suppresses the old explanation. A blank bug column leaves responsibility
+open unless the notes explain the difference. Update annotations, run
+`render`, and review the resulting Markdown and JSON together.
 
 ### Project page
 

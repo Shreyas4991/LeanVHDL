@@ -14,6 +14,10 @@ These observations apply to GHDL 6.0.0 (`e589c698c`, LLVM 22.1.0) with
 `--std=08`. A parser or linker failure describes what happened in that build.
 It does not establish a language restriction.
 
+The [test index](tests/README.md) lists both tools’ observations and
+links to the [reproduction commands](ImplementationNotes.md#test-reports).
+The tables below explain the language rules behind those results.
+
 ## Timed simulation
 
 | Case | VHDL-2008 | GHDL 6.0.0 | LeanVHDL decision |
@@ -393,6 +397,11 @@ For `tc1735`, GHDL's [concurrent parser](https://github.com/ghdl/ghdl/blob/v6.0.
 takes the PSL path in 2008 mode. That [path enables PSL scanning](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-parse.adb#L10849-L10856),
 where the [scanner](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-scanner.adb#L1197-L1198)
 turns `boolean` into a PSL token. The failure occurs before type resolution.
+The [GNA inventory](tests/GHDL/Syntax-gna.md) shows the same failure
+on `boolean'value("FALSE")` at line 66 of `bug7751/7751_tests.vhd`.
+GHDL 6.0.0 lists both units with `-f --std=93c` and rejects the prefix
+with `-f --std=08`. LeanVHDL accepts the VHDL attribute in both
+concurrent assertion fixtures.
 
 ### Source inventory
 

@@ -1,0 +1,29 @@
+{
+  "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
+  "rows": [
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl128", "test": "binary128"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl16", "test": "Checks the conversion functions"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl16", "test": "A few near zero test, FP16 is non denormal"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl16", "test": "Infinity test"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl16", "test": "Zero test"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl16", "test": "Test the large number to small FP conversions"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fpfixed", "test": "Test conversion between fixed and floating point numbers"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fpfixed", "test": "Test break_number and normalize for fixed point"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fpfixed", "test": "Test very long fixed point numbers"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fpfixed", "test": "Test maximum number in Float32"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl", "test": "7 bit floating point test"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl", "test": "Extended floating point test"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl", "test": "Check to floating point conversion"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl", "test": "Check some basic math functions"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl", "test": "Check the compare operations"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl", "test": "Check the Class command"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl", "test": "Check the copy sign command"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl", "test": "Check the Scalb command"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl", "test": "NextAfter function tests"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl", "test": "Mixed parameter test"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl", "test": "Mix the sizes of floating point numbers and check the results"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl", "test": "Boolean test"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl", "test": "Test logical functions"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "test_fphdl", "test": "Reduce test"}
+  ]
+}

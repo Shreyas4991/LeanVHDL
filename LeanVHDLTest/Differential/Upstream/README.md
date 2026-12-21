@@ -13,6 +13,11 @@ drawing conclusions about agreement. The [comparison ledger](../../../VHDL2008St
 explains the findings. The [native tests](../../Upstream) keep small
 regressions runnable without GHDL or either source tree.
 
+The [test index](../../../tests/README.md) includes one row for every
+file, manifest entry, numeric configuration and adapted worker case.
+The [report commands](../../../ImplementationNotes.md#test-reports) run
+the inventories and update the JSON and Markdown together.
+
 ## Reproducing the audit
 
 Use GHDL 6.0.0 on PATH. The inputs were the [GHDL v6.0.0 release](https://github.com/ghdl/ghdl/tree/v6.0.0/testsuite)

@@ -1,0 +1,11 @@
+{
+  "compiler": "GHDL 6.0.0 (LLVM)",
+  "rows": [
+    {"ghdl": "Completed 167 cases", "lean": "Blocked", "notes": "LeanVHDL stops at 'range in conversions.", "suite": "exploratory", "test": "test_fixed"},
+    {"ghdl": "Completed 95 cases", "lean": "Blocked", "notes": "LeanVHDL stops at 'range in conversions.", "suite": "exploratory", "test": "test_fixed2"},
+    {"ghdl": "Completed 68 cases", "lean": "Blocked", "notes": "LeanVHDL stops at the constrained UFIXED alias.", "suite": "exploratory", "test": "test_fixed3"},
+    {"ghdl": "Completed 39 groups", "lean": "Completed 39 groups", "notes": "All 54 messages agree on time, kind and severity. Four OREAD errors have different text.", "suite": "exploratory", "test": "test_fp32"},
+    {"ghdl": "Completed 20 groups", "lean": "Precision difference", "notes": "At shift −45 the rational REAL reference rounds one bit higher than binary64. Using to_real(a) as the reference restores agreement on all 20 groups.", "suite": "exploratory", "test": "test_fphdl64"},
+    {"ghdl": "Completed 86 groups", "lean": "Stopped in group 7", "notes": "LeanVHDL loses the unbounded literal’s format during error recovery. GHDL reports the error and returns unknown bits.", "suite": "exploratory", "test": "test_fphdlbase"}
+  ]
+}
