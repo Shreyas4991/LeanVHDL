@@ -4,6 +4,7 @@ SPDX-License-Identifier: GPL-3.0-only
 Authors: LeanVHDL Contributors
 -/
 
+import LeanVHDLTest.Results
 import LeanVHDLTest.CircuitIR.Netlist
 import LeanVHDLTest.Frontend.Include
 import LeanVHDLTest.Frontend.Parser
@@ -54,46 +55,52 @@ sources. `LeanVHDLTest.run` invokes every suite. Each suite also has its own mod
 
 namespace LeanVHDLTest
 
+/-- Pair each entry point with its source module for the native test report. -/
+private def suites : List (String × IO Unit) := [
+  ("Frontend.Parser", LeanVHDL.VHDLFrontEnd.Tests.run),
+  ("ResolvedCore.Scalar", LeanVHDL.ResolvedCore.Tests.run),
+  ("ResolvedCore.Semantic", LeanVHDL.ResolvedCore.SemanticTests.run),
+  ("ResolvedCore.Behavior", LeanVHDL.ResolvedCore.BehaviorTests.run),
+  ("ResolvedCore.Concurrent", LeanVHDL.ResolvedCore.ConcurrentTests.run),
+  ("CircuitIR.Netlist", LeanVHDL.CircuitIR.Netlist.Tests.run),
+  ("Simulation.Time", TimeTests.run),
+  ("Simulation.Scalar", SimulationTests.run),
+  ("Simulation.Arrays", ArrayTests.run),
+  ("Simulation.Records", RecordTests.run),
+  ("Simulation.Aggregates", AggregateTests.run),
+  ("Simulation.Signals", SignalTests.run),
+  ("Simulation.Generics", GenericTests.run),
+  ("Simulation.Subprograms", SubprogramTests.run),
+  ("Simulation.Clocked", ClockedTests.run),
+  ("Simulation.CommandLine", CommandLineTests.run),
+  ("Simulation.Delay", DelayTests.run),
+  ("Simulation.Export", ExportTests.run),
+  ("Simulation.Messages", MessageTests.run),
+  ("Simulation.Termination", TerminationTests.run),
+  ("Simulation.Scheduling", SchedulingTests.run),
+  ("Simulation.Comparison", ComparisonTests.run),
+  ("Simulation.Sequential", SequentialTests.run),
+  ("Simulation.Viewer", ViewerTests.run),
+  ("Frontend.Include", Include.run),
+  ("Standard.Sources", StandardSources.run),
+  ("Standard.Index", StandardIndex.run),
+  ("Standard.Bootstrap", StandardBootstrap.run),
+  ("Standard.TextIO", StandardTextIO.run),
+  ("Standard.Logic", StandardLogic.run),
+  ("Standard.Numeric", StandardNumeric.run),
+  ("Standard.NumericFamilies", NumericFamilies.run),
+  ("Standard.Fixed", FixedTests.run),
+  ("Standard.Floating", FloatingTests.run),
+  ("Standard.Math", MathTests.run),
+  ("Standard.Conformance", Conformance.run),
+  ("Upstream.Analysis", Upstream.Analysis.run),
+  ("Upstream.Grammar", Upstream.Grammar.run),
+  ("Upstream.Semantics", Upstream.Semantics.run)]
+
 /-- Run every self-contained suite in order. A failing check propagates to Lake. -/
 def run : IO Unit := do
-  LeanVHDL.VHDLFrontEnd.Tests.run
-  LeanVHDL.ResolvedCore.Tests.run
-  LeanVHDL.ResolvedCore.SemanticTests.run
-  LeanVHDL.ResolvedCore.BehaviorTests.run
-  LeanVHDL.ResolvedCore.ConcurrentTests.run
-  LeanVHDL.CircuitIR.Netlist.Tests.run
-  TimeTests.run
-  SimulationTests.run
-  ArrayTests.run
-  RecordTests.run
-  AggregateTests.run
-  SignalTests.run
-  GenericTests.run
-  SubprogramTests.run
-  ClockedTests.run
-  CommandLineTests.run
-  DelayTests.run
-  ExportTests.run
-  MessageTests.run
-  TerminationTests.run
-  SchedulingTests.run
-  ComparisonTests.run
-  SequentialTests.run
-  ViewerTests.run
-  Include.run
-  StandardSources.run
-  StandardIndex.run
-  StandardBootstrap.run
-  StandardTextIO.run
-  StandardLogic.run
-  StandardNumeric.run
-  NumericFamilies.run
-  FixedTests.run
-  FloatingTests.run
-  MathTests.run
-  Conformance.run
-  Upstream.Analysis.run
-  Upstream.Grammar.run
-  Upstream.Semantics.run
+  for (name, check) in suites do
+    check
+    Results.record "Native" name "Passed"
 
 end LeanVHDLTest

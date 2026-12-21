@@ -33,8 +33,11 @@ private def checkOverflow : IO Unit := do
     let [first, last] := lines.filter (!·.isEmpty) | throw (IO.userError (describe result))
     unless last.endsWith ":@0ms:(report note): completed" do throw (IO.userError (describe result))
     if first.endsWith s!":@0ms:(assertion note): {issue.text}" then
+      Results.record "math" "exp-overflow" "Error" "Note" "Both return REAL'HIGH."
       IO.println "EXP overflow returned REAL'HIGH in both tools. GHDL used note and LeanVHDL used error."
-    else unless first.endsWith s!":@0ms:(assertion error): {issue.text}" do
+    else if first.endsWith s!":@0ms:(assertion error): {issue.text}" then
+      Results.matched "math" "exp-overflow" "Error" "Both return REAL'HIGH."
+    else
       throw (IO.userError (describe result))
 
 /-- Compare every native bench and reject missing diagnostics. -/

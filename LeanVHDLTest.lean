@@ -68,6 +68,7 @@ import LeanVHDLTest.ResolvedCore.Fixtures
 import LeanVHDLTest.ResolvedCore.Names
 import LeanVHDLTest.ResolvedCore.Scalar
 import LeanVHDLTest.ResolvedCore.Semantic
+import LeanVHDLTest.Results
 import LeanVHDLTest.Simulation.Aggregates
 import LeanVHDLTest.Simulation.Arrays
 import LeanVHDLTest.Simulation.Clocked

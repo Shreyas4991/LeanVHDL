@@ -137,6 +137,11 @@ def run (version : String) (filter : String := "") : IO Unit := do
         | .matched => "matched"
         | .inverted => "matched with opposite initial transaction polarity"
         | .missed => "documented postponed wait discrepancy"
+      let (lean, ghdl) := match outcome with
+        | .matched => ("Matched", "Matched")
+        | .inverted => ("Matched", "Inverted polarity")
+        | .missed => ("Resumed", "Missed wakeup")
+      Results.record "Timed" bench.label lean ghdl s!"{count} signals"
       IO.println s!"  {bench.label} ({count} signals): {result}"
     catch error =>
       failures := failures.push error.toString

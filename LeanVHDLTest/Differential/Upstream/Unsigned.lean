@@ -28,7 +28,7 @@ private def splitRunner (source delimiter : String) : IO (String × String) := d
 
 /-- Select each active test once. A one-nanosecond gap gives each worker
 a stable selector before its start pulse and makes reports attributable. -/
-private def workerDesign (source top : String) (count : Nat) (vector : Option String) : IO String := do
+private def workerDesign (source top : String) (count : Nat) (vector : Option String) : IO (String × List String) := do
   let lines := (source.splitOn "\n").filter (!·.trimAsciiStart.startsWith "--")
   let (_, architecture) ← splitRunner (String.intercalate "\n" lines) s!"end entity {top};"
   let (decls, runner) ← splitRunner architecture "test_runner_setup(runner, runner_cfg);"
@@ -78,7 +78,8 @@ private def workerDesign (source top : String) (count : Nat) (vector : Option St
         s!"assert {condition} report FUNC_NAME severity failure;"
     code := code.replace "check_equal(FAIL_COUNT, 0, result(\"for FAIL_COUNT\"));"
       "assert FAIL_COUNT = 0 report \"FAIL_COUNT\" severity failure;"
-  if vector.isSome then adaptLengthAssertions top code else pure code
+  let design ← if vector.isSome then adaptLengthAssertions top code else pure code
+  return (design, names)
 
 /-- Discard source locations only. GHDL reports these tests at integral nanoseconds. -/
 private def workerMessages (output : String) : IO (Array String) := do
@@ -91,8 +92,9 @@ private def workerMessages (output : String) : IO (Array String) := do
   return messages
 
 /-- Compare every worker run and require the expected completion and error counts. -/
-private def checkWorkers (top source : String) (count errors : Nat) : IO Unit :=
+private def checkWorkers (top source : String) (names : List String) (errors : Nat) : IO Unit :=
   withDesign top source fun dir => do
+    let count := names.length
     let file ← IO.ofExcept (SourceFile.ofText "fixture.vhdl" source)
     let trace ← IO.ofExcept (LeanVHDL.trace file.tree (limits := {maxStatements := 5000000}))
     let notes := trace.messages.filter (·.severity == .note)
@@ -113,6 +115,7 @@ private def checkWorkers (top source : String) (count errors : Nat) : IO Unit :=
       let line := s!"{ns}ns:({m.kind} {m.severity}): {m.text}"
       unless ns * 1000000 == m.instant.timeFs && line == reference do
         throw (IO.userError s!"LeanVHDL {line}, GHDL {reference}")
+    for name in names do Results.matched top name "Completed"
     IO.println s!"{top} matched GHDL on {count} {if count == 1 then "case" else "cases"} and {messages.size} messages."
 
 
@@ -121,15 +124,15 @@ def ieeeUnsigned (root : FilePath) : IO Unit := do
   for (top, count, errors) in [("test_nbuns", 18, 0), ("test_nuns", 43, 4),
       ("test_nuns_su", 43, 4)] do
     let vector := if top == "test_nbuns" then "bit_vector" else "std_ulogic_vector"
-    let source ← workerDesign (← IO.FS.readFile (root / s!"{top}.vhdl")) top count (some vector)
-    checkWorkers top source count errors
+    let (source, names) ← workerDesign (← IO.FS.readFile (root / s!"{top}.vhdl")) top count (some vector)
+    checkWorkers top source names errors
 
 /-- Run all three workers in the IEEE truncating, wrapping instance. -/
 def ieeeFixed (root : FilePath) : IO Unit := do
   let packageSource ← IO.FS.readFile (root / "fixed_noround_pkg.vhdl")
   let bench ← IO.FS.readFile (root / "test_fixed_nr.vhdl")
-  let source ← workerDesign bench "test_fixed_nr" 3 none
-  checkWorkers "test_fixed_nr" (packageSource ++ "\n" ++ source) 3 0
+  let (source, names) ← workerDesign bench "test_fixed_nr" 3 none
+  checkWorkers "test_fixed_nr" (packageSource ++ "\n" ++ source) names 0
 
 /-- Compare the original binary128 assertions, then the five custom
 format workers, four fixed/float conversion workers and the 14 groups
@@ -141,22 +144,22 @@ def ieeeFloat (root : FilePath) : IO Unit := do
   let (tests, after) ← splitRunner body "test_runner_cleanup(runner);"
   let design := "entity test_fphdl128 is\nend entity;\n" ++ before ++
     "wait for 1 ns;\n    report \"case 1\";" ++ tests ++ "report \"completed\";" ++ after
-  checkWorkers "test_fphdl128" design 1 0
+  checkWorkers "test_fphdl128" design ["binary128"] 0
   for (top, count) in [("test_fphdl16", 5), ("test_fpfixed", 4), ("test_fphdl", 14)] do
     let bench ← IO.FS.readFile (root / s!"{top}.vhdl")
-    let worker ← workerDesign bench top count none
+    let (worker, names) ← workerDesign bench top count none
     let dependencies ← if top == "test_fphdl16" then
         IO.FS.readFile (root / "float_noround_pkg.vhdl")
       else if top == "test_fphdl" then
         IO.FS.readFile (root / "float_roundneg_pkg.vhdl")
       else pure ""
-    checkWorkers top (dependencies ++ "\n" ++ worker) count 0
+    checkWorkers top (dependencies ++ "\n" ++ worker) names 0
 
 /-- Run every active IEEE real and complex test using its own accuracy criterion. -/
 def ieeeMath (root : FilePath) : IO Unit := do
   for (top, count) in [("REAL_TESTS", 31), ("COMPLEX_TESTS", 58)] do
     let bench ← IO.FS.readFile (root / s!"{top.toLower}.vhdl")
-    let source ← workerDesign bench top count none
-    checkWorkers top source count 0
+    let (source, names) ← workerDesign bench top count none
+    checkWorkers top source names 0
 
 end LeanVHDLTest.Differential.Upstream

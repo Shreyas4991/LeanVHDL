@@ -5,6 +5,7 @@ Authors: LeanVHDL Contributors
 -/
 
 import LeanVHDL.ResolvedCore.Source
+import LeanVHDLTest.Results
 
 /-!
 # Running GHDL comparisons
@@ -138,6 +139,7 @@ def checkAnalysis (stage : String) (cases : List Fixture)
       let output ← analyze dir
       unless (← accepted output) == f.shouldAccept do
         throw (IO.userError s!"expected acceptance={f.shouldAccept}\n{describe output}")
+    Results.matched stage f.label (Results.acceptance f.shouldAccept)
   IO.println s!"{stage}: {cases.length} GHDL comparisons passed."
 
 end LeanVHDLTest.Differential

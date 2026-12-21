@@ -73,6 +73,9 @@ def run : IO Unit := withDesign "IEEE 1164" testbench.source fun dir => do
   let mut errors := #[]
   for actual in rows, reference in observed do
     if actual != reference then errors := errors.push s!"Lean {actual}, GHDL {reference}"
+    let fields := actual.splitOn " "
+    Results.record "Scalar" (String.intercalate " " fields.dropLast)
+      (fields.getLast?.getD "") ((reference.splitOn " ").getLast?.getD "")
   unless errors.isEmpty do throw (IO.userError (String.intercalate "\n" errors.toList))
   IO.println s!"Scalar: {rows.size} rows passed, including {Logic.all.length ^ 2} input pairs."
 

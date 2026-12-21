@@ -96,10 +96,14 @@ def run (filter : String := "") (jobs : Nat := 4) : IO Unit := do
     let (batch, rest) := remaining.splitAt jobs
     remaining := rest
     let tasks ← batch.mapM fun f => IO.asTask (check f) .dedicated
-    for task in tasks do
+    for task in tasks, f in batch do
       match ← IO.wait task with
-      | .ok true => gaps := gaps + 1
-      | .ok false => pure ()
+      | .ok gap =>
+        if gap then gaps := gaps + 1
+        let reference := if gap && f.label == "direct entity forward architecture" then
+            "Link failure"
+          else Results.acceptance (f.shouldAccept != gap)
+        Results.record "Hierarchy" f.label (Results.acceptance f.shouldAccept) reference
       | .error error => failures := failures.push error.toString
   unless failures.isEmpty do
     throw (IO.userError (String.intercalate "\n\n" failures.toList))

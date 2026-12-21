@@ -35,6 +35,7 @@ private def upstreamAnalysis : IO Unit := do
       let result ← ghdl dir #["-s", "--std=08", "-Werror=runtime-error", "fixture.vhdl"]
       unless (← accepted result) == test.valid do
         throw (IO.userError s!"expected acceptance={test.valid}\n{describe result}")
+    Results.matched "Analysis" test.label (Results.acceptance test.valid)
   IO.println s!"Upstream analysis: {LeanVHDLTest.Upstream.Analysis.cases.length} GHDL comparisons passed."
 
 /-- Run all comparisons, stopping on a failed suite. -/

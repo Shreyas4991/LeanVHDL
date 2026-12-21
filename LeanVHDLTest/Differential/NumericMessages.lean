@@ -32,6 +32,7 @@ def checkNumericMessages (family label source : String) (rows : Nat) (expectErro
   let analysis ← analyze dir
   if analysis.exitCode != 0 then
     if acceptedDifference analysis then
+      Results.record family label "Completed" "Rejected"
       IO.println s!"Known difference in {label}. GHDL retains the hidden implicit homograph."
       return
     throw (IO.userError (describe analysis))
@@ -47,6 +48,7 @@ def checkNumericMessages (family label source : String) (rows : Nat) (expectErro
     let suffix := s!":@{instant}:({m.kind} {m.severity}): {m.text}"
     unless ns * 1000000 == m.instant.timeFs && line.endsWith suffix do
       throw (IO.userError s!"{label} LeanVHDL {suffix}, GHDL {line}")
+  Results.matched family label "Completed" s!"{lines.length} messages"
   IO.println s!"{label} matched {lines.length} {family} messages."
 
 end LeanVHDLTest.Differential

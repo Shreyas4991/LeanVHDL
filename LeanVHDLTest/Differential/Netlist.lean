@@ -359,6 +359,7 @@ private def check (exe : FilePath) (c : Circuit) : IO Nat :=
       unless actual.exitCode == 0 && actual.stdout.trimAscii.toString == expected do
         let detail := s!"GHDL {expected}, Lean {actual.stdout}{actual.stderr}"
         throw (IO.userError s!"input '{bits}': {detail}")
+      Results.record "Netlist" s!"{c.name} {bits}" actual.stdout.trimAscii.toString expected
     return inputs.length
 
 /-- Exercise the public CLI built alongside the test driver by Lake. -/

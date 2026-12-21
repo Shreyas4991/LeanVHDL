@@ -86,7 +86,10 @@ def main (args : List String) : IO UInt32 := do
     try
       let compiler ← version
       IO.println compiler
-      suite compiler
+      match args with
+      | [] => LeanVHDLTest.Results.collect "local" compiler (suite compiler)
+      | ["upstream", name, _] => LeanVHDLTest.Results.collect name compiler (suite compiler)
+      | _ => suite compiler
       return 0
     catch error =>
       IO.eprintln error

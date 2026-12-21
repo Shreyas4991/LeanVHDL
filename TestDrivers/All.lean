@@ -18,9 +18,10 @@ An explicit source root adds a second corpus to the same test run.
 
 /-- Accept the original `--stdlib` flag now that the bundled checks run by default. -/
 def main (args : List String) : IO Unit := do
+  let native := LeanVHDLTest.Results.collect "native" "" LeanVHDLTest.run
   match args with
-  | [] | ["--stdlib"] => LeanVHDLTest.run
+  | [] | ["--stdlib"] => native
   | ["--stdlib", path] =>
-    LeanVHDLTest.run
+    native
     LeanVHDLTest.StandardSources.runExternal path
   | _ => throw (IO.userError "usage: lake test [-- --stdlib [SOURCE_ROOT]]")
