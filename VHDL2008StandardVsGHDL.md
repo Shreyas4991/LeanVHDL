@@ -287,6 +287,30 @@ first and recognizes only the recorded LLVM diagnostic for each case.
 | `mixed-guard` and Billowitch `tc1746` | §11.6 prohibits mixing guarded and unguarded signals in a concurrent target. | Rejects the mixture. | ✓ Check every destination. The initial implementation looked only for a single root and missed this case. |
 | `initial-shape`, `returned-shape` | §§5.3.2 and 10.6 require matching lengths for each dimension when copying an array into a constrained object. | Reports a bounds failure during initialization or after the function returns, respectively. | ✓ Check every dimension before folding an initializer or storing a function result. The initial elaborator incorrectly accepted a 2×3 value for a 3×2 constant. |
 
+## Composite signals and ports
+
+The [signal suite](LeanVHDLTest/Simulation/Signals.lean) contains 17
+designs. Both tools produced the expected result in 16. The remaining
+design uses explicit `inertial` in an input association. The GHDL
+6.0.0 parser rejects that keyword before it analyzes the expression.
+The runner checks that diagnostic separately. Clause numbers refer to
+[IEEE Std 1076-2008][lrm].
+
+| Case | VHDL-2008 | GHDL 6.0.0 | LeanVHDL decision |
+| --- | --- | --- | --- |
+| `dynamic`, `slices`, `range` | §§8.4–5 and 14.7.2. Driver discovery uses the longest static prefix. Execution selects the destination. | Preserves the address at scheduling time and stops on column 2 outside `0 to 1`. | ✓ Allocate all possible leaves under the static prefix. Check each dimension and update only the selected leaves. |
+| `rebase`, `procedure-conflict` | §4.2.2.3 gives the caller drivers for the complete actual of an `out` signal parameter. | Writes the right position of a reversed actual. Rejects another source on its untouched left position. | ✓ Relabel positions for the formal and check conflicts on every actual leaf. LeanVHDL previously counted only the component assigned in the procedure body. |
+| `nonstatic-port`, `expr-port` | §6.5.6.3 requires a static name for a direct signal actual. A dynamic input expression gets an implicit assignment. | Rejects `a(addr)` and accepts `a(addr) xor '0'`. | ✓ Distinguish the two forms during analysis. Preserve the constant half of the port during initialization. |
+| `parts-port` | §§6.5.6.3 and 14.3.5 allow `inertial a(addr)` for an input. | Rejects `inertial` in the parser, as in the [scalar case](#analysis-and-elaboration). | ✓ Accept the expression. The output changes from `10` to `11` when the address changes. The `expr-port` control executes in both tools. |
+| `resolved`, `group`, `incomplete`, `tc80` | §§4.6 and 6.4.2.3 distinguish whole-object resolution from independent element resolution. Each source of a whole resolved composite must cover every scalar subelement. | Resolves two words to `11`. Rejects the incomplete source when running the design. | ✓ Assemble one complete value per source. Reject incomplete sources during elaboration. Resolve nested `std_logic` elements separately when there is no enclosing resolver. |
+
+GHDL writes `is not handled` comments for the records and arrays of
+records in the [lane selector](LeanVHDLTest/Examples/LeanFiles/LaneSelector/Bench.lean).
+This limits the VCD export. The [comparison harness](LeanVHDLTest/Differential/Timed.lean)
+adds twelve scalar or vector probes to the GHDL copy. All twelve field
+histories and both address histories agree after settling each physical
+time. These probes cannot establish delta-by-delta agreement.
+
 ## Upstream test suites
 
 The [reproduction guide](LeanVHDLTest/Differential/Upstream/README.md)
@@ -348,22 +372,22 @@ fixes](#the-46-analysis-disagreements), 693 independent compliant cases
 produced identical success reports. The [local array implementation](#local-arrays)
 added 164 more, [local records](#local-records) added 74 and
 [aggregates and array bounds](#array-aggregates-and-assignment-targets)
-added 46.
-Every earlier matching report was preserved. A success
+added 46. [Composite signals and ports](#composite-signals-and-ports)
+added 92 more. Every earlier matching report was preserved. A success
 report confirms that the test reached its checkpoint. It cannot
 establish waveform equivalence.
 
 | Group | Entries | Observation |
 | --- | ---: | --- |
-| Compliant, independent | 1,427 | 977 identical success reports. LeanVHDL alone reached the success report for `tc1735` and `tc45`. |
+| Compliant, independent | 1,427 | 1,069 identical success reports. LeanVHDL alone reached the success report for `tc1735` and `tc45`. |
 | File producers and consumers | 182 | Analysis only. LeanVHDL reported unsupported constructs for all 182. GHDL accepted 177. |
 | Expected analysis error | 1,472 | 1,351 rejected by both, 88 unsupported in LeanVHDL and rejected by GHDL, 30 accepted by both, 3 accepted only by GHDL. No case accepted only by LeanVHDL. |
 | Expected simulation error | 15 | Both tools stopped in all cases. LeanVHDL stopped at analysis in one and elaboration in two. |
 
-For the independent compliant cases, 421 reached the success report only
-in GHDL. Among those, 250 reached an explicit unsupported diagnostic in
-LeanVHDL. Common gaps include composite signals, deferred constants
-and component binding. Another 94 cases
+For the independent compliant cases, 329 reached the success report only
+in GHDL. Among those, 158 reached an explicit unsupported diagnostic in
+LeanVHDL. Common gaps include deferred constants, component binding
+and aliases with explicit subtype views. Another 94 cases
 use a conversion on the formal side of a port association, for example
 `scalar_complex(F1) => S1` in `tc406`. Our analyzer looks for a direct
 object or subelement and rejects that form. The remaining cases need
@@ -389,10 +413,23 @@ construction, 12 from target distribution and three from dynamic slices.
 Four previously stopped while determining named choices or bounds.
 Four needed values or ranges available only inside the call frame.
 Two (`tc756` and `tc757`) need top-level generics to inherit the bounds of
-their defaults. The related `tc755` now reaches a composite signal that
-the simulator cannot represent. The last new match (`tc2008`) compares
+their defaults. The related `tc755` needed composite signal
+support and now matches. The last new match (`tc2008`) compares
 two null access values. Looking up the current local operand suffices
 for this case. It does not exercise allocation or deallocation.
+
+The signal pass recovered all 64 cases that had stopped at the
+scalar and vector signal restriction. A further 28 use discrete
+subtype attributes. For example, `tc114` and `tc118` apply
+`character'succ` to a port element. The process now reads the argument
+from the current snapshot before evaluating the attribute.
+
+One of the eleven runs without a success marker is
+[`tc217`](https://github.com/ghdl/ghdl/blob/v6.0.0/testsuite/vests/vhdl-93/billowitch/compliant/tc217.vhd).
+The two assertions disagree about `character'pos(character'right)`.
+The success condition expects 127 and the error check expects 255.
+Both tools use 255 and produce neither report. This case is excluded
+from the identical success count.
 
 The record pass also exposed a gap in chained attributes. LeanVHDL
 previously reported an overload error for `tc1172`, `tc3161` and `tc3162`.

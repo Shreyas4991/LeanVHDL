@@ -255,8 +255,8 @@ def busTrace := LeanVHDL.trace bench (imports := [transceiver])
   (limits := .untilTime (.of 40 .ns))
 ```
 
-The simulator supports scalar signals, constrained bit and logic vectors,
-static element and slice selections, direct ports including `inout`, delayed
+The simulator supports scalar, array and record signals, dynamic indices
+and slices, direct ports including `inout`, delayed
 assignments, loops and nonrecursive procedures. IEEE `std_logic` and
 `std_logic_vector` resolve competing drivers per element. A driver can put
 `Z` on a line to release it. Unresolved signals reject multiple sources.
@@ -268,8 +268,9 @@ Signal history includes `'event`, `'active`, `'last_value`, `'last_event`,
 `'last_active` and the current process's `'driving_value`.
 
 The simulator also executes process variables, ordinary `case` statements,
-nonrecursive procedures and nonrecursive pure functions. Dynamic signal
-selections, impure function calls, recursive calls and guarded disconnections
+nonrecursive procedures and nonrecursive pure functions. Signal
+parameters and explicit sensitivity lists require static names.
+Impure function calls, recursive calls and guarded disconnections
 remain unsupported in simulation.
 
 ### IEEE logic and custom resolution
@@ -284,9 +285,10 @@ Open [Resolution.lean](LeanVHDLTest/Examples/LeanFiles/SharedBus/Resolution.lean
 to compare IEEE resolution with a wired-OR function. Inspect the interval
 from 2 ns to 4 ns. The drivers disagree, so `standard_wire` reads `X` and
 `or_wire` reads `1`. A custom resolver must be a supported pure function
-taking an unconstrained array of contributions and returning a scalar.
-The kernel supports scalar and per-element resolution. Whole composite
-resolvers and nested resolution indications remain unsupported.
+taking an unconstrained array of contributions. The return value must
+fit the resolved subtype. A whole-array or record resolver gets one
+complete value per source. For element-wise resolution each scalar
+resolver receives only the contributions to its own position.
 
 Default safety bounds are 1,000 deltas per physical time, 10,000 total updates
 and 10,000 instructions per process activation. Exceeding a safety bound reports
@@ -498,8 +500,21 @@ fields. A write through an `out` parameter retains its original destination
 across a wait. The [pipeline](CompilationPipeline.md#record-fields-and-mixed-selections)
 explains how field identities and subtype checks survive these operations.
 
-The example exposes the fields through scalar and vector signals.
-General composite signal routing and display remain open.
+### Composite signals and ports
+
+Open the [lane selector bench](LeanVHDLTest/Examples/LeanFiles/LaneSelector/Bench.lean).
+Its [imported selector](LeanVHDLTest/Examples/LeanFiles/LaneSelector/Selector.lean)
+takes two records and forwards one of them after 1 ns. Compare
+`bench.inputs(2).data` with `bench.mux.inputs(1).data`. The labels differ
+because the two declarations use opposite directions. At 6 ns the
+output payload becomes `0101`. The valid bit rises separately at 9 ns.
+
+Use `#trace_vhdl bench "result" (imports := [selector])` to display both
+fields, or use `"bench.result.data"` for the bus alone. In Lean,
+`trace.history "result"` returns whole packets. After applying
+`trace.waveforms`, the projected trace accepts individual field names.
+The [storage layout](CompilationPipeline.md#storage-layout) explains
+how the simulator separates drivers and rebuilds each packet.
 
 ### Multidimensional aggregates and assignment targets
 
@@ -515,9 +530,9 @@ explains how the compiler orders choices and evaluates each source.
 The runtime preserves the ranges of open array parameters and user
 function results. A constrained matrix checks each dimension on
 assignment. The current implementation requires statically sized
-array-valued associations within a vector aggregate. General composite
-signals, aliases with a different subtype view and arbitrary open
-element constraints remain outside this support.
+array-valued associations within a vector aggregate. Aliases with a
+different subtype view and arbitrary open element constraints remain
+outside this support.
 
 ### Function execution
 
@@ -740,6 +755,7 @@ separated by underscores. JSON retains the original names.
 | Bit, boolean | One bit, with false encoded as zero |
 | IEEE logic | `0` and `L` become `0`, `1` and `H` become `1`, `Z` stays `Z`, and `U`, `W`, `-` and `X` become `X` |
 | Bit, logic and numeric vectors | One word in declaration order with the original `[left:right]` bounds |
+| Records and unpacked arrays | Separate channels for scalar fields and buses, labelled with declared indices |
 | Other enumerations | Unsigned position in declaration order, using enough bits for all literals |
 | Standard integer and time | Signed two's complement, 32 bits for integers and 64 bits for femtoseconds |
 
@@ -769,6 +785,12 @@ fractions. Enumeration values use zero-based positions in `literals`. A vector
 is an array of positions in declaration order. Start at `vectorRange.left` and
 increment if `ascending` is true or decrement otherwise. Origins contain a
 zero-based input index and an optional half-open UTF-8 byte span.
+
+An unpacked composite has an additional `parts` array. Each part gives
+its display suffix, type, literals, optional bus range and the zero-based
+positions to follow in a value. A record stores its children in `fields`.
+A matrix stores one element per index tuple with the last index varying
+fastest. A nested array stores an array at each outer position.
 
 For headless Lean programs, `trace.writeVcd path` and `trace.writeJson path`
 write to the caller's chosen paths. These IO functions replace existing files.
@@ -898,6 +920,7 @@ use the corresponding function.
 | [Messages](LeanVHDLTest/Simulation/Messages.lean) | `LeanVHDLTest.MessageTests.run` | Assertions, reports, source locations, threshold stops and wait predicates |
 | [Termination](LeanVHDLTest/Simulation/Termination.lean) | `LeanVHDLTest.TerminationTests.run` | STD.ENV overloads, process isolation, pending events and final delta |
 | [Records](LeanVHDLTest/Simulation/Records.lean) | `LeanVHDLTest.RecordTests.run` | Record aggregates, fields, nested updates, subprogram calls and packet buffer readback |
+| [Signals](LeanVHDLTest/Simulation/Signals.lean) | `LeanVHDLTest.SignalTests.run` | Composite signal routing, resolution groups, dynamic destinations, ports and sparse waveform rows |
 | [Aggregates](LeanVHDLTest/Simulation/Aggregates.lean) | `LeanVHDLTest.AggregateTests.run` | Matrix construction, dynamic bounds, aggregate targets and Gray code readback |
 | [Arrays](LeanVHDLTest/Simulation/Arrays.lean) | `LeanVHDLTest.ArrayTests.run` | Matrix indexing, nested arrays, static slices, copy-back, bounds and scratchpad readback |
 | [Sequential](LeanVHDLTest/Simulation/Sequential.lean) | `LeanVHDLTest.SequentialTests.run` | Local state, case choices, functions, procedures, loops and copy-back |
@@ -982,13 +1005,15 @@ lake exe ghdl_tests
 | [`lake exe ghdl_tests behavior`](LeanVHDLTest/Differential/Behavior.lean) | Acceptance of processes and subprograms |
 | [`lake exe ghdl_tests concurrent`](LeanVHDLTest/Differential/Hierarchy.lean) | Acceptance and hierarchy counts |
 | [`lake exe ghdl_tests netlist`](LeanVHDLTest/Differential/Netlist.lean) | Settled output vectors from the CLI and a GHDL testbench |
-| [`lake exe ghdl_tests timed`](LeanVHDLTest/Differential/Timed.lean) | Settled initial values and physical transitions on every signal in 17 testbenches |
+| [`lake exe ghdl_tests timed`](LeanVHDLTest/Differential/Timed.lean) | Settled initial values and physical transitions on every displayed channel in 19 testbenches |
 
-The `audit` command runs 17 [array simulations](LeanVHDLTest/Simulation/Arrays.lean)
-and 24 [record cases](LeanVHDLTest/Simulation/Records.lean) with ordinary
-bounds checks. The record tests distinguish analysis errors from runtime
-failures. The `timed` command compares all five scratchpad signals and
-all eight packet buffer signals with GHDL.
+The `audit` command runs 17 [array simulations](LeanVHDLTest/Simulation/Arrays.lean),
+24 [record cases](LeanVHDLTest/Simulation/Records.lean), 32 [aggregate cases](LeanVHDLTest/Simulation/Aggregates.lean)
+and 17 [signal cases](LeanVHDLTest/Simulation/Signals.lean). The
+[comparison rules](LeanVHDLTest/Differential/README.md#composite-comparison-rules)
+distinguish expected errors from GHDL failures. Use
+`lake exe ghdl_tests timed --filter "lane selector"` to compare all 14
+waveforms in that example.
 
 The [boundary audit](VHDL2008StandardVsGHDL.md#boundary-audit) contains
 45 designs. It checks 15 small native examples, four timing controls,

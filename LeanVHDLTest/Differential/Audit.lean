@@ -8,6 +8,7 @@ import LeanVHDLTest.Differential.Numeric
 import LeanVHDLTest.Simulation.Aggregates
 import LeanVHDLTest.Simulation.Arrays
 import LeanVHDLTest.Simulation.Records
+import LeanVHDLTest.Simulation.Signals
 import LeanVHDLTest.Standard.Conformance
 import LeanVHDLTest.Upstream.Semantics
 
@@ -263,6 +264,11 @@ private def composites (version : String) (cases : List Composite.Case) : IO Uni
     withDesign test.label test.source fun dir => do
       Composite.check test
       let analysis ← analyze dir
+      if test.label == "parts-port" && version.startsWith "GHDL 6.0.0 " &&
+          analysis.exitCode == 1 && analysis.stderr.contains "unexpected token 'inertial'" &&
+          !analysis.stderr.contains "GHDL Bug occurred" then
+        IO.println "GHDL rejects explicit inertial in parts-port. Comparing expr-port separately."
+        return
       if targetFailure version test.label analysis then
         discard <| checkedGhdl dir #["-s", "--std=08", "fixture.vhdl"]
         IO.println s!"Known GHDL LLVM failure in {test.label}. No simulation comparison."
@@ -272,12 +278,19 @@ private def composites (version : String) (cases : List Composite.Case) : IO Uni
         return
       unless analysis.exitCode == 0 do throw (IO.userError (describe analysis))
       let result ← ghdl dir #["--elab-run", "--std=08", "bench", "--assert-level=error"]
+      if let .drivers _ diagnostic := test.expected then
+        let log := result.stdout ++ result.stderr
+        unless result.exitCode == 1 && log.contains diagnostic && !log.contains "GHDL Bug occurred" do
+          throw (IO.userError (describe result))
+        return
       if test.expected matches .bounds _ | .initialization _ then
         let log := result.stdout ++ result.stderr
         let initialization := test.expected matches .initialization _
         unless log.contains "error during elaboration" == initialization do
           throw (IO.userError (describe result))
-        unless result.exitCode == 1 && log.contains "bound check failure at fixture.vhdl:" &&
+        let bounds := if test.label == "range" then "index (2) out of bounds (0 to 1) at fixture.vhdl:"
+          else "bound check failure at fixture.vhdl:"
+        unless result.exitCode == 1 && log.contains bounds &&
             !log.contains "GHDL Bug occurred" do
           throw (IO.userError (describe result))
       else
@@ -292,7 +305,7 @@ full operand sweeps. The native expectations must hold before allowing an except
 def run (version : String) : IO Unit := do
   Conformance.run
   arrays version
-  composites version (RecordTests.cases ++ AggregateTests.cases)
+  composites version (RecordTests.cases ++ AggregateTests.cases ++ SignalTests.cases)
   booleanPrefix version
   Numeric.compareBench version "conditions" LeanVHDLTest.Upstream.Semantics.conditions
     (rowCount := some 1)

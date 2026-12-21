@@ -33,11 +33,15 @@ The test compares settled values only.
 ## Composite comparison rules
 
 `lake exe ghdl_tests audit` also checks [arrays](../Simulation/Arrays.lean),
-[records](../Simulation/Records.lean) and [aggregates](../Simulation/Aggregates.lean).
+[records](../Simulation/Records.lean), [aggregates](../Simulation/Aggregates.lean)
+and [composite signals](../Simulation/Signals.lean).
 The native checks require the intended diagnostic at analysis, elaboration
 or execution. Successful benches must reach their final report. The runner
 records three [GHDL 6.0.0 LLVM translation failures](../../VHDL2008StandardVsGHDL.md#array-aggregates-and-assignment-targets)
-separately. If GHDL compiles those designs, the usual checks apply.
+separately. It also checks the [explicit inertial input](../../VHDL2008StandardVsGHDL.md#composite-signals-and-ports)
+parser diagnostic for `parts-port`. The equivalent `expr-port` control
+uses an input expression accepted by both tools. If GHDL compiles the
+exceptional designs, the usual checks apply.
 
 `lake exe ghdl_tests timed --filter "gray code"` compares both Gray code
 outputs and the changing address with the VCD from the same quoted design.
@@ -84,7 +88,14 @@ Other fixtures run to quiescence. Each invocation has a wall-clock timeout.
 | `transport`, `inertial`, `rejection`, `cancellation` | Pulse boundaries, rejection intervals and replacement of future transactions |
 | `contention`, `register`, `shared bus` | Resolution, edge sampling, vectors and repeated child instances |
 | `attributes`, `postponed`, `postponed edge` | Event versus activity, timers and postponed resumption |
+| `scratchpad`, `packet buffer`, `gray code` | Local arrays and records, matrix construction and aggregate destinations |
+| `lane selector` | All twelve packet fields and both address signals across a reversed port map |
 | `counter`, `controller`, `alu` | Persistent variables, branches, procedure calls and imported package bodies |
+
+GHDL omits record signals from VCD. For `lane selector` only, the runner
+inserts concurrent probes for the packet fields into both architectures
+in the temporary GHDL source. A missing probe or duplicate path fails
+the comparison. The extra probe delta is removed during settlement.
 
 The [VCD reader](Vcd.lean) handles the line-oriented records emitted by
 GHDL for these fixtures. It uses the declared timescale to obtain integer

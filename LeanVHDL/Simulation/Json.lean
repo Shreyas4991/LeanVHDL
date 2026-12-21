@@ -39,15 +39,24 @@ private def valueJson : Value → Json
   | .record fields => Json.mkObj [("fields", .arr (fields.map valueJson).toArray)]
   | .null_ => .null
 
+/-- Positions address the native JSON tree. Suffixes retain the VHDL
+field names and indices used by the viewer, independent of array direction. -/
+private def partJson (part : SignalPart) : Json :=
+  Json.mkObj [
+    ("suffix", part.suffix), ("positions", toJson part.positions),
+    ("type", toJson part.type.template.index), ("owner", toJson (part.type.owner.map (·.index))),
+    ("literals", toJson part.literals), ("vectorRange", toJson part.vectorRange)]
+
 /-- A signal carries the metadata needed to decode all of its sparse changes. -/
 private def signalJson (signal : Signal) : Json :=
-  Json.mkObj [
+  Json.mkObj <| [
     ("object", toJson signal.object.index), ("name", signal.name), ("path", signal.path),
     ("hierarchy", toJson signal.hierarchy), ("origin", originJson signal.origin),
     ("type", toJson signal.type.template.index),
     ("owner", toJson (signal.type.owner.map (·.index))),
     ("literals", toJson signal.literals), ("vectorRange", toJson signal.vectorRange),
-    ("initial", valueJson signal.initial)]
+    ("initial", valueJson signal.initial)] ++
+    (signal.parts.map fun parts => [("parts", Json.arr (parts.map partJson))]).getD []
 
 /-- Preserve statement identity separately from the calling process. -/
 private def messageJson (message : Message) : Json :=

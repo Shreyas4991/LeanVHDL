@@ -38,6 +38,7 @@ import LeanVHDL.ResolvedCore.Validate
 import LeanVHDL.Simulation
 import LeanVHDL.Simulation.Basic
 import LeanVHDL.Simulation.Bindings
+import LeanVHDL.Simulation.Channels
 import LeanVHDL.Simulation.Execute
 import LeanVHDL.Simulation.History
 import LeanVHDL.Simulation.Implicit

@@ -81,6 +81,20 @@ structure VectorRange where
 def VectorRange.width (r : VectorRange) : Nat :=
   (if r.ascending then r.right - r.left + 1 else r.left - r.right + 1).toNat
 
+/-- One scalar or vector displayed within a composite waveform. -/
+structure SignalPart where
+  /-- Field names and declared indices appended to the signal name. -/
+  suffix : String
+  /-- Positions within the native value, with one flat position per matrix index tuple. -/
+  positions : List Nat
+  /-- Nominal type of this part, independent of the enclosing object. -/
+  type : Concurrent.TypeIdentity
+  /-- Literal labels for the scalar or the elements of the displayed bus. -/
+  literals : Array String
+  /-- Declared endpoints for a bus. Other parts occupy a single scalar slot. -/
+  vectorRange : Option VectorRange := none
+  deriving Repr, BEq, Inhabited
+
 /-- A trace channel corresponding to one signal or port. -/
 structure Signal where
   /-- Instance-specific object ID, also used in events. -/
@@ -97,6 +111,9 @@ structure Signal where
   type : Concurrent.TypeIdentity
   /-- Declared vector range after elaboration. Scalars have no index range. -/
   vectorRange : Option VectorRange := none
+  /-- Display layout for a record or unpacked array. Ordinary scalars
+  and logic buses already have a single waveform row. -/
+  parts : Option (Array SignalPart) := none
   /-- Effective value before the first process activation. -/
   initial : Value
   /-- Declaration site for navigation and diagnostics. -/
@@ -315,8 +332,9 @@ inductive ImplicitKind where
 structure Observation where
   /-- Explicit scalar slots or a previously allocated implicit signal. -/
   slots : List Nat
-  /-- Reconstruct a vector from its leaves. A delayed vector occupies one whole slot. -/
-  assemble : Bool
+  /-- Subtype for reconstructing an explicit composite. Each implicit
+  signal occupies one slot containing an already assembled value. -/
+  shape : Option Concurrent.SubtypeInstance := none
   deriving BEq, Inhabited
 
 /-- An implicit signal follows an explicit selection or an earlier implicit
@@ -452,6 +470,9 @@ structure Route where
   initial : Value
   /-- Resolution function selected by this signal's scalar or element subtype. -/
   resolve : Option (List Value → Result Value) := none
+  /-- At the last leaf of a whole-composite resolver, the subtype and
+  number of consecutive leaves resolved together in the outward pass. -/
+  group : Option (Concurrent.SubtypeInstance × Nat) := none
   /-- Local driver indices for this element. -/
   drivers : List Nat := []
   /-- Slots of child ports contributing their driving values. -/
@@ -466,6 +487,8 @@ structure Kernel where
   design : Concurrent.Design
   /-- First scalar slot of each object. Vector slots follow left-to-right order. -/
   offsets : Array Nat
+  /-- Complete ordinal path to absolute slot for nested components. -/
+  slots : Std.HashMap (Nat × List Nat) Nat
   /-- Scalar signal routes in parent-before-child order. -/
   routes : Array Route
   /-- Shared implicit signals allocated while compiling processes. -/
@@ -475,10 +498,10 @@ structure Kernel where
   /-- Threshold passed to every activation, including postponed processes. -/
   stopSeverity : Option Severity := some .failure
 
-/-- Translate an elaborated scalar or one-dimensional vector element to its slot.
-Kernel construction rejects other shapes before routing any leaves. -/
+/-- Look up a checked leaf. A record field and every index dimension
+contribute to its identity, even when two inner positions coincide. -/
 def Kernel.slot (kernel : Kernel) (leaf : Concurrent.SignalLeaf) : Nat :=
-  kernel.offsets[leaf.object.index]! + leaf.path.head?.getD 0
+  kernel.slots.get! (leaf.object.index, leaf.path)
 
 /-- Simulation state at the end of initialization or one complete simulation cycle. -/
 structure State where

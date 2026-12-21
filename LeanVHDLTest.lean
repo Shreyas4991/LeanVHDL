@@ -29,6 +29,8 @@ import LeanVHDLTest.Examples.LeanFiles.DeltaChain
 import LeanVHDLTest.Examples.LeanFiles.HalfAdder
 import LeanVHDLTest.Examples.LeanFiles.Handoff
 import LeanVHDLTest.Examples.LeanFiles.Hierarchy
+import LeanVHDLTest.Examples.LeanFiles.LaneSelector.Bench
+import LeanVHDLTest.Examples.LeanFiles.LaneSelector.Selector
 import LeanVHDLTest.Examples.LeanFiles.Records.PacketBuffer
 import LeanVHDLTest.Examples.LeanFiles.Register
 import LeanVHDLTest.Examples.LeanFiles.Scheduling.Attributes
@@ -68,6 +70,7 @@ import LeanVHDLTest.Simulation.Records
 import LeanVHDLTest.Simulation.Scalar
 import LeanVHDLTest.Simulation.Scheduling
 import LeanVHDLTest.Simulation.Sequential
+import LeanVHDLTest.Simulation.Signals
 import LeanVHDLTest.Simulation.Termination
 import LeanVHDLTest.Simulation.Time
 import LeanVHDLTest.Simulation.Viewer

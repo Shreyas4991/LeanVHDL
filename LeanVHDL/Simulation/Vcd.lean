@@ -4,7 +4,7 @@ SPDX-License-Identifier: GPL-3.0-only
 Authors: LeanVHDL Contributors
 -/
 
-import LeanVHDL.Simulation.Basic
+import LeanVHDL.Simulation.Channels
 
 /-!
 # Value change dumps for external waveform viewers
@@ -51,7 +51,8 @@ private def encoding (signal : Signal) : Except String Encoding := do
 /-- VCD tokens cannot contain whitespace. Encode whole extended names and
 generated labels injectively with a prefix unavailable to basic VHDL names. -/
 private def identifier (name : String) : String :=
-  if name.toList.head?.any Char.isAlpha && name.toList.all (fun c => c.isAlphanum || c == '_')
+  if name.toList.head?.any Char.isAlpha &&
+      name.toList.all (fun c => c.isAlphanum || "_.,()-".toList.contains c)
   then name
   else "_v_" ++ String.intercalate "_" (name.toList.map (toString ·.toNat))
 
@@ -127,6 +128,7 @@ private def word (signal : Signal) (kind : Encoding) (value : Value) : Except St
 each dirty signal until the last delta, then compare the four-state words.
 Keep the final observation even if no signal changed at that time. -/
 def render (trace : Trace) : Except String String := do
+  let trace ← trace.waveforms
   if trace.signals.isEmpty then throw "VCD requires at least one signal"
   unless trace.instants[0]? == some ⟨0, 0⟩ do throw "missing VCD initialization instant"
   let kinds ← trace.signals.mapM encoding

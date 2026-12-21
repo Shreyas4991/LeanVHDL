@@ -53,9 +53,7 @@ def selection (ctx : Context) (expr : Expr) : Result Concurrent.Selected := do
   let expr := actualName expr
   unless Concurrent.staticName 1024 expr do
     errorAt expr.origin .unsupported "simulation requires a static signal selection"
-  if let .reference id := expr.term then
-    if let some selected := ctx.aliases.lookup id then return selected
-  Concurrent.selectSignal ctx.kernel.design ctx.owner expr
+  Concurrent.selectSignal ctx.kernel.design ctx.owner expr (views := ctx.aliases)
 
 /-- Compile all processes against one registry so identical attributes have
 a single history and a single wake-up deadline. -/
@@ -93,11 +91,11 @@ def observe (ctx : Context) : Nat → Expr → Compile Observation
         | none => do
           set (signals.push {source, kind, origin := e.origin})
           pure signals.size
-      return {slots := [ctx.kernel.routes.size + index], assemble := false}
+      return {slots := [ctx.kernel.routes.size + index]}
     let selected ← selection ctx e
     return {
       slots := selected.leaves.map ctx.kernel.slot
-      assemble := !selected.subtype.indices.isEmpty }
+      shape := some selected.subtype }
 
 /-- A compiler for expressions at the current subprogram nesting depth. -/
 abbrev CompileRead := Context → Expr → Compile ReadValue
@@ -124,6 +122,44 @@ def readRange (read : CompileRead) (ctx : Context) (range : DiscreteRange) :
       if actual.direction == .downto then
         direction := if direction == .to then .downto else .to
     return {left := ← left snapshot locals, right := ← right snapshot locals, direction}
+
+/-- Compile a signal name down to its longest static prefix. Read each
+remaining selector once in the assigning activation, before any delayed
+transactions are projected onto the selected drivers. -/
+def signalTarget (read : CompileRead) (ctx : Context) :
+    Nat → Expr → Compile (Snapshot → Locals → Runtime Concurrent.Selected)
+  | 0, e => errorAt e.origin .unsupported "signal selection exceeds depth limit"
+  | fuel + 1, e => do
+    if Concurrent.staticName (fuel + 1) e then
+      let view ← selection ctx e
+      return fun _ _ => pure view
+    match e.term with
+    | .field base field =>
+      let load ← signalTarget read ctx fuel base
+      let .field position ← SelectionStep.recordField ctx.kernel.design.program.behavior.library
+          base.type field e.origin | errorAt e.origin .invalidCore "invalid record position"
+      return fun snapshot locals => do
+        liftM <| (← load snapshot locals).field position
+    | .index base indices =>
+      let load ← signalTarget read ctx fuel base
+      let readers ← indices.mapM fun index => do return (← read ctx index, index.origin)
+      return fun snapshot locals => do
+        let view ← load snapshot locals
+        let values ← readers.mapM fun (get, site) => do return (← get snapshot locals, site)
+        let .element position ← SelectionStep.index view.subtype.indices values e.origin
+          | errorAt e.origin .invalidCore "invalid element position"
+        liftM <| view.region position
+    | .slice base range =>
+      let load ← signalTarget read ctx fuel base
+      let endpoints ← readRange read ctx range
+      return fun snapshot locals => do
+        let view ← load snapshot locals
+        let [source] := view.subtype.indices | errorAt e.origin .typeMismatch "expected one dimension"
+        let bounds ← endpoints snapshot locals
+        let .slice start _ ← SelectionStep.span source bounds e.origin
+          | errorAt e.origin .invalidCore "invalid slice position"
+        liftM <| view.region start (some bounds)
+    | _ => errorAt e.origin .unsupported "expected a signal name"
 
 /-- Most subtypes are fixed at elaboration. A local declaration or
 slice can instead depend on a parameter or a loop variable. Compile those
@@ -321,10 +357,12 @@ def subprogram (compile : CompileOperand) (ctx : Context) (id : DeclId) (args : 
   for formal in signature.parameters, actual in args do
     let some key := formal.declaration | errorAt origin .invalidCore "unnamed subprogram formal"
     if formal.class_ == .signal then
-      if formal.mode == .in_ then
+      if formal.mode == .in_ && !Concurrent.staticName 1024 (actualName actual) then
         nested := {nested with inputs := (key, ← observe ctx 1024 actual) :: nested.inputs}
       else
-        nested := {nested with aliases := (key, ← selection ctx actual) :: nested.aliases}
+        let view ← selection ctx actual
+        let parameter ← view.parameter design ctx.owner formal.subtype actual.origin
+        nested := {nested with aliases := (key, parameter) :: nested.aliases}
       continue
     unless [.constant, .variable].contains formal.class_ do
       errorAt origin .unsupported "expected a constant, signal or variable parameter"

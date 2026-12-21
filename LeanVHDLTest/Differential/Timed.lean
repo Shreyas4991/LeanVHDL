@@ -14,6 +14,7 @@ import LeanVHDLTest.Examples.LeanFiles.Delay.Inertial
 import LeanVHDLTest.Examples.LeanFiles.Delay.Rejection
 import LeanVHDLTest.Examples.LeanFiles.Delay.Transport
 import LeanVHDLTest.Examples.LeanFiles.DeltaChain
+import LeanVHDLTest.Examples.LeanFiles.LaneSelector.Bench
 import LeanVHDLTest.Examples.LeanFiles.Records.PacketBuffer
 import LeanVHDLTest.Examples.LeanFiles.Register
 import LeanVHDLTest.Examples.LeanFiles.Scheduling.Attributes
@@ -45,6 +46,9 @@ private structure Bench where
   source : VHDLFrontEnd.CST.Tree
   /-- Dependencies in analysis order. -/
   imports : List VHDLFrontEnd.CST.Tree := []
+  /-- Record paths to expose as simple VCD probes in the reference run.
+  Each entry corresponds to an architecture in source order. -/
+  probes : List (String × List String) := []
   /-- Inclusive observation window for free-running clocks. -/
   stopNs : Option Nat := none
 
@@ -64,6 +68,9 @@ private def cases : List Bench := [
   {label := "postponed", source := Scheduling.Postponed.source},
   {label := "postponed edge", source := Scheduling.Postponed.edge},
   {label := "packet buffer", source := Records.PacketBuffer.source},
+  {label := "lane selector", source := LaneSelector.bench, imports := [LaneSelector.selector],
+    probes := [("bench.mux", ["inputs(0)", "inputs(1)", "selected"]),
+               ("bench", ["inputs(3)", "inputs(2)", "result"])]},
   {label := "gray code", source := Arrays.GrayCode.source},
   {label := "scratchpad", source := Arrays.Scratchpad.source},
   {label := "counter", source := Sequential.Counter.source, stopNs := some 50},
@@ -71,14 +78,39 @@ private def cases : List Bench := [
   {label := "alu", source := Sequential.ALU.bench, imports := [Sequential.ALU.operations]}
 ]
 
+/-- GHDL's VCD writer omits record signals. In the reference copy
+only, mirror each packet field onto an ordinary bit or vector. These
+concurrent assignments add a delta, so compare settled physical times.
+Require a unique architecture body in every instrumented source. -/
+private def referenceSource (bench : Bench) :
+    Except String (String × List (String × String)) := do
+  let units := (bench.imports ++ [bench.source]).map (·.source)
+  if bench.probes.isEmpty then return (String.intercalate "\n" units, [])
+  unless units.length == bench.probes.length do throw "expected probes for each design unit"
+  let mut sources := #[]
+  let mut names := []
+  for text in units, (instancePath, packets) in bench.probes do
+    let [header, body] := text.splitOn "begin" | throw "ambiguous probe insertion site"
+    let mut declarations := header
+    let mut assignments := "begin\n"
+    for packet in packets, i in [:packets.length] do
+      for (field, type) in [("valid", "bit"), ("data", "bit_vector(3 downto 0)")] do
+        let probe := s!"probe_{i}_{field}"
+        let actual := packet ++ "." ++ field
+        declarations := declarations ++ s!"signal {probe} : {type};\n"
+        assignments := assignments ++ s!"{probe} <= {actual};\n"
+        names := (instancePath ++ "." ++ probe, instancePath ++ "." ++ actual) :: names
+    sources := sources.push (declarations ++ assignments ++ body)
+  return (String.intercalate "\n" sources.toList, names)
+
 /-- Analyze the quoted sources in a fresh library and compare the resulting VCD. -/
-private def check (bench : Bench) (version : String) : IO (Nat × Outcome) :=
-  let text := String.intercalate "\n" ((bench.imports ++ [bench.source]).map (·.source))
+private def check (bench : Bench) (version : String) : IO (Nat × Outcome) := do
+  let (text, names) ← IO.ofExcept (referenceSource bench)
   withDesign bench.label text fun dir => do
     let limits := bench.stopNs.map (fun n => Simulation.Limits.untilTime (.of n .ns))
     let trace ← IO.ofExcept (LeanVHDL.trace bench.source (imports := bench.imports)
       (limits := limits.getD {}))
-    let lean ← IO.ofExcept (histories trace)
+    let lean ← IO.ofExcept (histories (← IO.ofExcept trace.waveforms))
     discard <| checkedGhdl dir #["-a", "--std=08", "fixture.vhdl"]
     let args := #["--elab-run", "--std=08", "bench", "--vcd=trace.vcd", "--assert-level=error"]
     let output ← checkedGhdl dir <| match bench.stopNs with
@@ -86,7 +118,11 @@ private def check (bench : Bench) (version : String) : IO (Nat × Outcome) :=
       | none => args
     if (output.stdout ++ output.stderr).contains "--stop-delta" then
       throw (IO.userError (describe output))
-    let reference ← IO.ofExcept (Vcd.parse (← IO.FS.readFile (dir / "trace.vcd")))
+    let mut reference ← IO.ofExcept (Vcd.parse (← IO.FS.readFile (dir / "trace.vcd")))
+    for (probe, path) in names do
+      let some history := reference[probe]? | throw (IO.userError s!"missing probe {probe}")
+      if reference.contains path then throw (IO.userError s!"duplicate waveform {path}")
+      reference := (reference.erase probe).insert path history
     return (lean.size, ← IO.ofExcept (compareHistories bench.label version lean reference))
 
 /-- Run all selected testbenches and report every fixture failure in source order. -/

@@ -26,6 +26,8 @@ inductive Outcome where
   | reject (reason : String)
   /-- Initialization fails before the first simulation cycle. -/
   | initialization (reason : String)
+  /-- A driver conflict detected after elaborating all processes. -/
+  | drivers (reason reference : String)
   /-- An executed assignment violates its bounds or shape constraint. -/
   | bounds (reason : String)
 
@@ -57,7 +59,8 @@ end architecture;"}
 /-- Require a source diagnostic and rule out unrelated failures. -/
 private def requireError (test : Case) (errors : Diagnostics) (reason : String) : IO Unit := do
   unless errors.any (fun e => e.origin.span.isSome && e.message.contains reason &&
-      (e.code == .typeMismatch || e.code == .unresolvedName || e.code == .duplicate)) do
+      (e.code == .typeMismatch || e.code == .unresolvedName || e.code == .duplicate ||
+       e.code == .invalidDriver || e.code == .invalidPortMap)) do
     throw (IO.userError s!"{test.label}: {repr errors}")
 
 /-- Check each stage independently so a rejected program cannot pass by failing to parse. -/
@@ -72,10 +75,11 @@ def check (test : Case) : IO Unit := do
     throw (IO.userError s!"{test.label}: expected analysis error containing {reason}")
   let design ← match Semantic.Concurrent.elaborateProgram program {entity := "bench"} with
     | .error errors =>
+      if let .drivers reason _ := test.expected then return ← requireError test errors reason
       if let .initialization reason := test.expected then return ← requireError test errors reason
       throw (IO.userError (SourceFile.formatDiagnostics [file] test.label errors))
     | .ok design => pure design
-  if let .initialization _ := test.expected then
+  if test.expected matches .initialization _ | .drivers .. then
     throw (IO.userError s!"{test.label}: expected an initialization error")
   match Simulation.run design, test.expected with
   | .error errors, .bounds reason => requireError test errors reason

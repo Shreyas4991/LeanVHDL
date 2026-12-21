@@ -93,6 +93,11 @@ private def associations (point : Names.Point) (scope : ScopeId) (kind : Names.D
     else do
       let valueTree := if View.hasToken "=>" actual then (View.children .expression actual).getLast! else actual
       let value ← expr point valueTree selection.subtype
+      if kind == .port && !inertial && !Semantic.staticName 1024 value then
+        if let some root := denotedObject value then
+          if let some (.object source) := (← get).bindings[root.index]?.join then
+            if source.parameterClass.getD source.class_ == .signal then
+              fail value.origin .invalidPortMap "a signal port actual requires a static name"
       if kind == .port && object.mode != .in_ then Behavior.checkTarget (← get) .signal value
       pure (.expression value)
     mapped := mapped ++ [{formal := id, selection, actual, inertial, wasOpen := openActual, origin}]

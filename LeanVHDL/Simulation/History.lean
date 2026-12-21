@@ -19,10 +19,15 @@ namespace LeanVHDL.Simulation
 open ResolvedCore hiding Value
 open ResolvedCore.Semantic
 
-/-- Assemble a selection in declared order, including null and one-element vectors. -/
-def selectionValue (vector : Bool) (items : List Value) (origin : Origin) : Result Value := do
-  if vector then return .array items
-  let [single] := items | errorAt origin .invalidCore "expected a single scalar element"
+/-- Reassemble explicit leaves in declaration order. Implicit signals
+already store a complete value, including any nested composites. -/
+def selectionValue (shape : Option Concurrent.SubtypeInstance) (items : List Value)
+    (origin : Origin) : Result Value := do
+  if let some subtype := shape then
+    let (value, []) ← Concurrent.rebuildValue 1024 subtype items
+      | errorAt origin .invalidCore "unused scalar elements in signal selection"
+    return value
+  let [single] := items | errorAt origin .invalidCore "expected a single signal slot"
   return single
 
 /-- Select the most recent instant, using delta order to break physical-time ties. -/
@@ -42,7 +47,7 @@ private def elapsed (now : Instant) (last : Option Instant) : Value :=
 
 /-- Bind a signal attribute to the selected leaves. A transaction rewriting
 the current value only changes ACTIVE and LAST_ACTIVE. -/
-def historyAttribute (slots : List Nat) (vector : Bool) (name : String) (origin : Origin) :
+def historyAttribute (slots : List Nat) (shape : Option Concurrent.SubtypeInstance) (name : String) (origin : Origin) :
     Result ReadValue := do
   unless ["event", "active", "last_event", "last_active", "last_value"].contains name do
     errorAt origin .unsupported s!"unsupported simulation attribute '{name}'"
@@ -56,7 +61,7 @@ def historyAttribute (slots : List Nat) (vector : Bool) (name : String) (origin 
     | "last_event" => return elapsed snapshot.now last
     | "last_active" => return elapsed snapshot.now active
     | _ =>
-      liftM <| selectionValue vector (leaves.map fun h =>
+      liftM <| selectionValue shape (leaves.map fun h =>
         if h.lastEvent == last then h.previous else h.current) origin
 
 /-- Convert a scalar BIT, BOOLEAN or STD_ULOGIC value to the IEEE edge domain. -/

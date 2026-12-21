@@ -158,13 +158,32 @@ private def failures (dir : FilePath) : IO Unit := do
 
 /-- Rejected designs produce diagnostics on stderr and no export files. -/
 private def rejection (dir : FilePath) : IO Unit := do
-  let unsupported := [vhdl|
+  let strings := [vhdl|
     entity bench is
     end entity;
 
     architecture sim of bench is
       signal text : string(1 to 3) := "abc";
     begin
+    end architecture;
+  |]
+  let stringsFile := dir / "strings.vhdl"
+  IO.FS.writeFile stringsFile strings.source
+  let text ← invoke #["simulate", "bench", stringsFile.toString] 0
+  ensure (text.stdout.contains "bench.text(1)" && text.stdout.contains "bench.text(3)")
+    "missing string waveform rows"
+  let unsupported := [vhdl|
+    entity bench is
+    end entity;
+
+    architecture sim of bench is
+      signal value : bit;
+      impure function read_bit return bit is
+      begin
+        return value;
+      end function;
+    begin
+      value <= read_bit;
     end architecture;
   |]
   let file := dir / "unsupported.vhdl"
@@ -174,7 +193,7 @@ private def rejection (dir : FilePath) : IO Unit := do
   let rejected ← invoke args 3
   ensure (rejected.stdout.isEmpty && rejected.stderr.contains "simulation (unsupported)" &&
     rejected.stderr.contains "unsupported.vhdl:" && !(← output.pathExists))
-    "unsupported signal produced an artifact or lost its diagnostic"
+    "unsupported design produced an artifact or lost its diagnostic"
   let wrongTop ← invoke #["simulate", "missing", file.toString] 3
   ensure (wrongTop.stderr.contains "elaboration:") "missing top has no elaboration diagnostic"
   IO.FS.writeFile file "entity"

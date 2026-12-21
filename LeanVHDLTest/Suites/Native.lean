@@ -23,6 +23,7 @@ import LeanVHDLTest.Simulation.Records
 import LeanVHDLTest.Simulation.Scalar
 import LeanVHDLTest.Simulation.Scheduling
 import LeanVHDLTest.Simulation.Sequential
+import LeanVHDLTest.Simulation.Signals
 import LeanVHDLTest.Simulation.Termination
 import LeanVHDLTest.Simulation.Time
 import LeanVHDLTest.Simulation.Viewer
@@ -60,6 +61,7 @@ def run : IO Unit := do
   ArrayTests.run
   RecordTests.run
   AggregateTests.run
+  SignalTests.run
   ClockedTests.run
   CommandLineTests.run
   DelayTests.run

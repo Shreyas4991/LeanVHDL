@@ -172,6 +172,13 @@ def Waveform.ofTrace (result : Trace) (name : Option String := none)
     (interactive : Bool := false) (doc : Option SourceDocument := none)
     (imports : Array (Option SourceDocument) := #[]) :
     Except String Waveform := do
+  let (result, name) ← match name.bind result.signal? with
+    | some signal => do
+      let filtered := {result with
+        signals := #[signal],
+        events := result.events.filter (·.object == signal.object)}
+      pure (← filtered.waveforms, none)
+    | none => do pure (← result.waveforms, name)
   let expanded := deltas.getD (result.timeFs == 0)
   let automatic := commonUnit result
   let display := unit.getD automatic

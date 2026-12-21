@@ -225,7 +225,7 @@ because `prepareProcesses` traverses the design in process ID order.
 | Which object was initialized? | `ObjectId` in `Design.objects` | Two variable objects refer to N and have different owners |
 | Which execution is suspended? | `ProcessId` indexing `State.processes` | Each has its own continuation and timeout |
 | What is the current variable value? | `ProcessState.locals` during suspension, interpreter locals while running | At 5 ns the two bindings for N hold 1 and 0 |
-| What is the current signal value? | A history slot for a scalar leaf, or several slots for a vector | The two `q` ports have separate effective values |
+| What is the current signal value? | One history slot per scalar leaf | The two `q` ports have separate effective values |
 | Whose future assignment is this? | Driver table position for a process and a `SignalLeaf` | The assignment to A's `q` updates A's queue |
 
 [Typed IDs](LeanVHDL/ResolvedCore/Basic.lean) distinguish index kinds in
@@ -774,9 +774,24 @@ element in either array direction.
   each boundary, including ports whose bodies make no assignment.
   A resolved output can combine several drivers before contributing one
   source to its actual. Unresolved signals reject multiple sources.
-- Driver discovery can use the longest static prefix for a dynamic target.
-  The current simulator requires static signal selections. Successful
-  driver analysis alone does not establish that the target can be simulated.
+- For `words(addr).data`, a signal-valued `addr` makes `words` the
+  longest static prefix. Every scalar leaf of `words` gets a driver
+  for that process. The initial address cannot narrow this set. At
+  execution [`signalTarget`](LeanVHDL/Simulation/Bindings.lean) reads
+  the address from the snapshot, checks each dimension and selects
+  just the data field. The queued transaction keeps that destination
+  if `addr` changes before delivery.
+- A signal parameter of mode `out` or `inout` gives the caller drivers
+  for every leaf of the actual. A constrained formal relabels the
+  positions. In the [`rebase` test](LeanVHDLTest/Simulation/Signals.lean),
+  formal `v(1)` in `0 to 1` selects actual `s(2)` in `3 downto 2`.
+  An independent driver on `s(3)` would still conflict. Both passes
+  use `Selected.parameter` to bind the same view.
+- Direct port connections pair corresponding positions. A bare signal
+  actual needs a static name. A dynamic input expression or explicit
+  `inertial` actual gets an implicit assignment. Initialization replaces
+  only the selected part with its default. For the input in `expr-port`,
+  `x(0)` keeps its constant value while `x(1)` follows the indexed input.
 
 [`checkDesign`](LeanVHDL/ResolvedCore/Semantic/Concurrent/Validate.lean)
 checks the assembled hierarchy before either execution path receives it.
@@ -798,10 +813,19 @@ executable subset.
 ### Storage layout
 
 [`prepareNetwork`](LeanVHDL/Simulation/Network.lean) visits objects in design
-order. A signal occupies one history slot per scalar leaf. For a supported
-vector, `Kernel.slot` adds its element position to the object's base offset.
-A range of `7 downto 0` puts element 7 at offset zero. Treating the VHDL
-index as a position would reverse the vector.
+order. Each scalar leaf has a history slot. `Kernel.slot` looks up
+the object ID and the entire ordinal path. A record field contributes
+its declaration position. An array contributes one position per
+dimension. Position zero is always the left endpoint. Adjacent entries
+in `Kernel.offsets` delimit an object's storage. A null array consumes
+zero slots, so the next object can have the same starting offset.
+
+[`flattenValue` and `rebuildValue`](LeanVHDL/ResolvedCore/Semantic/Concurrent/Signals.lean)
+translate between scalar streams and structured values at the network
+boundary. A matrix uses one array element per index tuple. An array of
+records uses one record per outer position. `Observation.shape` supplies
+the selected subtype on a read, including for `'last_value`. An implicit
+`'delayed` signal already holds the complete value in one history slot.
 
 [Network preparation](LeanVHDL/Simulation/Network.lean) binds each leaf
 to the resolver declaration stored in its subtype. At propagation time
@@ -813,6 +837,23 @@ one source. Its unconstrained array formal gets bounds derived from the
 index subtype and source count. The callee keeps these bounds alongside
 its own parameter bindings so `drivers'range` has the right limits and
 direction. The result must satisfy the target subtype.
+
+When one function resolves an entire composite, its argument contains
+one complete value per source. [Driver validation](LeanVHDL/ResolvedCore/Semantic/Concurrent/Drivers.lean)
+groups the leaves by object, resolved ancestor and source identity.
+A process or a child instance must contribute all the scalar leaves
+exactly once. A resolver on just one field imposes no such requirement
+on siblings. A whole-object function takes precedence over any nested
+resolvers.
+
+The outward pass walks slots in reverse. The final leaf of each group
+stores its width, subtype and resolver. When the pass reaches that leaf,
+`resolveGroup` collects the current inputs in the same process and
+child order across the group. It rebuilds each source, calls the resolver
+once, checks the returned value and distributes the leaves back into the
+group. The pass then continues before the group. In the `group` test,
+one source contributes `01` and the other changes to `10` at 2 ns.
+The function sees two complete words and returns `11`.
 
 The [wired-OR example](LeanVHDLTest/Examples/LeanFiles/SharedBus/Resolution.lean)
 declares a local function named `resolved`. It affects only the subtype
@@ -1180,7 +1221,7 @@ all of these steps.
 
 At a signal assignment the process evaluates the waveform values, delays
 and rejection limit using its current locals and snapshot. It converts
-delays to absolute femtoseconds and separates a vector into transactions
+delays to absolute femtoseconds and separates the assigned value into scalar transactions
 for the selected drivers. A later change to a variable cannot change a
 transaction already evaluated.
 
@@ -1282,6 +1323,24 @@ to the corresponding input design and translates source offsets to editor
 UTF-16 positions. A named design can come from another Lean module.
 Without source location information the signal can still be displayed.
 
+### From a composite value to waveform rows
+
+The [lane selector](LeanVHDLTest/Examples/LeanFiles/LaneSelector/Bench.lean)
+gives the input signal and its port different bounds. In the parent,
+`inputs(3).data` occupies the same relative positions as `inputs(0).data`
+in the child. Both have a `3 downto 0` data bus. The two objects have
+separate IDs and histories even when their values agree at every instant.
+
+[`Trace.waveforms`](LeanVHDL/Simulation/Channels.lean) projects the
+whole-object trace onto scalar rows and buses. Each part stores a
+display suffix and a path into the native value. For a matrix the label
+uses all declared indices while the path uses one flat element position.
+The projection assigns row IDs above all native signal IDs and emits a
+sample only if that part changed. At 9 ns `result.valid` rises without
+a duplicate sample on `result.data`. The native trace and JSON keep a
+single event containing the complete packet. A projected row ID is
+meaningful only within that projection.
+
 ### From an elaborated vector to an exported trace
 
 [Network preparation](LeanVHDL/Simulation/Network.lean) copies the index
@@ -1313,8 +1372,11 @@ the exact values and file behavior.
 ### What a settled comparison can see
 
 The [optional timed suite](LeanVHDLTest/Differential/Timed.lean) consumes
-the native trace directly. It runs the same source through GHDL and reads
-its VCD output. For each full path, [settlement](LeanVHDLTest/Differential/Vcd.lean)
+the projected rows. GHDL omits record signals from VCD. For the lane
+selector the comparison runner adds bit and vector probes to the GHDL
+copy, maps their names back to the twelve packet fields and checks those
+histories plus the two addresses. The extra delta of each probe disappears
+during settlement. All other timed designs run unmodified. For each full path, [settlement](LeanVHDLTest/Differential/Vcd.lean)
 first keeps the last value at each physical time, including time zero.
 It then drops consecutive repetitions. Applying these steps in this order
 removes a change that returns to the preceding value within the same time.

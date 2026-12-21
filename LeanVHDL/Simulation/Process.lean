@@ -47,7 +47,7 @@ private def readSignal (ctx : Context) (expr : Expr) : Compile ReadValue := do
   let source ← observe ctx 1024 expr
   return fun snapshot _ => do
     let values := source.slots.map fun i => snapshot.history[i]!.current
-    liftM <| selectionValue source.assemble values expr.origin
+    liftM <| selectionValue source.shape values expr.origin
 
 /-- Evaluate a predefined operator. BIT and BOOLEAN have short-circuit
 semantics for AND, NAND, OR and NOR (VHDL-2008 §9.2.2). -/
@@ -89,33 +89,36 @@ private def delay (read : CompileRead) (ctx : Context) (e : Expr) :
 
 /-- Capture each waveform once, then project its transactions onto the driver
 of each scalar element. Array positions follow the target’s declared direction. -/
-private def assignment (read : CompileRead) (ctx : Context) (target : Expr) (mode : Behavior.DelayMode)
+private def assignment (compile : CompileOperand) (ctx : Context) (target : Expr) (mode : Behavior.DelayMode)
     (elements : List Behavior.Transaction) (rhsOwner : InstanceId) : Compile Instruction := do
   let design := ctx.kernel.design
-  let selected ← liftM <| (Behavior.destinations target).mapM (selection ctx)
-  let indices := (← liftM <| selected.mapM (fun part => driverIndices ctx part target.origin)).flatten
+  let read := contents compile
+  let destinations ← (Behavior.destinations target).mapM (signalTarget read ctx 1024)
   let inputs ← elements.mapM fun tx => do
     let some value := tx.value
       | errorAt target.origin .unsupported "disconnection transactions are pending"
-    return (← read {ctx with owner := rhsOwner} value, ← tx.after.mapM (delay read ctx))
+    return (← compile {ctx with owner := rhsOwner} value, ← tx.after.mapM (delay read ctx))
   let reject : Option (Snapshot → Locals → Runtime Nat) ← match mode with
     | .transport => pure (some (fun _ _ => pure 0))
     | .inertial limit => limit.mapM (delay read ctx)
   return .assign fun values locals pending => do
+    let selected ← destinations.mapM (· values locals)
+    let indices := (← selected.mapM (fun part => driverIndices ctx part target.origin)).flatten
     let now := values.now.timeFs
     let mut updates : Array Transaction := #[]
     for (read, duration) in inputs do
-      let value ← read values locals
-      let parts ← distribute design.program.behavior.library target value
+      let operand ← read values locals
+      if let [single] := selected then
+        unless target.term matches .aggregate .. do
+          discard <| withBounds single.subtype operand.indices target.origin
+      let parts ← distribute design.program.behavior.library target operand.value
       let mut flat := #[]
       for part in parts, destination in selected do
         unless Concurrent.valueInSubtype design.program.behavior.library 1024 destination.subtype part do
           errorAt target.origin .typeMismatch "assigned value violates the signal subtype"
-        match part with
-        | .array elements => flat := flat ++ elements.toArray
-        | _ => flat := flat.push part
+        flat := flat ++ (← Concurrent.flattenValue 1024 destination.subtype part).toArray
       unless flat.size == indices.length do
-        errorAt target.origin .unsupported "signal value requires composite driver support"
+        errorAt target.origin .invalidCore "driver count differs from the assigned scalar count"
       let timeFs := now + (← duration.mapM (· values locals)).getD 0
       if updates.back?.any (·.timeFs ≥ timeFs) then
         errorAt target.origin .invalidLiteral "waveform times must increase strictly"
@@ -168,7 +171,7 @@ private def statements (compile : CompileOperand) (ctx : Context) :
       match stmt.node with
       | .null_ | .assignSignal _ _ .unaffected => continue
       | .assignSignal target mode (.transactions elements) =>
-        code := code.push (← assignment read ctx target mode elements ctx.owner)
+        code := code.push (← assignment compile ctx target mode elements ctx.owner)
       | .assignVariable target value =>
         let dest ← (Behavior.destinations target).mapM (variableTarget read ctx)
         let rhs ← read ctx value
@@ -320,7 +323,16 @@ private def plainExpression (compile : CompileOperand) (ctx : Context) (e : Expr
       let read ← read ctx arg
       return fun snapshot locals => do
         liftM <| scalarImage library arg.type (← read snapshot locals) e.origin
-    | .attribute_ (.subtype _) name _ =>
+    | .attribute_ (.subtype sid) name args =>
+      if ["pos", "val", "succ", "pred", "leftof", "rightof"].contains name then
+        let [arg] := args | errorAt e.origin .invalidCore "expected a single attribute argument"
+        let load ← read ctx arg
+        return fun snapshot locals => do
+          let operand := {arg with term := .literal (← load snapshot locals), staticness := .local}
+          let attr := {e with term := .attribute_ (.subtype sid) name [operand], staticness := .local}
+          let some result := staticValue library attr
+            | errorAt e.origin .typeMismatch s!"{name} result outside the base type"
+          return result
       unless ["left", "right", "high", "low", "ascending", "length"].contains name do
         errorAt e.origin .unsupported "unsupported simulation subtype attribute"
       let value ← Concurrent.evaluate design owner e
@@ -343,11 +355,10 @@ private def plainExpression (compile : CompileOperand) (ctx : Context) (e : Expr
       if isImplicitSignal e then return ← readSignal ctx e
       if name == "driving_value" then
         let selected ← selection ctx base
-        let vector := !selected.subtype.indices.isEmpty
         let indices ← driverIndices ctx selected e.origin
-        return fun snapshot _ => liftM <| selectionValue vector (indices.map (snapshot.drivers[·]!)) e.origin
+        return fun snapshot _ => liftM <| selectionValue (some selected.subtype) (indices.map (snapshot.drivers[·]!)) e.origin
       let source ← observe ctx 1024 base
-      return ← historyAttribute source.slots source.assemble name e.origin
+      return ← historyAttribute source.slots source.shape name e.origin
     | .call callee arguments =>
       if let .declaration id := callee then
         if let some name := textIOName? library id then
@@ -451,7 +462,7 @@ private def expression (ctx : Context) : Nat → Expr → Compile ReadOperand
       let signal := (denotedObject base).any fun (id : DeclId) => match library.bindings[id.index]?.join with
         | some (.object obj) => obj.parameterClass.getD obj.class_ == .signal
         | _ => false
-      unless signal do
+      unless signal && Concurrent.staticName 1024 e do
         let load ← compile ctx base
         if let .slice _ range := e.term then
           let endpoints ← readRange read ctx range
@@ -477,6 +488,11 @@ private def expression (ctx : Context) : Nat → Expr → Compile ReadOperand
           let part ← step snapshot locals obj
           return {value := ← part.select obj.value e.origin, indices := (← bounds snapshot locals).indices}
     | _ => pure ()
+    if let .reference id := e.term then
+      if let some view := ctx.aliases.lookup id then
+        let get ← readSignal ctx e
+        return fun snapshot locals => do
+          return {value := ← get snapshot locals, indices := view.subtype.indices}
     let get ← plainExpression compile ctx e
     let indices := if library.types[e.type.index]!.shape matches .array .. then
         ((Concurrent.inferExpressionSubtype design ctx.owner e).toOption.map (·.indices)).getD []
@@ -539,7 +555,6 @@ private def compileProcess (kernel : Kernel) (pid : ProcessId) : Compile Process
   let program := design.program.behavior
   let ctx : Context := {kernel, pid, owner := process.owner}
   let compile : CompileOperand := fun c => expression c 1024
-  let read := contents compile
   let compileBody (ctx : Context) (locals : Locals) (origin : Origin)
       (body : List Behavior.Statement) : Compile ProcessState := do
     let postponed := process.postponed
@@ -562,7 +577,7 @@ private def compileProcess (kernel : Kernel) (pid : ProcessId) : Compile Process
     let .explicit signals := process.sensitivity
       | errorAt target.origin .invalidCore "missing association sensitivity"
     let inputs ← sensitivity {ctx with owner := actual.owner} signals
-    let assign ← assignment read ctx target .transport [{value := actual.expression}] actual.owner
+    let assign ← assignment compile ctx target .transport [{value := actual.expression}] actual.owner
     return {origin := target.origin, body := [assign, .suspend inputs.eraseDups none none]}
 
 /-- Compile every process in elaboration order, then freeze the shared

@@ -29,7 +29,7 @@ def History.record (old : History) (now : Instant) (value : Value) : History :=
 
 /-- Read the whole source of a transport copy in declared order. -/
 private def sample (signal : ImplicitSignal) (history : Array History) : Result Value :=
-  selectionValue signal.source.assemble
+  selectionValue signal.source.shape
     (signal.source.slots.map fun i => history[i]!.current) signal.origin
 
 /-- Initialize attribute values without generating events. The initial bit of
