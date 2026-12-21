@@ -49,6 +49,11 @@ end vhdl
 #trace_vhdl source (until := 20 ns)
 ```
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/clock-waveform.png">
+  <img src="docs/images/clock-waveform-light.png" alt="LeanVHDL waveforms for clk and mirror with cursors at 5 ns and 15 ns measuring a 10 ns period. This is a screenshot. Open the editor to interact with the actual widget">
+</picture>
+
 The clock changes every 5 ns. To measure its period, click the rising edge
 at 5 ns and Shift-click the next one at 15 ns. The two cursors should be
 **10 ns** apart.
