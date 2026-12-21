@@ -466,8 +466,27 @@ LeanVHDL uses copying for supported vector variable parameters, a choice
 permitted by [VHDL-2008 §4.2.2.2](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=35).
 The caller's destination is selected at entry, even if an index changes
 during a procedure wait. Copy-back checks the destination subtype.
-Local vectors support scalar indexing and static slices. Array bounds that
-depend on runtime values are not generally supported.
+
+### Local arrays
+
+The [scratchpad](LeanVHDLTest/Examples/LeanFiles/Arrays/Scratchpad.lean)
+stores four words in a process variable. The waveform shows the selected
+address and input and output words. Writes on the first two rising edges
+store `1010` and `0101`. The third edge reads `1010` from the first address.
+
+The simulator supports indexed reads and writes on constrained local
+arrays, including user-defined types, arrays of arrays and matrices.
+Indices can change during execution. Slice bounds must be static.
+Whole array assignments pair elements by position, so opposite directions
+are allowed. A slice must follow its own prefix's direction. The
+[pipeline](CompilationPipeline.md#reading-and-updating-local-arrays)
+explains the representation and when checks run.
+
+This step leaves multidimensional aggregate construction, general
+runtime-dependent bounds, record field updates and composite signal
+routing for later work.
+
+### Function execution
 
 Functions run synchronously. A function and any calls it makes consume
 the same instruction budget as the calling expression. A missing result
@@ -845,6 +864,7 @@ use the corresponding function.
 | [Comparison](LeanVHDLTest/Simulation/Comparison.lean) | `LeanVHDLTest.ComparisonTests.run` | Delta-only pulses, synthetic VCD data and timed comparison rules |
 | [Messages](LeanVHDLTest/Simulation/Messages.lean) | `LeanVHDLTest.MessageTests.run` | Assertions, reports, source locations, threshold stops and wait predicates |
 | [Termination](LeanVHDLTest/Simulation/Termination.lean) | `LeanVHDLTest.TerminationTests.run` | STD.ENV overloads, process isolation, pending events and final delta |
+| [Arrays](LeanVHDLTest/Simulation/Arrays.lean) | `LeanVHDLTest.ArrayTests.run` | Matrix indexing, nested arrays, static slices, copy-back, bounds and scratchpad readback |
 | [Sequential](LeanVHDLTest/Simulation/Sequential.lean) | `LeanVHDLTest.SequentialTests.run` | Local state, case choices, functions, procedures, loops and copy-back |
 | [Viewer](LeanVHDLTest/Simulation/Viewer.lean) | `LeanVHDLTest.ViewerTests.run` | Cursors, hidden deltas, hierarchy and source locations |
 
@@ -927,7 +947,11 @@ lake exe ghdl_tests
 | [`lake exe ghdl_tests behavior`](LeanVHDLTest/Differential/Behavior.lean) | Acceptance of processes and subprograms |
 | [`lake exe ghdl_tests concurrent`](LeanVHDLTest/Differential/Hierarchy.lean) | Acceptance and hierarchy counts |
 | [`lake exe ghdl_tests netlist`](LeanVHDLTest/Differential/Netlist.lean) | Settled output vectors from the CLI and a GHDL testbench |
-| [`lake exe ghdl_tests timed`](LeanVHDLTest/Differential/Timed.lean) | Settled initial values and physical transitions on every signal in 15 testbenches |
+| [`lake exe ghdl_tests timed`](LeanVHDLTest/Differential/Timed.lean) | Settled initial values and physical transitions on every signal in 16 testbenches |
+
+The `audit` command runs 17 [local array simulations](LeanVHDLTest/Simulation/Arrays.lean)
+under the ordinary bounds policy. A negative case must reach execution.
+The `timed` command checks all five signals in the scratchpad against GHDL.
 
 The [boundary audit](VHDL2008StandardVsGHDL.md#boundary-audit) contains
 45 designs. It checks 15 small native examples, four timing controls,

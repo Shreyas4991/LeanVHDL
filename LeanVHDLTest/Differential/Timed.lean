@@ -6,6 +6,7 @@ Authors: LeanVHDL Contributors
 
 import LeanVHDLTest.Differential.Ghdl
 import LeanVHDLTest.Differential.Histories
+import LeanVHDLTest.Examples.LeanFiles.Arrays.Scratchpad
 import LeanVHDLTest.Examples.LeanFiles.Contention
 import LeanVHDLTest.Examples.LeanFiles.Delay.Cancellation
 import LeanVHDLTest.Examples.LeanFiles.Delay.Inertial
@@ -60,6 +61,7 @@ private def cases : List Bench := [
   {label := "attributes", source := Scheduling.Attributes.source},
   {label := "postponed", source := Scheduling.Postponed.source},
   {label := "postponed edge", source := Scheduling.Postponed.edge},
+  {label := "scratchpad", source := Arrays.Scratchpad.source},
   {label := "counter", source := Sequential.Counter.source, stopNs := some 50},
   {label := "controller", source := Sequential.Controller.source, stopNs := some 40},
   {label := "alu", source := Sequential.ALU.bench, imports := [Sequential.ALU.operations]}

@@ -5,6 +5,7 @@ Authors: LeanVHDL Contributors
 -/
 
 import LeanVHDLTest.Differential.Numeric
+import LeanVHDLTest.Simulation.Arrays
 import LeanVHDLTest.Standard.Conformance
 import LeanVHDLTest.Upstream.Semantics
 
@@ -217,10 +218,37 @@ private def booleanPrefix (version : String) : IO Unit := do
       throw (IO.userError (describe result))
     IO.println "Checked booleanPrefix. One assertion note."
 
+/-- Use ordinary simulation for array errors so an analyzer warning cannot
+satisfy a runtime test. Only the exact null-matrix observation on GHDL
+6.0.0 is accepted alongside the standard result. -/
+private def arrays (version : String) : IO Unit := do
+  for test in ArrayTests.cases do
+    withDesign test.label test.source fun dir => do
+      ArrayTests.check test
+      discard <| checkedGhdl dir #["-a", "--std=08", "fixture.vhdl"]
+      let result ← ghdl dir #["--elab-run", "--std=08", "bench", "--assert-level=error"]
+      let log := result.stdout ++ result.stderr
+      if test.failure.isSome then
+        let bounds := log.contains "bound check failure at fixture.vhdl:" ||
+          (log.contains "out of bounds" && log.contains "at fixture.vhdl:")
+        unless result.exitCode == 1 && bounds && !log.contains "GHDL Bug occurred" do
+          throw (IO.userError (describe result))
+      else
+        unless result.exitCode == 0 do throw (IO.userError (describe result))
+        let lines := (result.stdout.splitOn "\n").filter (!·.isEmpty)
+        let notes := lines.map fun line => (line.splitOn "(report note): ").getLast?
+        if notes == [some "completed"] then pure ()
+        else if version.startsWith "GHDL 6.0.0 " && test.label == "nullMatrices" &&
+            notes == [some "unequal null matrices", some "completed"] then
+          IO.println "Known difference in nullMatrices. GHDL compares lengths before checking for null arrays."
+        else throw (IO.userError (describe result))
+  IO.println s!"Checked {ArrayTests.cases.length} local array simulations."
+
 /-- Compare the small regressions, controls on both sides of expiry and the
 full operand sweeps. The native expectations must hold before allowing an exception. -/
 def run (version : String) : IO Unit := do
   Conformance.run
+  arrays version
   booleanPrefix version
   Numeric.compareBench version "conditions" LeanVHDLTest.Upstream.Semantics.conditions
     (rowCount := some 1)

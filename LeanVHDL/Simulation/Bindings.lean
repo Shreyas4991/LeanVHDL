@@ -4,6 +4,7 @@ SPDX-License-Identifier: GPL-3.0-only
 Authors: LeanVHDL Contributors
 -/
 
+import LeanVHDL.Simulation.Arrays
 import LeanVHDL.Simulation.History
 
 /-!
@@ -120,67 +121,78 @@ def checkValue (ctx : Context) (subtype : Concurrent.SubtypeInstance) (origin : 
       unless valueHasType library 1024 subtype.type.template value do
         errorAt origin .typeMismatch "array value has the wrong element type"
       return
+  if let .array items := value then
+    if let [bounds] := subtype.indices then
+      if let some length := bounds.length then
+        if items.length != length then
+          errorAt origin .typeMismatch s!"array length {items.length} does not match target length {length}"
   unless Concurrent.valueInSubtype library 1024 subtype value do
     errorAt origin .typeMismatch "value violates its declared subtype"
 
-/-- Locate an element in the left-to-right storage order of a one-dimensional array. -/
-def offset (bounds : Concurrent.Bounds) (index : Value) (origin : Origin) : Result Nat := do
-  let some first := rank? bounds.left | errorAt origin .invalidCore "non-discrete array bounds"
-  let some n := rank? index | errorAt origin .typeMismatch "non-discrete index"
-  let distance := if bounds.direction == .to then n - first else first - n
-  unless distance ≥ 0 && distance.toNat < bounds.length.getD 0 do
-    errorAt origin .typeMismatch "array index outside its bounds"
-  return distance.toNat
+/-- Bounds belong to the selected expression. Only a direct reference
+uses the root object's bounds. A slice has its own range and an indexed
+array of arrays has the element subtype. Signal reads use live slots. -/
+def valueBounds? (ctx : Context) (base : Expr) : Option Concurrent.SubtypeInstance := do
+  let id ← denotedObject base
+  let design := ctx.kernel.design
+  if let some localType := ctx.objects.lookup id then
+    if let .reference _ := base.term then return localType
+  else
+    let .object obj ← design.program.behavior.library.bindings[id.index]?.join | none
+    guard ([ObjectClass.constant, .generic_].contains obj.class_)
+  (Concurrent.inferExpressionSubtype design ctx.owner base).toOption
 
-/-- A slice of a local vector is contiguous in declaration order. Check
-both endpoints of nonempty slices before reading or modifying any element. -/
-def sliceSpan (ctx : Context) (subtype : Concurrent.SubtypeInstance) (range : DiscreteRange)
-    (origin : Origin) : Result (Nat × Nat) := do
-  let [source] := subtype.indices | errorAt origin .unsupported "expected a constrained vector"
-  if range.left.staticness == .dynamic || range.right.staticness == .dynamic then
-    errorAt origin .unsupported "variable slices require static bounds"
-  let bounds ← Concurrent.evaluateBounds ctx.kernel.design ctx.owner range
-  unless bounds.direction == source.direction do
-    errorAt origin .typeMismatch "slice direction differs from the array direction"
-  let some length := bounds.length | errorAt origin .invalidCore "non-discrete slice bounds"
-  if length == 0 then return (0, 0)
-  let first ← offset source bounds.left origin
-  discard (offset source bounds.right origin)
-  return (first, length)
+/-- Bind an index expression once, then evaluate it whenever execution
+reaches this access. Slice endpoints are static, but a bounds error in
+an unexecuted statement must not stop ordinary simulation. -/
+def arrayStep (read : CompileRead) (ctx : Context) (source : Concurrent.SubtypeInstance)
+    (e : Expr) : Compile (Snapshot → Locals → Runtime ArrayStep) := do
+  match e.term with
+  | .index _ indices =>
+    let readers ← indices.mapM fun index => do return (← read ctx index, index.origin)
+    return fun snapshot locals => do
+      let values ← readers.mapM fun (load, site) => do return (← load snapshot locals, site)
+      liftM <| ArrayStep.index source.indices values e.origin
+  | .slice _ range =>
+    let [bounds] := source.indices | errorAt e.origin .unsupported "expected a constrained vector"
+    if range.left.staticness == .dynamic || range.right.staticness == .dynamic then
+      errorAt e.origin .unsupported "variable slices require static bounds"
+    let slice ← Concurrent.evaluateBounds ctx.kernel.design ctx.owner range
+    return fun _ _ => liftM <| ArrayStep.span bounds slice e.origin
+  | _ => errorAt e.origin .invalidCore "expected an array selection"
 
-/-- Write a whole local, selected element or slice. Keeping the association in its
-original position lets the interpreter pop inner scopes without undoing writes. -/
+/-- Capture variable indices in prefix order, before a procedure can wait.
+Each step uses its immediate prefix's subtype. -/
+private def targetPath (read : CompileRead) (ctx : Context) :
+    Nat → Expr → Compile (Snapshot → Locals → Runtime (List ArrayStep))
+  | 0, e => errorAt e.origin .unsupported "variable selection exceeds depth limit"
+  | fuel + 1, e => do
+    match e.term with
+    | .reference _ => return fun _ _ => pure []
+    | .index base _ | .slice base _ =>
+      let path ← targetPath read ctx fuel base
+      let some subtype := valueBounds? ctx base
+        | errorAt base.origin .unsupported "array target has no concrete bounds"
+      let step ← arrayStep read ctx subtype e
+      return fun snapshot locals => do
+        return (← path snapshot locals) ++ [← step snapshot locals]
+    | _ => errorAt e.origin .unsupported "expected a variable, array element or slice"
+
+/-- Replace a local value or one of its subelements. Keep its frame position
+so popping a procedure frame preserves writes to enclosing variables. -/
 def variableTarget (read : CompileRead) (ctx : Context) (e : Expr) : Compile Target := do
   let e := actualName e
   let some id := denotedObject e | errorAt e.origin .unsupported "expected a variable name"
   let some subtype := ctx.objects.lookup id
     | errorAt e.origin .unsupported "assignment requires a local variable"
-  let write : WriteValue := fun value locals => do
-    checkValue ctx subtype e.origin value
-    unless (locals.lookup id).isSome do errorAt e.origin .invalidCore "unbound variable"
-    return locals.map fun (key, old) => (key, if key == id then value else old)
-  match e.term with
-  | .reference _ => return fun _ _ => pure write
-  | .index base [index] =>
-    let .reference _ := base.term | errorAt base.origin .unsupported "nested variable selection"
-    let [bounds] := subtype.indices | errorAt e.origin .unsupported "expected a constrained vector"
-    let getIndex ← read ctx index
-    return fun snapshot locals => do
-      let i ← offset bounds (← getIndex snapshot locals) index.origin
-      return fun value current => do
-        let some (.array items) := current.lookup id
-          | errorAt e.origin .invalidCore "variable has no vector value"
-        write (.array (items.set i value)) current
-  | .slice base range =>
-    let .reference _ := base.term | errorAt base.origin .unsupported "nested variable selection"
-    let (start, length) ← sliceSpan ctx subtype range e.origin
-    return fun _ _ => pure fun value current => do
-      let some (.array items) := current.lookup id
-        | errorAt e.origin .invalidCore "variable has no vector value"
-      let .array slice := value | errorAt e.origin .typeMismatch "expected a vector"
-      unless slice.length == length do errorAt e.origin .typeMismatch "slice length mismatch"
-      write (.array (items.take start ++ slice ++ items.drop (start + length))) current
-  | _ => errorAt e.origin .unsupported "expected a variable, vector element or slice"
+  let capture ← targetPath read ctx 1024 e
+  return fun snapshot locals => do
+    let path ← capture snapshot locals
+    return fun replacement current => do
+      let some old := current.lookup id | errorAt e.origin .invalidCore "unbound variable"
+      let value ← ArrayStep.update e.origin replacement path old
+      checkValue ctx subtype e.origin value
+      return current.map fun (key, previous) => (key, if key == id then value else previous)
 
 /-- Values of process variables are computed once when their instance is elaborated. -/
 def processLocals (ctx : Context) : Result (Context × Locals) := do

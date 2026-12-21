@@ -881,14 +881,46 @@ does not wake solely because a signal in an `after` expression changed.
 An implicit signal such as `a'stable(5 ns)` can change on expiry even
 when `a` is idle. Its reader listens to the implicit signal's slot.
 
-### Reading vector values
+### Reading and updating local arrays
 
-The [process compiler](LeanVHDL/Simulation/Process.lean) selects elements
-of constants and generics using their elaborated bounds. Signal reads
-continue to use the current driver network. A vector expression passed
-to an unconstrained function parameter may have no static bounds. Its
-`'length` comes from the actual value at each call, including an empty
-array. Length alone cannot supply an index origin or direction.
+The [process compiler](LeanVHDL/Simulation/Process.lean) reads a process
+variable from the current frame. Constants and generics use elaborated
+values. Signal reads use the live driver network. All three can have the
+same VHDL array type, so the object class determines where to read.
+
+The [array selection code](LeanVHDL/Simulation/Arrays.lean) works in
+declaration order. For an ascending range the offset is the index rank
+minus the left rank. For a descending range the subtraction reverses.
+Ranks let integer and enumeration indices use the same calculation.
+
+Consider `m(3 downto 2, -1 to 1)`. The position of `m(2, 0)` is
+`1 * 3 + 1 = 4` in a flat list of six elements. Each subscript is checked
+before it contributes to the position. Flattening first would let
+`m(3, 2)` address the first element of the next row. The second dimension
+also supplies the result of `m'length(2)`. A two-by-three source and a
+three-by-two destination have the same total length, so whole matrix
+assignments must retain the individual lengths through the subtype check.
+
+An array of arrays has a different representation. In `rows(i)(j)` the
+first selection returns an array value. The next selection uses the
+inner array's range. In `rows(2 to 2)(1)`, the immediate prefix has just
+one valid index, 2, even if the original `rows` includes 1. This is the
+distinction exercised by Billowitch `tc1127`. A null slice has no elements
+and needs no endpoint lookup. The direction must still agree with its
+prefix.
+
+For a variable target, the [binding pass](LeanVHDL/Simulation/Bindings.lean)
+compiles each index to a reader. At execution the readers produce a list
+of positions and slice spans in prefix order. A procedure retains this
+list across waits. Copy-back rebuilds the selected part of the caller's
+**current** value. Saving the old array at call entry could undo a write
+to another row during the call. The [array tests](LeanVHDLTest/Simulation/Arrays.lean)
+change both the index and a separate row inside a suspended procedure.
+
+A vector expression passed to an unconstrained function parameter may
+have no static bounds. Its `'length` comes from the actual value at each
+call, including an empty array. Length alone cannot supply an index
+origin, direction or multidimensional shape.
 
 ## Execution and suspension
 

@@ -11,6 +11,7 @@ import LeanVHDLTest.ResolvedCore.Behavior
 import LeanVHDLTest.ResolvedCore.Concurrent
 import LeanVHDLTest.ResolvedCore.Scalar
 import LeanVHDLTest.ResolvedCore.Semantic
+import LeanVHDLTest.Simulation.Arrays
 import LeanVHDLTest.Simulation.Clocked
 import LeanVHDLTest.Simulation.CommandLine
 import LeanVHDLTest.Simulation.Comparison
@@ -54,6 +55,7 @@ def run : IO Unit := do
   LeanVHDL.CircuitIR.Netlist.Tests.run
   TimeTests.run
   SimulationTests.run
+  ArrayTests.run
   ClockedTests.run
   CommandLineTests.run
   DelayTests.run

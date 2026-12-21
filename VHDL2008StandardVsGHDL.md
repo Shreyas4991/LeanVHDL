@@ -232,6 +232,26 @@ Both implementations originally rejected some valid TEXTIO fields.
 The new native expectations cover the standard-required behavior even
 where the GHDL package still differs.
 
+## Local arrays
+
+| Case | VHDL-2008 | GHDL 6.0.0 | LeanVHDL decision |
+| --- | --- | --- | --- |
+| Bit matrices | §9.2.2 limits predefined array logical operators on `BIT` and `BOOLEAN` to one dimension. | Accepts the matrix declaration. | ✓ Create logical operator profiles only for eligible one-dimensional arrays. An invalid profile previously prevented analysis of the entire matrix declaration. |
+| Equal storage size, different shape | §9.2.3 matches elements by position in each dimension. | Two nonempty matrices with lengths `(2, 3)` and `(3, 2)` compare unequal. Assignment fails. | ✓ Compare the dimensions before relying on the flat values. Check lengths per dimension at assignment. |
+| Two null matrices | §§5.3.2 and 9.2.3. A null range in any dimension makes the array null. Two null arrays of the same type compare equal. | Reports unequal for lengths `(0, 3)` and `(3, 0)`. | ✓ Follow [IEEE Std 1076-2008][lrm]. Equality returns true and inequality returns false. |
+| Indexing a slice in `tc1127` | §§8.4–5. The slice determines the index range for the next selection. | Stops on index 1 into `2 to 2`. | ✓ Use the immediate prefix's range, including for a nested write. |
+| Whole array assignment in `tc1416` | §10.6. Source and target have different lengths. | Stops on a 20-element source and a 10-element target. | ✓ Report the length mismatch during ordinary execution. |
+
+The [`nullMatrices` fixture](LeanVHDLTest/Simulation/Arrays.lean) compares
+two variables of one two-dimensional array type. Their constraints are
+`(3 to 2, 1 to 3)` and `(1 to 3, 5 to 2)`. The
+[GHDL equality generator](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap7.adb#L5877-L5909)
+returns false on the first dimension length mismatch. It reaches the
+zero-element loop exit only after all lengths match. The
+[comparison](LeanVHDLTest/Differential/Audit.lean) recognizes the extra
+report only on GHDL 6.0.0 and requires the completion report as well.
+The native suite always requires the standard result.
+
 ## Upstream test suites
 
 The [reproduction guide](LeanVHDLTest/Differential/Upstream/README.md)
@@ -288,27 +308,45 @@ exception to the native test expectations.
 ### Billowitch VESTs
 
 We replayed all 3,096 enabled entries under VHDL-2008 rules. The
-Billowitch manifests were written for VHDL-93. Compared with the prior
-audit, 46 outcomes changed. All were expected analysis errors that
-LeanVHDL previously accepted. A success report establishes that a test
-reached its checkpoint. It cannot establish waveform equivalence.
+Billowitch manifests were written for VHDL-93. After the [analysis
+fixes](#the-46-analysis-disagreements), 693 independent compliant cases
+produced identical success reports. The [local array implementation](#local-arrays)
+added 164 more. Every earlier matching report was preserved. A success
+report confirms that the test reached its checkpoint. It cannot
+establish waveform equivalence.
 
 | Group | Entries | Observation |
 | --- | ---: | --- |
-| Compliant, independent | 1,427 | 693 identical success reports. LeanVHDL alone reached the success report for `tc1735`. |
+| Compliant, independent | 1,427 | 857 identical success reports. LeanVHDL alone reached the success report for `tc1735` and `tc45`. |
 | File producers and consumers | 182 | Analysis only. LeanVHDL reported unsupported constructs for all 182. GHDL accepted 177. |
-| Expected analysis error | 1,472 | 1,331 rejected by both, 108 unsupported in LeanVHDL and rejected by GHDL, 30 accepted by both, 3 accepted only by GHDL. No case accepted only by LeanVHDL. |
+| Expected analysis error | 1,472 | 1,328 rejected by both, 111 unsupported in LeanVHDL and rejected by GHDL, 30 accepted by both, 3 accepted only by GHDL. No case accepted only by LeanVHDL. |
 | Expected simulation error | 15 | Both tools stopped in all cases. LeanVHDL stopped at analysis in one and elaboration in two. |
 
-For the independent compliant cases, 705 reached the success report only
-in GHDL. Among those, 439 reached an explicit unsupported diagnostic in
+For the independent compliant cases, 541 reached the success report only
+in GHDL. Among those, 381 reached an explicit unsupported diagnostic in
 LeanVHDL. Common gaps include composite values, multidimensional
 aggregates, deferred constants and component binding. Another 80 cases
 use a conversion on the formal side of a port association, for example
 `scalar_complex(F1) => S1` in `tc406`. Our analyzer looks for a direct
 object or subelement and rejects that form. The remaining cases need
 individual review. Eleven successful GHDL runs lacked the expected note,
-16 designs failed before execution in both tools, and GHDL aborted on `tc45`.
+and 16 designs failed before execution in both tools.
+
+Including `tc45`, LeanVHDL reached 165 additional success reports. Of
+those, 81 previously stopped at the restriction on array expression
+types, seven at array targets, 75 at a mismatch between universal and
+nominal integer literal bounds, and two at invalid implicit operators
+for matrices. The `tc45` result is recorded separately because GHDL
+aborted during analysis. Its success report in LeanVHDL supplies no
+independent confirmation of the overload choices.
+
+Three negative cases changed category without becoming accepted.
+`tc2450`, `tc2451` and `tc2470` used to stop at an invalid implicit
+logical operator on an otherwise legal matrix declaration. They now
+reach a multidimensional aggregate in a function body, which LeanVHDL
+does not yet analyze. GHDL gets past that body and rejects an `others`
+choice in a later aggregate whose context supplies no bounds (§9.3.3.3).
+We count these three as unsupported until the intended check runs.
 
 #### The 46 analysis disagreements
 
@@ -340,10 +378,9 @@ and the [GHDL literal scanner](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl
 
 The five warning cases all stopped at a bounds check when run in GHDL
 without promotion. LeanVHDL diagnosed `tc1068` and `tc1124` during
-execution and `tc2362` at elaboration. Unsupported composite expressions
-in `tc1127` and `tc1416` still prevent ordinary native simulation from
-reaching the bound check. Early detection in strict mode covers the
-analysis result only. The [CLI test](LeanVHDLTest/Simulation/CommandLine.lean)
+execution and `tc2362` at elaboration. With [local array support](#local-arrays),
+`tc1127` and `tc1416` now reach the same failing statements during
+simulation as GHDL. Previously both stopped at an unsupported expression. The [CLI test](LeanVHDLTest/Simulation/CommandLine.lean)
 keeps an unreachable bad index legal under the default policy.
 
 #### Historical negatives accepted under VHDL-2008
@@ -415,7 +452,7 @@ listed fixture and observed GHDL outcome together. When that outcome changes,
 the ordinary comparison applies again.
 
 The [timed suite](LeanVHDLTest/Differential/Timed.lean) reproduced both
-observations on the LLVM build identified above. Thirteen of 15 fixtures
+observations on the LLVM build identified above. Fourteen of 16 fixtures
 matched exactly. The transaction indicator had opposite polarity at every
 sample and identical transition times. The remaining fixture showed the
 two missing postponed writes.

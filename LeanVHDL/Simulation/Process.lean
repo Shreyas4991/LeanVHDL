@@ -246,7 +246,13 @@ private def boundAttribute (ctx : Context) (base : Expr) (name : String) (e : Ex
     Result Value := do
   let some subtype := (denotedObject base).bind (ctx.objects.lookup ·)
     | return ← Concurrent.evaluate ctx.kernel.design ctx.owner e
-  let some bounds := subtype.indices.head?.orElse fun _ => subtype.scalarRange
+  let dimension ← match e.term with
+    | .attribute_ _ _ [arg] =>
+      let some n := staticValue ctx.kernel.design.program.behavior.library arg >>= rank?
+        | errorAt arg.origin .invalidCore "array dimension must be static"
+      pure (n.toNat - 1)
+    | _ => pure 0
+  let some bounds := subtype.indices[dimension]?.orElse fun _ => subtype.scalarRange
     | errorAt e.origin .unsupported "object bounds are unavailable"
   match name with
   | "left" => return bounds.left
@@ -280,15 +286,34 @@ private def scalarImage (library : Library) (type : TypeId) (value : Value) (ori
     | _, _ => errorAt origin .unsupported "unsupported scalar IMAGE argument"
   return .array (text.toList.map fun ch => .enumeration ch.toNat)
 
-/-- Resolve bounds for a vector read from a local frame or an elaborated
-constant. A signal must use its live slots even if its bounds are static. -/
-private def valueBounds? (ctx : Context) (base : Expr) : Option Concurrent.SubtypeInstance := do
-  let id ← denotedObject base
-  if let some localType := ctx.objects.lookup id then return localType
+/-- The runtime value of a matrix stores elements in a flat list. Recover
+the lengths separately for operations that distinguish equal-size shapes.
+An open result without a concrete shape cannot be compared safely. -/
+private def arrayLengths (ctx : Context) (e : Expr) : Result (List Nat) := do
   let design := ctx.kernel.design
-  let .object obj ← design.program.behavior.library.bindings[id.index]?.join | none
-  guard ([ObjectClass.constant, .generic_].contains obj.class_)
-  (Concurrent.inferExpressionSubtype design ctx.owner base).toOption
+  let some subtype := (valueBounds? ctx e).orElse fun _ =>
+      (Concurrent.inferExpressionSubtype design ctx.owner e).toOption
+    | errorAt e.origin .unsupported "array expression has no known dimensions"
+  let .array dimensions _ := design.program.behavior.library.types[e.type.index]!.shape
+    | errorAt e.origin .invalidCore "expected an array type"
+  let some lengths := subtype.indices.mapM Concurrent.Bounds.length
+    | errorAt e.origin .invalidCore "array has non-discrete bounds"
+  unless lengths.length == dimensions.length do
+    errorAt e.origin .unsupported "array expression has unconstrained dimensions"
+  return lengths
+
+/-- Predefined matrix equality pairs elements by position in each
+dimension. Two null arrays of the same type are equal even if different
+dimensions make them null (§§5.3.2 and 9.2.3). -/
+private def matrixEquality (ctx : Context) (op : String) (left right : Expr)
+    (a b : ReadValue) : Result ReadValue := do
+  let ls ← arrayLengths ctx left
+  let rs ← arrayLengths ctx right
+  let comparable := ls == rs || (ls.contains 0 && rs.contains 0)
+  return fun snapshot locals => do
+    let x ← a snapshot locals
+    let y ← b snapshot locals
+    return boolValue ((comparable && x == y) == (op == "="))
 
 /-- Bind signal references to live object slots. Only immutable references may
 use the elaboration evaluator's initial values. -/
@@ -299,9 +324,9 @@ private def expression (ctx : Context) :
     let design := ctx.kernel.design
     let owner := ctx.owner
     let library := design.program.behavior.library
-    unless scalar library e.type || Builtin.logicArray e.type ||
-        e.type == Builtin.bitVector || e.type == Builtin.string || isLine library e.type do
-      errorAt e.origin .unsupported "expected a scalar or vector expression"
+    let arrayType := library.types[e.type.index]?.any fun t => t.shape matches .array ..
+    unless scalar library e.type || arrayType || isLine library e.type do
+      errorAt e.origin .unsupported "expected a scalar or array expression"
     match e.term with
     | .literal value => return fun _ _ => pure value
     | .reference id =>
@@ -325,27 +350,14 @@ private def expression (ctx : Context) :
         let value ← load snapshot locals
         if value == .null_ then errorAt e.origin .typeMismatch "dereference of a null LINE"
         return value
-    | .index base [index] =>
-      if let some subtype := valueBounds? ctx base then
-        let [bounds] := subtype.indices | errorAt base.origin .unsupported "expected a constrained vector"
-        let vector ← expression ctx fuel base
-        let atIndex ← expression ctx fuel index
-        return fun snapshot locals => do
-          let .array items ← vector snapshot locals
-            | errorAt base.origin .typeMismatch "expected a vector"
-          let i ← offset bounds (← atIndex snapshot locals) index.origin
-          let some value := items[i]? | errorAt index.origin .typeMismatch "invalid array index"
-          return value
-      readSignal ctx e
-    | .slice base range =>
-      if let some subtype := valueBounds? ctx base then
-        let (start, length) ← sliceSpan ctx subtype range e.origin
-        let vector ← expression ctx fuel base
-        return fun snapshot locals => do
-          let .array items ← vector snapshot locals
-            | errorAt base.origin .typeMismatch "expected a vector"
-          return .array ((items.drop start).take length)
-      readSignal ctx e
+    | .index base _ | .slice base _ =>
+      let some subtype := valueBounds? ctx base | return ← readSignal ctx e
+      let load ← expression ctx fuel base
+      let select ← arrayStep (fun c => expression c fuel) ctx subtype e
+      return fun snapshot locals => do
+        let array ← load snapshot locals
+        let step ← select snapshot locals
+        liftM <| step.select array e.origin
     | .attribute_ (.subtype _) "image" [arg] =>
       let read ← expression ctx fuel arg
       return fun snapshot locals => do
@@ -418,10 +430,15 @@ private def expression (ctx : Context) :
         return edgeTest slot arg.type (op == "rising_edge") e.origin
       let args ← arguments.mapM (expression ctx fuel)
       let domain := operationDomain arguments e.type
+      if op == "=" || op == "/=" then
+        if let .array (_ :: _ :: _) _ := library.types[domain.index]!.shape then
+          let [left, right] := arguments | errorAt e.origin .invalidCore "expected two operands"
+          let [a, b] := args | errorAt e.origin .invalidCore "expected two readers"
+          return ← matrixEquality ctx op left right a b
       let mut bounds := none
       if ["find_leftmost", "find_rightmost"].contains op then
         if let some arg := arguments.head? then
-          let actual := ((denotedObject arg).bind (ctx.objects.lookup ·)).orElse fun _ =>
+          let actual := (valueBounds? ctx arg).orElse fun _ =>
             (Concurrent.inferExpressionSubtype design owner arg).toOption
           if let some range := actual.bind (·.indices.head?) then
             if let some left := rank? range.left then
@@ -438,8 +455,15 @@ private def expression (ctx : Context) :
     | .checkSubtype sid inner | .qualify sid inner =>
       let read ← expression ctx fuel inner
       let subtype ← Concurrent.specialize design owner sid
+      -- A flat value alone cannot distinguish a 2×3 matrix from a 3×2
+      -- matrix. Keep the source dimensions until the assignment runs.
+      let checkShape ← if subtype.indices.length > 1 then do
+          let lengths ← arrayLengths ctx inner
+          pure (subtype.indices.mapM Concurrent.Bounds.length == some lengths)
+        else pure true
       return fun values locals => do
         let value ← read values locals
+        unless checkShape do errorAt e.origin .typeMismatch "array dimensions do not match target lengths"
         checkValue ctx subtype e.origin value
         return value
     | _ => errorAt e.origin .unsupported "unsupported simulation expression"

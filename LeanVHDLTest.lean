@@ -17,6 +17,7 @@ import LeanVHDLTest.Differential.Upstream.Inventory
 import LeanVHDLTest.Differential.Upstream.Vests
 import LeanVHDLTest.Differential.Vcd
 import LeanVHDLTest.Examples.LeanFiles.Arithmetic.MultiplyAccumulate
+import LeanVHDLTest.Examples.LeanFiles.Arrays.Scratchpad
 import LeanVHDLTest.Examples.LeanFiles.Clock
 import LeanVHDLTest.Examples.LeanFiles.Contention
 import LeanVHDLTest.Examples.LeanFiles.Delay.Cancellation
@@ -52,6 +53,7 @@ import LeanVHDLTest.ResolvedCore.Fixtures
 import LeanVHDLTest.ResolvedCore.Names
 import LeanVHDLTest.ResolvedCore.Scalar
 import LeanVHDLTest.ResolvedCore.Semantic
+import LeanVHDLTest.Simulation.Arrays
 import LeanVHDLTest.Simulation.Clocked
 import LeanVHDLTest.Simulation.CommandLine
 import LeanVHDLTest.Simulation.Comparison

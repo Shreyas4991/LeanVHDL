@@ -36,6 +36,7 @@ import LeanVHDL.ResolvedCore.SourceView
 import LeanVHDL.ResolvedCore.Units
 import LeanVHDL.ResolvedCore.Validate
 import LeanVHDL.Simulation
+import LeanVHDL.Simulation.Arrays
 import LeanVHDL.Simulation.Basic
 import LeanVHDL.Simulation.Bindings
 import LeanVHDL.Simulation.Execute

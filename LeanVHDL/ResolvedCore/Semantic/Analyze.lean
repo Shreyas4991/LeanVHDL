@@ -94,6 +94,11 @@ private def arraySubtypeForLength (type : TypeId) (context : SubtypeId) (length 
       | .enumeration _ => pure ({type := indexSubtype.base, term := .literal (.enumeration 0), staticness := .local, origin := origin}, Direction.to)
       | _ => fail origin .unsupported "array literal needs a known index left bound"
   let some leftValue := staticValue (← lib) left >>= rank? | fail origin .unsupported "array literal bound inference awaits elaboration of its index subtype"
+  -- An unconstrained INTEGER index can inherit a universal bound from
+  -- STANDARD. Both inferred bounds must use the same nominal index type.
+  let left := if left.type == Builtin.universalInteger then
+      numberExpr indexSubtype.base (Rat.ofInt leftValue) left.origin
+    else left
   let rightValue := if direction == .to then leftValue + length - 1 else leftValue - length + 1
   let right ← match ← shape indexSubtype.base with
     | .enumeration literals =>
@@ -727,7 +732,7 @@ private partial def resolveImplicit (implicitOp : Units.ImplicitOperator) : Anal
   let isInteger := integral (← lib) type
   let isNumeric := numeric (← lib) type
   let isPhysical := match kind with | .physical _ => true | _ => false
-  let arrayElement := match kind with | .array _ element => some element | _ => none
+  let arrayElement := match kind with | .array [_] element => some element | _ => none
   let boolean ← first Builtin.boolean
   let integer ← first Builtin.integer
   let real ← first Builtin.real
@@ -768,7 +773,6 @@ private partial def resolveImplicit (implicitOp : Units.ImplicitOperator) : Anal
   | .ratio => enabled := isPhysical; result ← first Builtin.universalInteger
   | .elementLeft | .elementRight | .elementPair =>
     if let some element := arrayElement then
-      enabled := match kind with | .array indices _ => indices.length == 1 | _ => false
       args := if implicitOp.layout == .elementLeft then [element, owner]
         else if implicitOp.layout == .elementRight then [owner, element] else [element, element]
     else enabled := false
