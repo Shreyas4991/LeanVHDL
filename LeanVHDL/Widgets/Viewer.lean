@@ -241,7 +241,7 @@ function Messages({messages, time, jump, reveal}) {
       })))
 }
 
-function Viewer({rows, ticks, expanded, status, units, autoUnit, unit, messages}) {
+function Viewer({rows, ticks, expanded, status, units, autoUnit, unit, messages, exitSite}) {
   const editor = React.useContext(EditorContext)
   const [error, setError] = React.useState('')
   const [choice, setChoice] = React.useState(unit)
@@ -456,7 +456,12 @@ function Viewer({rows, ticks, expanded, status, units, autoUnit, unit, messages}
     h('div', {style: {...flex, flexWrap: 'wrap', padding: '6px 8px', opacity: 0.85}},
       h('span', null, isDeltaView ? 'Update order' : 'Physical time'),
       h('span', {style: {marginLeft: 'auto'}},
-        status + ' · ' + time(groups[groups.length - 1].fs))))
+        status + ' · ' + time(groups[groups.length - 1].fs),
+        exitSite && h(React.Fragment, null, ' Δ' + exitSite.delta + ' · ' + exitSite.path + ' · ',
+          exitSite.location && editor
+            ? h('button', {type: 'button', title: 'Reveal STD.ENV call',
+                style: {...plain, color: accent}, onClick: () => reveal(exitSite)}, exitSite.site)
+            : exitSite.site))))
 }
 
 // Discard UI state tied to the previous design when Lean replaces the trace.

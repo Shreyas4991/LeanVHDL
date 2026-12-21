@@ -158,14 +158,32 @@ def evalOperation (library : Library) (operator : String) (domain result : TypeI
   | "&", [a,b] => return .array [a,b]
   | _, _ => none
 
-/-- Only the explicitly supplied STD.ENV termination procedures are trusted
-external procedure effects; user declarations cannot acquire this status. -/
-def environmentProcedure (library : Library) (id : DeclId) : Bool := Id.run do
-  let some d := library.names.declarations[id.index]? | return false
-  if d.kind != .procedure || !["id:finish","id:stop"].contains d.name.key then return false
-  return library.index.externalPackages.any fun pkg =>
-    (library.names.declarations[pkg.index]?).any fun p => p.name.key == "id:env" && p.memberScope == some d.scope &&
-      library.index.libraries.any (fun l => l.name.key == "std" && l.scope == p.scope)
+/-- The two execution-control procedures supplied by STD.ENV. -/
+inductive EnvironmentProcedure where
+  /-- Request a simulator stop, optionally carrying an integer status. -/
+  | stop
+  /-- Request completion of the simulation, optionally carrying an integer status. -/
+  | finish
+  deriving Repr, BEq
+
+/-- Identify the built-in declaration by its package and library scope.
+Procedures declared in a user library keep their ordinary VHDL bodies. -/
+def environmentProcedure? (library : Library) (id : DeclId) : Option EnvironmentProcedure := do
+  let d ← library.names.declarations[id.index]?
+  guard (d.kind == .procedure)
+  let action ← match d.name.key with
+    | "id:finish" => some EnvironmentProcedure.finish
+    | "id:stop" => some EnvironmentProcedure.stop
+    | _ => none
+  guard <| library.index.externalPackages.any fun pkg =>
+    (library.names.declarations[pkg.index]?).any fun p =>
+      p.name.key == "id:env" && p.memberScope == some d.scope &&
+        library.index.libraries.any (fun l => l.name.key == "std" && l.scope == p.scope)
+  return action
+
+/-- Whether this call has a built-in effect and needs no VHDL procedure body. -/
+def environmentProcedure (library : Library) (id : DeclId) : Bool :=
+  (environmentProcedure? library id).isSome
 
 def primitiveSignature (library : Library) (op : String) (args : List TypeId) (result : TypeId) : Bool :=
   let same := args.all (· == result)

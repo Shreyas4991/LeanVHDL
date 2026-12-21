@@ -27,9 +27,9 @@ open ResolvedCore hiding Value
 open ResolvedCore.Semantic
 
 /-- The earliest transaction or timeout that can still run. Equal times form
-a single batch. A severity stop leaves the trace at its triggering instant. -/
+a single batch. An interrupted run stays at its last instant. -/
 def State.nextTime? (state : State) : Option Nat := Id.run do
-  if state.trace.completion == .severityLimit then return none
+  if state.trace.completion.interrupted then return none
   let mut next : Option Nat := none
   for pending in [state.pending, state.timers] do
     for (_, queue) in pending do
@@ -40,9 +40,9 @@ def State.nextTime? (state : State) : Option Nat := Id.run do
       next := some (min time (next.getD time))
   return next
 
-/-- True for natural settlement. A severity stop can leave future work queued. -/
+/-- True for natural settlement. An interruption can leave future work queued. -/
 def State.quiescent (state : State) : Bool :=
-  state.trace.completion != .severityLimit && state.nextTime?.isNone
+  !state.trace.completion.interrupted && state.nextTime?.isNone
 
 /-- Test the wait at the instant of resumption. A postponed process can
 execute several deltas later, after its condition has become false again. -/
@@ -73,7 +73,7 @@ private def dispatch (process : ProcessState) (snapshot : Snapshot) (pending : P
   return ({suspended with ready := false}, updates)
 
 /-- Preserve messages even when a condition is false or a nested function
-hits the severity limit. A stopped state cannot dispatch another process. -/
+interrupts execution. A stopped state cannot dispatch another process. -/
 private def runPhase (state : State) (snapshot : Snapshot) (initial postponed : Bool) :
     Result State := do
   let mut processes := state.processes
@@ -89,25 +89,26 @@ private def runPhase (state : State) (snapshot : Snapshot) (initial postponed : 
       stopSeverity := state.kernel.stopSeverity }
     let (result, log) ← (dispatch process snapshot pending initial postponed).run.run activation
     messages := messages ++ log.messages
-    let .ok (suspended, updates) := result
-      | return {state with
-          processes, pending, trace := {state.trace with messages, completion := .severityLimit}}
-    processes := processes.set! i suspended
-    pending := updates
+    match result with
+    | .error completion =>
+      return {state with processes, pending, trace := {state.trace with messages, completion}}
+    | .ok (suspended, updates) =>
+      processes := processes.set! i suspended
+      pending := updates
   return {state with processes, pending, trace := {state.trace with messages}}
 
-/-- Every eligible process reads the same snapshot. A severity stop ends
+/-- Every eligible process reads the same snapshot. An interruption ends
 the current phase immediately, including during initialization. -/
 private def activate (state : State) (initial := false) : Result State := do
   let now : Instant := {timeFs := state.trace.timeFs, delta := state.trace.lastDelta}
   let snapshot : Snapshot := {now, history := state.history, drivers := state.drivers}
   let ordinary ← runPhase state snapshot initial false
-  if ordinary.trace.completion == .severityLimit then return ordinary
+  if ordinary.trace.completion.interrupted then return ordinary
   let result ← if (initial || ordinary.nextTime? != some now.timeFs) &&
       ordinary.processes.any (·.ready) then
     runPhase ordinary snapshot initial true
   else pure ordinary
-  if result.trace.completion == .severityLimit then return result
+  if result.trace.completion.interrupted then return result
   let completion := if result.quiescent then Completion.quiescent else .active
   return {result with trace := {result.trace with completion}}
 

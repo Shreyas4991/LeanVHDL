@@ -18,6 +18,7 @@ import LeanVHDLTest.Simulation.Messages
 import LeanVHDLTest.Simulation.Scalar
 import LeanVHDLTest.Simulation.Scheduling
 import LeanVHDLTest.Simulation.Sequential
+import LeanVHDLTest.Simulation.Termination
 import LeanVHDLTest.Simulation.Time
 import LeanVHDLTest.Simulation.Viewer
 import LeanVHDLTest.Standard.Index
@@ -46,6 +47,7 @@ def run : IO Unit := do
   ClockedTests.run
   DelayTests.run
   MessageTests.run
+  TerminationTests.run
   SchedulingTests.run
   ComparisonTests.run
   SequentialTests.run

@@ -37,8 +37,8 @@ private def exhausted (state : State) (next : Nat) (code : ErrorCode) (message :
     | errorAt {} .invalidCore "scheduled work has no driver or process"
   errorAt process.origin code message
 
-/-- Run to quiescence, a severity stop or the inclusive physical time limit.
-A triggering message ends the run immediately and remains in the trace.
+/-- Run until quiescence, an explicit STD.ENV call, a severity stop or the time limit.
+An interruption ends the run immediately and preserves the trace through the call.
 Otherwise all deltas at the requested time complete. Exceeding the total
 step or per-time delta budget produces a diagnostic. -/
 def run (checked : Concurrent.CheckedDesign) (limits : Limits := {}) : Result Trace := do

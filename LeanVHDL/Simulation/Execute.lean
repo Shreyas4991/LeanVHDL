@@ -79,7 +79,7 @@ private def emit (snapshot : Snapshot) (locals : Locals)
     process := state.process, path := state.path }
   set {state with messages := state.messages.push entry}
   if state.stopSeverity.any (fun cutoff => compare severity cutoff != .lt) then
-    throw severity
+    throw Completion.severityLimit
 
 /-- Run a process or function until it suspends, returns or exceeds its budget.
 A function has no enclosing process loop, so falling off its end is an error. -/
@@ -100,6 +100,19 @@ private def execute (process : ProcessState) (snapshot : Snapshot) (scheduled : 
     modify fun state => {state with remaining := remaining - 1}
     rest := tail
     match inst with
+    | .terminate action argument origin =>
+      let status ← argument.mapM fun read => do
+        let .number n ← read snapshot locals
+          | errorAt origin .typeMismatch "STD.ENV status must be an integer"
+        unless n.den == 1 do errorAt origin .typeMismatch "nonintegral STD.ENV status"
+        return n.num
+      let activation ← get
+      let request : ExitRequest := {
+        status, instant := snapshot.now, process := activation.process
+        path := activation.path, origin }
+      match action with
+      | .stop => throw (Completion.stopped request)
+      | .finish => throw (Completion.finished request)
     | .emit condition message severity origin =>
       emit snapshot locals condition message severity origin
     | .assign schedule =>

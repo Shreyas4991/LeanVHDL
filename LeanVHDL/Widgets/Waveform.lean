@@ -81,20 +81,41 @@ structure Notice where
   location : Option Lean.Lsp.Location
   deriving Lean.ToJson, Lean.FromJson
 
-/-- Format a message using the document of its statement, which may belong
-to a package imported by the design that owns the process. -/
-private def notice (m : Simulation.Message) (unit : TimeUnit)
-    (documents : Array (Option SourceDocument)) : Notice :=
+/-- Resolve a statement site in its own design unit, including package bodies. -/
+private def statementSite (origin : ResolvedCore.Origin)
+    (documents : Array (Option SourceDocument)) : String × Option Lean.Lsp.Location :=
   let location := do
-    let doc ← documents[m.origin.source]?.join
-    doc.spanLocation? (← m.origin.span)
+    let doc ← documents[origin.source]?.join
+    doc.spanLocation? (← origin.span)
   let site := match location with
     | some loc =>
       let file := (System.Uri.fileUriToPath? loc.uri).bind (·.fileName)
       s!"{file.getD loc.uri}:{loc.range.start.line + 1}:{loc.range.start.character + 1}"
     | none =>
-      let offset := m.origin.span.map (fun span => s!", byte {span.start}")
-      s!"source {m.origin.source}{offset.getD ""}"
+      let offset := origin.span.map (fun span => s!", byte {span.start}")
+      s!"source {origin.source}{offset.getD ""}"
+  (site, location)
+
+/-- Details for the final STD.ENV call. The time is kept separate from the
+message list because termination is independent of the severity policy. -/
+structure ExitSite where
+  /-- Execution time in the original terminal display unit. -/
+  time : String
+  /-- Delta at which the procedure executed. -/
+  delta : Nat
+  /-- Full process path. -/
+  path : String
+  /-- Source position for text and link labels. -/
+  site : String
+  /-- Editor target of the procedure call when source metadata is available. -/
+  location : Option Lean.Lsp.Location
+  deriving Lean.ToJson, Lean.FromJson
+
+/-- Format a message using the document of its statement, which may belong
+to a package imported by the design that owns the process. -/
+private def notice (m : Simulation.Message) (unit : TimeUnit)
+    (documents : Array (Option SourceDocument)) : Notice :=
+  let (site, location) := statementSite m.origin documents
   { timeFs := toString m.instant.timeFs, time := m.instant.time.format unit
     delta := m.instant.delta, kind := toString m.kind, severity := toString m.severity
     path := m.path, text := m.text, site, location }
@@ -114,8 +135,10 @@ structure Waveform where
   unit : String
   /-- Axis description shared by the widget and terminal. -/
   axis : String
-  /-- Whether the simulation settled or reached a requested time. -/
+  /-- Reason for completion, including the optional STD.ENV status. -/
   status : String
+  /-- Call site when STOP or FINISH ended the run. -/
+  exitSite : Option ExitSite := none
   /-- Selected signals in elaboration order. -/
   rows : Array Row
   /-- All simulation messages, including those from processes without any signal rows. -/
@@ -149,11 +172,15 @@ def Waveform.ofTrace (result : Trace) (name : Option String := none)
   let display := unit.getD automatic
   let axis := if !expanded then "Time" else if result.timeFs == 0 then s!"0 {display}"
     else "Time · Δ"
+  let call (name : String) (request : ExitRequest) :=
+    "std.env." ++ name ++ (request.status.map (fun n => s!"({n})")).getD ""
   let status := match result.completion with
     | .active => "Active"
     | .quiescent => "Quiescent"
     | .timeLimit => "Time limit"
     | .severityLimit => "Stopped on severity"
+    | .stopped request => call "stop" request
+    | .finished request => call "finish" request
   let mut ticks : Array Tick := #[]
   let mut positions : Std.HashMap (Nat × Nat) Nat := {}
   for instant in result.instants do
@@ -170,6 +197,10 @@ def Waveform.ofTrace (result : Trace) (name : Option String := none)
         | throw s!"unknown or ambiguous signal '{path}', use a full instance path"
       pure #[signal]
   let documents := imports.push doc
+  let exitSite := result.completion.exitRequest?.map fun request =>
+    let (site, location) := statementSite request.origin documents
+    { time := request.instant.time.format display, delta := request.instant.delta
+      path := request.path, site, location : ExitSite }
   let mut indices : Std.TreeMap Nat Nat := {}
   let mut rows : Array Row := #[]
   for signal in signals do
@@ -196,7 +227,7 @@ def Waveform.ofTrace (result : Trace) (name : Option String := none)
       rows := rows.modify i fun row =>
         {row with binary := row.samples.all (fun s => s.value == "0" || s.value == "1")}
   return {
-    ticks, expanded, axis, status, rows
+    ticks, expanded, axis, status, exitSite, rows
     messages := result.messages.map (notice · display documents)
     autoUnit := automatic.symbol
     unit := (unit.map TimeUnit.symbol).getD "auto" }
@@ -227,10 +258,13 @@ private def Waveform.table (wave : Waveform) : String := Id.run do
 /-- Print each message with its exact delta even when the signal table
 shows only settled values. A severity stop leaves the partial table visible. -/
 def Waveform.toText (wave : Waveform) : String := Id.run do
-  if wave.messages.isEmpty then return wave.table
+  if wave.messages.isEmpty && wave.exitSite.isNone then return wave.table
   let lines := wave.messages.toList.map fun m =>
     s!"{m.time} Δ{m.delta}  [{m.severity}] {m.path}  {m.kind}: {m.text}  ({m.site})"
-  return String.intercalate "\n" (wave.table :: lines ++ [wave.status])
+  let ending := match wave.exitSite with
+    | none => wave.status
+    | some e => s!"{e.time} Δ{e.delta}  {e.path}  {wave.status}  ({e.site})"
+  return String.intercalate "\n" (wave.table :: lines ++ [ending])
 
 /-- Interactive signal plots with a shared viewport, two cursors and a hierarchy browser. -/
 @[widget_module]
@@ -306,6 +340,8 @@ Zero-time designs display delta cycles by default.
 Reports and failed assertions appear below the signals. Simulation stops at
 `failure` by default. Use `(stopSeverity := some .error)` to stop on errors
 or `(stopSeverity := none)` to keep recording through every severity.
+`std.env.stop` and `std.env.finish` end the run independently of this setting.
+The footer shows the call and its optional status.
 
 Click the plot to position cursor A. Shift-click to measure an interval with
 cursor B. Use Expand Δ at a cursor to inspect the updates at that time. The

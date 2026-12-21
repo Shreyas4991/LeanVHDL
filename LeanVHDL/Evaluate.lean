@@ -43,7 +43,9 @@ def evaluate (source : CST.Tree) (input : String) (top : Option String := none) 
   let checked ← CircuitIR.Netlist.compileSources [{name := entity, tree := source}] {entity}
   checked.program.evalBits input
 
-/-- Simulate an embedded testbench until quiescence or a physical time limit.
+/-- Simulate an embedded testbench until quiescence, interruption or a physical time limit.
+`result.completion` distinguishes `std.env.stop` and `std.env.finish`. Both
+return to Lean with the final trace and the optional VHDL integer status.
 Omit the top for a single entity. For a clock, use
 `trace source (limits := .untilTime (.of 100 .ns))` to include all updates
 through 100 ns. Supply other quoted designs in dependency order with

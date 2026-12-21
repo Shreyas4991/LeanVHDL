@@ -16,6 +16,8 @@ circuits, clocked processes, hierarchical designs, shared `std_logic` buses,
 transport and inertial delays, signal attributes and postponed processes.
 Testbenches can use persistent process variables, `case` statements,
 procedures, nonrecursive pure functions, `assert` and `report`.
+Use `std.env.stop` or `std.env.finish` to end a run and inspect the
+final waveform and optional integer status in Lean.
 See the [implementation notes](ImplementationNotes.md#timed-simulation)
 for current limits.
 
@@ -130,6 +132,8 @@ Browse the [Lean examples](LeanVHDLTest/Examples/LeanFiles) and
 | Example | What to look for |
 | --- | --- |
 | [Self-checking AND gate](LeanVHDLTest/Examples/LeanFiles/Verification/AndGate.lean) | Check the output at 5 ns and 10 ns and read the reports below the waveform. |
+| [Clocked testbench](LeanVHDLTest/Examples/LeanFiles/Verification/Finish.lean) | Finish after checking three rising edges of a free-running clock. |
+| [Response timeout](LeanVHDLTest/Examples/LeanFiles/Verification/Stop.lean) | Stop inside a procedure at 3 ns and inspect the returned status. |
 | [Early sampling](LeanVHDLTest/Examples/LeanFiles/Verification/Sampling.lean) | Click the warning time to inspect the failed assertion, then advance one delta to see the corrected value. |
 | [Delta chain](LeanVHDLTest/Examples/LeanFiles/DeltaChain.lean) | Follow a change through three signals without advancing physical time. |
 | [Register](LeanVHDLTest/Examples/LeanFiles/Register.lean) | See which input values the register captures on rising clock edges. |

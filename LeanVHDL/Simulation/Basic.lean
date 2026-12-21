@@ -125,6 +125,21 @@ structure Message where
   origin : Origin
   deriving Repr, BEq, Inhabited
 
+/-- An explicit request to end a simulation run. The caller and the site
+of the STD.ENV call may belong to different design units. -/
+structure ExitRequest where
+  /-- The VHDL INTEGER argument. An omitted status is distinct from explicit zero. -/
+  status : Option Int
+  /-- Time and delta of the call, including calls made during initialization. -/
+  instant : Instant
+  /-- Identity of the currently executing process. -/
+  process : ProcessId
+  /-- Instance-qualified process or concurrent statement name. -/
+  path : String
+  /-- Location of the call in the source design. -/
+  origin : Origin
+  deriving Repr, BEq, Inhabited
+
 /-- Reason that the trace currently ends at its last instant. -/
 inductive Completion where
   /-- Stepping can continue from the current state. -/
@@ -135,7 +150,21 @@ inductive Completion where
   | timeLimit
   /-- A message reached the configured severity threshold. The trace includes it. -/
   | severityLimit
+  /-- STD.ENV.STOP returned control to the Lean caller. -/
+  | stopped (request : ExitRequest)
+  /-- STD.ENV.FINISH completed the run. -/
+  | finished (request : ExitRequest)
   deriving Repr, BEq, Inhabited
+
+/-- An interrupted activation must never run another statement, process or delta. -/
+def Completion.interrupted : Completion → Bool
+  | .severityLimit | .stopped _ | .finished _ => true
+  | .active | .quiescent | .timeLimit => false
+
+/-- Inspect an explicit call independently of which procedure was selected. -/
+def Completion.exitRequest? : Completion → Option ExitRequest
+  | .stopped request | .finished request => some request
+  | _ => none
 
 /-- A change of effective value. A transaction that rewrites the current value
 does not produce an event. -/
@@ -290,9 +319,9 @@ structure Activation where
   /-- Messages produced by this activation, including nested function calls. -/
   messages : Array Message := #[]
 
-/-- Severity stops unwind expression evaluation while preserving the message
+/-- Immediate completion unwinds nested calls while preserving the message
 log. Simulator errors still propagate through the outer `Result`. -/
-abbrev Runtime := ExceptT Severity (StateT Activation Result)
+abbrev Runtime := ExceptT Completion (StateT Activation Result)
 
 /-- An expression bound to its elaborated instance and lexical scope. -/
 abbrev ReadValue := Snapshot → Locals → Runtime Value
@@ -309,6 +338,8 @@ abbrev EnterFrame := Snapshot → Locals → Runtime (Locals × List CopyBack)
 /-- Process instructions retain the rest of each loop and call across waits.
 An assignment evaluates against a shared signal snapshot and the current frame. -/
 inductive Instruction where
+  /-- Evaluate the optional integer argument at the call site and end this run. -/
+  | terminate (action : EnvironmentProcedure) (status : Option ReadValue) (origin : Origin)
   /-- A report, or an assertion with a condition. Evaluate the optional
   message and severity only if the assertion fails. -/
   | emit (condition message severity : Option ReadValue) (origin : Origin)

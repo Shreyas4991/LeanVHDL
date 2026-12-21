@@ -18,7 +18,7 @@ procedure can temporarily have a different value for a formal associated
 with that variable. The [worked example](#two-workers-one-process-body)
 lets you inspect all four values while two calls are suspended.
 
-This document describes the code through checkpoint 8a. For installation
+This document describes the code through checkpoint 8b. For installation
 and examples see the [README](README.md). For commands, resource limits
 and test procedures see [Implementation notes](ImplementationNotes.md).
 For decisions where a simulator disagrees with a language rule see
@@ -662,6 +662,35 @@ See [assertions and reports](ImplementationNotes.md#assertions-and-reports)
 for the default policy and [message regressions](LeanVHDLTest/Simulation/Messages.lean)
 for the checks on nested calls, source paths and immediate stops.
 
+### Explicit simulation control
+
+The [standard declarations](LeanVHDL/Standard/Declarations.lean) provide
+two overloads each for STOP and FINISH. Procedure resolution handles the
+argument list, including a named `status` actual. After resolution,
+[`environmentProcedure?`](LeanVHDL/Standard/Operations.lean) checks that the
+procedure belongs to the external ENV package in STD. A local `stop`
+procedure with the same spelling still uses its VHDL body.
+
+The [compiler](LeanVHDL/Simulation/Process.lean) lowers a recognized call
+to `Instruction.terminate`. No frame or foreign body is needed. The compiler
+inserts a subtype check for the INTEGER formal and includes reads of the
+argument in `process(all)` sensitivity. At execution the optional expression
+is evaluated once in the current frame. The simulator records the result,
+instant, process identity, path and origin in an `ExitRequest`.
+
+The same control transfer that preserves the log on a severity stop carries
+`.stopped request` or `.finished request` out of a nested procedure. The
+scheduler keeps earlier messages and the current batch of committed signal
+updates. It skips the caller's remaining instructions, later processes,
+and future updates. This also applies during initialization and postponed
+execution. `State.nextTime?` returns `none` for an interrupted state and
+`State.quiescent` stays false, since pending work may remain.
+
+The [termination suite](LeanVHDLTest/Simulation/Termination.lean) runs both
+procedures, rejects an out-of-range status and starts a fresh simulation in
+the same Lean process. The optional GHDL executable runs separately from
+all of these steps.
+
 ## Signal updates and scheduling
 
 ### Build the projected waveform
@@ -734,8 +763,8 @@ Each call to `step` then performs the following operations in order.
    that would force another immediate delta gives `postponedDelta`.
 
 [`Simulation.run`](LeanVHDL/Simulation.lean) repeats this cycle until the
-design is quiescent, a message stops execution or the next event would
-exceed `untilFs`. Unless stopped by severity, it completes all deltas
+design is quiescent, execution is interrupted or the next event would
+exceed `untilFs`. Unless interrupted, it completes all deltas
 at the requested time. If the bound falls between updates,
 the trace includes an observation at the bound. Quiescence can finish a
 run earlier.

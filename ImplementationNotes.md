@@ -91,8 +91,9 @@ Errors go to standard error and return a nonzero exit status.
 
 [`LeanVHDL.trace`](LeanVHDL/Evaluate.lean) passes the design to
 [`Simulation.runFiles`](LeanVHDL/Simulation.lean). The simulator initializes
-the elaborated hierarchy and steps until the design settles, a message
-reaches the configured severity or the requested time window ends.
+the elaborated hierarchy and steps until the design settles, STD.ENV
+ends the run, a message reaches the configured severity or the requested
+time window ends.
 The Infoview and headless tests consume the same trace.
 
 To use a device defined in another Lean module, import that module and pass
@@ -186,6 +187,42 @@ Click a message time to move cursor A to that delta. Click a source location
 to reveal the statement. The warning at 2 ns Δ0 links to the package body.
 The note at Δ1 links to the caller. The terminal table preserves both
 messages even when the signal columns show only settled values.
+
+### Explicit termination
+
+Both `std.env.stop` and `std.env.finish` return the trace to the Lean
+caller immediately. The optional argument is a signed VHDL `INTEGER`.
+An omitted argument gives `none`. An explicit zero gives `some 0`.
+The Infoview footer shows the selected procedure, status, time, delta
+and process path. Click the source position to reveal the call.
+
+```lean
+import LeanVHDLTest.Examples.LeanFiles.Verification.Finish
+
+open LeanVHDLTest.Examples.Verification.Finish
+
+#eval show IO Unit from do
+  let result ← IO.ofExcept (LeanVHDL.trace source)
+  let .finished request := result.completion
+    | throw (IO.userError s!"unexpected completion {repr result.completion}")
+  unless request.status == some 0 && !result.hasErrors do
+    throw (IO.userError "the clocked check failed")
+  IO.println s!"{request.path} finished at {request.instant.time.format .ns}"
+```
+
+In [Finish.lean](LeanVHDLTest/Examples/LeanFiles/Verification/Finish.lean)
+the checker waits a delta after each rising edge. At 25 ns Δ1 it sees the
+updated count of three and calls `finish(status => 0)`. The 30 ns falling
+edge remains unexecuted. In [Stop.lean](LeanVHDLTest/Examples/LeanFiles/Verification/Stop.lean)
+a timeout returns `.stopped` with status 7 before the response arrives.
+
+LeanVHDL treats both calls as terminal for the current run. It provides
+no interactive resume after STOP. A later `Simulation.step` returns the
+same state. A fresh `LeanVHDL.trace` starts independently. The status
+never becomes a host exit code inside the library. `Trace.hasErrors` still
+reflects the severity of recorded messages, independent of the status.
+Neither procedure depends on the severity cutoff. Setting
+`stopSeverity := none` leaves explicit termination enabled.
 
 ### Sequential execution
 
@@ -501,6 +538,7 @@ use the corresponding function.
 | [Scheduling](LeanVHDLTest/Simulation/Scheduling.lean) | `LeanVHDLTest.SchedulingTests.run` | Attribute timers, postponed execution and diagnostics |
 | [Comparison](LeanVHDLTest/Simulation/Comparison.lean) | `LeanVHDLTest.ComparisonTests.run` | Delta-only pulses, synthetic VCD data and timed comparison rules |
 | [Messages](LeanVHDLTest/Simulation/Messages.lean) | `LeanVHDLTest.MessageTests.run` | Assertions, reports, source locations, threshold stops and wait predicates |
+| [Termination](LeanVHDLTest/Simulation/Termination.lean) | `LeanVHDLTest.TerminationTests.run` | STD.ENV overloads, process isolation, pending events and final delta |
 | [Sequential](LeanVHDLTest/Simulation/Sequential.lean) | `LeanVHDLTest.SequentialTests.run` | Local state, case choices, functions, procedures, loops and copy-back |
 | [Viewer](LeanVHDLTest/Simulation/Viewer.lean) | `LeanVHDLTest.ViewerTests.run` | Cursors, hidden deltas, hierarchy and source locations |
 

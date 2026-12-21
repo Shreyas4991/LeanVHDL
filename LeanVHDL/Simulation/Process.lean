@@ -204,6 +204,17 @@ private def statements (read : CompileRead) (ctx : Context) :
       | .return_ value =>
         code := code.push (.return_ (← value.mapM (read ctx)))
       | .call id args =>
+        let library := ctx.kernel.design.program.behavior.library
+        if let some action := environmentProcedure? library id then
+          let status ← match args with
+            | [] => pure none
+            | [arg] =>
+              -- The built-in has no call frame to check its INTEGER formal.
+              let sid := library.types[Builtin.integer.index]!.firstSubtype
+              some <$> read ctx {arg with term := .checkSubtype sid arg}
+            | _ => errorAt stmt.origin .invalidCore "invalid STD.ENV argument count"
+          code := code.push (.terminate action status stmt.origin)
+          continue
         let sub ← subprogram read ctx id args stmt.origin
         let block ← statements read sub.context fuel sub.body.statements
         code := code.push (.call sub.enter block)
@@ -389,6 +400,9 @@ private def readSet (ctx : Context) : Nat → List Behavior.Statement → Compil
           | .forever => []
         ids := (← reads bounds) ++ (← readSet ctx fuel nested) ++ ids
       | .call id args =>
+        if environmentProcedure library id then
+          ids := (← reads args) ++ ids
+          continue
         let sub ← subprogram (fun c => expression c 1024) ctx id args stmt.origin
         let init := sub.initializers.flatMap (Concurrent.expressionSignals library 1024)
         ids := (← sensitivity sub.context init) ++

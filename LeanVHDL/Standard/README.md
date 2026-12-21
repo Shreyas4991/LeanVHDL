@@ -19,8 +19,9 @@ clients use the same type IDs, values and operators as the analyzer.
 | [Bootstrap](Bootstrap.lean) | Initial type and subtype tables, bindings, resolution functions and physical units |
 | [Operations](Operations.lean) | Predefined operations, vector logic, arithmetic, signature checks and STD.ENV procedure recognition |
 
-The general analyzer uses the same environment for every design. It recognizes
-the existing `std.env.stop` and `std.env.finish` signatures. `ieee.numeric_std`
+The general analyzer uses the same environment for every design. The timed
+simulator implements both overloads of `std.env.stop` and `std.env.finish`
+[in Lean](../../ImplementationNotes.md#explicit-termination). `ieee.numeric_std`
 remains an interface-only package. The port covers the existing subset of
 VHDL-2008.
 
