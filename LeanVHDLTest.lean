@@ -1,5 +1,6 @@
 import LeanVHDLTest.CircuitIR.Netlist
 import LeanVHDLTest.Differential.All
+import LeanVHDLTest.Differential.Audit
 import LeanVHDLTest.Differential.Behavior
 import LeanVHDLTest.Differential.Declarations
 import LeanVHDLTest.Differential.Ghdl
@@ -60,6 +61,7 @@ import LeanVHDLTest.Simulation.Termination
 import LeanVHDLTest.Simulation.Time
 import LeanVHDLTest.Simulation.Viewer
 import LeanVHDLTest.Standard.Bootstrap
+import LeanVHDLTest.Standard.Conformance
 import LeanVHDLTest.Standard.Index
 import LeanVHDLTest.Standard.Logic
 import LeanVHDLTest.Standard.Numeric

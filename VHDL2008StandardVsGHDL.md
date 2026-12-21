@@ -147,6 +147,85 @@ formatting and uses up to 17 significant digits for default REAL output.
 This is a simulator choice. Tests that require a fixed number of decimal
 places can supply `DIGITS` explicitly.
 
+## Boundary audit
+
+Run `lake exe ghdl_tests audit` to reproduce these results. The
+[native regressions](LeanVHDLTest/Standard/Conformance.lean) check the
+expected output without GHDL. The [comparison driver](LeanVHDLTest/Differential/Audit.lean)
+also runs controls and operand sweeps. On GHDL 6.0.0 the 41 designs
+produce 3,827 identical records, 28 different records and one bounds
+failure before `remWide` can write its result.
+Several rows can expose the same defect.
+
+### Timers and physical literals
+
+| Case | VHDL-2008 | GHDL 6.0.0 | LeanVHDL decision |
+| --- | --- | --- | --- |
+| `expiryChange` | In [§14.7.4][implicit] an event takes priority over the scheduled expiry of `stable`. Activity takes priority for `quiet`. | Both attributes become true at 4 ns despite the event. | ✓ Both stay false through 5 ns and become true at 6 ns. |
+| `expiryRepeat` | A transaction that repeats the current value is activity without an event. | Both become true at 4 ns. | ✓ Only `stable` becomes true at 4 ns. `quiet` becomes true at 6 ns. |
+| `literal` | [§5.2.4.1][physical] takes the floor of the unsigned coefficient times the primary-unit scale. Unary minus acts on that value. | `1.75 fs`, `-1.75 fs` and `0.0000009 ns` yield 2, −2 and 1 fs, consistent with nearest rounding. | ✓ Return 1, −1 and 0 fs. Both tools give zero for `0.25 fs`. A separate probe of `2#1.11# fs` reproduced the same 1 versus 2 fs difference. |
+
+The two timing designs drive a bit high at 2 ns. A second transaction at
+4 ns coincides with expiry of the two-nanosecond interval. Both tools see
+the same `active` and `event` flags. Moving that transaction to 3 or 5 ns
+makes the entire trace agree in both variants. This isolates the difference
+to the simultaneous expiry and update. The tests sample every nanosecond
+through 7 ns. They also show that a repeated assignment leaves `stable`
+unaffected.
+
+### TEXTIO input
+
+[§16.4][read] uses the string representations in [§5.7][representation].
+The fixtures print GOOD, the value on success and the remaining line.
+For an unsuccessful read we follow the recovery example in
+[§16.4][textio] and keep the original line. We do not compare the
+undefined OUT value. Whitespace-only input is a recovery choice because
+the text also requires skipping leading whitespace.
+
+| Case | GHDL 6.0.0 observation and cause | LeanVHDL decision |
+| --- | --- | --- |
+| `integerRead` on `1_003`, `10E2`, `2#101#`, `16#FF#` | The [INTEGER reader](LeanVHDL/Standard/VHDL2008/STD/TextIO.lean#L953) stops at the first nondecimal digit, leaving a suffix. | ✓ Read the full abstract literal without a point, giving 1003, 1000, 5 and 255. |
+| `integerRead` on `2E-3`, `11e+` and `-12__3` | The same decimal-only loop accepts 2, 11 and −12, leaving the rest. | ✓ Reject an integer exponent containing a minus, an incomplete exponent or successive underscores under [§15.5.2][decimal]. Keep the input on failure. |
+| `integerRead` on `-001` and `-00004` | The reader stores the sign in the running value. A first digit of zero loses the sign and the results are 1 and 4. | ✓ Preserve the sign separately and return −1 and −4. |
+| `integerRead` on a lone sign or two spaces | The end-of-line path accepts the sign as ±1 and clears the line even on whitespace-only failure. | ✓ Require a magnitude for INTEGER. Return false for all three and preserve the line for retry. |
+| `realRead` on `1_0.3`, `1.2_3`, `2#1.1#` | The decimal reader rejects the first and third inputs and stops at the underscore in the second. | ✓ Accept abstract literals with a point. The values are 10.3, 1.23 and 1.5. |
+| `bitRead` on `10_001` | The [BIT_VECTOR reader](LeanVHDL/Standard/VHDL2008/STD/TextIO.lean#L782) rejects the underscore. | ✓ Skip the separator and return `10001`. Both reject `1__0101`. |
+| `timeRead` on `0.01 ns` and `0.012 ns` | The [second pass](LeanVHDL/Standard/VHDL2008/STD/TextIO.lean#L1406) skips leading zeros without decreasing the fractional place value. Results are 0.1 and 0.12 ns. | ✓ Return 10 and 12 ps. |
+| `timeRead` on `10 hr` | The result wraps to −893488147419.103232 ns with GOOD true. | ✓ At 1 fs resolution the coefficient exceeds [TIME'HIGH](LeanVHDL/Standard/VHDL2008/STD/Standard.lean). Return false before conversion can overflow. |
+| `timeRead` on `10_000 fs`, `fs` and `-us` | The [TIME scanner](LeanVHDL/Standard/VHDL2008/STD/TextIO.lean#L1238) expects decimal digits and a unit separator. It rejects all three. | ✓ Allow digit separators and [implicit magnitude one][physical]. Return 10 ps, 1 fs and −1 µs. |
+| `timeRead` on `1 fsx` | The scanner accepts the known two-letter prefix `fs` and leaves `x`. | ✓ Check the complete unit identifier. Reject `fsx`. Both reject `1 ns1` and `2ns`. The latter lacks the [required separator][separator]. |
+
+### An inconsistent NUMERIC_STD temporary
+
+| Case | Package contract | GHDL 6.0.0 | LeanVHDL decision |
+| --- | --- | --- | --- |
+| `remWide` computes `16 rem to_unsigned(3, 4)` with variables | [A.30](LeanVHDL/Standard/VHDL2008/IEEE/NumericStd.lean#L335) specifies a result as wide as the right operand. | The bounds check at `numeric_std-body.vhdl:909` stops simulation. | ✓ Return `0001` using the declared operation and width. |
+
+The [A.30 body](LeanVHDL/Standard/VHDL2008/IEEE/NumericStd.lean#L2611)
+allocates both the dividend and `XREM` at five bits because 16 requires
+five bits. The [vector remainder](LeanVHDL/Standard/VHDL2008/IEEE/NumericStd.lean#L2528)
+returns four bits for this divisor. Assigning those four bits to `XREM`
+fails before the final resize. GHDL correctly detects the length mismatch.
+The defect lies in the package body. [§16.8.5.2][numeric] requires
+equivalent return values for optimized implementations. Here the body
+never returns, so we explicitly choose the result described by A.30.
+The audit tests dividends 1 through 15 in the normal sweep and isolates
+the failing operation for a wider dividend.
+
+### LeanVHDL defects corrected during the audit
+
+| Regression | Cause and governing rule | Result in both tools after correction |
+| --- | --- | --- |
+| `boundary` | Unbounded integer division skipped the intermediate widths of [A.25 and A.26](LeanVHDL/Standard/VHDL2008/IEEE/NumericStd.lean#L2492). | ✓ Four-bit signed −8 divided by scalar 8 yields `0000` via A.25. Scalar −8 and −16 divided by four-bit −1 each yield `1000`. Only the latter warns on narrowing. |
+| `physical` and `physical-scaling` | The evaluator lost the distinction between INTEGER and REAL scaling. The analyzer also excluded physical `mod` and `rem` and missed the integer context of a time ratio. [§9.2.7][multiply] distinguishes these overloads. | ✓ For `t = -5 fs`, `t / 3` yields −1 fs, `t / 3.0` yields −2 fs, `t mod 3 fs` yields 1 fs, `t rem 3 fs` yields −2 fs and `t / 2 fs` yields −2. |
+| Numeric type conversions | Simulation accepted only array conversions. [§9.3.6][convert] requires nearest rounding to integer and permits either result at a tie. | ✓ Both choose ties away from zero, including `integer(-2.5) = -3`. |
+| `ordering` | The analyzer allowed ordered array comparisons but execution lacked [§9.2.3][ordering] positional ordering. | ✓ Compare discrete elements from the left across opposite directions. A proper prefix precedes the longer value. |
+| Numeric warnings | The earlier messages omitted some null-argument cases and used inconsistent spelling. The `signed-null` and `unsigned-null` designs check empty operands separately from metavalues. [§16.8.5.2][numeric] permits different message text. | ✓ Check diagnostic counts and compare the numeric message text as an additional compatibility check. |
+
+Both implementations originally rejected some valid TEXTIO fields.
+The new native expectations cover the standard-required behavior even
+where the GHDL package still differs.
+
 ## Comparing hierarchy listings
 
 The [hierarchy runner](LeanVHDLTest/Differential/Hierarchy.lean) adjusts two
@@ -166,6 +245,7 @@ specific fixture.
 
 ```sh
 lake exe ghdl_tests numeric
+lake exe ghdl_tests audit
 lake exe ghdl_tests concurrent
 lake exe ghdl_tests concurrent --filter "inertial input name"
 lake exe ghdl_tests timed
@@ -206,3 +286,13 @@ decision. Recheck the fixture before retiring an exception.
 [direct]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=191
 [initial]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=236
 [cycle]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=237
+[implicit]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=233
+[physical]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=54
+[read]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=286
+[representation]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=75
+[separator]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=242
+[numeric]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=296
+[multiply]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=143
+[convert]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=151
+[ordering]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=136
+[decimal]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=244

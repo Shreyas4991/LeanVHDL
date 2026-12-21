@@ -88,7 +88,7 @@ operations [in Lean](LeanVHDL/Simulation/TextIO/Compile.lean).
 | --- | --- |
 | `ENDFILE`, `READLINE` | Test for exhaustion or consume one input record. A read past EOF reports the call site. |
 | `READ`, `WRITE` | Convert BIT, BIT_VECTOR, BOOLEAN, CHARACTER, INTEGER, REAL, STRING and TIME. Use GOOD to recover from malformed fields. Without GOOD a failed conversion raises a failure assertion. |
-| `BREAD`, `OREAD`, `HREAD` and corresponding writes | Read or format vectors in binary, octal and hexadecimal. Octal and hexadecimal reads allow underscores between digits. |
+| `BREAD`, `OREAD`, `HREAD` and corresponding writes | Read or format vectors in binary, octal and hexadecimal. All three reads allow single underscores between digits. |
 | `SREAD`, `SWRITE`, `JUSTIFY` | Read a token into a fixed-length string, append a string, or pad a field. FIELD specifies a minimum width. |
 | `WRITELINE`, `TEE` | Commit the buffer and clear it. With OUTPUT as both TEE destinations the text is written twice before the two line endings. |
 
@@ -111,6 +111,13 @@ arithmetic. Default REAL formatting rounds to at most 17 significant
 digits. See the [REAL comparison](VHDL2008StandardVsGHDL.md#textio-and-real-arithmetic)
 for a case where binary floating-point and rational arithmetic differ. Time formatting stops at the last
 decimal place representable as a whole number of femtoseconds.
+
+INTEGER and REAL input accepts decimal and based literals, digit separators
+and exponents. REAL requires a point. TIME accepts a unit by itself or a
+coefficient separated from the unit by whitespace. For example, `0.01 ns`
+gives 10 ps, `fs` gives 1 fs and `2ns` fails. With GOOD, an unsuccessful
+read leaves the entire line available for retry. The tests check the
+[unread suffix](VHDL2008StandardVsGHDL.md#textio-input) as well as the value.
 
 ### Including an existing VHDL file
 
@@ -887,7 +894,7 @@ cause and record the results and decision in
 [VHDL2008StandardVsGHDL.md](VHDL2008StandardVsGHDL.md). The library,
 default build and native tests work without GHDL.
 
-With `ghdl` on PATH, run the seven comparison suites together or select one.
+With `ghdl` on PATH, run the eight comparison suites together or select one.
 The [comparison driver](TestDrivers/Ghdl.lean) prints the GHDL version and backend and
 returns a nonzero status for a missing tool, invalid arguments or a failed
 comparison.
@@ -900,11 +907,20 @@ lake exe ghdl_tests
 | --- | --- |
 | [`lake exe ghdl_tests scalar`](LeanVHDLTest/Differential/Scalar.lean) | IEEE 1164 truth tables and driver resolution |
 | [`lake exe ghdl_tests numeric`](LeanVHDLTest/Differential/Numeric.lean) | NUMERIC_STD results, named associations, stream records, warnings and errors |
+| [`lake exe ghdl_tests audit`](LeanVHDLTest/Differential/Audit.lean) | Mixed widths, scalar overloads, all logic levels, shifts, array order, physical arithmetic, TEXTIO and attribute expiry |
 | [`lake exe ghdl_tests semantic`](LeanVHDLTest/Differential/Declarations.lean) | Acceptance of declarations |
 | [`lake exe ghdl_tests behavior`](LeanVHDLTest/Differential/Behavior.lean) | Acceptance of processes and subprograms |
 | [`lake exe ghdl_tests concurrent`](LeanVHDLTest/Differential/Hierarchy.lean) | Acceptance and hierarchy counts |
 | [`lake exe ghdl_tests netlist`](LeanVHDLTest/Differential/Netlist.lean) | Settled output vectors from the CLI and a GHDL testbench |
 | [`lake exe ghdl_tests timed`](LeanVHDLTest/Differential/Timed.lean) | Settled initial values and physical transitions on every signal in 15 testbenches |
+
+The [boundary audit](VHDL2008StandardVsGHDL.md#boundary-audit) contains
+41 designs. It checks 11 small native examples, four timing controls,
+two null-vector probes and 24 generated sweeps. The 3,766 sweep records include 740 mixed-width
+pairs, 1,216 shifts and resizes, 765 scalar/vector pairs, 324 logic-state
+pairs, 666 integer pairs and 55 physical scaling cases. Each record
+contains multiple results. Counts refer to records, so they do not
+measure language coverage.
 
 To narrow the [hierarchy fixtures](LeanVHDLTest/Differential/HierarchyCases.lean),
 pass a case-sensitive substring of a fixture label. The default is four
@@ -930,6 +946,6 @@ The VCD file shows the last value at a physical time. At 17 fs the
 raises `pulse` in Δ1 and lowers it in Δ2. The settled history stays low.
 The native suite checks both changes independently of GHDL.
 
-To run all seven suites on GitHub, select **Actions → GHDL comparisons → Run workflow**.
+To run all eight suites on GitHub, select **Actions → GHDL comparisons → Run workflow**.
 The [manual workflow](.github/workflows/ghdl.yml) installs GHDL 6.0.0
 with the mcode backend.

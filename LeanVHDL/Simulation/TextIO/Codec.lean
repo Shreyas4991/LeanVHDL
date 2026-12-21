@@ -39,33 +39,65 @@ def lineText (line : Value) (origin : Origin) : Result String := do
 private def blank (c : Char) : Bool :=
   c == ' ' || c == '\t' || c.toNat == 160
 
-/-- Read a decimal prefix without consuming the delimiter or the following field. -/
-private def decimal (source : List Char) (type : TypeId) :
+/-- Scan one abstract literal using the same exact decoder as source literals.
+The caller handles the sign and the optional physical unit. -/
+private def abstractField (source : List Char) (type : TypeId) :
+    Option (Rat × List Char) := do
+  let digit := fun (c : Char) => c.isDigit || c == '_'
+  let whole := source.takeWhile digit
+  guard (!whole.isEmpty && whole.length ≤ 1024)
+  let mut rest := source.drop whole.length
+  let mut token := String.ofList whole
+  if rest.head? == some '#' then
+    let body := (rest.drop 1).takeWhile (· != '#')
+    guard (body.length ≤ 1024)
+    rest := rest.drop (body.length + 1)
+    guard (rest.head? == some '#')
+    token := token ++ "#" ++ String.ofList body ++ "#"
+    rest := rest.drop 1
+  else if type != Builtin.integer && rest.head? == some '.' then
+    let fraction := (rest.drop 1).takeWhile digit
+    guard (fraction.length ≤ 1024)
+    token := token ++ "." ++ String.ofList fraction
+    rest := rest.drop (fraction.length + 1)
+  let hasPoint := token.contains '.'
+  guard (type == Builtin.time || hasPoint == (type == Builtin.real))
+  if rest.head?.any (fun c => c.toLower == 'e') then
+    rest := rest.drop 1
+    token := token.push 'e'
+    if rest.head?.any (fun c => c == '+' || c == '-') then
+      let sign ← rest.head?
+      guard (hasPoint || sign == '+')
+      token := token.push sign
+      rest := rest.drop 1
+    let exponent := rest.takeWhile digit
+    guard (exponent.length ≤ 1024)
+    token := token ++ String.ofList exponent
+    rest := rest.drop exponent.length
+  let (n, d) ← numericRatio? token
+  return ((n : Rat) / d, rest)
+
+/-- Read a signed number or a TIME field. A unit alone denotes one unit.
+Discard fractions of the primary unit before applying a unary minus (§5.2.4.1). -/
+private def numericField (source : List Char) (type : TypeId) :
     Option (Rat × List Char) := do
   let negative := source.head? == some '-'
-  let mut rest := if negative || source.head? == some '+' then source.drop 1 else source
-  let whole := rest.takeWhile Char.isDigit
-  guard (!whole.isEmpty && whole.length ≤ 1024)
-  rest := rest.drop whole.length
-  let mut token := String.ofList whole
-  if type == Builtin.real then guard (rest.head? == some '.')
-  if type != Builtin.integer && rest.head? == some '.' then
-    let digits := (rest.drop 1).takeWhile Char.isDigit
-    guard (!digits.isEmpty && digits.length ≤ 1024)
-    token := token ++ "." ++ String.ofList digits
-    rest := rest.drop (digits.length + 1)
-    if rest.head?.any (fun c => c.toLower == 'e') then
-      rest := rest.drop 1
-      token := token.push 'e'
-      if rest.head?.any (fun c => c == '+' || c == '-') then
-        token := token.push (← rest.head?)
-        rest := rest.drop 1
-      let exponent := rest.takeWhile Char.isDigit
-      guard (!exponent.isEmpty && exponent.length ≤ 4)
-      token := token ++ String.ofList exponent
-      rest := rest.drop exponent.length
-  let (n, d) ← numericRatio? token
-  return ((if negative then -n else n : Int) / (d : Rat), rest)
+  let input := if negative || source.head? == some '+' then source.drop 1 else source
+  let sign : Rat := if negative then -1 else 1
+  if type == Builtin.time then
+    let (magnitude, tail) ← if input.head?.any Char.isAlpha then pure (1, input) else do
+      let (n, rest) ← abstractField input type
+      guard (rest.head?.any blank)
+      pure (n, rest.dropWhile blank)
+    let name := tail.takeWhile fun c => c.isAlphanum || c == '_'
+    let unit ← TimeUnit.parse? (String.ofList name)
+    let fs := sign * (magnitude * unit.scaleFs).floor
+    guard (-9223372036854775808 ≤ fs && fs ≤ 9223372036854775807)
+    return (fs, tail.drop name.length)
+  let (magnitude, rest) ← abstractField input type
+  let n := sign * magnitude
+  guard (type == Builtin.real || (type == Builtin.integer && -2147483648 ≤ n && n ≤ 2147483647))
+  return (n, rest)
 
 /-- Number of bits represented by one digit of the selected procedure. -/
 private def groupSize (name : String) : Nat :=
@@ -73,7 +105,7 @@ private def groupSize (name : String) : Nat :=
   else if name == "oread" || name == "owrite" then 3
   else 1
 
-/-- Read a fixed-width vector, allowing separators in octal and hexadecimal. Reject
+/-- Read a fixed-width vector, allowing separators between digits. Reject
 nonzero bits that would be discarded at the left of the first digit. -/
 private def vector (name : String) (width : Nat) (source : List Char) :
     Option (Value × List Char) := do
@@ -82,7 +114,7 @@ private def vector (name : String) (width : Nat) (source : List Char) :
   let mut rest := source
   let mut bits := []
   for i in [:count] do
-    if size > 1 && i > 0 && rest.head? == some '_' then rest := rest.drop 1
+    if i > 0 && rest.head? == some '_' then rest := rest.drop 1
     let c ← rest.head?
     let digit ← "0123456789ABCDEF".toList.idxOf? c.toUpper
     guard (digit < 2 ^ size)
@@ -154,15 +186,7 @@ def parseField (name : String) (type : TypeId) (initial : Value) (text : String)
       if (String.ofList (input.take word.length)).toLower == word then
         return (.enumeration (if word == "true" then 1 else 0), String.ofList (input.drop word.length), 0)
     return ← none
-  let (n, rest) ← decimal input type
-  if type == Builtin.time then
-    let tail := rest.dropWhile blank
-    let unit ← TimeUnit.all.find? fun u =>
-      (String.ofList (tail.take u.symbol.length)).toLower == u.symbol
-    let fs := n * unit.scaleFs
-    guard (fs.den == 1)
-    return (.number fs, String.ofList (tail.drop unit.symbol.length), 0)
-  guard (type == Builtin.real || (type == Builtin.integer && -2147483648 ≤ n && n ≤ 2147483647))
+  let (n, rest) ← numericField input type
   return (.number n, String.ofList rest, 0)
 
 /-- Render from the least significant end to zero-extend a partial leading digit. -/

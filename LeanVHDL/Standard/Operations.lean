@@ -114,6 +114,39 @@ private def evalLogic (type : TypeId) (operator : String) (values : List Value) 
     | _, _ => none
   else none
 
+/-- Use the selected overload's types before evaluating its values. Both
+`2` and `2.0` are represented by the same rational, yet TIME division by
+an integer truncates and division by a real rounds to the nearest tick. -/
+def operationDomain (args : List Expr) (result : TypeId) : TypeId :=
+  let types := args.map (·.type)
+  if types.contains Builtin.real then Builtin.real else Numeric.domain types result
+
+/-- Conversion to an integer rounds to nearest, breaking ties away from zero.
+This rule also applies to the real scaling of physical values (§9.2.7). -/
+def nearestInteger (n : Rat) : Int :=
+  if n ≥ 0 then (n + 1/2).floor else (n - 1/2).ceil
+
+/-- Numeric casts preserve exact rational values until an integer target
+requires rounding. Closely related arrays retain positional element order. -/
+def convertValue (library : Library) (target : TypeId) (value : Value) : Value :=
+  match value with
+  | .number n => if integral library target then .number (Rat.ofInt (nearestInteger n)) else value
+  | _ => value
+
+/-- Compare one-dimensional arrays of discrete elements (§9.2.3). The
+first unequal position decides. A proper prefix precedes the longer value,
+including when the left array is null. Both lists are in VHDL index order. -/
+private def arrayOrder : List Value → List Value → Option Ordering
+  | [], [] => some .eq
+  | [], _ => some .lt
+  | _, [] => some .gt
+  | a :: xs, b :: ys => do
+    if a == b then arrayOrder xs ys
+    else match a, b with
+      | .enumeration i, .enumeration j => some (compare i j)
+      | .number i, .number j => some (if i < j then .lt else .gt)
+      | _, _ => none
+
 /-- Pure predefined operations; history-dependent operations intentionally have no static value. -/
 def evalOperation (library : Library) (operator : String) (domain result : TypeId)
     (values : List Value) : Option Value := do
@@ -129,6 +162,14 @@ def evalOperation (library : Library) (operator : String) (domain result : TypeI
        [Builtin.logic, Builtin.logicVector].contains result) then
     return ← IEEE.evaluate operator domain result values
   if let some (.array _ element) := (library.types[domain.index]?).map NominalType.shape then
+    if ["<", "<=", ">", ">="].contains operator then
+      let [.array xs, .array ys] := values | none
+      let order ← arrayOrder xs ys
+      return boolValue (match operator with
+        | "<" => order == .lt
+        | "<=" => order != .gt
+        | ">" => order == .gt
+        | _ => order != .lt)
     if ["not", "and", "or", "nand", "nor", "xor", "xnor"].contains operator then
       let elementType ← (library.subtypes[element.index]?).map Subtype.base
       match values with
@@ -138,9 +179,13 @@ def evalOperation (library : Library) (operator : String) (domain result : TypeI
         else return .array (← (a.zip b).mapM (fun (a,b) => evalLogic elementType operator [a,b]))
       | _ => none
   if let some value := evalLogic domain operator values then return value
-  if let some (.number n) := evalNumeric operator values then
-    return .number (if integral library result && operator == "/" then Rat.ofInt (n.num.tdiv n.den) else n)
-  if let some value := evalNumeric operator values then return value
+  if let some value := evalNumeric operator values then
+    let .number n := value | return value
+    if let some (.physical _) := (library.types[result.index]?).map NominalType.shape then
+      if domain == Builtin.real then return .number (Rat.ofInt (nearestInteger n))
+      return .number (Rat.ofInt (n.num.tdiv n.den))
+    if integral library result && operator == "/" then return .number (Rat.ofInt (n.num.tdiv n.den))
+    return value
   match operator, values with
   | "<", [.enumeration a, .enumeration b] => return boolValue (a < b)
   | "<=", [.enumeration a, .enumeration b] => return boolValue (a ≤ b)
@@ -224,7 +269,7 @@ def primitiveSignature (library : Library) (op : String) (args : List TypeId) (r
     | _ => false
   else if ["+", "-", "abs"].contains op then
     (numericResult || physical result) && same && (args.length == 1 || (op != "abs" && args.length == 2))
-  else if ["mod", "rem"].contains op then integral library result && same && args.length == 2
+  else if ["mod", "rem"].contains op then (integral library result || physical result) && same && args.length == 2
   else if op == "**" then
     match args with | [a,b] => a == result && numericResult && integral library b | _ => false
   else if ["*", "/"].contains op then

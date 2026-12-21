@@ -388,6 +388,34 @@ before using that value. This lets a caller stop on a division error or
 continue with unknown bits, as the [embedded DIVMOD](LeanVHDL/Standard/VHDL2008/IEEE/NumericStd.lean#L1887)
 specifies.
 
+### Preserve the selected arithmetic overload
+
+The static evaluator, instance evaluator and process compiler pass the
+resolved argument types to [`operationDomain`](LeanVHDL/Standard/Operations.lean).
+Both `3` and `3.0` can be represented by the same rational. Their types
+determine whether physical division truncates toward zero or rounds to
+the nearest primary unit. LeanVHDL chooses ties away from zero. The same
+conversion helper handles an explicit cast from REAL to INTEGER. The
+target subtype is checked after conversion.
+
+A physical literal has a separate rule. The analyzer multiplies its
+unsigned coefficient by the unit scale and takes the floor before a
+surrounding unary operator is evaluated. Thus `-1.75 fs` is −1 fs while
+`(-1 fs) * 1.75` is −2 fs. A physical ratio returns UNIVERSAL_INTEGER.
+When an integer context requires it, the analyzer inserts a conversion
+around the resolved call and preserves its declared result type. This
+adaptation applies only to physical division, so it cannot introduce a
+second candidate for ordinary integer arithmetic.
+
+The predefined ordering on one-dimensional arrays compares values in
+left-to-right order, regardless of the index bounds. It stops at the
+first different element and uses length to break ties. The IEEE signed
+and unsigned overloads continue to use numeric comparison. For signed
+division, the evaluator follows the [intermediate widths and narrowing
+rules](VHDL2008StandardVsGHDL.md#leanvhdl-defects-corrected-during-the-audit)
+before returning a vector. Converting the unbounded quotient directly
+to the final width can lose the sign of a wrapped intermediate.
+
 ### Bind the predefined services
 
 The simulator recognizes `NOW` through its declaration in STD.STANDARD.
@@ -412,6 +440,12 @@ represents the designated string in declaration order. It reads `row.all`
 and `row.all'length` at execution time. A wait preserves that local value.
 This representation covers local buffers without modeling a heap or
 general access-value aliasing.
+
+[The field reader](LeanVHDL/Simulation/TextIO/Codec.lean) separates the
+sign, abstract literal and optional unit. Both source literals and TEXTIO
+use `numericRatio?` to check digits against the base and to apply the
+exponent without floating-point rounding. TIME conversion checks the
+femtosecond count against the embedded range before committing a read.
 
 READ captures its targets before updating them. The OUT formal starts at
 its type's default value, with array bounds supplied by the actual. A

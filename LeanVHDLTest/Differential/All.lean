@@ -5,7 +5,7 @@ Authors: LeanVHDL Contributors
 -/
 
 import LeanVHDLTest.Differential.Scalar
-import LeanVHDLTest.Differential.Numeric
+import LeanVHDLTest.Differential.Audit
 import LeanVHDLTest.Differential.Declarations
 import LeanVHDLTest.Differential.Behavior
 import LeanVHDLTest.Differential.Hierarchy
@@ -26,6 +26,7 @@ namespace LeanVHDLTest.Differential
 def run (version : String) : IO Unit := do
   Scalar.run
   Numeric.run version
+  Audit.run version
   Declarations.run
   Behavior.run
   Hierarchy.run

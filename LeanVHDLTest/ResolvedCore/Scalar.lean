@@ -84,6 +84,7 @@ private def schedules : Nat → Stmt → List (DriverId × List WaveformElement)
 
 /-- Inspect elaborated structures for supported source designs. -/
 private def positiveFixtures : IO Unit := do
+  discard (accept (unit "" "q <= a after 0.1 fs;"))
   let simple ← accept (unit "" "Q <= not A after 2#1.1# ns;")
   let [(_, [wave])] := simple.processes.toList.flatMap (fun p => p.body.flatMap (schedules 8))
     | throw (IO.userError "missing simple waveform")
@@ -129,7 +130,6 @@ private def negativeFixtures : IO Unit := do
   reject (unit "signal r : real;" "q <= a;") .unresolvedName
   reject (unit "constant n : integer := 2.0;" "q <= a;") .unsupported
   reject (unit "constant n : integer := 10e-1;" "q <= a;") .invalidLiteral
-  reject (unit "" "q <= a after 0.1 fs;") .invalidLiteral
   reject (unit "" "q <= a after -1 ps;") .invalidLiteral
   reject (unit "" "q <= a after 2 ps, a after 1 ps;") .invalidLiteral
   reject (unit "" "q <= reject 21 ps inertial a after 20 ps;") .invalidLiteral

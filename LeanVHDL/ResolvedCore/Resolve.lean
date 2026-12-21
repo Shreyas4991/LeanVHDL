@@ -80,7 +80,7 @@ def numericRatio? (text : String) : Option (Int × Int) := do
       | [mantissa, exponent] => some (10, mantissa, exponent)
       | _ => none
     | [base, mantissa, suffix] => do
-      let base ← base.toNat?
+      let base := (← digits 10 base).toNat
       if base < 2 || base > 16 then none else pure ()
       let exponent := if suffix.isEmpty then "0" else String.ofList (suffix.toList.drop 1)
       if !suffix.isEmpty && !(suffix.startsWith "e" || suffix.startsWith "E") then none else pure ()
@@ -165,9 +165,7 @@ partial def resolveExpr (design : Design) (scope : Scope) (tree : CST.Tree)
         let some factor := Standard.timeUnit? unit.canonical
           | errorAt origin .unresolvedName s!"unknown time unit '{unit.text}'"
         let femtoseconds := numerator * factor
-        if femtoseconds % denominator != 0 then
-          errorAt origin .invalidLiteral "time literal is finer than the supported femtosecond resolution"
-        else pure { type := Standard.time, term := .literal (.time (femtoseconds / denominator)), origin }
+        pure { type := Standard.time, term := .literal (.time (femtoseconds / denominator)), origin }
       | _ => errorAt origin .invalidLiteral "malformed physical literal"
     | some .binaryExpr | some .unaryExpr =>
       let operators := View.directTokens tree

@@ -204,9 +204,9 @@ def run : IO Unit := do
     run.timeFs == 4000000 && !run.hasErrors) s!"unexpected accumulator output {repr run.outputLines}"
   let empty ← IO.ofExcept (LeanVHDL.trace source)
   ensure (empty.outputLines.isEmpty && empty.timeFs == 0) "stream state leaked between simulations"
-  let inputLines := [" 1 1B True: 2.5 NS 1.25 end", "3_3 10001abc", "10_001"]
+  let inputLines := [" 1 1B True: 2.5 NS 1.25 end", "3_3 10001abc", "10__001"]
   let mixed ← IO.ofExcept (LeanVHDL.trace fields (limits := {inputLines}))
-  let expected := #["1331B11011true:2.5 ns1.25end3x  ", "1B10001abc", "10_001",
+  let expected := #["1331B11011true:2.5 ns1.25end3x  ", "1B10001abc", "10__001",
     "1.251.0166666666666666 min", "1515", "", ""]
   ensure (!mixed.hasErrors && mixed.outputLines == expected)
     s!"unexpected fields {repr mixed.outputLines} {repr mixed.messages}"

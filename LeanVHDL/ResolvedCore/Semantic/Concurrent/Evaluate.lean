@@ -116,7 +116,7 @@ private partial def eval (context : EvaluationContext) (expression : Expr) : Eva
     | .declaration id =>
       let .callable callable ← Behavior.binding library id | fail expression.origin "callee is not a function"
       if let some op := callable.primitive then
-        let domain := Numeric.domain (args.map (·.type)) expression.type
+        let domain := operationDomain args expression.type
         if Numeric.handles op domain expression.type then
           let mut bounds := none
           if ["find_leftmost", "find_rightmost"].contains op then
@@ -157,11 +157,7 @@ private partial def eval (context : EvaluationContext) (expression : Expr) : Eva
       let .return_ value := flow | fail expression.origin "elaboration function completed without a return value"
       return value
   | .checkSubtype _ value | .qualify _ value => eval context value
-  | .convert _ value =>
-    let value ← eval context value
-    let expression := {expression with term := .convert expression.type {type := (match expression.term with | .convert _ e => e.type | _ => expression.type), term := .literal value}}
-    let some value := staticValue library expression | fail expression.origin "unsupported elaboration conversion"
-    return value
+  | .convert target value => return convertValue library target (← eval context value)
   | .aggregate items =>
     let values ← items.mapM (fun item => eval context item.value)
     match (library.types[expression.type.index]!).shape with

@@ -179,8 +179,9 @@ private def findIndex (xs : List Value) (key : Logic) (right : Bool)
 private def stdMatch (a b : Value) : Except String Outcome := do
   if let .array xs := a then
     let .array ys := b | throw "expected two arrays"
-    if xs.isEmpty || xs.length != ys.length then
-      return {value := truth false, message := some "NUMERIC_STD.STD_MATCH: null or unequal lengths"}
+    if xs.isEmpty || ys.isEmpty || xs.length != ys.length then
+      let cause := if xs.isEmpty || ys.isEmpty then "null detected" else "L'LENGTH /= R'LENGTH"
+      return {value := truth false, message := some s!"NUMERIC_STD.STD_MATCH: {cause}, returning FALSE"}
     for x in xs, y in ys do
       unless matchesLogic (← level x) (← level y) do return {value := truth false}
     return {value := truth true}
@@ -221,6 +222,20 @@ private def relation (op : String) (l r : Int) : Bool :=
   | ">" | "?>" => l > r
   | _ => l ≥ r
 
+/-- The package first represents a scalar dividend at least as widely as
+the divisor. For a signed minimum divided by −1, the quotient wraps at
+this intermediate width *before* RESIZE preserves the resulting sign. -/
+private def scalarQuotient (signed : Bool) (width : Nat) (dividend quotient : Int) : Outcome := Id.run do
+  let magnitude := if dividend < 0 then -(dividend + 1) else dividend
+  let needed := if magnitude == 0 then 1 else magnitude.toNat.log2 + (if signed then 2 else 1)
+  let size := max width needed
+  let bits := encode size quotient
+  let narrowed := resize signed bits width
+  let message := if size > width && resize signed narrowed size != bits then
+      some "NUMERIC_STD.\"/\": Quotient Truncated"
+    else none
+  return {value := .array narrowed, message}
+
 /-- Execute arithmetic, ordering and matching comparisons. Products have
 the sum of the widths, quotients the dividend width, and remainders the
 divisor width. Unary negation and ABS wrap at the original width. -/
@@ -239,10 +254,16 @@ private def arithmetic (op : String) (signed : Bool) (args : List Value) :
   let division := ["/", "mod", "rem"].contains op
   let empty := xs.isEmpty || ys.isEmpty
   if empty && !(compare || matching) then return {value := .array []}
+  -- Overloads A.23 and A.25 short-circuit before examining the dividend
+  -- when the scalar denominator needs more bits than the left vector.
+  if op == "/" then
+    if let .number scalar := b then
+      unless fits signed size scalar.num do
+        return {value := .array (List.replicate size (bit .zero))}
   if matching && !empty then
     if op == "?=" || op == "?/=" then return ← matchingEqual signed (op == "?/=") xs ys
     if xs.contains (bit .dc) || ys.contains (bit .dc) then
-      return {value := bit .x, message := some s!"NUMERIC_STD.{op}: '-' found in compare string", kind := .reportError}
+      return {value := bit .x, message := some s!"NUMERIC_STD.\"{op}\": '-' found in compare string", kind := .reportError}
   let width := match op with
     | "*" => xs.length + ys.length
     | "/" => xs.length
@@ -254,10 +275,12 @@ private def arithmetic (op : String) (signed : Bool) (args : List Value) :
     else decode signed bits
   let (some l, some r) := (read a xs, read b ys) | do
     if compare then
-      let cause := if empty then "null" else "metavalue"
+      let cause := if empty then "null argument" else "metavalue"
       let value := op == "/="
-      return {value := truth value, message := some s!"NUMERIC_STD.\"{op}\": {cause} detected, returning {value}"}
-    if matching then return {value := bit .x}
+      return {value := truth value, message := some s!"NUMERIC_STD.\"{op}\": {cause} detected, returning {(toString value).toUpper}"}
+    if matching then
+      let message := if empty then some s!"NUMERIC_STD.\"{op}\": null detected, returning X" else none
+      return {value := bit .x, message}
     return {value := .array (List.replicate width (bit .x))}
   if compare then return {value := truth (relation op l r)}
   if matching then return {value := bit (if relation op l r then .one else .zero)}
@@ -287,13 +310,13 @@ private def arithmetic (op : String) (signed : Bool) (args : List Value) :
         if !fits signed size scalar.num then
           let conversion ← convert signed scalar.num size
           return {conversion with value := .array (encode width n)}
-  let narrow := division && ((op == "/" && a matches .number _) ||
-    (op != "/" && b matches .number _)) && !fits signed width n
-  if narrow then
+  if op == "/" && a matches .number _ then return scalarQuotient signed width l n
+  if ["rem", "mod"].contains op && (b matches .number _) && !fits signed width n then
     -- Preserve the sign when the package narrows a wider intermediate.
     let bits := if signed then bit (if n < 0 then .one else .zero) :: encode (width - 1) n
       else encode width n
-    return {value := .array bits, message := some s!"NUMERIC_STD.{op}: result truncated"}
+    let what := if op == "mod" then "Modulus" else "Remainder"
+    return {value := .array bits, message := some s!"NUMERIC_STD.\"{op}\": {what} Truncated"}
   return {value := .array (encode width n)}
 
 /-- Execute the selected overload with operands in formal parameter order. -/
@@ -304,6 +327,9 @@ def evaluate (op : String) (input result : TypeId) (args : List Value)
   | "to_signed", [n, size] | "to_unsigned", [n, size] => convert signed (← number n) (← width size)
   | "to_integer", [.array xs] => toInteger signed xs
   | "resize", [.array xs, size] => return {value := .array (resize signed xs (← width size))}
+  | "to_01", [.array [], _] =>
+    let empty := if signed then "NAS" else "NAU"
+    return {value := .array [], message := some s!"NUMERIC_STD.TO_01: null detected, returning {empty}"}
   | "std_match", [a,b] => stdMatch a b
   | "find_leftmost", [.array xs,key] | "find_rightmost", [.array xs,key] =>
     findIndex xs (← level key) (op == "find_rightmost") bounds

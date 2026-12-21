@@ -26,6 +26,7 @@ import LeanVHDLTest.Simulation.Viewer
 import LeanVHDLTest.Standard.Bootstrap
 import LeanVHDLTest.Standard.Index
 import LeanVHDLTest.Standard.Logic
+import LeanVHDLTest.Standard.Conformance
 import LeanVHDLTest.Standard.Numeric
 import LeanVHDLTest.Standard.Sources
 import LeanVHDLTest.Standard.TextIO
@@ -67,5 +68,6 @@ def run : IO Unit := do
   StandardTextIO.run
   StandardLogic.run
   StandardNumeric.run
+  Conformance.run
 
 end LeanVHDLTest

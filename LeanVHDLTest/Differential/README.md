@@ -18,7 +18,7 @@ for commands, fixture filters and the GitHub workflow. Lake builds the
 
 Each design gets an isolated temporary WORK library. The [process runner](Ghdl.lean)
 limits each invocation to 30 seconds for analysis and hierarchy checks, or
-60 seconds for the scalar, netlist and timed suites. The Lean analyzer must reach the
+60 seconds for scalar, numeric, audit, netlist and timed simulations. The Lean analyzer must reach the
 expected stage. Only explicitly marked syntax errors can pass by failing to parse.
 
 The netlist suite checks all 38 binary input cases across 15 designs. A VHDL
@@ -26,6 +26,16 @@ testbench samples each output ten nanoseconds after applying a vector.
 The test compares settled values only.
 
 ## Numeric comparison rules
+
+Run `lake exe ghdl_tests audit` to compare the
+[boundary regressions](../Standard/Conformance.lean) and
+[operand sweeps](Audit.lean). The native expectations run first. A normal
+match always passes. The runner recognizes complete, version-specific
+output for the [documented differences](../../VHDL2008StandardVsGHDL.md#boundary-audit)
+and reports the differing rows. An unrecognized result fails the run.
+For each signed and unsigned logic sweep, two ordered matching operators
+encounter 17 pairs containing a don't-care. The runner checks all 34
+error reports before comparing the remaining diagnostics and records.
 
 Run `lake exe ghdl_tests numeric` to compare the
 [native benches](../Standard/Numeric.lean) with GHDL. The

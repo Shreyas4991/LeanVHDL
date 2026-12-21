@@ -405,7 +405,7 @@ private def expression (ctx : Context) :
           | errorAt e.origin .typeMismatch "expected a scalar clock signal"
         return edgeTest slot arg.type (op == "rising_edge") e.origin
       let args ← arguments.mapM (expression ctx fuel)
-      let domain := Numeric.domain (arguments.map (·.type)) e.type
+      let domain := operationDomain arguments e.type
       let mut bounds := none
       if ["find_leftmost", "find_rightmost"].contains op then
         if let some arg := arguments.head? then
@@ -416,14 +416,12 @@ private def expression (ctx : Context) :
               bounds := some ({left, ascending := range.direction == .to} : Numeric.Indexing)
       return operation library op domain e.type args e.origin bounds
     | .convert target inner =>
-      unless Builtin.logicArray target && Builtin.logicArray inner.type do
-        errorAt e.origin .unsupported "simulation conversion requires closely related logic arrays"
-      -- The analyzer checked the element type. A cast preserves positional order.
+      -- The analyzer has already checked that the types are closely related.
       let read ← expression ctx fuel inner
       let subtype ← Concurrent.specialize design owner (e.subtype.getD library.types[target.index]!.firstSubtype)
       return fun snapshot locals => do
-        let value ← read snapshot locals
-        if !subtype.indices.isEmpty then checkValue ctx subtype e.origin value
+        let value := convertValue library target (← read snapshot locals)
+        if scalar library target || !subtype.indices.isEmpty then checkValue ctx subtype e.origin value
         return value
     | .checkSubtype sid inner | .qualify sid inner =>
       let read ← expression ctx fuel inner

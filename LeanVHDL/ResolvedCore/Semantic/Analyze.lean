@@ -662,7 +662,7 @@ private partial def resolveImplicit (implicitOp : Units.ImplicitOperator) : Anal
       if let .array indices element := kind then
         enabled := indices.length == 1 && discrete (← lib) (← subtype element).base
   | .same =>
-    if ["mod", "rem"].contains implicitOp.operator then enabled := isInteger
+    if ["mod", "rem"].contains implicitOp.operator then enabled := isInteger || isPhysical
     else if ["*", "/"].contains implicitOp.operator then enabled := isNumeric
     else if ["and", "or", "nand", "nor", "xor", "xnor", "not"].contains implicitOp.operator then
       let library ← lib
@@ -709,7 +709,10 @@ private partial def resolveExpr (point : Names.Point) (tree : CST.Tree) (expecte
       if let .unit type scale ← resolveDecl id then
         if expectedType.isNone || expectedType == some type then
           let some (n,d) := numericRatio? number.text | fail origin .invalidLiteral "invalid physical coefficient"
-          values := values ++ [numberExpr type ((Rat.ofInt n / Rat.ofInt d) * scale) origin]
+          -- A physical literal denotes an integral number of primary units
+          -- before an enclosing unary sign is applied (§5.2.4.1).
+          let units := ((Rat.ofInt n / Rat.ofInt d) * scale).floor
+          values := values ++ [numberExpr type (Rat.ofInt units) origin]
     let [value] := values | fail origin .ambiguous "physical unit is absent or ambiguous in this context"
     pure value
   | some .name =>
@@ -937,11 +940,24 @@ private partial def applyCandidates (point : Names.Point) (tree : CST.Tree) (can
       let .callable signature ← resolveDecl id | fail origin .typeMismatch "called name is not a subprogram"
       let some result := signature.result | fail origin .typeMismatch "procedure call is not an expression"
       let type := (← subtype result).base
-      if context.any (· != type) then fail origin .typeMismatch "call result has a different nominal type"
+      -- A ratio of physical values returns UNIVERSAL_INTEGER. Wrap the call
+      -- in the contextual conversion while preserving its declared signature.
+      let adapt ← if type == Builtin.universalInteger && signature.primitive == some "/" &&
+          context.any (integral (← lib)) then do
+        let firstArg :: _ := signature.parameters | pure false
+        let kind ← shape (← subtype firstArg.subtype).base
+        pure (kind matches .physical _)
+      else pure false
+      if !adapt && context.any (· != type) then
+        fail origin .typeMismatch "call result has a different nominal type"
       let args ← resolveActuals point signature arguments origin
       let joined := args.foldl (fun s e => s.join e.staticness) Staticness.local
       let staticness := if !signature.pure_ then Staticness.dynamic else if signature.primitive.isSome then joined else Staticness.global.join joined
       let expression : Expr := {type, subtype := some result, term := .call (.declaration id) args, staticness, origin}
+      let expression := match context with
+        | some target => if adapt && target != type then
+            {type := target, term := .convert target expression, staticness, origin} else expression
+        | none => expression
       successes := successes ++ [(← expectType point tree expected expression, ← get)]
     catch failure => errors := errors ++ failure
   set baseline

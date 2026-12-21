@@ -41,10 +41,13 @@ private def checkRows (label : String) (actual expected : List String) : IO Unit
 
 /-- Run one source unchanged in both engines. A future corrected GHDL result
 passes through the ordinary comparison, without a version exception. -/
-private def compareBench (version label : String) (source : VHDLFrontEnd.CST.Tree)
-    (input : List String := []) : IO Unit := withDesign label source.source fun dir => do
+def compareBench (version label : String) (source : VHDLFrontEnd.CST.Tree)
+    (input : List String := []) (rowCount : Option Nat := none)
+    (expectedErrors : Nat := 0) : IO Unit :=
+    withDesign label source.source fun dir => do
   let lean ← IO.ofExcept (LeanVHDL.trace source (limits := {inputLines := input}))
-  if lean.hasErrors != (label == "zeroDivisor") then
+  let errors := lean.messages.filter (·.severity == .error)
+  if errors.size != expectedErrors || lean.hasErrors != (expectedErrors != 0) then
     throw (IO.userError s!"unexpected LeanVHDL assertion status in {label}")
   let notes := lean.messages.toList.filterMap fun m =>
     if m.severity == .note then some m.text else none
@@ -57,16 +60,23 @@ private def compareBench (version label : String) (source : VHDLFrontEnd.CST.Tre
       IO.println "Known difference in negativeOrder. GHDL treats ARG = -5 as SIZE and aborts at line 642."
       return
     throw (IO.userError (describe analysis))
-  let threshold := if label == "zeroDivisor" then "failure" else "error"
+  let threshold := if expectedErrors != 0 then "failure" else "error"
   let result ← command "ghdl" dir #["--elab-run", "--std=08", "bench", "--assert-level=" ++ threshold]
     60000 (String.join (input.map (· ++ "\n")))
   unless result.exitCode == 0 do throw (IO.userError (describe result))
   let output := result.stdout.replace "\r\n" "\n"
   unless output.isEmpty || output.endsWith "\n" do throw (IO.userError "incomplete GHDL output")
   let lines := (output.splitOn "\n").dropLast
+  let errors := lines.filter fun line =>
+    line.contains "(assertion error): " || line.contains "(report error): "
+  unless errors.length == expectedErrors do
+    throw (IO.userError s!"{label} expected {expectedErrors} errors, GHDL issued {errors.length}")
   let records := lines.filter fun line =>
     !line.contains "(report note): " && !line.contains "(assertion warning): " &&
-      !line.contains "(assertion error): "
+      !line.contains "(assertion error): " && !line.contains "(report error): "
+  if let some count := rowCount then
+    unless records.length == count do
+      throw (IO.userError s!"{label} expected {count} rows, got {records.length}")
   checkRows label lean.outputLines.toList records
   let observed := reports lines
   if knownVersion version && label == "namedOrder" && notes == List.replicate 4 "0110" &&
@@ -87,7 +97,7 @@ private def compareBench (version label : String) (source : VHDLFrontEnd.CST.Tre
   let messages := lean.messages.toList.filterMap fun m =>
     if m.severity != .note then some m.text else none
   checkRows label messages.mergeSort diagnostics.mergeSort
-  IO.println s!"Checked {label} with {records.length} records and {notes.length} reports."
+  IO.println s!"Checked {label}. Records {records.length}, reports {notes.length}."
 
 /-- Compare the arithmetic, boundary, I/O and static evaluation fixtures. -/
 def run (version : String) : IO Unit := do
@@ -97,7 +107,7 @@ def run (version : String) : IO Unit := do
   compareBench version "wide" wide
   compareBench version "streams" streams ["FD 10101 1D"]
   compareBench version "multiply-accumulate" Examples.MultiplyAccumulate.source
-  compareBench version "zeroDivisor" zeroDivisor
+  compareBench version "zeroDivisor" zeroDivisor (expectedErrors := 3)
   withDesign "mixedTypes" mixedTypes.source fun dir => do
     let .error [bad] := Simulation.runFiles [{name := "mixedTypes", tree := mixedTypes}] {entity := "bench"}
       | throw (IO.userError "implicit signed/unsigned mixing was accepted")
