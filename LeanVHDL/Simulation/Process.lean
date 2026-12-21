@@ -7,6 +7,7 @@ Authors: LeanVHDL Contributors
 import LeanVHDL.Simulation.Bindings
 import LeanVHDL.Simulation.Execute
 import LeanVHDL.Simulation.Projection
+import LeanVHDL.Simulation.TextIO.Compile
 
 /-!
 # Compiling VHDL processes for simulation
@@ -205,6 +206,9 @@ private def statements (read : CompileRead) (ctx : Context) :
         code := code.push (.return_ (← value.mapM (read ctx)))
       | .call id args =>
         let library := ctx.kernel.design.program.behavior.library
+        if let some name := textIOName? library id then
+          code := code.push (← TextIO.procedure read ctx name args stmt.origin)
+          continue
         if let some action := environmentProcedure? library id then
           let status ← match args with
             | [] => pure none
@@ -271,7 +275,7 @@ private def expression (ctx : Context) :
     let owner := ctx.owner
     let library := design.program.behavior.library
     unless scalar library e.type || e.type == Builtin.logicVector ||
-        e.type == Builtin.bitVector || e.type == Builtin.string do
+        e.type == Builtin.bitVector || e.type == Builtin.string || isLine library e.type do
       errorAt e.origin .unsupported "expected a scalar or vector expression"
     match e.term with
     | .literal value => return fun _ _ => pure value
@@ -288,6 +292,14 @@ private def expression (ctx : Context) :
           errorAt e.origin .unsupported "shared variables are not supported"
       let value ← Concurrent.evaluate design owner e
       return fun _ _ => pure value
+    | .dereference base =>
+      unless isLine library base.type do
+        errorAt e.origin .unsupported "only STD.TEXTIO.LINE can be dereferenced"
+      let load ← expression ctx fuel base
+      return fun snapshot locals => do
+        let value ← load snapshot locals
+        if value == .null_ then errorAt e.origin .typeMismatch "dereference of a null LINE"
+        return value
     | .index base [index] =>
       if let some subtype := (denotedObject base).bind (ctx.objects.lookup ·) then
         let [bounds] := subtype.indices | errorAt base.origin .unsupported "expected a constrained vector"
@@ -313,7 +325,19 @@ private def expression (ctx : Context) :
       let read ← expression ctx fuel arg
       return fun snapshot locals => do
         liftM <| scalarImage library arg.type (← read snapshot locals) e.origin
+    | .attribute_ (.subtype _) name _ =>
+      unless ["left", "right", "high", "low", "ascending", "length"].contains name do
+        errorAt e.origin .unsupported "unsupported simulation subtype attribute"
+      let value ← Concurrent.evaluate design owner e
+      return fun _ _ => pure value
     | .attribute_ (.value base) name _ =>
+      if let .dereference _ := base.term then
+        if name == "length" then
+          let load ← expression ctx fuel base
+          return fun snapshot locals => do
+            let .array chars ← load snapshot locals
+              | errorAt e.origin .typeMismatch "expected a designated STRING"
+            return .number chars.length
       if ["left", "right", "high", "low", "ascending", "length"].contains name then
         let value ← boundAttribute ctx base name e
         return fun _ _ => pure value
@@ -334,6 +358,13 @@ private def expression (ctx : Context) :
       let value ← Concurrent.evaluate design owner e
       return fun _ _ => pure value
     | .call callee arguments =>
+      if let .declaration id := callee then
+        if let some name := textIOName? library id then
+          return ← TextIO.function (fun c => expression c fuel) ctx name arguments e.origin
+        if isNow library id then
+          unless arguments.isEmpty && e.type == Builtin.time do
+            errorAt e.origin .invalidCore "invalid STD.STANDARD.NOW profile"
+          return fun snapshot _ => pure (.number snapshot.now.timeFs)
       let primitive ← match callee with
         | .primitive op => pure (some op)
         | .declaration id => do
@@ -400,7 +431,7 @@ private def readSet (ctx : Context) : Nat → List Behavior.Statement → Compil
           | .forever => []
         ids := (← reads bounds) ++ (← readSet ctx fuel nested) ++ ids
       | .call id args =>
-        if environmentProcedure library id then
+        if nativeProcedure library id then
           ids := (← reads args) ++ ids
           continue
         let sub ← subprogram (fun c => expression c 1024) ctx id args stmt.origin

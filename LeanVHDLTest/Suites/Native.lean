@@ -26,6 +26,7 @@ import LeanVHDLTest.Simulation.Viewer
 import LeanVHDLTest.Standard.Bootstrap
 import LeanVHDLTest.Standard.Index
 import LeanVHDLTest.Standard.Sources
+import LeanVHDLTest.Standard.TextIO
 
 /-!
 # LeanVHDL regression suites
@@ -61,5 +62,6 @@ def run : IO Unit := do
   StandardSources.run
   StandardIndex.run
   StandardBootstrap.run
+  StandardTextIO.run
 
 end LeanVHDLTest

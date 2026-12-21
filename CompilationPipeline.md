@@ -297,9 +297,15 @@ context for library bindings, imports and the implicit standard environment.
 A dependency-ordered index still retains source order for rules that depend
 on prior analysis. The index represents one batch of files.
 
-Ordinary analysis installs the [built-in package interfaces](LeanVHDL/Standard/README.md).
-The separate `indexStandardFiles` path indexes quoted standard units and
-expects the quoted STANDARD declaration in STD. Both paths feed
+Ordinary analysis appends the [STANDARD quotation](LeanVHDL/Standard/README.md)
+after the input files. This keeps the original source numbers stable. If
+a file mentions `TEXTIO`, the indexer also appends its complete package
+declaration. Loading the package makes it available for lookup. A use clause
+or a selected name still determines visibility. The remaining IEEE and
+STD.ENV interfaces come from Lean declarations.
+
+For a custom set of packages, `indexStandardFiles` takes the quoted STANDARD
+declaration in STD and any other required packages explicitly. Both paths feed
 [`Semantic.Concurrent.elaborateIndex`](LeanVHDL/ResolvedCore/Semantic/Concurrent/API.lean).
 It passes the chosen index through declaration analysis, behavioral analysis
 and concurrent analysis before instantiating the top. It never reindexes the
@@ -308,6 +314,49 @@ design with a different set of packages.
 The [catalog test](LeanVHDLTest/Standard/Index.lean) checks that all 29
 units index successfully. Passing that entire index to semantic analysis
 currently stops at a pending generic package specialization.
+
+### Bind the predefined services
+
+The simulator recognizes `NOW` through its declaration in STD.STANDARD.
+The analyzer marks it impure because successive activations can observe
+different times. The compiled expression reads physical femtoseconds from
+the current snapshot. A delta cycle alone cannot change that value.
+A [local function named `now`](LeanVHDLTest/Standard/Bootstrap.lean) keeps
+its own body and never reads the snapshot through this rule.
+
+For TEXTIO the [analyzer](LeanVHDL/ResolvedCore/Semantic/Analyze.lean)
+checks the open mode and string expression of INPUT and OUTPUT. The file
+type supplies an implicit `ENDFILE` with a file parameter and BOOLEAN result.
+Ordinary overload resolution handles the formal classes, aliases, named
+associations and defaults. The [compiler](LeanVHDL/Simulation/TextIO/Compile.lean)
+checks the package scope and source of a resolved declaration before
+dispatching it to a Lean implementation. The VHDL body stays available as
+source. No foreign routines are loaded.
+
+Each LINE variable belongs to its enclosing process or subprogram frame.
+A null value and an allocated empty string are distinct. The simulator
+represents the designated string in declaration order. It reads `row.all`
+and `row.all'length` at execution time. A wait preserves that local value.
+This representation covers local buffers without modeling a heap or
+general access-value aliasing.
+
+READ captures its targets before updating them. The OUT formal starts at
+its type's default value, with array bounds supplied by the actual. A
+successful conversion consumes the parsed prefix. On failure the original
+line stays available. A call with GOOD returns false. The language
+leaves VALUE undefined in this case, so callers should check GOOD before
+using VALUE. LeanVHDL copies out the formal default as a deterministic
+[implementation choice](VHDL2008StandardVsGHDL.md#textio-and-real-arithmetic).
+A call without GOOD raises a failure assertion at the call site.
+Output assignments pass through the normal subtype and bounds checks.
+
+INPUT and OUTPUT belong to the simulation. The scheduler carries the
+remaining records and committed output through ordinary and postponed
+processes in execution order. File operations take effect during the call.
+They schedule no signal updates. A severity stop or explicit termination
+preserves the records already written. Each new run starts with a fresh
+cursor. [Stream tests](LeanVHDLTest/Standard/TextIO.lean) cover suspension,
+empty records, failed reads, early termination and repeated runs.
 
 ### Decide which declaration a reference sees
 

@@ -62,6 +62,23 @@ names also work as filters for the comparison runner.
 | [two undriven output ports](LeanVHDLTest/Differential/HierarchyCases.lean#L637) | Each associated output port is a source. An unresolved signal can have at most one. [§6.4.2.3][sources] | Accepts two undriven outputs connected to one `bit`. | ✓ Reject the multiple sources even when neither output is assigned. |
 | [two unbound output ports](LeanVHDLTest/Differential/HierarchyCases.lean#L645) | The output ports of component instances count as sources. [§6.4.2.3][sources] | Accepts two unbound outputs connected to one `bit`. | ✓ Reject the multiple sources even when the components are unbound. |
 
+## TEXTIO and REAL arithmetic
+
+The [`realOutput` test](LeanVHDLTest/Standard/TextIO.lean) writes the sum
+of two REAL literals with the default `DIGITS` parameter. The second
+record checks a literal with 17 significant digits.
+
+| Case | VHDL-2008 | GHDL 6.0.0 | LeanVHDL decision |
+| --- | --- | --- | --- |
+| `write(row, 0.1 + 0.2)` | [§5.2.5][real] describes floating-point approximations. [§16.4][textio] covers TEXTIO formatting. | Prints `3.0000000000000004e-1`. | ✓ Evaluate the sum as an exact rational and print `3.0e-1`. |
+| Failed `READ` with GOOD in [`badInput`](LeanVHDLTest/Standard/TextIO.lean) | [§16.4][textio] leaves VALUE undefined. GOOD is false and the input line stays unchanged. | The INTEGER destination receives `integer'left`. | ✓ Copy out the default of the OUT formal. Testbenches should use VALUE only after a successful read. |
+
+The distinction in the first row arises before formatting. Both implementations print
+`3.0e-1` for the literal `0.3`. LeanVHDL keeps decimal values exact until
+formatting and uses up to 17 significant digits for default REAL output.
+This is a simulator choice. Tests that require a fixed number of decimal
+places can supply `DIGITS` explicitly.
+
 ## Comparing hierarchy listings
 
 The [hierarchy runner](LeanVHDLTest/Differential/Hierarchy.lean) adjusts two
@@ -110,6 +127,8 @@ backend, the relevant clause, the observed result and a checked LeanVHDL
 decision. Recheck the fixture before retiring an exception.
 
 [lrm]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf
+[real]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=56
+[textio]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=287
 [config]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=30
 [sources]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=83
 [ports]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=94

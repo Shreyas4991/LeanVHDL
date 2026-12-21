@@ -285,7 +285,7 @@ private def effects : Nat → List Statement → Bool × List DeclId
 private def suspends (program : Program) : Nat → List DeclId → DeclId → Bool
   | 0, _, _ => true
   | fuel+1, visited, id =>
-    if visited.contains id || environmentProcedure program.library id then false else
+    if visited.contains id || nativeProcedure program.library id then false else
     match program.bodyFor? id with
     | none => true -- External/absent procedure bodies do not establish absence of waits.
     | some body => let effect := effects 1024 body.statements
@@ -356,7 +356,7 @@ private def validatePureReferences (program : Program) : Nat → List DeclId →
           let declaration ← program.library.names.getDeclaration id
           require (within program.library allowed declaration.scope) "pure function captures an external nonconstant object" declaration.origin
       | .callable signature =>
-        if signature.result.isSome || environmentProcedure program.library id then require signature.pure_ "pure function calls an impure function"
+        if signature.result.isSome || nativeProcedure program.library id then require signature.pure_ "pure function calls an impure function"
         if !visited.contains id && signature.primitive.isNone then
           match program.bodyFor? id with
           | some body => validatePureReferences program fuel (id::visited) (body.scope::allowed) (bodyReferences program.library body)

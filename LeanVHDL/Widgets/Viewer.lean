@@ -289,7 +289,7 @@ function ExportBar({saveTrace, destination}) {
 }
 
 function Viewer({editor, saveTrace, destination, rows, ticks, expanded, status,
-    units, autoUnit, unit, messages, exitSite}) {
+    units, autoUnit, unit, messages, outputLines = [], exitSite}) {
   const [error, setError] = React.useState('')
   const [choice, setChoice] = React.useState(unit)
   const symbol = choice === 'auto' ? autoUnit : choice
@@ -536,6 +536,10 @@ function Viewer({editor, saveTrace, destination, rows, ticks, expanded, status,
     h('div', {style: {overflowX: 'auto'}},
       h('div', {style: {minWidth: 'calc(' + headWidth + 'px + var(--plot-min, 246px))'}},
         ruler, plots)),
+    outputLines.length > 0 && h('section', {style: {borderTop: line, padding: 8}},
+      h('strong', null, 'TEXTIO output'),
+      h('pre', {style: {margin: '6px 0 0', maxHeight: 180, overflow: 'auto'}},
+        outputLines.join(String.fromCharCode(10)) + String.fromCharCode(10))),
     messages.length > 0 && h(Messages, {key: messages.length, messages, time, jump,
       reveal: editor && reveal}),
     error && h('div', {role: 'alert', style: {padding: 6, color: amber}}, error),

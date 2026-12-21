@@ -366,7 +366,7 @@ def run : IO Unit := do
   let _ ← must (Semantic.analyzeCheckedFiles Fixtures.types)
   let _ ← must (Semantic.analyzeCheckedFiles Fixtures.scopes)
   let general ← must (Semantic.analyzeFiles Fixtures.scopes)
-  ensure (general.pendingBodies.length == 4) "statement bodies were silently marked analyzed"
+  ensure (general.pendingBodies.length == 5) "statement bodies were silently marked analyzed"
   let library ← userTypes
   numericAndConstraints
   completionsAndPackages

@@ -35,6 +35,7 @@ import LeanVHDLTest.Examples.LeanFiles.Verification.AndGate
 import LeanVHDLTest.Examples.LeanFiles.Verification.Finish
 import LeanVHDLTest.Examples.LeanFiles.Verification.Sampling
 import LeanVHDLTest.Examples.LeanFiles.Verification.Stop
+import LeanVHDLTest.Examples.LeanFiles.Verification.TextIO
 import LeanVHDLTest.Frontend.Include
 import LeanVHDLTest.Frontend.Parser
 import LeanVHDLTest.ResolvedCore.Behavior
@@ -58,4 +59,5 @@ import LeanVHDLTest.Simulation.Viewer
 import LeanVHDLTest.Standard.Bootstrap
 import LeanVHDLTest.Standard.Index
 import LeanVHDLTest.Standard.Sources
+import LeanVHDLTest.Standard.TextIO
 import LeanVHDLTest.Suites.Native

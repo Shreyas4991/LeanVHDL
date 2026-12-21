@@ -46,6 +46,8 @@ import LeanVHDL.Simulation.Network
 import LeanVHDL.Simulation.Process
 import LeanVHDL.Simulation.Projection
 import LeanVHDL.Simulation.Scheduler
+import LeanVHDL.Simulation.TextIO.Codec
+import LeanVHDL.Simulation.TextIO.Compile
 import LeanVHDL.Simulation.Vcd
 import LeanVHDL.Standard.Bootstrap
 import LeanVHDL.Standard.Builtins

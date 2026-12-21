@@ -47,7 +47,7 @@ private def targets (design : Design) : Nat → InstanceId → List (DeclId × B
       | .case_ _ alternatives => result := result ++ (← targets design fuel owner aliases active disconnect (alternatives.flatMap (·.statements)))
       | .loop_ _ _ body => result := result ++ (← targets design fuel owner aliases active disconnect body)
       | .call id args =>
-        if !active.contains id && !environmentProcedure design.program.behavior.library id then
+        if !active.contains id && !nativeProcedure design.program.behavior.library id then
           let body ← procedureBody design.program id
           let .subprogram bodyId := body.owner | errorAt statement.origin .invalidCore "procedure body owner mismatch"
           let .callable signature ← Behavior.binding design.program.behavior.library bodyId | errorAt statement.origin .invalidCore "procedure has no signature"

@@ -44,8 +44,14 @@ in its body can run in the simulator.
 
 ### Checking the embedded STANDARD
 
-The editor commands and CLI still use the built-in package interfaces.
-To select the embedded declarations explicitly, pass `Standard.STD.standard`
+The editor commands, `LeanVHDL.trace` and CLI now use the embedded
+`STD.STANDARD` declaration automatically. The implementation supplies
+the four scalar BIT and BOOLEAN edge signatures absent from the snapshot.
+`NOW` reads physical simulation time in femtoseconds and stays constant
+through delta cycles. A declaration with the same spelling in a user
+scope is resolved normally.
+
+To inspect a particular set of library units, pass `Standard.STD.standard`
 in library `std` alongside the design to `indexStandardFiles`. Then call
 `Semantic.analyzeIndex` to inspect the typed library, or
 `Semantic.Concurrent.elaborateIndex` followed by `Simulation.run` to run it.
@@ -57,6 +63,47 @@ TIME in femtoseconds. The native suite checks their bounds, the REAL range
 as exact decimal rationals, the index subtypes of STRING and BIT_VECTOR,
 and all eight unit scales. These checks cover this snapshot. Execution of
 every predefined operation and package body is still pending.
+
+### TEXTIO streams
+
+Open the [accumulator example](LeanVHDLTest/Examples/LeanFiles/Verification/TextIO.lean)
+and change the list in `#trace_vhdl source (inputLines := ["12", "oops", "-5", "3"])`.
+Each item supplies one record to `STD.TEXTIO.INPUT`. The running total
+stays at 12 during the invalid sample, then changes to 7 and 10. The
+Infoview shows the records written to `OUTPUT` below the waveforms.
+
+In a Lean program, call `LeanVHDL.trace source (limits := {inputLines := ["12", "3"]})`
+and inspect `trace.outputLines` on success. Both the terminal and JSON
+preserve empty records and field padding. In the CLI, supply a UTF-8 text
+file with `--input samples.txt`. The default stream is empty. VHDL source
+cannot open arbitrary paths. Records contain CHARACTER values in the
+range 0–255 without line endings. `Simulation.Limits.maxLineLength`
+defaults to 1,048,576 characters per record, including padding.
+
+The complete [TEXTIO declaration](LeanVHDL/Standard/VHDL2008/STD/TextIO.lean)
+supplies names, overloads and defaults. The simulator executes these
+operations [in Lean](LeanVHDL/Simulation/TextIO/Compile.lean).
+
+| Operation | Behavior |
+| --- | --- |
+| `ENDFILE`, `READLINE` | Test for exhaustion or consume one input record. A read past EOF reports the call site. |
+| `READ`, `WRITE` | Convert BIT, BIT_VECTOR, BOOLEAN, CHARACTER, INTEGER, REAL, STRING and TIME. Use GOOD to recover from malformed fields. Without GOOD a failed conversion raises a failure assertion. |
+| `BREAD`, `OREAD`, `HREAD` and corresponding writes | Read or format vectors in binary, octal and hexadecimal. Octal and hexadecimal reads allow underscores between digits. |
+| `SREAD`, `SWRITE`, `JUSTIFY` | Read a token into a fixed-length string, append a string, or pad a field. FIELD specifies a minimum width. |
+| `WRITELINE`, `TEE` | Commit the buffer and clear it. With OUTPUT as both TEE destinations the text is written twice before the two line endings. |
+
+After a failed read, check GOOD before inspecting VALUE. The unread line is
+unchanged. The embedded package provides the DIGITS overload for REAL.
+The additional FORMAT overload in [§16.4](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=288)
+is absent from this snapshot and remains unsupported.
+
+`LINE` supports local buffers, `row.all` and `row.all'length`. General
+access aliasing and user files remain work for checkpoint 13. The
+[conversion routines](LeanVHDL/Simulation/TextIO/Codec.lean) use rational
+arithmetic. Default REAL formatting rounds to at most 17 significant
+digits. See the [REAL comparison](VHDL2008StandardVsGHDL.md#textio-and-real-arithmetic)
+for a case where binary floating-point and rational arithmetic differ. Time formatting stops at the last
+decimal place representable as a whole number of femtoseconds.
 
 ### Including an existing VHDL file
 
@@ -132,6 +179,7 @@ begin with a dash. All files belong to `work`.
 
 | Option | Effect |
 | --- | --- |
+| `--input PATH` | Supply records for [STD.TEXTIO.INPUT](#textio-streams). |
 | `--until TIME` | Include every delta through this physical time unless the simulation terminates earlier. A free-running clock otherwise runs into the scheduler's step limit. |
 | `--stop-severity LEVEL` | Stop at or above `note`, `warning`, `error` or `failure`. The default is `failure`. Use `none` to record all messages and continue. |
 | `--json PATH` | Save the [full trace](#full-json-result) with messages, status and source spans. |
@@ -582,6 +630,7 @@ event's `object` to the corresponding signal, even if its array position differs
 | `signals` | Object ID, local and hierarchical names, original scope segments, declaration origin, type ID and owner, literal table, vector range and initial value |
 | `instants` | Every observed `timeFs` and `delta`, including silent wake-ups and the final bound |
 | `events` | Effective changes in simulation order with object, instant and value |
+| `outputLines` | Ordered STD.TEXTIO.OUTPUT records, without line endings |
 | `messages` | Report or assertion, severity, text, instant, caller ID and path, source origin |
 | `completion` | `kind` and an optional `request` with STD.ENV call site, caller, instant and status. An omitted status is `null`, distinct from `0`. |
 | `hasErrors` | Whether any message reached error or failure, independent of the stop policy |
@@ -712,6 +761,7 @@ use the corresponding function.
 | [Clocked](LeanVHDLTest/Simulation/Clocked.lean) | `LeanVHDLTest.ClockedTests.run` | Clock edges, signal history and resolution |
 | [Delay](LeanVHDLTest/Simulation/Delay.lean) | `LeanVHDLTest.DelayTests.run` | Pulse rejection, cancellation and driver queues |
 | [Scheduling](LeanVHDLTest/Simulation/Scheduling.lean) | `LeanVHDLTest.SchedulingTests.run` | Attribute timers, postponed execution and diagnostics |
+| [TEXTIO](LeanVHDLTest/Standard/TextIO.lean) | `LeanVHDLTest.StandardTextIO.run` | Stream isolation, aliases, field conversion, failures and output order |
 | [Export](LeanVHDLTest/Simulation/Export.lean) | `LeanVHDLTest.ExportTests.run` | Settled VCD histories, exact JSON, vector ranges and Infoview file creation |
 | [Comparison](LeanVHDLTest/Simulation/Comparison.lean) | `LeanVHDLTest.ComparisonTests.run` | Delta-only pulses, synthetic VCD data and timed comparison rules |
 | [Messages](LeanVHDLTest/Simulation/Messages.lean) | `LeanVHDLTest.MessageTests.run` | Assertions, reports, source locations, threshold stops and wait predicates |

@@ -238,7 +238,11 @@ private partial def resolveDecl (id : DeclId) (allowIncomplete : Bool := false) 
       resolveObject id
     | _ => fail d.origin .unsupported s!"declaration kind is not a type, object, or callable: {repr d.kind}"
   setBinding id binding
-  modify fun state => {state with resolved := (id :: state.resolved).eraseDups, busy := state.busy.filter (· != id)}
+  -- Nested type resolution can bind a member before this call returns.
+  -- Insert only the new ID instead of deduplicating the entire library each time.
+  modify fun state => {state with
+    resolved := if state.resolved.contains id then state.resolved else id :: state.resolved
+    busy := state.busy.filter (· != id)}
   return binding
 
 /-- Resolve signature marks at the alias declaration. Absence of `return` selects
@@ -547,8 +551,19 @@ private partial def resolveObject (id : DeclId) : AnalyzeM Binding := do
       let constrained := match (← subtype sid).constraint with | .array ranges => ranges.all Option.isSome | _ => false
       if !constrained then fail d.origin .typeMismatch "signal/variable declaration requires a constrained array subtype"
   if class_ == .file && !(View.children .expression source.tree).isEmpty then
-    fail d.origin .unsupported "file opening declarations require file-open interface analysis"
-  let initial ← if d.kind == .loopParameter then pure none else
+    let library ← lib
+    let service := textIOName? library id
+    unless service == some "input" || service == some "output" do
+      fail d.origin .unsupported "only the standard TEXTIO streams can be opened"
+    let [mode, externalName] := View.children .expression source.tree
+      | fail d.origin .invalidCore "malformed TEXTIO stream declaration"
+    let (_, pkg) ← library.index.standardDeclarations
+    let [kind] ← library.names.selectMember pkg (.identifier (.basic "file_open_kind"))
+      | fail d.origin .invalidCore "missing FILE_OPEN_KIND"
+    let .subtype modeType ← resolveDecl kind | fail d.origin .invalidCore "invalid FILE_OPEN_KIND"
+    discard (resolveExpr source.visibleAt mode (some modeType))
+    discard (resolveExpr source.visibleAt externalName (some (← first Builtin.string)))
+  let initial ← if d.kind == .loopParameter || class_ == .file then pure none else
     (View.child? .expression source.tree).mapM (fun tree => resolveExpr source.visibleAt tree (some sid))
   if class_ == .constant then
     if let some expr := initial then
@@ -585,7 +600,8 @@ private partial def resolveCallable (id : DeclId) : AnalyzeM Binding := do
   let result ← if d.kind == .procedure then pure none else do
     let resultTree ← View.required d.origin.source .subtypeIndication source.tree
     pure (some (← resolveSubtype source.visibleAt resultTree))
-  let signature : Callable := {parameters, result, pure_ := d.kind == .function_ && !View.hasToken "impure" source.tree}
+  let signature : Callable := {
+    parameters, result, pure_ := d.kind == .function_ && !View.hasToken "impure" source.tree && !isNow library id}
   bindProfile id signature
   let some binding := (← lib).bindings[id.index]?.bind (fun x => x) | fail d.origin .invalidCore "signature binding disappeared"
   return binding
@@ -606,6 +622,14 @@ private partial def resolveImplicit (implicitOp : Units.ImplicitOperator) : Anal
   let mut args := List.replicate implicitOp.arity owner
   let mut enabled := true
   match implicitOp.layout with
+  | .endfile =>
+    let .file _ := kind | fail {} .invalidCore "ENDFILE requires a file type"
+    let signature : Callable := {
+      parameters := [{subtype := ownerSubtype, class_ := .file, name := some (.identifier (.basic "f"))}]
+      result := some boolean
+      pure_ := false }
+    bindProfile implicitOp.declaration signature
+    return .callable signature
   | .comparison =>
     result := boolean
     if !["=", "/="].contains implicitOp.operator then
@@ -681,7 +705,10 @@ private partial def resolveExpr (point : Names.Point) (tree : CST.Tree) (expecte
         pure ({
           type := (← subtype designated).base, subtype := some designated,
           term := .dereference record, origin} : Expr)
-      else pure record
+      else do
+        if fieldToken.canonical == "all" then
+          fail origin .typeMismatch "ALL requires an access value"
+        pure record
       if fieldToken.canonical == "all" then pure record
       else do
         let .record fields ← shape record.type | fail origin .typeMismatch "selected value is not a record"
@@ -1076,6 +1103,15 @@ private partial def resolveAttribute (point : Names.Point) (tree : CST.Tree) (_e
       type, subtype := sid, term := .attribute_ (.value signal) name args,
       staticness := .dynamic, origin}
   let before := tree.tokens.takeWhile (·.text != "'")
+  if name == "length" && before.getLast?.any (·.canonical == "all") && trees.isEmpty then
+    let parts := tree.children.takeWhile fun
+      | .token t => t.text != "'"
+      | _ => true
+    let designated ← resolveExpr point (.node .name parts)
+    let .array _ _ ← shape designated.type | fail origin .typeMismatch "LENGTH requires an array"
+    return {
+      type := Builtin.integer, subtype := some (← first Builtin.integer)
+      term := .attribute_ (.value designated) name [], staticness := .dynamic, origin }
   let [id] ← resolvedNames point (.node .name (before.map CST.Tree.token)) | fail origin .ambiguous "attribute prefix is not unique"
   let binding ← resolveDecl id
   let prefixDecl ← declaration id

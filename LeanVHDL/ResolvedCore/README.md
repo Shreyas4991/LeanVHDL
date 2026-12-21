@@ -59,8 +59,9 @@ generic template. Its declaration site retains the original generic map.
 unit bodies awaiting analysis. Instance scopes remain empty until specialization.
 The type checker reports pending specialization at the source declaration.
 
-The ordinary `indexFiles` path installs built-in package interfaces for the
-semantic analyzer. [`indexStandardFiles`](../Standard/README.md#indexing-the-quoted-standard-package)
+The ordinary `indexFiles` path appends the embedded STD.STANDARD declaration,
+loads STD.TEXTIO when mentioned and installs the remaining IEEE and STD.ENV
+interfaces. [`indexStandardFiles`](../Standard/README.md#indexing-the-quoted-standard-package)
 builds a separate declaration index from the quoted STD.STANDARD package and
 other supplied units. `Semantic.analyzeIndex` checks the declarations in
 either index. `Semantic.Concurrent.elaborateIndex` preserves the selected

@@ -140,6 +140,51 @@ private def rejectMismatch : IO Unit := do
   ensure (diagnostic.code == .typeMismatch && diagnostic.origin.source == 1 &&
     diagnostic.origin.span.isSome) s!"incorrect enumeration diagnostic: {repr diagnostic}"
 
+/-- NOW reads physical time and ignores the current delta. A user function
+with the same spelling must still call its own body. -/
+vhdl timeBench where
+  entity time_bench is
+  end entity;
+
+  architecture sim of time_bench is
+    signal clk : bit := '0';
+  begin
+    process
+    begin
+      assert now = 0 ns;
+      wait for 5 ns;
+      clk <= not clk;
+      assert now = 5 ns;
+      wait for 0 ns;
+      assert now = 5 ns and rising_edge(clk);
+      wait;
+    end process;
+    process
+      function now return time is
+      begin
+        return 17 ns;
+      end function;
+    begin
+      wait for 2 ns;
+      assert now = 17 ns and std.standard.now = 2 ns;
+      wait;
+    end process;
+  end architecture;
+end vhdl
+
+/-- Exercise the ordinary quotation path, including the identity of the package. -/
+private def services : IO Unit := do
+  let files : List SourceFile := [{name := "time", tree := timeBench}]
+  let index ← must (indexFiles files)
+  let (_, pkg) ← must index.standardDeclarations
+  let some unit := index.units.find? (·.declaration == pkg)
+    | throw (IO.userError "default index lacks the STANDARD source")
+  ensure (unit.origin.source == 1 && index.sources[0]!.tree == timeBench &&
+    index.sources[1]!.tree == Standard.STD.standard) "source IDs shifted at bootstrap"
+  let result ← IO.ofExcept (LeanVHDL.trace timeBench)
+  ensure (!result.hasErrors && result.timeFs == 5000000 && result.lastDelta == 1)
+    s!"unexpected NOW or edge result: {repr result.messages}"
+
 /-- Check the quoted STANDARD profile, nominal typing and clock waveform. -/
 def run : IO Unit := do
   ensure (numericRatio? "1E+3" == some (1000, 1) && numericRatio? "2#11#e+2" == some (12, 1) &&
@@ -148,6 +193,7 @@ def run : IO Unit := do
   clock
   shadowing
   rejectMismatch
+  services
   IO.println "Quoted STANDARD passed type, scope, physical unit and clock checks."
 
 end LeanVHDLTest.StandardBootstrap

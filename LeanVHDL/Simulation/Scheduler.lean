@@ -79,23 +79,27 @@ private def runPhase (state : State) (snapshot : Snapshot) (initial postponed : 
   let mut processes := state.processes
   let mut pending := state.pending
   let mut messages := state.trace.messages
+  let mut streams := state.streams
   for process in state.processes, i in [:state.processes.size] do
     if process.ready != postponed then continue
     let design := state.kernel.design
     let proc := design.processes[i]!
     let path := proc.statementPath.getD design.instances[proc.owner.index]!.path
     let activation : Activation := {
-      remaining := state.kernel.maxStatements, process := ⟨i⟩, path
+      remaining := state.kernel.maxStatements, process := ⟨i⟩, path, streams
       stopSeverity := state.kernel.stopSeverity }
     let (result, log) ← (dispatch process snapshot pending initial postponed).run.run activation
     messages := messages ++ log.messages
+    streams := log.streams
     match result with
     | .error completion =>
-      return {state with processes, pending, trace := {state.trace with messages, completion}}
+      return {state with
+        processes, pending, streams, trace := {state.trace with messages, completion, outputLines := streams.written}}
     | .ok (suspended, updates) =>
       processes := processes.set! i suspended
       pending := updates
-  return {state with processes, pending, trace := {state.trace with messages}}
+  return {state with
+    processes, pending, streams, trace := {state.trace with messages, outputLines := streams.written}}
 
 /-- Every eligible process reads the same snapshot. An interruption ends
 the current phase immediately, including during initialization. -/
@@ -128,7 +132,10 @@ def start (checked : Concurrent.CheckedDesign) (limits : Limits := {}) : Result 
     let initial ← kernel.effective updates signal
     signals := signals.push {signal with initial}
     values := values.set! signal.object.index (some initial)
-  activate {kernel, drivers, processes, pending := {}, values, history, timers, trace := {signals}} true
+  let streams : TextStreams := {remaining := limits.inputLines, maxLength := limits.maxLineLength}
+  activate {
+    kernel, drivers, processes, pending := {}, values, history, timers, streams
+    trace := {signals}} true
 
 /-- Commit one batch and run every process awakened by changes or timeouts.
 A new physical time starts at delta zero. A quiescent state stays unchanged. -/

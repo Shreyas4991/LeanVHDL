@@ -182,7 +182,7 @@ def run : IO Unit := do
   NamesTests.run
   match indexFiles Fixtures.scopes with
   | .ok index =>
-    ensure (index.units.size == 4 && !index.pending.isEmpty) "general source example lost units or pending work"
+    ensure (index.units.size == 5 && !index.pending.isEmpty) "general source example lost units or pending work"
   | .error errors => throw (IO.userError (reprStr errors))
   logicTests
   let d ← accept (hierarchical "a, q")

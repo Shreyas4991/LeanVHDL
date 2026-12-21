@@ -10,6 +10,7 @@ License v3.0. See LICENSE in the project root for the full license text.
 import LeanVHDL.ResolvedCore.Units
 import LeanVHDL.Standard.Declarations
 import LeanVHDL.Standard.VHDL2008.STD.Standard
+import LeanVHDL.Standard.VHDL2008.STD.TextIO
 import LeanVHDL.ResolvedCore.SourceView
 
 /-!
@@ -19,7 +20,7 @@ The indexer collects design units and their nested declarations across logical l
 records where names become visible, links secondary units to their primaries and follows
 package and context dependencies.
 
-`indexFiles` prepares user designs with the built-in interfaces used by semantic analysis.
+`indexFiles` supplies the embedded STANDARD and remaining built-in interfaces.
 `indexStandardFiles` indexes the quoted standard library itself. Both retain declaration
 syntax and pending work for later stages.
 -/
@@ -171,6 +172,12 @@ private def addHeader (library : Units.Library) (context body : CST.Tree) (sourc
       kind, library := library.declaration, declaration, primary, tree := body, context, origin}}
 
 private def addImplicitOperators (scope : ScopeId) (owner : DeclId) (tree : CST.Tree) : Build Unit := do
+  if View.hasToken "file" tree then
+    let origin := (← (← names).getDeclaration owner).origin
+    let id ← declare scope (.identifier (.basic "endfile")) .function_ origin
+    modify fun state => {state with index := {state.index with
+      implicitOperators := state.index.implicitOperators.push {
+        declaration := id, owner, operator := "endfile", arity := 1, layout := .endfile}}}
   let comparison := ["=", "/=", "<", "<=", ">", ">="]
   let equalOnly := ["=", "/="]
   let numeric := (View.child? .rangeType tree).isSome
@@ -249,6 +256,8 @@ private partial def indexUnit (declaration : DeclId) (stack : List DeclId) :
       regions := state.index.regions.push {scope, tree := header.tree}}}
   else
     dependencies := dependencies ++ (← indexRegion scope header.library header.origin.source header.tree stack)
+  if declaration == standard then
+    setNames (← Standard.installEdges (← names) scope)
   let unit : Units.IndexedUnit := {
     kind := header.kind, library := header.library, declaration, primary := header.primary,
     scope, contextScope, dependencies := dependencies.eraseDups, tree := header.tree,
@@ -552,10 +561,16 @@ private def run (files : List SourceFile) (prelude : Prelude) : Result Units.Ind
 
 end UnitIndex
 
-/-- Index user designs against the built-in package interfaces. This is the entry
-point for the current semantic analyzer. -/
-def indexFiles (files : List SourceFile) : Result Units.Index :=
-  UnitIndex.run files .builtin
+/-- Append the predefined package so source IDs in the user's list remain stable.
+The indexer follows dependencies before analyzing each consumer. -/
+def indexFiles (files : List SourceFile) : Result Units.Index := do
+  let standard : SourceFile := ⟨"std/v08/standard.vhdl", Standard.STD.standard, "std"⟩
+  let textIO : SourceFile := ⟨"std/v08/textio.vhdl", Standard.STD.textIO, "std"⟩
+  -- Load TEXTIO only for designs that mention the package. Normal lookup
+  -- still decides whether any given reference is visible.
+  let needed := files.any fun file => file.tree.tokens.any (·.canonical == "textio")
+  let packages := if needed then [standard, textIO] else [standard]
+  UnitIndex.run (files ++ packages) .builtin
 
 /-- Index the embedded standard library and its consumers without installing synthetic
 packages. The input must include the quoted STANDARD tree in STD. Its file name and

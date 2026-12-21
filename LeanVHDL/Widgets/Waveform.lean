@@ -146,6 +146,8 @@ structure Waveform where
   rows : Array Row
   /-- All simulation messages, including those from processes without any signal rows. -/
   messages : Array Notice := #[]
+  /-- Completed TEXTIO records in execution order, independent of severity filters. -/
+  outputLines : Array String := #[]
   deriving Lean.ToJson, Lean.FromJson
 
 /-- Render scalar literals and vector elements in the declared left-to-right order. -/
@@ -232,6 +234,7 @@ def Waveform.ofTrace (result : Trace) (name : Option String := none)
         {row with binary := row.samples.all (fun s => s.value == "0" || s.value == "1")}
   return {
     ticks, expanded, axis, status, exitSite, rows
+    outputLines := result.outputLines
     messages := result.messages.map (notice · display documents)
     autoUnit := automatic.symbol
     unit := (unit.map TimeUnit.symbol).getD "auto" }
@@ -263,13 +266,14 @@ private def Waveform.table (wave : Waveform) : String := Id.run do
 /-- Print each message with its exact delta even when the signal table
 shows only settled values. A severity stop leaves the partial table visible. -/
 def Waveform.toText (wave : Waveform) : String := Id.run do
-  if wave.messages.isEmpty && wave.exitSite.isNone then return wave.table
+  let table := String.intercalate "\n" (wave.table :: wave.outputLines.toList)
+  if wave.messages.isEmpty && wave.exitSite.isNone then return table
   let lines := wave.messages.toList.map fun m =>
     s!"{m.time} Δ{m.delta}  [{m.severity}] {m.path}  {m.kind}: {m.text}  ({m.site})"
   let ending := match wave.exitSite with
     | none => wave.status
     | some e => s!"{e.time} Δ{e.delta}  {e.path}  {wave.status}  ({e.site})"
-  return String.intercalate "\n" (wave.table :: lines ++ [ending])
+  return String.intercalate "\n" (table :: lines ++ [ending])
 
 /-- The widget receives just the requested rows and a reference to the full run.
 File serialization happens only after a click in the export toolbar. -/
@@ -306,10 +310,11 @@ def showDesign (source : VHDLFrontEnd.CST.Tree) (ref : Option SourceReference)
     (top name : Option String) (stop : Option Nat) (deltas : Option Bool)
     (unit : Option TimeUnit)
     (imports : List (VHDLFrontEnd.CST.Tree × Option SourceReference) := [])
-    (stopSeverity : Option Severity := some .failure) : Lean.CoreM Unit := do
+    (stopSeverity : Option Severity := some .failure) (inputLines : List String := []) :
+    Lean.CoreM Unit := do
   let doc ← SourceDocument.resolve source ref
   let docs ← imports.mapM fun (tree, loc) => SourceDocument.resolve tree loc
-  let result := LeanVHDL.trace source top {untilFs := stop, stopSeverity} (imports.map Prod.fst)
+  let result := LeanVHDL.trace source top {untilFs := stop, stopSeverity, inputLines} (imports.map Prod.fst)
   showTrace result name deltas unit doc docs.toArray
 
 end LeanVHDL.Widgets
@@ -324,6 +329,7 @@ syntax "(" &"top" " := " str ")" : vhdlTraceOption
 syntax "(" &"until" " := " num ppSpace ident ")" : vhdlTraceOption
 syntax "(" &"until" " := " scientific ppSpace ident ")" : vhdlTraceOption
 syntax "(" &"unit" " := " ident ")" : vhdlTraceOption
+syntax "(" &"inputLines" " := " term ")" : vhdlTraceOption
 syntax "(" &"stopSeverity" " := " term ")" : vhdlTraceOption
 syntax "(" &"deltas" " := " term ")" : vhdlTraceOption
 
@@ -360,6 +366,9 @@ Use **Save VCD** for settled values or **Save JSON** for the full delta trace.
 Both export all signals to a new file beside the Lean document. Viewing a
 waveform alone never writes a file.
 
+Use `(inputLines := ["12", "34"])` to supply two records to STD.TEXTIO.INPUT.
+Each WRITELINE on OUTPUT adds one record to the display and JSON export.
+
 Reports and failed assertions appear below the signals. Simulation stops at
 `failure` by default. Use `(stopSeverity := some .error)` to stop on errors
 or `(stopSeverity := none)` to keep recording through every severity.
@@ -386,6 +395,7 @@ macro_rules
     let mut imports ← `([])
     let mut selected ← `(none)
     let mut stop ← `(none)
+    let mut inputLines ← `([])
     let mut severity ← `(some LeanVHDL.Simulation.Severity.failure)
     let mut expand ← `(none)
     let mut display ← `(none)
@@ -399,6 +409,7 @@ macro_rules
         let entries ← sources.getElems.mapM fun tree => `(($tree, vhdlLocation% $tree))
         imports ← `([$entries,*])
       | `(vhdlTraceOption| (top := $top:str)) => selected ← `(some $top)
+      | `(vhdlTraceOption| (inputLines := $lines:term)) => inputLines := lines
       | `(vhdlTraceOption| (stopSeverity := $level:term)) => severity := level
       | `(vhdlTraceOption| (deltas := $flag:term)) => expand ← `(some $flag)
       | `(vhdlTraceOption| (unit := $id:ident)) =>
@@ -415,6 +426,6 @@ macro_rules
       | some path => `(some $path)
       | none => `(none)
     `(#eval LeanVHDL.Widgets.showDesign $source (vhdlLocation% $source)
-        $selected $name $stop $expand $display $imports $severity)
+        $selected $name $stop $expand $display $imports $severity $inputLines)
 
 end LeanVHDL

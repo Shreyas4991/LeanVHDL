@@ -70,6 +70,8 @@ structure IndexedUnit where
 inductive ImplicitLayout where
   | same | comparison | exponent | integerLeft | integerRight | realLeft | realRight
   | ratio | elementLeft | elementRight | elementPair
+  /-- The impure ENDFILE function declared implicitly for a file type. -/
+  | endfile
   deriving Repr, BEq, Inhabited
 
 structure ImplicitOperator where

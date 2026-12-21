@@ -7,6 +7,7 @@ Authors: LeanVHDL Contributors
 import LeanVHDLTest.Examples.LeanFiles.Verification.Finish
 import LeanVHDLTest.Examples.LeanFiles.Verification.Sampling
 import LeanVHDLTest.Examples.LeanFiles.Verification.Stop
+import LeanVHDLTest.Examples.LeanFiles.Verification.TextIO
 
 /-!
 # Headless simulation regression tests
@@ -103,6 +104,22 @@ private def packageRun (dir : FilePath) : IO Unit := do
   ensure (missing.stderr.contains "analysis:" && missing.stdout.isEmpty)
     "missing package produced no analysis diagnostic"
 
+/-- The CLI splits records at line endings. Captured VHDL output belongs
+inside JSON even when the user requests JSON on standard output. -/
+private def textInput (dir : FilePath) : IO Unit := do
+  let file := dir / "accumulator.vhdl"
+  let input := dir / "samples.txt"
+  IO.FS.writeFile file Examples.TextIO.source.source
+  IO.FS.writeFile input "12\r\n\r\n-5"
+  let args := #["simulate", "accumulator", "--input", input.toString, file.toString]
+  let result ← invoke (args ++ #["--json", "-"]) 0
+  let expected ← IO.ofExcept (LeanVHDL.trace Examples.TextIO.source
+    (limits := {inputLines := ["12", "", "-5"]}))
+  ensure (result.stdout == expected.jsonText && result.stderr.isEmpty)
+    "TEXTIO output escaped JSON or input records changed"
+  let table ← invoke args 0
+  ensure (table.stdout.contains "sum =   12\nskipped \nsum =    7") "missing TEXTIO output"
+
 /-- Continuing after a failure must never allow a later successful FINISH
 to turn the run green. An explicit nonzero status reaches the shell. -/
 private def failures (dir : FilePath) : IO Unit := do
@@ -171,6 +188,7 @@ private def rejection (dir : FilePath) : IO Unit := do
 /-- Run the public executable against temporary files and verify its exit contract. -/
 def run : IO Unit := IO.FS.withTempDir fun dir => do
   counterRun dir
+  textInput dir
   packageRun dir
   failures dir
   rejection dir

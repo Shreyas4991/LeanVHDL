@@ -29,6 +29,7 @@ private def usage : String := "usage:
 Simulation options:
   --until TIME           Include all updates through TIME, e.g. 12.5ns
   --stop-severity LEVEL  note, warning, error, failure (default), or none
+  --input PATH           Supply records for STD.TEXTIO.INPUT
   --vcd PATH             Save settled values to a new VCD file
   --json PATH            Save the full run to a new JSON file
   --                     Treat all remaining arguments as filenames
@@ -41,6 +42,8 @@ private structure Options where
   limits : Simulation.Limits := {}
   /-- Input paths in dependency order. -/
   inputs : Array System.FilePath := #[]
+  /-- Optional record source for STD.TEXTIO.INPUT. -/
+  textInput : Option System.FilePath := none
   /-- Optional settled waveform destination. A dash selects standard output. -/
   vcd : Option String := none
   /-- Optional full trace destination. A dash selects standard output. -/
@@ -73,6 +76,7 @@ private def parseOptions (args : List String) : Except String Options := do
         options := {options with limits.untilFs := some t.timeFs}
       | "--stop-severity" =>
         options := {options with limits.stopSeverity := ← parseSeverity arg}
+      | "--input" => options := {options with textInput := some arg}
       | "--json" => options := {options with json := some arg}
       | _ => options := {options with vcd := some arg}
       pending := none
@@ -81,7 +85,7 @@ private def parseOptions (args : List String) : Except String Options := do
     else if arg == "--" then
       positional := true
     else
-      unless ["--until", "--stop-severity", "--vcd", "--json"].contains arg do
+      unless ["--until", "--stop-severity", "--input", "--vcd", "--json"].contains arg do
         throw s!"unknown simulation option '{arg}'"
       if seen.contains arg then throw s!"duplicate option {arg}"
       seen := arg :: seen
@@ -136,12 +140,16 @@ private def writeOutput (path text : String) : IO Unit := do
 /-- Keep machine-readable standard output free of tables and progress text.
 A test failure still exports its trace for inspection in CI. -/
 private def runSimulation (top : String) (options : Options) : IO UInt32 := do
-  let files ← try
-    options.inputs.toList.mapM fun path => SourceFile.read path
+  let (files, inputLines) ← try
+    let files ← options.inputs.toList.mapM fun path => SourceFile.read path
+    let records ← match options.textInput with
+      | none => pure #[]
+      | some path => IO.FS.lines path
+    pure (files, records.toList)
   catch e =>
     IO.eprintln s!"input: {e}"
     return 3
-  let trace ← match simulate files top options.limits with
+  let trace ← match simulate files top {options.limits with inputLines} with
     | .ok trace => pure trace
     | .error message =>
       IO.eprintln message

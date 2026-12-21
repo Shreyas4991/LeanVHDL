@@ -185,6 +185,37 @@ def environmentProcedure? (library : Library) (id : DeclId) : Option Environment
 def environmentProcedure (library : Library) (id : DeclId) : Bool :=
   (environmentProcedure? library id).isSome
 
+/-- Recognize a member of a particular package in STD. Local names and
+members of packages in other libraries cannot invoke simulator services. -/
+def stdMember (library : Library) (id : DeclId) (packageName name : String) : Bool := Id.run do
+  let some decl := library.names.declarations[id.index]? | return false
+  if decl.name.key != "id:" ++ name then return false
+  return library.index.units.any fun pkg =>
+    pkg.kind == .package_ && pkg.scope == decl.scope &&
+    library.index.libraries.any (fun lib => lib.declaration == pkg.library && lib.name.key == "std") &&
+    library.names.declarations[pkg.declaration.index]?.any (·.name.key == "id:" ++ packageName)
+
+/-- Only the predefined zero-argument function observes simulation time. -/
+def isNow (library : Library) (id : DeclId) : Bool :=
+  stdMember library id "standard" "now"
+
+/-- Return the designator only for a member of the embedded TEXTIO interface.
+The scope and source checks exclude homonyms and user-defined package bodies. -/
+def textIOName? (library : Library) (id : DeclId) : Option String := do
+  let decl ← library.names.declarations[id.index]?
+  let .identifier (.basic name) := decl.name | none
+  let pkg ← library.index.units.find? (fun u => u.scope == decl.scope && u.kind == .package_)
+  let file ← library.index.sources[pkg.origin.source]?
+  guard (file.library.toLower == "std" && file.tree == Standard.STD.textIO)
+  return name.toLower
+
+/-- Native procedures have neither signal drivers nor wait statements.
+Their runtime implementation still checks supported services and arguments. -/
+def nativeProcedure (library : Library) (id : DeclId) : Bool :=
+  environmentProcedure library id ||
+    (library.names.declarations[id.index]?.any (·.kind == .procedure) &&
+      (textIOName? library id).isSome)
+
 def primitiveSignature (library : Library) (op : String) (args : List TypeId) (result : TypeId) : Bool :=
   let same := args.all (· == result)
   let numericResult := numeric library result

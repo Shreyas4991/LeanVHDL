@@ -6,7 +6,7 @@ SPDX-License-Identifier: GPL-3.0-only
 
 # VHDL standard library
 
-Import `LeanVHDL` for the built-in environment.
+Import `LeanVHDL` to use the standard environment.
 The declaration namespaces stay under `LeanVHDL.ResolvedCore` so that
 clients use the same type IDs, values and operators as the analyzer.
 
@@ -17,10 +17,9 @@ clients use the same type IDs, values and operators as the analyzer.
 | [Builtins](Builtins.lean) and [Scalar](Scalar.lean) | Primitive identifiers, scalar types, subtype bounds, exact time units, overloaded signatures and evaluation |
 | [Types](Types.lean) and [Declarations](Declarations.lean) | Semantic type IDs, package scopes, declarations and operator profiles |
 | [Bootstrap](Bootstrap.lean) | Initial type and subtype tables, bindings, resolution functions and physical units |
-| [Operations](Operations.lean) | Predefined operations, vector logic, arithmetic, signature checks and STD.ENV procedure recognition |
+| [Operations](Operations.lean) | Predefined operations, vector logic, arithmetic, signature checks and native service identification |
 
-The general analyzer uses the same environment for every design. The timed
-simulator implements both overloads of `std.env.stop` and `std.env.finish`
+The timed simulator implements both overloads of `std.env.stop` and `std.env.finish`
 [in Lean](../../ImplementationNotes.md#explicit-termination). `ieee.numeric_std`
 remains an interface-only package. The port covers the existing subset of
 VHDL-2008.
@@ -94,10 +93,18 @@ through elaboration. The [clock test](../../LeanVHDLTest/Standard/Bootstrap.lean
 runs the resulting design with `Simulation.run` and checks both clock edges
 and the delta cycles of the second signal.
 
-Ordinary designs still use `indexFiles` and the built-in package interfaces.
-The quoted path requires an explicit set of source units. It supports the
-tested STANDARD declarations and operations. Some predefined services,
-including the execution of the quoted `NOW` declaration, remain pending.
+For ordinary designs `indexFiles` adds the same quotation automatically.
+It appends the package after the user's files so diagnostics retain their
+source numbers. The snapshot omits the scalar BIT and BOOLEAN rising and
+falling edge overloads. Lean adds those four signatures in the STANDARD
+scope. `NOW` reads the physical time of the current simulation cycle.
+
+A design mentioning TEXTIO also loads its complete [interface](VHDL2008/STD/TextIO.lean).
+The [accumulator](../../LeanVHDLTest/Examples/LeanFiles/Verification/TextIO.lean)
+reads one input record per nanosecond and writes its running total.
+[Native procedures](../Simulation/TextIO/Compile.lean) implement the stream
+operations in Lean. See the [usage notes](../../ImplementationNotes.md#textio-streams)
+for the supported types and limits.
 
 `indexStandardFiles Standard.sources` indexes all 29 embedded units. The index
 includes 14 package declarations, 11 bodies, two package instances and two
@@ -107,10 +114,8 @@ their generic maps and template links for later specialization.
 
 [The regression suite](../../LeanVHDLTest/Standard/Index.lean) checks the entire
 catalog in reverse order. A separate test checks calls to `BREAD` and `BWRITE`
-against the quoted TEXTIO declarations using the built-in type environment.
-That test omits the two file-opening declarations. File opening and TEXTIO
-execution remain unsupported. Foreign attributes in ENV and TEXTIO remain
-source text and never invoke an external simulator.
+against the full package, including INPUT and OUTPUT. Foreign attributes in
+ENV and TEXTIO remain source text and never invoke an external simulator.
 
 ## Source provenance and licenses
 

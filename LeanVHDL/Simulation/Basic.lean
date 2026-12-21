@@ -55,6 +55,10 @@ structure Limits where
   maxStatements : Nat := 10000
   /-- Stop immediately at this severity or higher. `none` records all messages and continues. -/
   stopSeverity : Option Severity := some .failure
+  /-- Records presented to STD.TEXTIO.INPUT in order, without newline separators. -/
+  inputLines : List String := []
+  /-- Maximum characters per TEXTIO record, including field padding. -/
+  maxLineLength : Nat := 1048576
   deriving Repr, Inhabited
 
 /-- Run through the given inclusive stop time using the default safety bounds.
@@ -207,6 +211,8 @@ structure Trace where
   events : Array Event := #[]
   /-- Reports and failed assertions in execution order, including message-only instants. -/
   messages : Array Message := #[]
+  /-- Complete records written to STD.TEXTIO.OUTPUT, including empty records. -/
+  outputLines : Array String := #[]
   /-- Initial instant and each completed update, including wake-ups with no changes.
   A requested stop between updates adds a final observation at the bound. -/
   instants : Array Instant := #[{}]
@@ -323,6 +329,17 @@ structure Snapshot where
   /-- Current values of individual process drivers for the driving_value attribute. -/
   drivers : Array Value
 
+/-- The input cursor and output records belong to one run. Each process sees
+changes from earlier calls immediately, including calls in the same delta. -/
+structure TextStreams where
+  /-- Input records that READLINE has yet to consume. -/
+  remaining : List String := []
+  /-- Complete records in the order WRITELINE committed them. -/
+  written : Array String := #[]
+  /-- Bound checked before allocating field padding or extending a line. -/
+  maxLength : Nat
+  deriving Inhabited
+
 /-- Execution state shared by one process activation and its nested calls. -/
 structure Activation where
   /-- Number of instructions still allowed before suspension. -/
@@ -333,6 +350,8 @@ structure Activation where
   path : String
   /-- The configured cutoff for reports and assertions. -/
   stopSeverity : Option Severity
+  /-- Stream state carried through nested calls and returned on every exit. -/
+  streams : TextStreams
   /-- Messages produced by this activation, including nested function calls. -/
   messages : Array Message := #[]
 
@@ -462,6 +481,8 @@ structure State where
   pending : Pending
   /-- Future attribute updates indexed by implicit signal number. -/
   timers : Pending := {}
+  /-- Shared cursor and completed records for standard TEXTIO operations. -/
+  streams : TextStreams
   /-- All observations so far. -/
   trace : Trace
 

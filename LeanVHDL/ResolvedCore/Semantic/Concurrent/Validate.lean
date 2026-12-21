@@ -95,7 +95,7 @@ private def passive (program : Program) : Nat → List DeclId → List Behavior.
       | .case_ _ alternatives => passive program fuel active (alternatives.flatMap (·.statements))
       | .loop_ _ _ body => passive program fuel active body
       | .call id _ =>
-        if !active.contains id && !environmentProcedure program.behavior.library id then
+        if !active.contains id && !nativeProcedure program.behavior.library id then
           let library := program.behavior.library
           let declaration ← library.names.getDeclaration id
           let original := declaration.completionOf.getD id

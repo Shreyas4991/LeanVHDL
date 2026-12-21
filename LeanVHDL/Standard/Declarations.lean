@@ -14,21 +14,22 @@ import LeanVHDL.Standard.Scalar
 /-!
 # Standard package declarations
 
-The declaration index gets its predefined names from `Standard.install`. This step makes
-types, literals, physical units and callable profiles visible in their package scopes so
-that ordinary name lookup can find them.
+The index reads STD.STANDARD from its VHDL quotation. This module supplies
+the separate STD.ENV and IEEE interfaces and the predefined edge functions
+that the generated STANDARD snapshot omits.
 -/
 
 namespace LeanVHDL.ResolvedCore
 
 open Names
 
-/-- Populate the two built-in libraries before indexing user declarations. -/
+/-- Install the remaining interface-only packages before collecting source headers. -/
 def Standard.install (index : Units.Index) : Result Units.Index := do
   let mut names := index.names
   let mut external := index.externalPackages
   let mut packages : List (String × ScopeId) := []
   for package in Standard.packages.push ⟨"std.env", false⟩ do
+    if package.name == "std.standard" then continue
     let [library, name] := package.name.splitOn "." | errorAt {} .invalidCore "invalid prelude package name"
     let some lib := index.libraries.find? (fun l => l.name.key == library)
       | errorAt {} .unknownLibrary s!"missing built-in library '{library}'"
@@ -42,73 +43,49 @@ def Standard.install (index : Units.Index) : Result Units.Index := do
     for parameters in [[],[Standard.integer]] do
       let (_, env) ← names.declare environmentScope (.identifier (.basic name)) .procedure {} (.resolved {parameters,result := none})
       names := env
-  for subtype in Standard.subtypes do
-    let package := Standard.packageFor subtype.base
-    let some (_, scope) := packages.find? (fun (name, _) => name == package)
-      | errorAt {} .invalidCore "missing prelude package"
-    let kind := if ["boolean", "bit", "integer", "time", "std_ulogic"].contains subtype.name then DeclKind.type_ else .subtype_
-    let (_, env) ← names.declare scope (.identifier (.basic subtype.name)) kind
-    names := env
-  for (package, name, kind) in [
-      ("std.standard", "character", DeclKind.type_), ("std.standard", "real", .type_),
-      ("std.standard", "string", .type_), ("std.standard", "bit_vector", .type_),
-      ("std.standard", "severity_level", .type_), ("ieee.std_logic_1164", "std_ulogic_vector", .type_),
-      ("ieee.std_logic_1164", "std_logic_vector", .subtype_)] do
-    let some (_, scope) := packages.find? (fun (n, _) => n == package) | errorAt {} .invalidCore "missing package"
+  let some (_, scope) := packages.find? (fun (n, _) => n == "ieee.std_logic_1164")
+    | errorAt {} .invalidCore "missing IEEE logic package"
+  for (name, kind) in [("std_ulogic", DeclKind.type_), ("std_logic", .subtype_),
+      ("std_ulogic_vector", .type_), ("std_logic_vector", .subtype_)] do
     let (_, env) ← names.declare scope (.identifier (.basic name)) kind
     names := env
   for subprogram in Standard.subprograms do
-    let some (_, scope) := packages.find? (fun (name, _) => name == subprogram.packageName)
-      | errorAt {} .invalidCore "missing prelude package"
+    if subprogram.packageName != "ieee.std_logic_1164" then continue
     let name := if ["not", "and", "nand", "or", "nor", "xor", "xnor", "=", "/=", "<", "<=", ">", ">=", "+", "-", "*", "/"].contains subprogram.name
       then Designator.operatorSymbol subprogram.name else .identifier (.basic subprogram.name)
     let (_, env) ← names.declare scope name .function_ {} (.resolved {
       parameters := subprogram.parameters.map (·.type), result := some subprogram.result})
     names := env
-  let mut extra : List (String × String × List TypeId × TypeId) := []
-  for type in ([⟨6⟩, ⟨7⟩, ⟨8⟩, ⟨9⟩, ⟨5⟩, ⟨10⟩] : List TypeId) do
-    let package := Standard.packageFor type
-    for op in ["=", "/=", "<", "<=", ">", ">="] do extra := extra ++ [(package, op, [type,type], ⟨0⟩)]
-  for type in ([⟨0⟩, ⟨1⟩, ⟨2⟩] : List TypeId) do
-    let package := Standard.packageFor type
-    for op in ["<", "<=", ">", ">="] do extra := extra ++ [(package, op, [type,type], ⟨0⟩)]
-  for op in ["+", "-", "*", "/"] do extra := extra ++ [("std.standard", op, [⟨7⟩,⟨7⟩], ⟨7⟩)]
-  for op in ["+", "-", "abs"] do extra := extra ++ [("std.standard", op, [⟨7⟩], ⟨7⟩)]
-  extra := extra ++ [("std.standard", "abs", [⟨3⟩], ⟨3⟩), ("std.standard", "mod", [⟨3⟩,⟨3⟩], ⟨3⟩),
-    ("std.standard", "rem", [⟨3⟩,⟨3⟩], ⟨3⟩), ("std.standard", "**", [⟨3⟩,⟨3⟩], ⟨3⟩),
-    ("std.standard", "**", [⟨7⟩,⟨3⟩], ⟨7⟩)]
-  for (type, element) in ([(⟨8⟩, ⟨6⟩), (⟨9⟩, ⟨1⟩), (⟨5⟩, ⟨2⟩)] : List (TypeId × TypeId)) do
-    let package := Standard.packageFor type
-    for args in [[type,type], [type,element], [element,type], [element,element]] do extra := extra ++ [(package,"&",args,type)]
-    if type.index != 8 then
-      for op in ["and", "or", "xor", "xnor", "nand", "nor"] do extra := extra ++ [(package,op,[type,type],type)]
-      extra := extra ++ [(package,"not",[type],type)]
-  for (package, op, parameters, result) in extra do
-    let some (_, scope) := packages.find? (fun (name, _) => name == package) | errorAt {} .invalidCore "missing package"
-    let (_, env) ← names.declare scope (.operatorSymbol op) .function_ {} (.resolved {parameters, result := some result})
+  let scalar := Standard.logic
+  let vector := Standard.logicVector
+  for op in ["<", "<=", ">", ">="] do
+    let (_, env) ← names.declare scope (.operatorSymbol op) .function_ {}
+      (.resolved {parameters := [scalar, scalar], result := some Standard.boolean})
     names := env
-  for (package, type, literals) in [
-      ("std.standard", Standard.boolean, [Designator.identifier (.basic "false"), .identifier (.basic "true")]),
-      ("std.standard", Standard.bit, [.characterLiteral '0', .characterLiteral '1']),
-      ("ieee.std_logic_1164", Standard.logic, Logic.all.map (fun l => Designator.characterLiteral l.toChar))] do
-    let some (_, scope) := packages.find? (fun (name, _) => name == package)
-      | errorAt {} .invalidCore "missing enumeration package"
-    for literal in literals do
-      let (_, env) ← names.declare scope literal .enumerationLiteral {} (.resolved {result := some type})
-      names := env
-  let some (_, standardScope) := packages.find? (fun (name, _) => name == "std.standard")
-    | errorAt {} .invalidCore "missing STANDARD package"
-  for unit in TimeUnit.all do
-    let (_, env) ← names.declare standardScope (.identifier (.basic unit.symbol)) .physicalUnit
+  for op in ["=", "/=", "<", "<=", ">", ">=", "and", "or", "xor", "xnor", "nand", "nor", "not"] do
+    let result := if ["=", "/=", "<", "<=", ">", ">="].contains op then Standard.boolean else vector
+    let parameters := if op == "not" then [vector] else [vector, vector]
+    let (_, env) ← names.declare scope (.operatorSymbol op) .function_ {}
+      (.resolved {parameters, result := some result})
     names := env
-  for code in [:256] do
-    let (_, env) ← names.declare standardScope (.characterLiteral (Char.ofNat code)) .enumerationLiteral {}
-      (.resolved {result := some ⟨6⟩})
+  for parameters in [[vector, vector], [vector, scalar], [scalar, vector], [scalar, scalar]] do
+    let (_, env) ← names.declare scope (.operatorSymbol "&") .function_ {}
+      (.resolved {parameters, result := some vector})
     names := env
-  for literal in ["note", "warning", "error", "failure"] do
-    let (_, env) ← names.declare standardScope (.identifier (.basic literal)) .enumerationLiteral {}
-      (.resolved {result := some ⟨10⟩})
+  for value in Logic.all do
+    let (_, env) ← names.declare scope (.characterLiteral value.toChar) .enumerationLiteral {}
+      (.resolved {result := some scalar})
     names := env
   return {index with names, externalPackages := external}
+
+/-- Complete the source package with the predefined scalar edge overloads. -/
+def Standard.installEdges (env : Environment) (scope : ScopeId) : Result Environment := do
+  let mut names := env
+  for edge in ["rising_edge", "falling_edge"] do
+    for type in [Standard.bit, Standard.boolean] do
+      let (_, updated) ← names.declare scope (.identifier (.basic edge)) .function_ {}
+        (.resolved {parameters := [type], result := some Standard.boolean})
+      names := updated
+  return names
 
 end LeanVHDL.ResolvedCore

@@ -84,7 +84,8 @@ def Trace.toJson (trace : Trace) : Json :=
     ("version", Lean.toJson 1), ("completion", completionJson trace.completion),
     ("hasErrors", Lean.toJson trace.hasErrors), ("instants", .arr (trace.instants.map instantJson)),
     ("signals", .arr (trace.signals.map signalJson)), ("events", .arr events),
-    ("messages", .arr (trace.messages.map messageJson))]
+    ("messages", .arr (trace.messages.map messageJson)),
+    ("outputLines", Lean.toJson trace.outputLines)]
 
 instance : Lean.ToJson Trace := ⟨Trace.toJson⟩
 

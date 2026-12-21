@@ -215,18 +215,9 @@ vhdl textConsumer where
   end;
 end vhdl
 
-/-- Type-check all TEXTIO alias declarations against their actual signatures.
-Only the two file-opening declarations are omitted from this test fixture because
-the semantic file interface is pending. Reparse to preserve accurate byte spans. -/
+/-- Resolve TEXTIO aliases with the full package, including the two standard streams. -/
 private def checkTextIO : IO Unit := do
-  let pkg ← stdFile "textio"
-  let files := pkg.tree.find .fileDecl
-  ensure (files.length == 2) "unexpected TEXTIO file declarations"
-  let source := files.foldl (fun text file => text.replace file.source "") pkg.tree.source
-  let .ok tree := LeanVHDL.VHDLFrontEnd.parse .design source
-    | throw (IO.userError "could not parse the TEXTIO test interface")
-  let checked ← must (Semantic.Behavior.analyzeFiles [
-    {pkg with tree}, {name := "reader", tree := textConsumer}])
+  let checked ← must (Semantic.Behavior.analyzeFiles [{name := "reader", tree := textConsumer}])
   let library := checked.program.library
   let [body] := checked.program.bodies.toList | throw (IO.userError "expected one reader process")
   let [short, long, write, _] := body.statements | throw (IO.userError "reader calls missing")

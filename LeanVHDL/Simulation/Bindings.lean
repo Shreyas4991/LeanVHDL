@@ -103,10 +103,18 @@ abbrev CompileRead := Context → Expr → Compile ReadValue
 /-- A target captures the destination once, before a procedure can suspend. -/
 abbrev Target := Snapshot → Locals → Runtime WriteValue
 
+/-- Recognize the access type declared by STD.TEXTIO. Only its local
+variables can store a designated string during simulation. -/
+def isLine (library : Library) (type : TypeId) : Bool :=
+  let decl := library.types[type.index]?.bind (·.declaration)
+  decl.bind (textIOName? library) == some "line"
+
 /-- Enforce scalar bounds and constrained array lengths at assignment and call boundaries. -/
 def checkValue (ctx : Context) (subtype : Concurrent.SubtypeInstance) (origin : Origin)
     (value : Value) : Result Unit := do
   let library := ctx.kernel.design.program.behavior.library
+  if isLine library subtype.type.template && valueHasType library 1024 Builtin.string value then
+    return
   if subtype.indices.isEmpty && !subtype.components.isEmpty then
     if let .array _ := value then
       unless valueHasType library 1024 subtype.type.template value do

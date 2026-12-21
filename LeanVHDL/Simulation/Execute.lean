@@ -60,6 +60,18 @@ private def level (value : Value) (origin : Origin) : Result Severity := do
   | .enumeration 3 => return .failure
   | _ => errorAt origin .typeMismatch "expected SEVERITY_LEVEL"
 
+/-- Record a VHDL message and enforce the configured severity policy for
+both user statements and checks performed by predefined procedures. -/
+def recordMessage (instant : Instant) (kind : MessageKind) (severity : Severity)
+    (text : String) (origin : Origin) : Runtime Unit := do
+  let state ← get
+  let entry : Message := {
+    instant, kind, severity, text, origin
+    process := state.process, path := state.path }
+  set {state with messages := state.messages.push entry}
+  if state.stopSeverity.any (fun cutoff => compare severity cutoff != .lt) then
+    throw Completion.severityLimit
+
 /-- A successful assertion skips both optional expressions. Record a stop
 before unwinding so that even a failure inside a function reaches the trace. -/
 private def emit (snapshot : Snapshot) (locals : Locals)
@@ -73,13 +85,7 @@ private def emit (snapshot : Snapshot) (locals : Locals)
   let severity ← match severity with
     | some read => do liftM <| level (← read snapshot locals) origin
     | none => pure (if kind == .assertion then Severity.error else Severity.note)
-  let state ← get
-  let entry : Message := {
-    instant := snapshot.now, kind, severity, text, origin
-    process := state.process, path := state.path }
-  set {state with messages := state.messages.push entry}
-  if state.stopSeverity.any (fun cutoff => compare severity cutoff != .lt) then
-    throw Completion.severityLimit
+  recordMessage snapshot.now kind severity text origin
 
 /-- Run a process or function until it suspends, returns or exceeds its budget.
 A function has no enclosing process loop, so falling off its end is an error. -/

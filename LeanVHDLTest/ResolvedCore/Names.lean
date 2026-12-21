@@ -8,6 +8,7 @@ License v3.0. See LICENSE in the project root for the full license text.
 -/
 
 import LeanVHDL.ResolvedCore.API
+import LeanVHDL.ResolvedCore.Semantic.Analyze
 import LeanVHDL.VHDLFrontEnd.Parser
 
 /-!
@@ -159,7 +160,7 @@ private def unitTests : IO Unit := do
       end generate;
     end architecture;"
   let index ← must (indexFiles [consumer, package])
-  ensure (index.units.size == 5) "lost primary or secondary design units"
+  ensure (index.units.size == 6) "lost primary or secondary design units"
   let some entity := index.units.find? (·.kind == .entity) | throw (IO.userError "missing entity")
   let some arch := index.units.find? (·.kind == .architecture) | throw (IO.userError "missing architecture")
   ensure (arch.primary == some entity.declaration) "architecture lost its entity reference"
@@ -246,10 +247,13 @@ private def unitTests : IO Unit := do
     entity ops is
     end;"
   let ops ← must (indexFiles [operators])
-  let scope := ops.units[0]!.scope
-  let functions ← must (ops.names.lookup (ops.names.point scope) (.operatorSymbol "and"))
-  ensure (functions.length == 5) "prelude overloads were not use-visible"
-  let logicAnd ← must (ops.names.selectOverload functions [Standard.logic, Standard.logic] (some Standard.logic))
+  let some unit := ops.units.find? (·.kind == .entity)
+    | throw (IO.userError "missing entity in standard environment")
+  let scope := unit.scope
+  let typed ← must (Semantic.analyzeIndex ops)
+  let functions ← must (typed.names.lookup (typed.names.point scope) (.operatorSymbol "and"))
+  ensure (functions.length == 6) "missing BIT, BOOLEAN, IEEE logic or vector overloads"
+  let logicAnd ← must (typed.names.selectOverload functions [Standard.logic, Standard.logic] (some Standard.logic))
   ensure ((ops.names.declarations[logicAnd.index]!).kind == .function_) "logic overload has wrong declaration category"
   let _ ← lookup ops scope "true"
   let _ ← lookup ops scope "ns"
@@ -270,7 +274,7 @@ private def scalarIntegration : IO Unit := do
 
     architecture rtl of t is begin q <= a; end;"
   let analysis ← must (analyze [file])
-  ensure (analysis.unitIndex.units.size == 2) "scalar analysis bypasses general declaration indexing"
+  ensure (analysis.unitIndex.units.size == 3) "scalar analysis bypasses general declaration indexing"
   let first ← must (elaborateAnalyzed analysis {entity := "t"})
   let second ← must (elaborateAnalyzed analysis {entity := "t", architecture := some "rtl"})
   ensure (first.design.drivers.size == 1 && second.design.drivers.size == 1) "reusable analysis failed elaboration"
