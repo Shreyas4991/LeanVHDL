@@ -71,7 +71,6 @@ private def sharedBus : IO Unit := do
     let row := view.rows.find? (·.path == path)
     ensure ((row.bind (·.location)).any (·.uri == uri)) s!"wrong source document for {path}"
 
-set_option linter.style.emptyLine false in
 /-- Weak edges count, unknown-to-high transitions do not. An unrelated input
 of process(all) must not reuse an edge in a later delta. -/
 private def edges : IO Unit := do
@@ -110,7 +109,6 @@ private def edges : IO Unit := do
   check result "fell" [(0, 0, "0"), (2, 1, "1")]
   check result "bit_q" [(0, 0, "0"), (1, 2, "1")]
 
-set_option linter.style.emptyLine false in
 /-- No condition test occurs at entry. Explicit sensitivity excludes changes
 of the predicate alone. Failed tests preserve the original absolute timeout. -/
 private def waits : IO Unit := do
@@ -155,7 +153,6 @@ private def handoff : IO Unit := do
   check result "changed" [(0, 0, "false"), (1, 1, "true"), (2, 1, "false"),
     (3, 1, "true"), (4, 1, "false")]
 
-set_option linter.style.emptyLine false in
 /-- The private driver value differs from the resolved value. A same-value
 rewrite refreshes LAST_ACTIVE alone, and ACTIVE clears on the next delta. -/
 private def history : IO Unit := do
@@ -194,7 +191,6 @@ private def history : IO Unit := do
   check result "age" [(0, 0, "0"), (3, 1, "2000000")]
   check result "idle" [(0, 0, "0"), (3, 1, "1000000")]
 
-set_option linter.style.emptyLine false in
 /-- Separate element drivers and a whole-vector driver resolve by position.
 Element sensitivity ignores writes to the other bit. The previous vector
 retains the unchanged high bit even though that bit changed earlier. -/
@@ -225,7 +221,6 @@ private def elements : IO Unit := do
   check result "prior" [(0, 0, "ZZ"), (2, 1, "1Z")]
   check result "observed" [(0, 0, "Z"), (2, 1, "0")]
 
-set_option linter.style.emptyLine false in
 /-- Assignments between opposite directions preserve positional correspondence.
 The Boolean edge is sampled directly, without an IEEE conversion. -/
 private def directions : IO Unit := do
@@ -253,7 +248,6 @@ private def directions : IO Unit := do
   |]))
   check result "q" [(0, 0, "00"), (0, 1, "11"), (2, 1, "10")]
 
-set_option linter.style.emptyLine false in
 /-- Unresolved IEEE signals still reject multiple sources before execution. -/
 private def unresolved : IO Unit := do
   let tree := ([vhdl|

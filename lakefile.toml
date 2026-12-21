@@ -11,14 +11,12 @@ testDriver = "leanvhdl_tests"
 [leanOptions]
 pp.unicode.fun = true # pretty-prints `fun a ↦ b`
 maxSynthPendingDepth = 3
-weak.linter.mathlibStandardSet = true
-weak.linter.style.longFile = 1500
-weak.linter.style.header.license = "SPDX-License-Identifier: GPL-3.0-only"
+weak.linter.extra = true
 
 [[require]]
-name = "mathlib"
-scope = "leanprover-community"
-rev = "v4.37.1"
+name = "proofwidgets"
+git = "https://github.com/leanprover-community/ProofWidgets4"
+rev = "b73b2425e20b658d63cd5ae2ed30be6348834470"
 
 [[lean_lib]]
 name = "LeanVHDLTest"
@@ -38,6 +36,10 @@ path = "LeanVHDLTest/Examples/VHDLfiles/finish.vhdl"
 [[lean_exe]]
 name = "leanvhdl"
 root = "Main"
+
+[[lean_exe]]
+name = "mk_all"
+root = "tools.MkAll"
 
 [[lean_exe]]
 name = "leanvhdl_tests"

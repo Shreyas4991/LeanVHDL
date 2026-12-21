@@ -4,7 +4,7 @@ SPDX-License-Identifier: GPL-3.0-only
 Authors: LeanVHDL Contributors
 -/
 
-import LeanVHDL.CircuitIR.Semantics
+import LeanVHDL.CircuitIR.Basic
 
 /-!
 # Reasoning about circuit wiring
@@ -14,25 +14,18 @@ two wirings gives the same result as applying them in sequence. A wire can selec
 port or supply a constant.
 
 The connection lemmas let proofs follow a value through duplication, swapping, composition
-and named components.
+and direct connections.
 -/
 
 namespace LeanVHDL.CircuitIR
-open Timing
 
-def Circuit.primitiveCount {P : Interface → Interface → Type 1} :
-    {I O : Interface} → Circuit P I O → Nat
-  | _, _, .wire _ => 0
-  | _, _, .primitive _ => 1
-  | _, _, .comp first second | _, _, .tensor first second =>
-      first.primitiveCount + second.primitiveCount
-  | _, _, .feedback _ _ body | _, _, .named _ body => body.primitiveCount
-
+/-- Replace a port reference with its upstream source, preserving constants. -/
 def Source.substitute {I M : Interface} (wiring : Wiring I M) :
     Source M A → Source I A
   | .port p => wiring.source p
   | .constant value => .constant value
 
+/-- Connect two wirings by substituting the intermediate ports. -/
 def Wiring.comp {I M O : Interface} (first : Wiring I M) (second : Wiring M O) : Wiring I O :=
   ⟨fun p => (second.source p).substitute first⟩
 
@@ -63,22 +56,7 @@ def Wiring.comp {I M O : Interface} (first : Wiring I M) (second : Wiring M O) :
   funext p
   cases p <;> rfl
 
-@[simp] theorem Circuit.denote_wire_iff {P : Interface → Interface → Type 1}
-    (model : PrimitiveModel P) {I O : Interface} (wiring : Wiring I O)
-    (x : History I.Bundle) (y : History O.Bundle) :
-    (Circuit.wire wiring : Circuit P I O).denote model x y ↔
-      y = History.map wiring.apply x := Iff.rfl
-
-@[simp] theorem Circuit.denote_comp_iff {P : Interface → Interface → Type 1}
-    (model : PrimitiveModel P) {I M O : Interface} (first : Circuit P I M)
-    (second : Circuit P M O) (x : History I.Bundle) (y : History O.Bundle) :
-    (first.comp second).denote model x y ↔
-      ∃ middle, first.denote model x middle ∧ second.denote model middle y := Iff.rfl
-
-@[simp] theorem Circuit.denote_named {P : Interface → Interface → Type 1}
-    (model : PrimitiveModel P) {I O : Interface} (info : ComponentInfo) (body : Circuit P I O) :
-    (Circuit.named info body).denote model = body.denote model := rfl
-
+/-- Reading a connected output gives the value of its selected input. -/
 theorem Wiring.connected {I O : Interface} (wiring : Wiring I O)
     (input : I.Port) (output : O.Port) (sameType : O.Value output = I.Value input)
     (connection : sameType ▸ wiring.source output = Source.port input)

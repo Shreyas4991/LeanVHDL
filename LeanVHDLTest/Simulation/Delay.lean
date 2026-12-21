@@ -60,7 +60,6 @@ private def marking : IO Unit := do
   ensure (Simulation.Transaction.project old first later 0 ==
     old.take 5 ++ [first, tx 9 0]) "transport retained a superseded transaction"
 
-set_option linter.style.emptyLine false in
 /-- Each vector leaf has its own queue. One pending edge survives while
 the other is cancelled. A single assignment preserves all its new edges. -/
 private def vectors : IO Unit := do
@@ -87,7 +86,6 @@ private def vectors : IO Unit := do
   ensure (instant == ⟨5000000, 0⟩ && value == .array [.enumeration 1, .enumeration 0])
     "vector transactions were projected as a single unit"
 
-set_option linter.style.emptyLine false in
 /-- Two simultaneous input events and a timeout resume the process once.
 The second wait cannot consume those same events or leave an old deadline. -/
 private def simultaneous : IO Unit := do
@@ -116,7 +114,6 @@ private def simultaneous : IO Unit := do
     first.history "result" == some [({}, .enumeration 0), (⟨2000000, 1⟩, .enumeration 1)])
     "a simultaneous timeout and events must resume once after the batch"
 
-set_option linter.style.emptyLine false in
 /-- Delays depending on a signal can only be checked at execution time.
 A rejection limit larger than the first delay is an error. -/
 private def invalidLimit : IO Unit := do

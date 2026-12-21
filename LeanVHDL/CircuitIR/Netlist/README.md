@@ -4,31 +4,25 @@ Authors: LeanVHDL Contributors
 SPDX-License-Identifier: GPL-3.0-only
 -->
 
-# Resolved VHDL to `Circuit`
+# Extracting a Boolean netlist
 
-The returned `Netlist.Checked` contains the original checked design, every named
-view of each net, source processes and assignments, a dependency-ordered gate
-list, and checked connection/scheduling facts. Calling `checked.circuit policy`
-builds an actual `Circuit Cell` using `wire`, `comp`, `tensor`, and `primitive`.
-Each stage routes its inputs, runs the extracted gate beside the identity, and
-updates its output wire. It does not wrap the entire design in an opaque primitive.
+`Netlist.compileSources` returns a `Checked` value for supported combinational
+designs. Its `program` retains the elaborated hierarchy, signal aliases,
+source assignments and a list of gates in dependency order.
 
-`policy gate pin` supplies an assumed delay window for the gate's input/output
-pair. `gate.expression.info pin` and `gate.output` retain the original pin names,
-modes, source object IDs, selection paths, subtypes and origins. `gate.info`
-retains the original component identity and architecture. Repeated references
-to a source pin remain connected to the same net; the sampled contract permits
-independent samples at expression occurrences. Source `after` expressions,
-evaluated femtosecond values, inertial/transport modes and rejection annotations
-are retained in `gate.assignments`. They do not establish physical contracts.
+Each gate records the original component and process. The fields
+`gate.expression.info pin` and `gate.output` identify the input and output
+leaves. The assignments retain the source `after` expressions, evaluated
+delays in femtoseconds, delay modes and rejection annotations. The evaluator
+computes settled values independently of these annotations.
 
 ## Supported extraction
 
 * Strong two-state Boolean, bit and std_logic logic: constants, references,
   `not`, `and`, `nand`, `or`, `nor`, `xor`, `xnor`, equality and inequality.
 * Single scalar signal assignments and total conditional assignment trees.
-  Different branches become muxes; identical data branches retain their source
-  timing alternatives. This covers the droop example's edge-dependent buffers.
+  Different branches become multiplexers. Identical data branches retain
+  their source timing alternatives.
 * Hierarchy, generic specialization, generated instances, named/reordered port
   maps, combinational input expressions and static scalar array/record selections
   already resolved by the frontend.
@@ -45,25 +39,17 @@ from original VHDL index values; original bounds and direction remain available.
 
 ## Connection API
 
-* `Wiring.comp`, `Wiring.apply_comp`, `Wiring.connected`, and the denotation lemmas
-  in `Connections.lean` expose routing without inspecting circuit constructors.
-* `Gate.circuit_iff` exposes a generated stage's primitive contract and frame
-  condition: every other wire keeps its entire history.
-* `run_iff`, `Execution.preserves`, and `Execution.contracts` connect serial arrow
-  composition with consistent per-net histories.
-* `Checked.trace` turns an execution of the generated circuit into named-net
-  histories satisfying every extracted gate and both top-level interfaces.
-* `Checked.connected` proves that each original port-map connection has a shared
-  net. `Connected.symm`, `trans`, `net_eq`, `read_eq`, and `histories` support
-  reasoning through connection chains and aliases.
-* `Checked.receptive` proves feasibility for every input history under the
-  generated sampled contracts.
-* `Checked.zero_denote_iff` identifies the generated circuit's zero-delay
-  denotation with `Program.eval`, connecting executable logic checks to the
-  arrow semantics.
-
-`Program.named?` finds a net through any preserved hierarchical spelling.
-CircleanN extends this API with path and pulse certificates.
+* `Program.named?` looks up a hierarchical name. `Program.net?` looks up
+  an elaborated scalar signal leaf.
+* `Checked.connected` shows that each port association shares a net with
+  its actual. `Program.Connected.symm`, `trans` and `net_eq` let a proof
+  follow aliases across the hierarchy.
+* `Program.initialize` supplies top-level inputs and constant seeds.
+  `Gate.gather` and `Gate.write` describe the wiring for one gate.
+  `Program.project` selects the top-level outputs.
+* `Program.eval` accepts Boolean values indexed by the input ports.
+  `Program.evalBits` accepts a string of bits and checks its length and
+  alphabet before evaluation.
 
 ## Validation and scope
 
@@ -75,7 +61,7 @@ lake exe leanvhdl eval half_adder 11 LeanVHDLTest/Examples/VHDLfiles/half_adder.
 lake exe netlist_tests
 ```
 
-The tests exercise generated arrow syntax, hierarchy, aliases, arrays,
+The tests exercise gate order, hierarchy, aliases, arrays,
 generic constants, muxes, file input, bit ordering and rejection cases.
 [Optional comparisons](../../../LeanVHDLTest/Differential/README.md) check the same evaluator
 against settled GHDL outputs.

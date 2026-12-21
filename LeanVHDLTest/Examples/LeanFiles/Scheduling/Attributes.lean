@@ -17,7 +17,6 @@ two nanoseconds later.
 
 namespace LeanVHDLTest.Examples.Scheduling.Attributes
 
-set_option linter.style.emptyLine false in
 /-- Observe four implicit signals through ordinary concurrent assignments. -/
 vhdl source where
   entity bench is

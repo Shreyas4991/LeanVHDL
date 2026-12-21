@@ -250,7 +250,8 @@ private def Waveform.table (wave : Waveform) : String := Id.run do
     wave.rows.toList.map fun row =>
     row.path :: shown.map fun d =>
       (row.samples.findRev? (·.tick ≤ d)).map (·.value) |>.getD "?"
-  let widths := lines.transpose.map fun col => (col.map String.length).foldl max 0
+  let widths := lines.foldl (fun widths line =>
+    List.zipWith max widths (line.map String.length)) (List.replicate (shown.length + 1) 0)
   return String.intercalate "\n" <| lines.map fun line => Id.run do
     let mut cells := #[]
     for cell in line, width in widths, i in [:line.length] do

@@ -35,7 +35,6 @@ new Lean file in the project and place your cursor on `#trace_vhdl`.
 ```lean
 import LeanVHDL
 
-set_option linter.style.emptyLine false in
 vhdl source where
   entity bench is
   end entity;

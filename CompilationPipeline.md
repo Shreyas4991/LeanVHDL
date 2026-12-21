@@ -61,7 +61,7 @@ vhdl … where      [vhdl| … ]      #include_vhdl      SourceFile.read
                               │                                         │
                     Simulation.start + step                       Netlist.Checked
                               │                                  ┌──────┴──────┐
-                       Simulation.Trace                      evalBits     circuit policy
+                       Simulation.Trace                      evalBits     net metadata
                          ┌────┴────┐
                     histories   ProofWidgets / terminal
 ```
@@ -99,7 +99,6 @@ import LeanVHDL
 
 open LeanVHDL LeanVHDL.ResolvedCore
 
-set_option linter.style.emptyLine false in
 /-- Two instances of one process body suspend inside the same procedure. -/
 vhdl source where
   entity cell is
@@ -867,11 +866,16 @@ cycle can prevent extraction. The waiting workers require simulation.
 
 [`Netlist.Checked`](LeanVHDL/CircuitIR/Netlist/Model.lean) carries a
 successful validation result and evidence about links, gate ordering,
-input lookup and read-only inputs. `Program.evalBits` applies a flattened
-binary input vector and returns the output bits. A separate
-[`Checked.circuit`](LeanVHDL/CircuitIR/Netlist/Circuit.lean) operation
-uses a delay policy to construct a typed circuit. Neither operation
-implements the scheduler's waits or delta cycles.
+input lookup and read-only inputs. [Routing](LeanVHDL/CircuitIR/Netlist/Routing.lean)
+assigns each net a slot and maps external inputs and constants to those
+slots. [`Program.eval`](LeanVHDL/CircuitIR/Netlist/Evaluate.lean) visits
+the gates in order, updating only each gate's target. It reads the final
+outputs in flattened port order. `Program.evalBits` checks the input string
+and converts between strings and port values.
+
+A downstream model can use the same checked netlist and source metadata.
+The VHDL simulator handles waits, transaction delays and delta cycles
+directly from the elaborated design.
 
 ## What the checks establish
 

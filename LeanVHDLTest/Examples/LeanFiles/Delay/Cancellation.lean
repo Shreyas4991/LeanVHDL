@@ -16,7 +16,6 @@ until 10 ns. The original waveform remains visible on reference.
 
 namespace LeanVHDLTest.Examples.Delay.Cancellation
 
-set_option linter.style.emptyLine false in
 /-- Revise a single driver while its first transaction is pending. -/
 vhdl source where
   entity bench is

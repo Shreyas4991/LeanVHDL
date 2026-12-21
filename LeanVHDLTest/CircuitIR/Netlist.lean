@@ -63,6 +63,8 @@ private def connections : IO Unit := do
 
     architecture rtl of t is signal x:bit;begin
       u:entity work.odd_name(impl) port map(Q=>x,A=>b); q<=x nand a;end;").program
+  ensure (decide (FutureSafe p.gates)) "rejected the dependency-ordered gates"
+  ensure (!decide (FutureSafe p.gates.reverse)) "accepted a gate before its input driver"
   for a in [false,true] do
     for b in [false,true] do
       let values := p.eval (fun i => if i.val == 0 then a else b)
@@ -103,7 +105,6 @@ private def connections : IO Unit := do
         ensure ((List.finRange p.outputs.size).all (fun i => values i == (if sel then a else b)))
           "conditional process changed mux logic"
 
-set_option linter.style.emptyLine false in
 /-- Exercise both polarities, individual associations and nested implicit defaults. -/
 private def portDefaults : IO Unit := do
   for child in ["0","1"] do
@@ -282,7 +283,7 @@ def run : IO Unit := do
   connections
   portDefaults
   unsupported
-  IO.println "Netlist tests passed: generated arrows, alias routing, hierarchy, arrays, \
+  IO.println "Netlist tests passed: gate evaluation, alias routing, hierarchy, arrays, \
     generics, muxes, and explicit rejection cases."
 
 end LeanVHDL.CircuitIR.Netlist.Tests

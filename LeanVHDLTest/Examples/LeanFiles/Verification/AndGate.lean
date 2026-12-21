@@ -16,7 +16,6 @@ below the waveform show when the checks started and finished.
 
 namespace LeanVHDLTest.Examples.Verification.AndGate
 
-set_option linter.style.emptyLine false in
 /-- Check the high output at 5 ns and the low output at 10 ns. -/
 vhdl source where
   entity bench is

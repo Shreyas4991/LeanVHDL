@@ -18,7 +18,6 @@ processed. The final 6 ns pulse passes through both paths.
 
 namespace LeanVHDLTest.Examples.Delay.Inertial
 
-set_option linter.style.emptyLine false in
 /-- Drive both delay mechanisms with the same three pulses. -/
 vhdl source where
   entity bench is

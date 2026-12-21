@@ -16,7 +16,6 @@ ordinary `marker` transition keeps the physical time visible in both views.
 
 namespace LeanVHDLTest.Examples.Scheduling.Glitch
 
-set_option linter.style.emptyLine false in
 /-- Expose a same-time reversal between two ordinary femtosecond transitions. -/
 vhdl source where
   entity bench is

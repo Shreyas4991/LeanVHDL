@@ -76,7 +76,6 @@ bench.clk     0     1      0        0
 #guard_msgs in
 #trace_vhdl Examples.Clock.source (unit := ticks)
 
-set_option linter.style.emptyLine false in
 /-- The terminal and Infoview use the same labels and effective values.
 A process ending in a wait on a signal resumes when that signal changes. -/
 private def display : IO Unit := do
@@ -132,7 +131,6 @@ private def chain : IO Unit := do
   checkBits trace "bench.c" [(0, 0), (3, 1)]
   discard (rejects .deltaLimit (Simulation.run checked {maxDeltas := 2}))
 
-set_option linter.style.emptyLine false in
 /-- The order of concurrent statements must not expose a partially updated net. -/
 private def simultaneous : IO Unit := do
   let checked ← elaborate ([vhdl|
@@ -157,7 +155,6 @@ private def simultaneous : IO Unit := do
   checkBits trace "bench.both" [(0, 0), (2, 1)]
   ensure (trace.events.size == 3 && trace.lastDelta == 2) "simultaneous events were serialized"
 
-set_option linter.style.emptyLine false in
 /-- Consecutive writes replace the pending transaction. A signal read by the
 same process still returns its previous value until the next delta. -/
 private def sequential : IO Unit := do
@@ -244,7 +241,6 @@ private def clock : IO Unit := do
     "stop at zero skipped initialization deltas"
   discard (rejects .executionLimit (Simulation.run checked {maxSteps := 8}))
 
-set_option linter.style.emptyLine false in
 /-- Transport assignments retain earlier updates and replace the projected
 suffix. A process resuming at the same time observes the updated signal. -/
 private def transactions : IO Unit := do
@@ -268,7 +264,6 @@ private def transactions : IO Unit := do
   ensure (trace.timeFs == 8000 && trace.completion == .quiescent)
     "cancelled transaction advanced time"
 
-set_option linter.style.emptyLine false in
 /-- An early event cancels the previous timeout. A transport assignment
 propagates a short pulse while default inertial delay rejects it. -/
 private def pulse : IO Unit := do
@@ -296,7 +291,6 @@ private def pulse : IO Unit := do
     times "filtered" == some [(0, 0)] && times "seen" == some [(0, 0), (1000000, 1)])
     "unexpected pulse propagation or wait sensitivity"
 
-set_option linter.style.emptyLine false in
 /-- Loop parameters and value arguments survive a wait. The signal argument
 remains a reference to its caller's driver. -/
 private def frames : IO Unit := do
@@ -324,7 +318,6 @@ private def frames : IO Unit := do
   ensure (trace.events.map (·.value) == #[.number 3, .number 2, .number 1] &&
     trace.events.map (·.timeFs) == #[1, 2, 3]) "lost loop or call frame across a wait"
 
-set_option linter.style.emptyLine false in
 /-- Bound feedback, repeated timeouts, execution without suspension and subtype errors. -/
 private def diagnostics : IO Unit := do
   let oscillator ← elaborate ([vhdl|

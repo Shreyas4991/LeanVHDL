@@ -33,7 +33,6 @@ example : dut = (vhdl_file% "../Examples/VHDLfiles/half_adder.vhdl") := rfl
 #guard_msgs in
 #eval_vhdl dut "11" (top := "half_adder")
 
-set_option linter.style.emptyLine false in
 /-- Ambiguous tops must be selected by name, independently of declaration order. -/
 private def checkSelection : IO Unit := do
   let source := [vhdl|

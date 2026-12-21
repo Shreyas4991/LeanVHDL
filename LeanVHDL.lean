@@ -1,10 +1,9 @@
 import LeanVHDL.CircuitIR.Basic
 import LeanVHDL.CircuitIR.Connections
-import LeanVHDL.CircuitIR.Netlist.Circuit
 import LeanVHDL.CircuitIR.Netlist.Evaluate
 import LeanVHDL.CircuitIR.Netlist.Generate
 import LeanVHDL.CircuitIR.Netlist.Model
-import LeanVHDL.CircuitIR.Semantics
+import LeanVHDL.CircuitIR.Netlist.Routing
 import LeanVHDL.CircuitIR.Source
 import LeanVHDL.Evaluate
 import LeanVHDL.ResolvedCore.API
@@ -75,10 +74,6 @@ import LeanVHDL.Standard.VHDL2008.STD.Env
 import LeanVHDL.Standard.VHDL2008.STD.Standard
 import LeanVHDL.Standard.VHDL2008.STD.TextIO
 import LeanVHDL.Time
-import LeanVHDL.Timing.Delay
-import LeanVHDL.Timing.Gate
-import LeanVHDL.Timing.History
-import LeanVHDL.Timing.Relation
 import LeanVHDL.VHDLFrontEnd.CST
 import LeanVHDL.VHDLFrontEnd.Elab
 import LeanVHDL.VHDLFrontEnd.File

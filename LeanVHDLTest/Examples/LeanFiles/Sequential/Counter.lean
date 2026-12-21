@@ -16,7 +16,6 @@ variable argument before the process schedules the new output. Expand
 
 namespace LeanVHDLTest.Examples.Sequential.Counter
 
-set_option linter.style.emptyLine false in
 /-- Count rising edges modulo four and mark each wrap for one clock period. -/
 vhdl source where
   entity bench is

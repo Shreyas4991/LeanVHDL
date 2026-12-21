@@ -16,7 +16,6 @@ declaration, while their paths and effective values distinguish the instances.
 
 namespace LeanVHDLTest.Examples.Hierarchy
 
-set_option linter.style.emptyLine false in
 /-- A direct port connection and a port driven by a dynamic expression. -/
 vhdl source where
   entity leaf is

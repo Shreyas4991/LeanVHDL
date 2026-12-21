@@ -17,7 +17,6 @@ inspect the propagation delta, or use the second view in picoseconds.
 
 namespace LeanVHDLTest.Examples.Clock
 
-set_option linter.style.emptyLine false in
 /-- A 10 ns clock driving a concurrent signal assignment. -/
 vhdl source where
   entity bench is

@@ -17,7 +17,6 @@ Expand 2 ns to inspect the propagation through the two stages.
 
 namespace LeanVHDLTest.Examples.Scheduling.Postponed
 
-set_option linter.style.emptyLine false in
 /-- Compare ordinary and postponed sampling of a two-stage signal chain. -/
 vhdl source where
   entity bench is
@@ -44,7 +43,6 @@ end vhdl
 
 #trace_vhdl source
 
-set_option linter.style.emptyLine false in
 /-- The clock edge resumes the wait at 2 ns. The observer executes after the
 stage changes in the following delta, when the edge predicate is false again.
 This is the minimal postponed wait reproducer for VHDL-2008 §10.2, note 2. -/

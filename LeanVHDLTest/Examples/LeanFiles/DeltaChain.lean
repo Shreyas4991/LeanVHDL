@@ -20,7 +20,6 @@ namespace LeanVHDLTest.Examples.DeltaChain
 
 open LeanVHDL
 
-set_option linter.style.emptyLine false in
 /-- A closed testbench with three concurrent assignments. -/
 vhdl source where
   entity bench is

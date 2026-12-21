@@ -103,7 +103,6 @@ private def packageRun (dir : FilePath) : IO Unit := do
   ensure (missing.stderr.contains "analysis:" && missing.stdout.isEmpty)
     "missing package produced no analysis diagnostic"
 
-set_option linter.style.emptyLine false in
 /-- Continuing after a failure must never allow a later successful FINISH
 to turn the run green. An explicit nonzero status reaches the shell. -/
 private def failures (dir : FilePath) : IO Unit := do
@@ -138,7 +137,6 @@ private def failures (dir : FilePath) : IO Unit := do
     let bounded ← invoke args 1
     ensure (bounded.stdout.contains s!"std.env.stop({code})") "nonportable status lost"
 
-set_option linter.style.emptyLine false in
 /-- Rejected designs produce diagnostics on stderr and no export files. -/
 private def rejection (dir : FilePath) : IO Unit := do
   let unsupported := [vhdl|

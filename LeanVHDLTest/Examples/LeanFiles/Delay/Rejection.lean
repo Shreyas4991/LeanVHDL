@@ -16,7 +16,6 @@ cutoff and is cancelled. Only the 6 ns pulse survives on filtered.
 
 namespace LeanVHDLTest.Examples.Delay.Rejection
 
-set_option linter.style.emptyLine false in
 /-- Compare an explicit 5 ns rejection limit with a transport reference. -/
 vhdl source where
   entity bench is

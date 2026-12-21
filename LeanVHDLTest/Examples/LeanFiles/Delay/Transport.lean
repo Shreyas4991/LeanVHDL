@@ -15,7 +15,6 @@ output `shifted` 5 ns later. Measure its first pulse from 6 ns to 10 ns.
 
 namespace LeanVHDLTest.Examples.Delay.Transport
 
-set_option linter.style.emptyLine false in
 /-- Delay three pulses without filtering them. -/
 vhdl source where
   entity bench is

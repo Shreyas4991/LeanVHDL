@@ -16,7 +16,6 @@ Expand a rising edge to see the assignment take effect one delta later.
 
 namespace LeanVHDLTest.Examples.Register
 
-set_option linter.style.emptyLine false in
 /-- A two-bit register and its clock and data stimulus. -/
 vhdl source where
   library ieee;

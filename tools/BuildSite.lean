@@ -43,7 +43,7 @@ private def Demo.build (demo : Demo) (output : System.FilePath) : IO Lean.Json :
   result.writeVcd (output / (demo.name ++ ".vcd"))
   result.writeJson (output / (demo.name ++ ".json"))
   let bound := (demo.untilNs.map fun n => s!" (until := {n} ns)").getD ""
-  let code := "import LeanVHDL\n\nset_option linter.style.emptyLine false in\n" ++
+  let code := "import LeanVHDL\n\n" ++
     "vhdl source where" ++ demo.source.source ++ "end vhdl\n\n#trace_vhdl source" ++ bound
   return Lean.Json.mkObj [
     ("name", demo.name), ("file", demo.file), ("code", code), ("wave", Lean.toJson wave)]

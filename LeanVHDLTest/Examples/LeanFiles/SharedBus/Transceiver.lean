@@ -16,7 +16,6 @@ with other transceivers. The two processes share a bidirectional port.
 
 namespace LeanVHDLTest.Examples.SharedBus
 
-set_option linter.style.emptyLine false in
 /-- A reusable device with registered drive and readback on opposite clock edges. -/
 vhdl transceiver where
   library ieee;

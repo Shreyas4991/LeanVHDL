@@ -49,7 +49,6 @@ private def examples : IO Unit := do
   check alu "result" [(0, 0, bits "0000"), (0, 1, bits "0001"), (2, 1, bits "1111"),
     (4, 1, bits "0110"), (6, 1, bits "1000"), (8, 1, bits "0011")]
 
-set_option linter.style.emptyLine false in
 /-- A variable update is immediate. The signal assigned from it keeps its
 old value throughout the activation. Case and variable reads wake process(all). -/
 private def dispatch : IO Unit := do
@@ -83,7 +82,6 @@ private def dispatch : IO Unit := do
   check trace "previous" [(0, 0, .number 0), (3, 1, .number 11), (4, 1, .number 20),
     (5, 1, .number 30)]
 
-set_option linter.style.emptyLine false in
 /-- A suspended procedure keeps its own variables. A captured input retains
 the old value while a signal formal sees the change at 1 ns. An early return
 must copy the inout and out values back, skipping the final assignment. -/
@@ -124,7 +122,6 @@ private def suspendedCall : IO Unit := do
   check trace "result" [(0, 0, .number 0), (2, 1, .number 5), (4, 1, .number 12)]
   check trace "sampled" [(0, 0, .number 0), (2, 1, .number 5)]
 
-set_option linter.style.emptyLine false in
 /-- Leaving a nested loop discards its indices without reverting the
 accumulated value. Named associations and omitted defaults bind by position. -/
 private def loops : IO Unit := do
@@ -158,7 +155,6 @@ private def loops : IO Unit := do
   |]))
   check trace "result" [(0, 0, .number 0), (4, 1, .number 7)]
 
-set_option linter.style.emptyLine false in
 /-- Preserve the actual bounds of unconstrained formals. Slice assignment
 reads the entire source before overwriting overlapping elements. An indexed
 output actual designates the element chosen before the procedure suspends. -/
@@ -197,7 +193,6 @@ private def vectors : IO Unit := do
   check trace "result" [(0, 0, bits "0000"), (0, 1, bits "1100"), (2, 1, bits "1000")]
   check trace "high_bit" [(0, 0, .enumeration 0), (0, 1, .enumeration 1)]
 
-set_option linter.style.emptyLine false in
 /-- An array case can have multiple choices. A signal used only by an exit
 condition must still wake the enclosing process. -/
 private def vectorCase : IO Unit := do
@@ -231,7 +226,6 @@ private def vectorCase : IO Unit := do
   check trace "result" [(0, 0, .number 0), (0, 1, .number 3),
     (2, 1, .number 1), (3, 1, .number 0)]
 
-set_option linter.style.emptyLine false in
 /-- Reevaluate the wait function on each event. Its local variable is
 independent of the identically named process variable that the procedure updates. -/
 private def lexicalScope : IO Unit := do
@@ -271,7 +265,6 @@ private def rejects (tree : VHDLFrontEnd.CST.Tree) (code : ErrorCode)
   unless d.code == code && d.origin.span.isSome do
     throw (IO.userError s!"expected {repr code} at the source, received {repr d}")
 
-set_option linter.style.emptyLine false in
 /-- Enforce the caller's subtype at copy-back and distinguish a function
 that runs out of instructions from one that finishes without a result. -/
 private def diagnostics : IO Unit := do

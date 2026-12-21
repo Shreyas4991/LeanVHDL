@@ -16,7 +16,6 @@ at 8 ns its value returns to high impedance (Z).
 
 namespace LeanVHDLTest.Examples.Contention
 
-set_option linter.style.emptyLine false in
 /-- Two independent drivers and the resolved signal they drive. -/
 vhdl source where
   library ieee;

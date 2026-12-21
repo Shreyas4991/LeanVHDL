@@ -16,7 +16,6 @@ the old value, then move one delta forward to see the new one.
 
 namespace LeanVHDLTest.Examples.Verification.Sampling
 
-set_option linter.style.emptyLine false in
 /-- Share the assertion between the two sample points in the testbench. -/
 vhdl checks where
   package observations is
@@ -31,7 +30,6 @@ vhdl checks where
   end package body;
 end vhdl
 
-set_option linter.style.emptyLine false in
 /-- Only the first call fails. The zero-duration wait advances one delta. -/
 vhdl bench where
   use work.observations.all;

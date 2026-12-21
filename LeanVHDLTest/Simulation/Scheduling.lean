@@ -39,7 +39,6 @@ private def attributes : IO Unit := do
   check trace "idle" [(0, 0, 1), (2, 1, 0), (7, 1, 1), (8, 1, 0), (11, 1, 1)]
   unless trace.completion == .quiescent do throw (IO.userError "attribute timers did not drain")
 
-set_option linter.style.emptyLine false in
 /-- A new event on the expiry boundary replaces the pending TRUE. A wait
 can resume on the timer alone, independently of any later input changes. -/
 private def expiry : IO Unit := do
@@ -69,7 +68,6 @@ private def expiry : IO Unit := do
   check result "woke" [(0, 0, 0), (7, 1, 1)]
   check result "toggled" [(0, 0, 0), (1, 1, 1), (4, 1, 0)]
 
-set_option linter.style.emptyLine false in
 /-- Zero intervals restore in the following delta. A zero-delay copy
 follows the same schedule as an ordinary transport assignment. -/
 private def zeroIntervals : IO Unit := do
@@ -98,7 +96,6 @@ private def zeroIntervals : IO Unit := do
   check trace "idle" [(0, 0, 1), (2, 1, 0), (2, 2, 1), (4, 1, 0), (4, 2, 1)]
   check trace "seen" [(0, 0, 0), (2, 2, 1)]
 
-set_option linter.style.emptyLine false in
 /-- Nested attributes update after their dependencies. Clock functions can
 listen to an implicit signal and a vector transaction toggles only once. -/
 private def nested : IO Unit := do
@@ -143,7 +140,6 @@ private def postponedEdge : IO Unit := do
   check trace "captured" [(0, 0, 0), (3, 0, 1)]
   check trace "edge_now" [(0, 0, 1), (3, 0, 0)]
 
-set_option linter.style.emptyLine false in
 /-- An expired timeout cannot keep a postponed process from running.
 The process reads the settled value and a later scheduled write is legal. -/
 private def timedObserver : IO Unit := do
@@ -168,7 +164,6 @@ private def timedObserver : IO Unit := do
   check trace "mirrored" [(0, 0, 0), (4, 0, 1)]
   unless trace.completion == .quiescent do throw (IO.userError "obsolete postponed wake-up")
 
-set_option linter.style.emptyLine false in
 /-- Three deltas wake a postponed observer only once. The second wait
 starts at settlement and cannot consume another event from the same time. -/
 private def coalescing : IO Unit := do
@@ -194,7 +189,6 @@ private def coalescing : IO Unit := do
   check trace "sampled" [(0, 0, 0), (2, 0, 1)]
   check trace "duplicate" [(0, 0, 0)]
 
-set_option linter.style.emptyLine false in
 /-- A signal parameter bound to an implicit signal remains live across a
 procedure wait. Its event must wake the caller even on a same-value write. -/
 private def signalParameter : IO Unit := do
@@ -226,7 +220,6 @@ private def rejects (tree : VHDLFrontEnd.CST.Tree) (code : ErrorCode)
   unless d.code == code && d.origin.span.isSome do
     throw (IO.userError s!"expected {repr code} at the source, received {repr d}")
 
-set_option linter.style.emptyLine false in
 /-- A postponed continuation cannot introduce another delta. An attribute
 timer is scheduled work and counts against simulation limits. -/
 private def diagnostics : IO Unit := do

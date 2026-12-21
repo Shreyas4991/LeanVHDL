@@ -51,7 +51,6 @@ private def examples : IO Unit := do
     decoded.toText.contains "2 ns Δ0  [warning]" && decoded.toText.contains "2 ns Δ1  [note]")
     "collapsed waveforms must preserve both source sites and delta indices"
 
-set_option linter.style.emptyLine false in
 /-- Exercise the default assertion message, explicit severity and a function
 whose report would expose evaluation of a successful assertion's operands. -/
 private def defaults : IO Unit := do
@@ -86,7 +85,6 @@ private def defaults : IO Unit := do
   ensure (view.rows.isEmpty && view.toText.contains "[error] bench.checker" &&
     view.toText.contains "n=0") "signal-free messages were hidden"
 
-set_option linter.style.emptyLine false in
 /-- A stop inside a function unwinds the caller and preserves prior reports.
 A subsequent step cannot run the pending transaction or a later process. -/
 private def stopping : IO Unit := do
@@ -136,7 +134,6 @@ private def stopping : IO Unit := do
   ensure (strict.completion == .severityLimit && !strict.hasErrors &&
     strict.messages.map (·.text) == #["enter"]) "report did not honor configured threshold"
 
-set_option linter.style.emptyLine false in
 /-- A report can stop initialization before any signal exists. Dynamic
 message expressions are evaluated using VHDL scalar representations. -/
 private def initialStop : IO Unit := do
@@ -159,7 +156,6 @@ private def initialStop : IO Unit := do
     entry.kind == .report && entry.severity == .error && entry.instant == ⟨0, 0⟩ &&
     entry.text == "false at 2000000 fs") "report failed to stop at initialization"
 
-set_option linter.style.emptyLine false in
 /-- A wait predicate may report on an event even when the process stays
 asleep. The postponed assertion observes the final delta after the copy. -/
 private def observers : IO Unit := do
@@ -195,7 +191,6 @@ private def observers : IO Unit := do
     (4000000, 0, "bench.watcher", "test '0'"), (4000000, 0, "bench.watcher", "awake")])
     s!"unexpected observer order {repr actual}"
 
-set_option linter.style.emptyLine false in
 /-- A process sensitive to all reads observes signals used only by the
 message or severity. Concurrent assertions wake on their conditions. -/
 private def sensitivity : IO Unit := do

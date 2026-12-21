@@ -17,7 +17,6 @@ exclusive OR, AND and inversion.
 
 namespace LeanVHDLTest.Examples.Sequential.ALU
 
-set_option linter.style.emptyLine false in
 /-- Drive the imported ALU function with two operands and four opcodes. -/
 vhdl bench where
   use work.alu_ops.all;

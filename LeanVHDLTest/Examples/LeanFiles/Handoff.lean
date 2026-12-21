@@ -17,7 +17,6 @@ and both indicators go high. The observer samples once per nanosecond.
 
 namespace LeanVHDLTest.Examples.Handoff
 
-set_option linter.style.emptyLine false in
 /-- Two drivers and a timed observer of the wire's activity and events. -/
 vhdl source where
   library ieee;

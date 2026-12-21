@@ -17,7 +17,6 @@ falling edge, with the final count and the checker's report still visible.
 
 namespace LeanVHDLTest.Examples.Verification.Finish
 
-set_option linter.style.emptyLine false in
 /-- Check each count after its scheduled update, then finish the run. -/
 vhdl source where
   use std.env.all;

@@ -16,7 +16,6 @@ a fresh carry bit and accumulates the result from the least significant bit.
 
 namespace LeanVHDLTest.Examples.Sequential.ALU
 
-set_option linter.style.emptyLine false in
 /-- A package declaration and its body, imported together by the ALU bench. -/
 vhdl operations where
   package alu_ops is

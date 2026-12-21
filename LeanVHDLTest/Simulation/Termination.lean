@@ -59,7 +59,6 @@ private def clockedFinish : IO Unit := do
   ensure (early.completion == .timeLimit && early.messages.isEmpty)
     "FINISH ran beyond the observation window"
 
-set_option linter.style.emptyLine false in
 /-- A parameterless call during initialization prevents other activations.
 A signal-free design still has a visible terminal status. -/
 private def initialization : IO Unit := do
@@ -86,7 +85,6 @@ private def initialization : IO Unit := do
     view.toText.contains "bench.first  std.env.stop" && !view.toText.contains "stop(0)")
     "omitted status collapsed to zero or initialization continued"
 
-set_option linter.style.emptyLine false in
 /-- A postponed FINISH executes at the settled delta after signal propagation. -/
 private def postponed : IO Unit := do
   let trace ← IO.ofExcept (LeanVHDL.trace ([vhdl|
@@ -112,7 +110,6 @@ private def postponed : IO Unit := do
     (trace.history "b").bind List.getLast? == some (request.instant, .enumeration 1))
     "postponed FINISH ran before settlement"
 
-set_option linter.style.emptyLine false in
 /-- Evaluate a signed status exactly once, in the calling frame. A local
 procedure with the same spelling must still execute its ordinary body. -/
 private def resolution : IO Unit := do
@@ -148,7 +145,6 @@ private def resolution : IO Unit := do
     trace.messages.map (·.text) == #["local stop", "status evaluated"])
     "wrong procedure identity or status evaluation"
 
-set_option linter.style.emptyLine false in
 /-- An invalid status is a diagnostic. The same Lean process can immediately
 run a new simulation, even after earlier STOP and FINISH requests. -/
 private def isolation : IO Unit := do

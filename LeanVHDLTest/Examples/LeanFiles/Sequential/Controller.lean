@@ -17,7 +17,6 @@ the transition function. Compare the transitions at 5, 25 and 35 ns.
 
 namespace LeanVHDLTest.Examples.Sequential.Controller
 
-set_option linter.style.emptyLine false in
 /-- Exercise an enumerated state variable across repeated waits for clock edges. -/
 vhdl source where
   entity bench is

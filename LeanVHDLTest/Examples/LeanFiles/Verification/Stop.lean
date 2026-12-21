@@ -16,7 +16,6 @@ scheduled for 5 ns never appears, and the caller cannot resume.
 
 namespace LeanVHDLTest.Examples.Verification.Stop
 
-set_option linter.style.emptyLine false in
 /-- End the simulation on timeout without terminating the Lean process. -/
 vhdl source where
   entity bench is

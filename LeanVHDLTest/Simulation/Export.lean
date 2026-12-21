@@ -90,7 +90,6 @@ private def sharedBus : IO Unit := IO.FS.withTempDir fun dir => do
   ensure (row.vectorRange == some ⟨3, 0, false⟩ && row.samples.any (·.value == "1XX0"))
     "viewer lost the bus range or contested bits"
 
-set_option linter.style.emptyLine false in
 /-- Use asymmetric words to expose reversal. A one-element vector is still
 indexed and a negative integer needs the full signed representation. -/
 private def representations : IO Unit := do

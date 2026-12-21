@@ -5,7 +5,6 @@ Authors: LeanVHDL Contributors
 -/
 
 import LeanVHDL.CircuitIR.Source
-import LeanVHDL.Timing.Gate
 
 /-!
 # Nets, gates and evaluation order
@@ -19,7 +18,7 @@ input available before its gate runs and preserve values needed by earlier stage
 -/
 
 namespace LeanVHDL.CircuitIR.Netlist
-open ResolvedCore Timing
+open ResolvedCore
 
 structure View where
   leaf : Semantic.Concurrent.SignalLeaf
@@ -147,17 +146,21 @@ structure Program where
   seeds : List (Fin nets.size × Bool)
   gates : List (Gate nets.size)
 
+/-- Find the net that carries a particular elaborated scalar signal. -/
 def Program.net? (program : Program) (leaf : Semantic.Concurrent.SignalLeaf) :
     Option (Fin program.nets.size) :=
   (List.finRange program.nets.size).find? (fun p =>
     program.nets[p].views.any (·.leaf == leaf))
 
+/-- Look up a net by any of its hierarchical names, including port aliases. -/
 def Program.named? (program : Program) (path : String) : Option (Fin program.nets.size) :=
   (List.finRange program.nets.size).find? (fun p => program.nets[p].views.any (·.info.path == path))
 
+/-- Two leaves are connected when both lookups succeed and select the same net. -/
 def Program.Connected (program : Program) (a b : Semantic.Concurrent.SignalLeaf) : Prop :=
   ∃ pin, program.net? a = some pin ∧ program.net? b = some pin
 
+/-- Every elaborated port connection is represented by a shared net. -/
 def Program.LinksSound (program : Program) : Prop :=
   ∀ c ∈ program.source.design.connections.toList, program.Connected c.formal c.actual
 
@@ -165,17 +168,25 @@ instance (p : Program) : Decidable p.LinksSound := by
   unfold Program.LinksSound Program.Connected
   infer_instance
 
+/-- A gate cannot read its own target. Later gates must preserve both its target
+and the nets it read, so all dependencies refer to earlier values. -/
 def FutureSafe : List (Gate n) → Prop
   | [] => True
   | g :: rest =>
     g.target ∉ g.expression.dependencies ∧ (∀ later ∈ rest, later.target ≠ g.target ∧
       ∀ input ∈ g.expression.dependencies, later.target ≠ input) ∧ FutureSafe rest
 
-instance (gates : List (Gate n)) : Decidable (FutureSafe gates) := by
-  induction gates with
-  | nil => exact isTrue trivial
-  | cons g rest ih => unfold FutureSafe; infer_instance
+/-- Check each gate against the remaining schedule, then check the tail. -/
+instance decidableFutureSafe (gates : List (Gate n)) : Decidable (FutureSafe gates) :=
+  match gates with
+  | [] => isTrue trivial
+  | g :: rest => by
+    letI := decidableFutureSafe rest
+    unfold FutureSafe
+    infer_instance
 
+/-- Check that each input is available before use, each net is written at most
+once and every output has a value after the final gate. -/
 def validate (program : Program) : Bool := Id.run do
   if program.nets.any (·.views.isEmpty) then return false
   let mut ready := program.inputs.toList.map (·.net) ++ program.seeds.map Prod.fst
@@ -186,20 +197,27 @@ def validate (program : Program) : Bool := Id.run do
     ready := gate.target :: ready
   return program.outputs.all (fun b => ready.contains b.net)
 
+/-- Return the top-level input position supplying a given net, if any. -/
 def Program.input? (p : Program) (net : Fin p.nets.size) : Option (Fin p.inputs.size) :=
   (List.finRange p.inputs.size).find? (fun i => p.inputs[i].net == net)
 
+/-- Input bindings round-trip through their net identities. -/
 def Program.InputLookup (p : Program) : Prop :=
   ∀ i : Fin p.inputs.size, p.input? p.inputs[i].net = some i
 
+/-- No gate can overwrite a top-level input. -/
 def Program.InputsReadOnly (p : Program) : Prop :=
   ∀ g ∈ p.gates, ∀ b ∈ p.inputs.toList, g.target ≠ b.net
 
-instance (p : Program) : Decidable p.InputLookup := by unfold Program.InputLookup; infer_instance
+instance (p : Program) : Decidable p.InputLookup := by
+  unfold Program.InputLookup
+  infer_instance
+
 instance (p : Program) : Decidable p.InputsReadOnly := by
   unfold Program.InputsReadOnly
   infer_instance
 
+/-- A program together with evidence of the routing and schedule checks. -/
 structure Checked where
   program : Program
   valid : validate program = true
