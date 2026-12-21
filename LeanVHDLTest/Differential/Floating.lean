@@ -259,7 +259,7 @@ end architecture;"
 /-- Require exact agreement on results, report times and diagnostics. -/
 def run : IO Unit := do
   for (label, tree, expected) in FloatingTests.cases do
-    checkNumericMessages "floating-point" label tree.source (expected.length + 1) (label == "exceptions")
+    checkNumericMessages "floating-point" label tree.source (expected.length + 1) (["exceptions", "recovery"].contains label)
   checkNumericMessages "floating-point" "logic" logic 10 true
   checkNumericMessages "floating-point" "numeric conversions" fixed 129 false
   checkNumericMessages "floating-point" "unary" unary 129 true

@@ -9,6 +9,7 @@
     "Arrays/nullMatrices": "Equality checks lengths before recognizing two null matrices.",
     "Aggregates/named-target": "LLVM translation cannot handle a named choice in the assignment target.",
     "Aggregates/slice-target": "LLVM translation of the slice target fails at trans-chap3.adb:1191.",
+    "Aggregates/alias-overlap": "Both indexed names select the same variable through different index ranges. GHDL accepts the duplicate target.",
     "Aggregates/overlap": "GHDL misses overlapping targets and crashes during LLVM translation.",
     "Signals/parts-port": "The parser rejects explicit inertial on a legal input association.",
     "Generics/constrained": "Checking an explicit interface package map fails at vhdl-sem_assocs.adb:1651.",

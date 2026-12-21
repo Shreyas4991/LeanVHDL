@@ -132,6 +132,6 @@ def ieee (root report : FilePath) (adaptLength := false) (bit := false) : IO Uni
     let expected := if bit then 84 else 100
     unless tests.length == expected do
       throw (IO.userError s!"expected {expected} affected LENGTH configurations, found {tests.length}")
-  inventory tests report columns checkNumeric 4
+  inventory tests report columns checkNumeric
 
 end LeanVHDLTest.Differential.Upstream

@@ -60,7 +60,7 @@ private def selectSuite : List String → Except String (String → IO Unit)
   | ["timed"] => .ok (fun v => Timed.run v)
   | ["timed", "--filter", pattern] => .ok (fun v => Timed.run v pattern)
   | "concurrent" :: options => do
-    let run ← concurrentArgs options "" 4
+    let run ← concurrentArgs options "" 2
     return fun _ => run
   | _ => .error usage
 

@@ -42,6 +42,44 @@ private def operand (a : Input) (f : Format) (p : Policy) : Except String Word :
   let .array xs := (encode f n p).value | throw "expected a converted word"
   return ⟨f, xs⟩
 
+/-- CLASSFP checks direction and minimum field widths before decoding. -/
+def badRangeMessage := "CLASSFP: Floating point number detected with a bad range"
+
+/-- The package's MINE function maps INTEGER'LOW to zero after reporting
+an unbounded operand. Never negate that sentinel or allocate a vector
+using it as a fraction width. Comparisons other than EQ additionally
+call UNORDERED, which classifies both inputs when error checking is on. -/
+def exceptionalPair (op : String) (a b : Input) (p : Policy) : Except String (Option Output) := do
+  let arithmetic := ["+", "-", "*", "/", "rem", "mod", "add", "subtract", "multiply",
+    "divide", "dividebyp2", "remainder", "modulo"].contains op
+  let relation := ["=", "/=", ">", "<", "<=", ">=", "eq", "ne", "gt", "lt", "le", "ge"].contains op
+  let matching := ["?=", "?/=", "?<", "?>", "?<=", "?>="].contains op
+  unless arithmetic || relation || matching do return none
+  let literal := fun (x : Input) => x.ascendingLeft == some (-2147483648)
+  let unbounded := literal a || literal b
+  let short := fun (x : Input) => x.format.any (·.width < 7)
+  unless unbounded || short a || short b do return none
+  let message := " Unbounded number passed, was a literal used?"
+  let mut prior := if unbounded then [(Numeric.DiagnosticKind.reportError, message)] else []
+  if matching then return some {value := bit .x, prior}
+  if relation then
+    if p.check && op != "=" && op != "eq" then
+      for input in [a, b] do
+        if literal input then prior := prior ++ [(.reportError, message)]
+        if input.ascendingLeft.isSome || input.format.any (fun f => f.lo > -3 || f.hi < 3) then
+          prior := prior ++ [(.reportError, badRangeMessage)]
+    return some {value := boolValue (op == "/=" || op == "ne"), prior}
+  let bounds := fun (x : Input) => do
+    if let some f := x.format then return f
+    let some left := x.ascendingLeft | throw "missing FLOAT array bounds"
+    let .array xs := x.value | throw "expected a floating-point vector"
+    return Format.mk (left + xs.length - 1) left
+  let result := common (← bounds a) (← bounds b)
+  let f := if unbounded then {result with lo := 0} else result
+  if f.width == 0 then return some {Fixed.empty.output with prior}
+  f.check
+  return some {Fixed.unknown f with prior}
+
 /-- Preserve the raw bits of an unchanged format, including NaN payloads. -/
 def resize (w : Word) (f : Format) (p : Policy) (denormIn : Bool) : Except String Output := do
   validate f
@@ -81,6 +119,24 @@ private def nextAfter (a b : Number) (x : Word) (p : Policy) : Output := Id.run 
     return {out with message := some "FP_NEXTAFTER: NextAfter overflow"}
   return out
 
+/-- FLOAT_GENERIC_PKG compares resized STD_ULOGIC_VECTORs. A definite
+mismatch forces the conjunction to zero even if another bit is U or X.
+NUMERIC_STD has its own reduction with different unknown propagation. -/
+private def vectorMatch (left right : Value) : Except String Logic := do
+  let .array xs := left | throw "expected a floating-point vector"
+  let .array ys := right | throw "expected a floating-point vector"
+  unless xs.length == ys.length do throw "unequal widths after floating-point resize"
+  let mut result := Logic.one
+  for x in xs, y in ys do
+    let (.enumeration i, .enumeration j) := (x, y) | throw "expected logic values"
+    let (some l, some r) := (Logic.all[i]?, Logic.all[j]?) | throw "invalid logic code"
+    if l == .dc || r == .dc then continue
+    let equal := if l == .u || r == .u then Logic.u
+      else if l.toX01 == .x || r.toX01 == .x then .x
+      else if l.toX01 == r.toX01 then .one else .zero
+    result := result.and equal
+  return result
+
 /-- Evaluate Boolean and matching relations. The matching equality
 operators use the IEEE vector relation for unknown and don't-care bits. -/
 private def relation (op : String) (a b : Number) (x y : Word) (f : Format)
@@ -97,8 +153,8 @@ private def relation (op : String) (a b : Number) (x y : Word) (f : Format)
       if a.nan || b.nan then return {value := bit (if name == "=" then .zero else .one)}
       let l ← resize x f p p.denorm
       let r ← resize y f p p.denorm
-      let out ← Numeric.evaluate op Builtin.unsigned Builtin.logic [l.value, r.value]
-      return {toOutcome := out}
+      let equal ← vectorMatch l.value r.value
+      return {value := bit (if name == "=" then equal else equal.not)}
     if x.bits.contains (bit .dc) || y.bits.contains (bit .dc) then
       return {value := bit .x, kind := .reportError, message := some s!" \"{op}\": '-' found in compare string"}
     return {value := bit .x}

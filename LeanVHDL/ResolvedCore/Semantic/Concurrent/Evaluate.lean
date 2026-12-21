@@ -223,7 +223,7 @@ def arithmeticInput (library : Library) (type : TypeId) (value : Value) (indices
   let (some hi, some lo) := (rank? range.left, rank? range.right)
     | errorAt origin .typeMismatch "invalid numeric bounds"
   if range.direction != .downto && Floating.isFloat library type then
-    return {type, value, ascending := true}
+    return {type, value, ascendingLeft := some hi}
   if range.direction != .downto then
     errorAt origin .typeMismatch "fixed and floating arithmetic require a downto range"
   return {type, value, format := some ⟨hi, lo⟩}
@@ -234,8 +234,8 @@ def arithmeticIndices (result : TypeId) (out : Fixed.Output) : List Bounds :=
   | some f, _ => [{left := .number (Rat.ofInt f.hi), right := .number (Rat.ofInt f.lo),
                    direction := .downto}]
   | none, .array xs =>
-    if out.ascending then
-      [{left := .number (-2147483648), right := .number (Rat.ofInt (Int.ofNat xs.length - 2147483649)),
+    if let some start := out.ascendingLeft then
+      [{left := .number (Rat.ofInt start), right := .number (Rat.ofInt (start + xs.length - 1)),
         direction := .to}]
     else if result == Builtin.string then [{left := .number 1, right := .number xs.length, direction := .to}]
     else [numericBounds "" xs.length]
@@ -253,7 +253,7 @@ private partial def eval (context : EvaluationContext) (expression : Expr) : Eva
   -- Validate before constant folding can discard the source dimensions.
   if let .array (_ :: _ :: _) _ := library.types[expression.type.index]!.shape then
     match expression.term with
-    | .checkSubtype _ inner | .convert _ inner | .qualify _ inner =>
+    | .arrayView _ inner | .checkSubtype _ inner | .convert _ inner | .qualify _ inner =>
       let destination ← concrete context (expression.subtype.getD
         library.types[expression.type.index]!.firstSubtype) none
       if !destination.indices.isEmpty then
@@ -314,7 +314,7 @@ private partial def eval (context : EvaluationContext) (expression : Expr) : Eva
       if !callable.pure_ then fail expression.origin "impure elaboration function evaluation is not implemented"
       let (result, frame) ← functionResult context id args values expression.origin
       eval frame result
-  | .checkSubtype _ value | .qualify _ value => eval context value
+  | .arrayView _ value | .checkSubtype _ value | .qualify _ value => eval context value
   | .convert target value => return convertValue library target (← eval context value)
   | .aggregate items =>
     match (library.types[expression.type.index]!).shape with
@@ -332,6 +332,21 @@ private partial def eval (context : EvaluationContext) (expression : Expr) : Eva
     let some (_,position) := fields.zipIdx.find? (fun ((id,_),_) => id == field) | fail expression.origin "record field is absent"
     let some value := values[position]? | fail expression.origin "record value is incomplete"
     return value
+  | .slice array range =>
+    let .array values ← eval context array | fail expression.origin "slicing a non-array value"
+    let [source] := (← expressionSubtype context array).indices
+      | fail expression.origin "missing slice source bounds"
+    let view ← bounds context range
+    unless view.direction == source.direction do
+      fail expression.origin "slice direction differs from the array direction"
+    let some count := view.length | fail expression.origin "invalid slice bounds"
+    if count == 0 then return .array []
+    let some first := rank? source.left | fail expression.origin "invalid array bound"
+    let some start := rank? view.left | fail expression.origin "invalid slice bound"
+    let offset := if view.direction == .to then start - first else first - start
+    if offset < 0 || offset.toNat + count > values.length then
+      fail expression.origin "slice exceeds array bounds"
+    return .array ((values.drop offset.toNat).take count)
   | .index array indices =>
     let .array values ← eval context array | fail expression.origin "indexing a non-array value"
     let subtype ← expressionSubtype context array

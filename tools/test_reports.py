@@ -14,6 +14,7 @@ import argparse
 from collections import Counter, defaultdict
 from html import escape
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -166,6 +167,8 @@ def native_snapshot():
 
 def run(args):
     """Complete each requested test command before updating any tracked results."""
+    # Keep local builds responsive. Respect an explicit Lean thread limit.
+    os.environ.setdefault("LEAN_NUM_THREADS", "4")
     updates = {}
     if args.group in ("native", "all"):
         if not args.reuse:
@@ -367,8 +370,8 @@ def render(snapshots, annotations):
         ("native", "Native tests", "These suites run without GHDL."),
         ("local", "Local comparisons with GHDL", "Rows represent fixtures, vectors, records or named sweeps."),
         ("syntax", "GHDL testsuite", f"File listings from [GHDL v6.0.0]({GH}). The directory name identifies the source set. Even entries under synth receive syntax checks only."),
-        ("vests", "Billowitch VESTs", f"Enabled [VHDL-93 manifest entries]({GH}/vests/vhdl-93/billowitch) run in VHDL-2008 mode. Unsupported means LeanVHDL stopped at a feature it cannot handle."),
-        ("ieee", "IEEE package tests", f"The [IEEE-SA working group snapshot]({IEEE}) dates from 2019. These results measure coverage and do not certify conformance."),
+        ("vests", "Billowitch VESTs", f"Enabled [VHDL-93 manifest entries]({GH}/vests/vhdl-93/billowitch) run in VHDL-2008 mode. [Some expected outcomes changed](../VHDL2008StandardVsGHDL.md#historical-negatives-accepted-under-vhdl-2008). Unsupported means LeanVHDL stopped at a feature it cannot handle."),
+        ("ieee", "IEEE package tests", f"The [IEEE-SA working group snapshot]({IEEE}) dates from 2019. [Which tests run and why](../LeanVHDLTest/Differential/Upstream/README.md#which-ieee-tests-run) explains the coverage. These results do not certify conformance."),
     ]:
         lines += ["## " + title, "", intro, "", "| Test set | Rows | Outcomes | GHDL bug rows |",
                   "| --- | ---: | --- | ---: |", *sorted(groups[group]), ""]

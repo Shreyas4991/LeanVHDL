@@ -109,9 +109,15 @@ vhdl constants where
     constant b : ufixed := to_ufixed(1, 0, 0);
     constant c : ufixed := a * b;
     constant h : integer := ufixed_high(3, -3, '*', 0, 0);
+    constant s : sfixed(sfix_high(6, 3) downto sfix_low(6, 3)) :=
+      to_sfix(std_logic_vector'("0001000"), 7, 3);
   begin
     process
     begin
+      assert s'length = 7 and s = 1 severity failure;
+      assert ufix_high(7, 3) = s'high and ufix_low(7, 3) = s'low severity failure;
+      assert sfix_high(6, 3, '*', 4, 1) = 7 severity failure;
+      assert sfix_low(6, 3, '/', 4, 1) = -6 severity failure;
       assert c'high = h severity failure;
       assert c'low = -3 severity failure;
       report to_string(c);
@@ -305,7 +311,7 @@ vhdl named where
   end architecture;
 end vhdl
 
-/-- Continuation after division by zero, negative REAL conversion and unknown inputs. -/
+/-- Check recovery after arithmetic errors, unknown inputs and malformed grouped digits. -/
 vhdl diagnostics where
   library ieee; use ieee.std_logic_1164.all; use ieee.numeric_std.all;
   use ieee.fixed_float_types.all; use ieee.fixed_pkg.all; use std.textio.all;
@@ -324,6 +330,7 @@ vhdl diagnostics where
     signal vacant : sfixed(0 downto 1);
   begin
     process
+      variable invalid : ufixed(7 downto -8);
     begin
       report to_string(x / y);
       report to_string(x rem y);
@@ -347,6 +354,8 @@ vhdl diagnostics where
       report "[" & to_string(vacant + x) & "]";
       report boolean'image(vacant = x);
       report to_string(vacant ?= x);
+      invalid := from_hstring("00", 7, -8);
+      invalid := from_ostring("00", 7, -8);
       report "completed";
       wait;
     end process;
@@ -383,7 +392,10 @@ def run : IO Unit := do
     let warnings := (trace.messages.filter (·.severity == .warning)).size
     let errors := (trace.messages.filter (·.severity == .error)).size
     if name == "diagnostics" then
-      ensure (trace.hasErrors && warnings == 9 && errors == 8) "fixed diagnostics changed"
+      ensure (trace.hasErrors && warnings == 9 && errors == 10) "fixed diagnostics changed"
+      let malformed := trace.messages.filter (·.text.contains "Bad string")
+      ensure (malformed.size == 2 && malformed.all (·.kind == .assertion))
+        "FROM_HSTRING and FROM_OSTRING must raise assertion errors"
       let early ← IO.ofExcept (LeanVHDL.trace source (limits := {stopSeverity := some .error}))
       ensure (early.completion == .severityLimit && early.messages.size == 1)
         "division by zero did not stop at the severity threshold"

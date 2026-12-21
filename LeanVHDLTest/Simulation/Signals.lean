@@ -94,6 +94,13 @@ private def mark (label other : String) (expected : Outcome) : Case :=
 
 /-- The optional comparison suite uses exactly these sources. -/
 def cases : List Case := [
+  design "alias-driver"
+    "signal a : bit_vector(3 downto 0);
+    alias v : bit_vector(5 to 8) is a;"
+    "v(5) <= '1';
+    a(0) <= '1';"
+    "wait for 1 ns;
+    assert a = \"1001\" and v(8) = '1';",
   design "matrix"
     "type grid is array (2 downto 1, -1 to 0) of bit;
     signal cell : grid := (\"10\", \"01\");"

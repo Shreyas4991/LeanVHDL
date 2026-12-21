@@ -28,7 +28,7 @@ def staticName : Nat → Expr → Bool
   | 0, _ => false
   | fuel+1, expression => match expression.term with
     | .reference _ => true
-    | .checkSubtype _ value | .field value _ => staticName fuel value
+    | .arrayView _ value | .checkSubtype _ value | .field value _ => staticName fuel value
     | .index value indices => staticName fuel value && indices.all (·.staticness != .dynamic)
     | .slice value range => staticName fuel value && range.left.staticness != .dynamic && range.right.staticness != .dynamic
     | _ => false
@@ -47,7 +47,7 @@ def denotedObject (expression : Expr) : Option DeclId :=
     | 0, _ => none
     | fuel+1, expr => match expr.term with
       | .reference id => some id
-      | .checkSubtype _ value | .field value _ | .index value _ | .slice value _ => walk fuel value
+      | .arrayView _ value | .checkSubtype _ value | .field value _ | .index value _ | .slice value _ => walk fuel value
       | _ => none
   walk 1024 expression
 
@@ -98,7 +98,7 @@ def staticValue (library : Library) (expression : Expr) : Option Value :=
         if ["find_leftmost", "find_rightmost"].contains operator then return ← none
         evalOperation library operator (operationDomain args expression.type) expression.type
           (← args.mapM (evaluate fuel))
-      | .qualify _ value | .checkSubtype _ value => evaluate fuel value
+      | .qualify _ value | .arrayView _ value | .checkSubtype _ value => evaluate fuel value
       | .convert target value => return convertValue library target (← evaluate fuel value)
       | .aggregate items =>
         match (library.types[expression.type.index]?).map NominalType.shape with

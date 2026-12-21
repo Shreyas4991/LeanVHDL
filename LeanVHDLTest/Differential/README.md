@@ -78,8 +78,10 @@ Run `lake exe ghdl_tests float` for the
 including all NaN payloads, and compares all reports and assertions.
 The unary and conversion sweeps also cover both signs of zero, all
 rounding modes, short destination widths, subnormals and logic levels.
-The [nine standalone benches](../Standard/Floating.lean) include a
+The [ten standalone benches](../Standard/Floating.lean) include a
 binary128 quotient and a REAL value widened to the same format.
+The recovery bench checks the unknown result after an unbounded literal,
+the suffix left by a failed octal read and the exact diagnostic messages.
 See the [package decisions](../../VHDL2008StandardVsGHDL.md#floating-point-package-decisions)
 for examples where intermediate rounding is observable.
 

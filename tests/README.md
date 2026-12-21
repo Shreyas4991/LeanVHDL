@@ -27,15 +27,15 @@ Rows represent fixtures, vectors, records or named sweeps.
 
 | Test set | Rows | Outcomes | GHDL bug rows |
 | --- | ---: | --- | ---: |
-| [Aggregates](GHDL/Aggregates.md) | 32 | 29 matches, 3 differences | 3 |
+| [Aggregates](GHDL/Aggregates.md) | 34 | 30 matches, 4 differences | 4 |
 | [Analysis](GHDL/Analysis.md) | 34 | 24 Rejected, 10 Accepted | — |
-| [Arrays](GHDL/Arrays.md) | 17 | 8 Completed, 8 Bounds error, 1 Equal / Unequal | 1 |
+| [Arrays](GHDL/Arrays.md) | 20 | 11 Completed, 8 Bounds error, 1 Equal / Unequal | 1 |
 | [Audit](GHDL/Audit.md) | 56 | 55 Completed, 1 Completed / Rejected | 1 |
 | [Behavior](GHDL/Behavior.md) | 33 | 18 Rejected, 15 Accepted | — |
 | [Conformance](GHDL/Conformance.md) | 55 | 26 matches, 29 differences | 27 |
-| [Declarations](GHDL/Declarations.md) | 22 | 13 Accepted, 9 Rejected | — |
+| [Declarations](GHDL/Declarations.md) | 23 | 13 Accepted, 10 Rejected | — |
 | [Fixed point](GHDL/fixed-point.md) | 34 | 33 Completed, 1 Completed / Rejected | 1 |
-| [Floating point](GHDL/floating-point.md) | 16 | 16 Completed | — |
+| [Floating point](GHDL/floating-point.md) | 17 | 17 Completed | — |
 | [Generics](GHDL/Generics.md) | 28 | 16 Completed, 6 Rejected, 3 Completed / Compiler crash, 2 Completed / Rejected, 1 Rejected / Compiler crash | 6 |
 | [Hierarchy](GHDL/Hierarchy.md) | 99 | 57 Accepted, 34 Rejected, 5 Rejected / Accepted, 2 Accepted / Rejected, 1 Accepted / Link failure | 8 |
 | [Math packages](GHDL/math.md) | 6 | 5 Completed, 1 Error / Note | — |
@@ -43,7 +43,7 @@ Rows represent fixtures, vectors, records or named sweeps.
 | [Numeric](GHDL/Numeric.md) | 23 | 21 matches, 2 differences | 2 |
 | [Records](GHDL/Records.md) | 24 | 15 Completed, 7 Rejected, 2 Bounds error | — |
 | [Scalar](GHDL/Scalar.md) | 100 | 100 matches, 0 differences | — |
-| [Signals](GHDL/Signals.md) | 17 | 12 Completed, 2 Driver conflict, 1 Bounds error, 1 Completed / Rejected, 1 Rejected | 1 |
+| [Signals](GHDL/Signals.md) | 18 | 13 Completed, 2 Driver conflict, 1 Bounds error, 1 Completed / Rejected, 1 Rejected | 1 |
 | [Subprograms](GHDL/Subprograms.md) | 38 | 16 Completed, 12 Rejected, 6 Completed / Compiler crash, 3 Completed / Rejected, 1 Initialization error / Compiler crash | 10 |
 | [Timed](GHDL/Timed.md) | 19 | 17 Matched, 1 Matched / Inverted polarity, 1 Resumed / Missed wakeup | 1 |
 
@@ -63,7 +63,7 @@ File listings from [GHDL v6.0.0](https://github.com/ghdl/ghdl/tree/v6.0.0/testsu
 
 ## Billowitch VESTs
 
-Enabled [VHDL-93 manifest entries](https://github.com/ghdl/ghdl/tree/v6.0.0/testsuite/vests/vhdl-93/billowitch) run in VHDL-2008 mode. Unsupported means LeanVHDL stopped at a feature it cannot handle.
+Enabled [VHDL-93 manifest entries](https://github.com/ghdl/ghdl/tree/v6.0.0/testsuite/vests/vhdl-93/billowitch) run in VHDL-2008 mode. [Some expected outcomes changed](../VHDL2008StandardVsGHDL.md#historical-negatives-accepted-under-vhdl-2008). Unsupported means LeanVHDL stopped at a feature it cannot handle.
 
 | Test set | Rows | Outcomes | GHDL bug rows |
 | --- | ---: | --- | ---: |
@@ -74,11 +74,11 @@ Enabled [VHDL-93 manifest entries](https://github.com/ghdl/ghdl/tree/v6.0.0/test
 
 ## IEEE package tests
 
-The [IEEE-SA working group snapshot](https://github.com/ieee-sa/IEEE-1076-Packages/tree/586ebeb9c3fcefd1ac9a07ce749d0e01e678503e/testbench) dates from 2019. These results measure coverage and do not certify conformance.
+The [IEEE-SA working group snapshot](https://github.com/ieee-sa/IEEE-1076-Packages/tree/586ebeb9c3fcefd1ac9a07ce749d0e01e678503e/testbench) dates from 2019. [Which tests run and why](../LeanVHDLTest/Differential/Upstream/README.md#which-ieee-tests-run) explains the coverage. These results do not certify conformance.
 
 | Test set | Rows | Outcomes | GHDL bug rows |
 | --- | ---: | --- | ---: |
-| [Additional IEEE experiments](IEEE/exploratory.md) | 6 | 1 matches, 5 differences | — |
+| [Additional IEEE experiments](IEEE/exploratory.md) | 4 | 1 Stopped in group 39 / Completed 167 cases, 1 Completed 95 cases, 1 Blocked during analysis / Completed 68 cases, 1 Precision difference / Completed 20 groups | — |
 | [COMPLEX_TESTS](IEEE/COMPLEX_TESTS.md) | 58 | 58 Completed | — |
 | [IEEE package testbench syntax](IEEE/ieee-syntax.md) | 39 | 39 ok | — |
 | [NUMERIC_BIT length probes](IEEE/ieee-bit-length.md) | 84 | 53 witness, 31 assertion | — |
@@ -87,10 +87,12 @@ The [IEEE-SA working group snapshot](https://github.com/ieee-sa/IEEE-1076-Packag
 | [NUMERIC_STD](IEEE/ieee.md) | 271 | 111 witness, 100 analysis-unsupported / analysis, 60 assertion | — |
 | [REAL_TESTS](IEEE/REAL_TESTS.md) | 31 | 31 Completed | — |
 | [test_fixed_nr](IEEE/test_fixed_nr.md) | 3 | 3 Completed | — |
+| [test_fp32](IEEE/test_fp32.md) | 39 | 39 Completed | — |
 | [test_fpfixed](IEEE/test_fpfixed.md) | 4 | 4 Completed | — |
 | [test_fphdl128](IEEE/test_fphdl128.md) | 1 | 1 Completed | — |
 | [test_fphdl16](IEEE/test_fphdl16.md) | 5 | 5 Completed | — |
 | [test_fphdl](IEEE/test_fphdl.md) | 14 | 14 Completed | — |
+| [test_fphdlbase](IEEE/test_fphdlbase.md) | 86 | 86 Completed | — |
 | [test_nbuns](IEEE/test_nbuns.md) | 18 | 18 Completed | — |
 | [test_nuns](IEEE/test_nuns.md) | 43 | 43 Completed | — |
 | [test_nuns_su](IEEE/test_nuns_su.md) | 43 | 43 Completed | — |

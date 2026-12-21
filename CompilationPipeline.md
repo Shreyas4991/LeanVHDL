@@ -585,6 +585,10 @@ supplies zero bits. Both traces retain the error.
    result carries its own indices to the next call. Folding a bare list of
    bits at analysis time would lose the exponent. The analyzer can still
    evaluate scalar high and low queries for static subtype bounds.
+   The [range queries](LeanVHDL/Standard/Fixed/Conversions.lean) interpret
+   both width arguments according to the called function. `SFIX_HIGH`
+   and `SFIX_LOW` exclude the sign bit. The corresponding `UFIX` queries
+   and both `TO_SFIX` and `TO_UFIX` conversions use the total width.
 4. [Arithmetic](LeanVHDL/Standard/Fixed/Arithmetic.lean) decodes a binary
    array as an integer coefficient multiplied by `2^low`. Addition and
    subtraction align at the smaller low index and reserve a carry above
@@ -633,6 +637,14 @@ supplies zero bits. Both traces retain the error.
    copies elements by position. In particular, assigning the ascending
    concatenation returned by `copysign` to `float32` reindexes the bits.
    Numeric channels and VCD preserve the destination's declared range.
+   For an ascending actual we keep its left index. This distinguishes a
+   literal starting at `INTEGER'LOW` from an explicitly constrained ascending
+   object. The package's `mine` helper reports an unbounded operand and
+   supplies zero fraction bits. Adding such a literal to
+   `float(3 downto -3)` yields four unknown bits with bounds `3 downto 0`.
+   [The floating-point regressions](LeanVHDLTest/Standard/Floating.lean)
+   check both operand orders and the subsequent TEXTIO reads. The overload
+   with `GOOD` preserves the unread suffix without issuing a report.
 4. For `float(e downto -f)` the bias is `2^(e-1) - 1`. The integer
    fraction field `m` and normal exponent field `k` give a magnitude
    `(2^f + m) × 2^(k − bias − f)`. Subnormal magnitudes use
@@ -1002,6 +1014,26 @@ prefix with explicit index choices. [Evaluation](LeanVHDL/ResolvedCore/Semantic/
 starts at the declared left bound and fills the remaining positions.
 Thus `('1', others => '0')` sets the sign bit of a descending signed
 vector. The same code sets the first element of an ascending array.
+
+### Array slices and alias views
+
+A range attribute in a selection has the same syntax as an expression
+argument. [Name resolution](LeanVHDL/ResolvedCore/Semantic/Analyze.lean)
+recognizes the outer `'range` or `'reverse_range` after establishing that
+the prefix is an array. A nested range in an index expression does not make
+the outer selection a slice. For an unconstrained formal the endpoints
+and direction come from the actual argument at each call.
+
+An array alias retains a name for the original object. For example, given
+`a : bit_vector(3 downto 0)`, the declaration
+`alias v : bit_vector(5 to 8) is a;` makes `v(5)` denote `a(3)`.
+The `arrayView` term supplies the alias bounds. The index offset counts
+positions from the left in both views. [Variable writes](LeanVHDL/Simulation/Bindings.lean)
+follow the original frame and [signal selections](LeanVHDL/ResolvedCore/Semantic/Concurrent/Signals.lean)
+retain the same scalar leaves. [Aggregate validation](LeanVHDL/ResolvedCore/Semantic/Behavior/Validate.lean)
+maps static indices back to the original object before checking for
+overlapping destinations. A view introduces neither a variable copy nor
+a signal driver.
 
 ### Bounds during analysis and execution
 

@@ -104,8 +104,9 @@ structure Input where
   value : Value
   /-- Actual bounds for fixed-point arrays, including unconstrained parameters. -/
   format : Option Format := none
-  /-- A floating concatenation may have ascending INTEGER bounds. -/
-  ascending : Bool := false
+  /-- Left endpoint of an ascending FLOAT. INTEGER'LOW identifies an unbounded literal.
+  Ascending words have no descending arithmetic format. -/
+  ascendingLeft : Option Int := none
   deriving Inhabited
 
 /-- A primitive result and the index range required by the next enclosing call. -/
@@ -114,8 +115,8 @@ structure Output extends Numeric.Outcome where
   prior : List (Numeric.DiagnosticKind × String) := []
   /-- A fixed-point result preserves its scale through nested expressions. -/
   format : Option Format := none
-  /-- A raw concatenation takes its bounds from the index subtype. -/
-  ascending : Bool := false
+  /-- Left endpoint for an ascending result, preserved by unary sign operations. -/
+  ascendingLeft : Option Int := none
 
 /-- The order of logic elements is the order of the declaration, including unknowns. -/
 structure Word where

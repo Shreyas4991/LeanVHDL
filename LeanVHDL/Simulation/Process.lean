@@ -508,7 +508,7 @@ private def expression (ctx : Context) : Nat → Expr → Compile ReadOperand
             let concrete ← withBounds result obj.indices e.origin
             checkValue ctx concrete e.origin obj.value
             return {obj with indices := concrete.indices}
-    | .convert _ inner | .checkSubtype _ inner | .qualify _ inner =>
+    | .arrayView _ inner | .convert _ inner | .checkSubtype _ inner | .qualify _ inner =>
       let load ← compile ctx inner
       let (_, bounds) ← compileSubtype read ctx sid
       return fun snapshot locals => do

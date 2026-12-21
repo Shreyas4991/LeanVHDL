@@ -64,6 +64,7 @@ private def exponentOf (w : Word) (result : TypeId) (p : Policy) : Except String
 
 /-- These operations preserve or replace the sign bit directly. -/
 private def signOperation (op : String) (w : Word) (more : List Input) : Except String Output := do
+  if w.bits.isEmpty && (op == "-" || op == "abs") then return Fixed.empty.output
   let sign :: rest := w.bits | throw "missing floating-point sign bit"
   if op == "is_negative" then return {value := boolValue (sign == bit .high || sign == bit .one)}
   if op == "copysign" then
@@ -71,13 +72,33 @@ private def signOperation (op : String) (w : Word) (more : List Input) : Except 
     let s :: _ := (← y.word).bits | throw "missing source sign"
     -- COPYSIGN returns a concatenation with INTEGER'low as its first
     -- index. Only an assignment to a constrained object reindexes it.
-    return {value := .array (s :: rest), ascending := true}
+    return {value := .array (s :: rest), ascendingLeft := some (-2147483648)}
   let some raw := Numeric.decode false w.bits | do
     if op == "-" then return Fixed.unknown w.format
     return Word.output ⟨w.format, bit .zero :: List.replicate rest.length (bit .x)⟩
   let high := (2 : Int) ^ rest.length
   let n := if op == "abs" then raw % high else (raw + high) % (2 * high)
   return (Fixed.encode false w.format n).output
+
+/-- CLASSFP reports malformed ranges and returns ISX. The conversion functions
+then produce zeros for scalar destinations or unknown bits for vector destinations. -/
+private def badRangeConversion (op : String) (args : List Input) : Except String Output := do
+  let out ← match op with
+    | "classfp" => pure ({value := .enumeration Class.isX.ctorIdx} : Output)
+    | "to_integer" | "to_real" => pure {value := .number 0}
+    | "to_signed" | "to_unsigned" =>
+      let size :: _ := args | throw "missing conversion size"
+      let count ← match size.value with
+        | .array xs => pure (Int.ofNat xs.length)
+        | _ => size.integer
+      unless count ≥ 0 && count ≤ 100000 do throw "unsupported vector length"
+      pure {value := .array (List.replicate count.toNat (bit .x))}
+    | "to_sfixed" | "to_ufixed" =>
+      let (f, _) ← Fixed.destination args
+      f.check
+      pure (Fixed.unknown f)
+    | _ => throw "invalid CLASSFP conversion"
+  return {out with kind := .reportError, message := some badRangeMessage}
 
 /-- Evaluate an explicitly bound call. Fixed-point conversions use the
 type of the actual package supplied to the formal FIXED_PKG. -/
@@ -88,16 +109,24 @@ def evaluate (library : Library) (op : String) (result : TypeId) (args : List In
     return ← special op args
   if op == "normalize" then return ← normalize args p
   let a :: more := args | throw "missing floating-point input"
-  if a.ascending then
+  if isFloat library a.type && (a.ascendingLeft.isSome || a.format.any (fun f => f.hi < 3 || f.lo > -3)) &&
+      ["classfp", "to_integer", "to_real", "to_signed", "to_unsigned", "to_sfixed", "to_ufixed"].contains op then
+    return ← badRangeConversion op more
+  if let b :: _ := more then
+    if isFloat library a.type && isFloat library b.type then
+      if let some out ← exceptionalPair op a b p then return out
+  if let some start := a.ascendingLeft then
     let .array xs := a.value | throw "expected a floating-point vector"
     if op == "to_slv" || op == "to_sulv" then return {value := a.value}
     if op == "to_hstring" || op == "to_ostring" then
       -- These functions iterate from VALUE'LOW to VALUE'HIGH.
       let s ← formatText op ⟨⟨xs.length - 1, 0⟩, xs.reverse⟩
       return {value := .array (s.toList.map fun c => .enumeration c.toNat)}
-    if op == "classfp" then
-      return {value := .enumeration Class.isX.ctorIdx, kind := .reportError,
-              message := some "CLASSFP: Floating point number detected with a bad range"}
+    if op == "abs" || (op == "-" && more.isEmpty) then
+      -- The package changes ARG'HIGH, the last element for an ascending word.
+      let out ← signOperation op ⟨⟨Int.ofNat xs.length - 1, 0⟩, xs.reverse⟩ []
+      let .array bits := out.value | throw "missing sign result"
+      return {value := .array bits.reverse, ascendingLeft := some start}
     throw s!"{op} requires a descending floating-point format"
   if op == "to_float" then return ← toFloat library a more p
   if op == "realtobits" then

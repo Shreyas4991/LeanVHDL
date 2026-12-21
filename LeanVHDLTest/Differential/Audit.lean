@@ -344,7 +344,16 @@ private def composites (version suite : String) (cases : List Composite.Case) : 
         record "Compiler crash"
         return
       if let .reject _ := test.expected then
-        if ← accepted analysis then throw (IO.userError "GHDL accepted an invalid composite assignment")
+        if ← accepted analysis then
+          unless version.startsWith "GHDL 6.0.0 " && test.label == "alias-overlap" do
+            throw (IO.userError "GHDL accepted an invalid composite assignment")
+          -- The two index labels denote the same variable through a reversed alias.
+          let run ← checkedGhdl dir #["--elab-run", "--std=08", "bench", "--assert-level=error"]
+          unless run.stdout.trimAscii.toString.endsWith "(report note): completed" do
+            throw (IO.userError (describe run))
+          IO.println "GHDL missed overlapping aggregate targets through an array alias."
+          record "Accepted"
+          return
         record status
         return
       unless analysis.exitCode == 0 do throw (IO.userError (describe analysis))

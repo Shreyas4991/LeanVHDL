@@ -29,6 +29,8 @@ private def declaration (label : String) (expected : Expectation) (decls : Strin
 
 /-- Positive and negative fixtures in stable reporting order. -/
 private def cases : List Fixture := [
+  declaration "array alias base type" .reject
+    "variable x : bit_vector(0 to 1); alias y : string(1 to 2) is x;",
   declaration "real literal" .accept "constant x : real := 0.1 + 0.2;",
   declaration "integer literal in real context" .reject "constant x : real := 1;",
   declaration "mixed literal categories" .reject "constant x : real := 1.0 + 1;",

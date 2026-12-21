@@ -106,7 +106,7 @@ The additional FORMAT overload in [§16.4](https://faculty-web.msoe.edu/johnsont
 is absent from this snapshot and remains unsupported.
 
 `LINE` supports local buffers, `row.all` and `row.all'length`. General
-access aliasing and user files remain work for checkpoint 13. The
+access aliasing and user files remain work for checkpoint 18. The
 [conversion routines](LeanVHDL/Simulation/TextIO/Codec.lean) use rational
 arithmetic. Default REAL formatting rounds to at most 17 significant
 digits. See the [REAL comparison](VHDL2008StandardVsGHDL.md#textio-and-real-arithmetic)
@@ -422,7 +422,7 @@ The [pipeline](CompilationPipeline.md#evaluate-fixed-point-expressions)
 explains how conversion, division, rounding and diagnostics work. The
 implementation limits widths, absolute indices and guard counts to
 100,000. Conversion to `INTEGER` checks the simulator's 32-bit range.
-Expressions that require the public `MATH_REAL` package remain unsupported.
+The [math packages](#real-and-complex-numbers) are available in fixed-point designs.
 See the [comparison results](VHDL2008StandardVsGHDL.md#fixed-point-package-decisions)
 for external test coverage and the selected-name difference.
 
@@ -627,9 +627,14 @@ arrays, including user-defined types, arrays of arrays and matrices.
 Indices and local slice bounds can change during execution. Each
 unconstrained value parameter carries the ranges of its actual argument.
 Whole array assignments pair elements by position, so opposite directions
-are allowed. A slice must follow its own prefix's direction. The
-[pipeline](CompilationPipeline.md#reading-and-updating-local-arrays)
-explains the representation and when checks run.
+are allowed. A slice must follow its own prefix's direction. A selection
+such as `word(other'range)` uses the bounds and direction of `other`.
+
+A one-dimensional array alias may give the same object a different
+range with the same length. Writing through the alias updates the
+original variable or signal by position. The
+[pipeline](CompilationPipeline.md#array-slices-and-alias-views)
+describes the index mapping and overlap checks.
 
 ### Local records
 
@@ -991,6 +996,11 @@ uses only the Python standard library.
 | `python3 tools/test_reports.py render` | Rebuild Markdown from the stored snapshots and annotations offline |
 | `python3 tools/test_reports.py check` | Verify that Markdown agrees with the snapshots without writing files |
 
+The report runner defaults to `LEAN_NUM_THREADS=4` and respects an
+existing setting. For the same limit when calling Lake directly, use
+`LEAN_NUM_THREADS=4 lake test`. External inventories and hierarchy
+checks use two workers by default. The groups run sequentially.
+
 Only the last two commands and the native suite work without GHDL.
 For the external inventories use GHDL 6.0.0 and the
 [pinned source trees](LeanVHDLTest/Differential/Upstream/README.md#reproducing-the-audit).
@@ -1013,7 +1023,7 @@ under `.lake/test-results/`. TSV diagnostics may include local paths.
 The generator keeps portable outcomes and short diagnostic excerpts
 in `tests/data/`. It verifies the pinned inventory sizes and rejects
 duplicate cases, unexpected tool failures and unreviewed local differences
-before publishing. The [six additional IEEE experiments](tests/IEEE/exploratory.md)
+before publishing. The [additional IEEE experiments](tests/IEEE/exploratory.md)
 are historical observations from local dispatchers. Their JSON is maintained
 separately and excluded from automated reruns.
 
@@ -1115,7 +1125,7 @@ use the corresponding function.
 | [Numeric families](LeanVHDLTest/Standard/NumericFamilies.lean) | `LeanVHDLTest.NumericFamilies.run` | Two-valued arithmetic, unsigned wrappers, context visibility, mixed-family rejection, diagnostics and the accumulator trace |
 | [Fixed point](LeanVHDLTest/Standard/Fixed.lean) | `LeanVHDLTest.FixedTests.run` | Arithmetic, independent rounding checks, custom packages, diagnostics, TEXTIO, waveform and VCD |
 | [Real and complex math](LeanVHDLTest/Standard/Math.lean) | `LeanVHDLTest.MathTests.run` | Elementary functions, independent seed recurrence, complex records, domain errors and quadrature |
-| [Floating point](LeanVHDLTest/Standard/Floating.lean) | `LeanVHDLTest.FloatingTests.run` | All finite seven-bit pairs for addition, subtraction and multiplication, plus nine VHDL benches |
+| [Floating point](LeanVHDLTest/Standard/Floating.lean) | `LeanVHDLTest.FloatingTests.run` | All finite seven-bit pairs for addition, subtraction and multiplication, plus ten VHDL benches |
 | [IEEE logic](LeanVHDLTest/Standard/Logic.lean) | `LeanVHDLTest.StandardLogic.run` | All 81 ordered pairs, operators, edge detection, resolution, vector conversions and IEEE streams |
 | [TEXTIO](LeanVHDLTest/Standard/TextIO.lean) | `LeanVHDLTest.StandardTextIO.run` | Stream isolation, aliases, field conversion, failures and output order |
 | [Export](LeanVHDLTest/Simulation/Export.lean) | `LeanVHDLTest.ExportTests.run` | Settled VCD histories, exact JSON, vector ranges and Infoview file creation |
@@ -1213,9 +1223,9 @@ lake exe ghdl_tests
 | [`lake exe ghdl_tests netlist`](LeanVHDLTest/Differential/Netlist.lean) | Settled output vectors from the CLI and a GHDL testbench |
 | [`lake exe ghdl_tests timed`](LeanVHDLTest/Differential/Timed.lean) | Settled initial values and physical transitions on every displayed channel in 19 testbenches |
 
-The `audit` command runs 17 [array simulations](LeanVHDLTest/Simulation/Arrays.lean),
-24 [record cases](LeanVHDLTest/Simulation/Records.lean), 32 [aggregate cases](LeanVHDLTest/Simulation/Aggregates.lean),
-17 [signal cases](LeanVHDLTest/Simulation/Signals.lean),
+The `audit` command runs 20 [array simulations](LeanVHDLTest/Simulation/Arrays.lean),
+24 [record cases](LeanVHDLTest/Simulation/Records.lean), 34 [aggregate cases](LeanVHDLTest/Simulation/Aggregates.lean),
+18 [signal cases](LeanVHDLTest/Simulation/Signals.lean),
 28 [generic and subprogram cases](LeanVHDLTest/Simulation/Generics.lean) plus
 38 [binding and execution cases](LeanVHDLTest/Simulation/Subprograms.lean). The
 [comparison rules](LeanVHDLTest/Differential/README.md#composite-and-subprogram-comparison-rules)
@@ -1233,8 +1243,8 @@ contains multiple results. Counts refer to records, so they do not
 measure language coverage.
 
 To narrow the [hierarchy fixtures](LeanVHDLTest/Differential/HierarchyCases.lean),
-pass a case-sensitive substring of a fixture label. The default is four
-parallel jobs. A filter that matches no cases fails the run.
+pass a case-sensitive substring of a fixture label. The default is two
+parallel jobs. The upstream inventories also use two workers. A filter that matches no cases fails the run.
 
 ```sh
 lake exe ghdl_tests concurrent --filter "configuration" --jobs 2

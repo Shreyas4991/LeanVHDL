@@ -65,6 +65,8 @@ inductive Term where
   | index (array : Expr) (indices : List Expr)
   | slice (array : Expr) (range : DiscreteRange)
   | aggregate (items : List AggregateItem)
+  /-- An alias relabels array positions without allocating another object. -/
+  | arrayView (subtype : SubtypeId) (source : Expr)
   | checkSubtype (subtype : SubtypeId) (value : Expr)
   | qualify (subtype : SubtypeId) (value : Expr)
   | convert (target : TypeId) (value : Expr)
@@ -188,6 +190,8 @@ inductive Binding where
   | callable (signature : Callable)
   /-- The declaration selected at the alias site. Alias chains end at the original entity. -/
   | alias_ (target : DeclId)
+  /-- The static name selected at an array alias declaration, including its index view. -/
+  | arrayAlias (view : Expr)
   deriving Repr, BEq, Inhabited
 
 structure Library where

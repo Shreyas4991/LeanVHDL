@@ -85,7 +85,7 @@ private def check (f : Fixture) : IO Bool :=
 
 /-- Run independent fixtures in bounded batches. Collect errors in fixture order so
 a run reports every mismatch and waits for all temporary directories to be cleaned. -/
-def run (filter : String := "") (jobs : Nat := 4) : IO Unit := do
+def run (filter : String := "") (jobs : Nat := 2) : IO Unit := do
   if jobs == 0 then throw (IO.userError "--jobs must be positive")
   let mut remaining := cases.filter (·.label.contains filter)
   let total := remaining.length

@@ -50,7 +50,7 @@ def targetInfo (library : Library) : Nat → Expr → Result (ObjectClass × Opt
     | .reference id =>
       let .object object ← binding library id | errorAt expr.origin .typeMismatch "target is not an object"
       return (object.parameterClass.getD object.class_, some id)
-    | .field parent _ | .index parent _ | .slice parent _ | .checkSubtype _ parent => targetInfo library fuel parent
+    | .field parent _ | .index parent _ | .slice parent _ | .arrayView _ parent | .checkSubtype _ parent => targetInfo library fuel parent
     | .dereference _ => return (.variable, none)
     | _ => errorAt expr.origin .typeMismatch "target must be an object name"
 
@@ -66,6 +66,35 @@ private def checkName (library : Library) (expected : ObjectClass) (expr : Expr)
     if (declaration.kind == .port || declaration.kind == .parameter) && object.mode == .in_ then
       errorAt expr.origin .typeMismatch "an input interface object is not writable"
 
+/-- Translate an alias index through each enclosing view. A slice preserves
+the index labels of its prefix. A constrained alias changes them by position.
+The resulting index is in the root object's coordinate system. -/
+private def originalIndex (library : Library) : Nat → Expr → Int → Result Int
+  | 0, e, _ => errorAt e.origin .invalidCore "alias exceeds validation depth"
+  | fuel + 1, e, index => do
+    match e.term with
+    | .slice base _ => originalIndex library fuel base index
+    | .arrayView _ base =>
+      let endpoint (expr : Expr) : Result (Int × Direction) := do
+        let some (.array [some range]) := (attributeSubtype library (.value expr)).map Subtype.constraint
+          | errorAt expr.origin .typeMismatch "alias target needs locally static bounds"
+        let some left := staticValue library range.left >>= rank?
+          | errorAt expr.origin .typeMismatch "alias target needs locally static bounds"
+        return (left, range.direction)
+      let (start, direction) ← endpoint e
+      let (first, original) ← endpoint base
+      let offset := if direction == .to then index - start else start - index
+      originalIndex library fuel base (if original == .to then first + offset else first - offset)
+    | _ => return index
+
+/-- Selecting an element of an aliased slice narrows the existing axis. -/
+private def sliceAxis : Nat → Expr → Bool
+  | 0, _ => false
+  | fuel + 1, e => match e.term with
+    | .slice .. => true
+    | .arrayView _ base => sliceAxis fuel base
+    | _ => false
+
 /-- A locally static path uses one closed interval per index or slice,
 and a singleton declaration ID for a record field. Paths are compared
 only under a common declaration, where each level has the same type. -/
@@ -79,23 +108,26 @@ private def targetPath (library : Library) : Nat → Expr → Result (List (Int 
       return n
     match e.term with
     | .reference _ => return []
-    | .checkSubtype _ base => targetPath library fuel base
+    | .arrayView _ base | .checkSubtype _ base => targetPath library fuel base
     | .field base field =>
       return (← targetPath library fuel base) ++ [(Int.ofNat field.index, Int.ofNat field.index)]
     | .index base indices =>
       let points ← indices.mapM fun v => do
-        let i ← rank v
+        let i ← originalIndex library fuel base (← rank v)
         return (i, i)
       -- A slice keeps the parent index labels. Selecting part of a
       -- slice narrows that axis instead of introducing a new dimension.
       let path ← targetPath library fuel base
-      return (if base.term matches .slice .. then path.dropLast else path) ++ points
+      return (if sliceAxis fuel base then path.dropLast else path) ++ points
     | .slice base range =>
       let a ← rank range.left
       let b ← rank range.right
-      let interval := if range.direction == .to then (a, b) else (b, a)
+      let left ← originalIndex library fuel base a
+      let right ← originalIndex library fuel base b
+      let empty := if range.direction == .to then a > b else a < b
+      let interval := if empty then (1, 0) else (min left right, max left right)
       let path ← targetPath library fuel base
-      return (if base.term matches .slice .. then path.dropLast else path) ++ [interval]
+      return (if sliceAxis fuel base then path.dropLast else path) ++ [interval]
     | _ => errorAt e.origin .typeMismatch "target must be a locally static name"
 
 /-- Names in the positional order of the assigned value. Analysis has
@@ -428,7 +460,7 @@ def expressionReferences : Nat → Expr → List DeclId
     match expr.term with
     | .reference id => [id]
     | .call callee args => (match callee with | .declaration id => [id] | _ => []) ++ args.flatMap refs
-    | .dereference value | .field value _ | .checkSubtype _ value | .qualify _ value | .convert _ value => refs value
+    | .dereference value | .field value _ | .arrayView _ value | .checkSubtype _ value | .qualify _ value | .convert _ value => refs value
     | .index value indices => refs value ++ indices.flatMap refs
     | .slice value range => refs value ++ refs range.left ++ refs range.right
     | .aggregate items => items.flatMap (fun item => refs item.value ++ item.choices.flatMap (fun c => match c with

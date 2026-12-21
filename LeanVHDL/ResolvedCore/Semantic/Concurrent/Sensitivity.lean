@@ -41,7 +41,7 @@ def expressionSignals (library : Library) : Nat → Expr → List Expr
     else if signalObject library expression && staticName (fuel+1) expression then [expression]
     else match expression.term with
       | .call _ args => args.flatMap (expressionSignals library fuel)
-      | .dereference value | .field value _ | .checkSubtype _ value | .qualify _ value | .convert _ value => expressionSignals library fuel value
+      | .dereference value | .field value _ | .arrayView _ value | .checkSubtype _ value | .qualify _ value | .convert _ value => expressionSignals library fuel value
       | .index value indices => expressionSignals library fuel value ++ indices.flatMap (expressionSignals library fuel)
       | .slice value range => expressionSignals library fuel value ++ expressionSignals library fuel range.left ++ expressionSignals library fuel range.right
       | .aggregate items => items.flatMap (fun item => expressionSignals library fuel item.value)
@@ -53,7 +53,7 @@ def expressionSignals (library : Library) : Nat → Expr → List Expr
 private def targetSelectors (library : Library) : Nat → Expr → List Expr
   | 0, _ => []
   | fuel+1, expression => match expression.term with
-    | .checkSubtype _ value | .field value _ => targetSelectors library fuel value
+    | .arrayView _ value | .checkSubtype _ value | .field value _ => targetSelectors library fuel value
     | .index value indices => targetSelectors library fuel value ++ indices.flatMap (expressionSignals library fuel)
     | .slice value range => targetSelectors library fuel value ++ expressionSignals library fuel range.left ++ expressionSignals library fuel range.right
     | .aggregate items => items.flatMap (fun item => targetSelectors library fuel item.value)

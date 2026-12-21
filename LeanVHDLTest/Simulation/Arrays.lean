@@ -79,6 +79,48 @@ private def sliceIndexTargetDecls : String :=
 
 /-- Simulation cases shared by the native and optional comparison suites. -/
 def cases : List Case := [
+  bench "attribute-slices"
+    "variable a : bit_vector(7 downto 0) := \"11001010\";
+    variable span : bit_vector(2 to 5);
+    variable empty : bit_vector(1 downto 2);
+    type grid is array (integer range <>, natural range <>) of bit;
+    variable m : grid(0 to 1, 5 downto 2);"
+    "assert bit_vector(a(span'reverse_range)) = \"0010\";
+    a(m'range(2)) := \"1011\";
+    assert a = \"11101110\";
+    a(empty'range) := \"\";
+    assert a(7) = '1';",
+  bench "alias-positions"
+    "variable a : bit_vector(7 downto 4) := \"1001\";
+    alias v : bit_vector(1 to 4) is a;
+    alias tail_bits : bit_vector(0 to 1) is v(3 to 4);
+    alias copy_name is v;
+    procedure set_first(variable x : inout bit_vector) is
+      alias view : bit_vector(x'reverse_range) is x;
+    begin
+      assert view'left = x'right;
+      view(view'left) := '0';
+    end procedure;"
+    "assert v'ascending and v'left = 1 and v'right = 4;
+    v(2) := '1';
+    assert a = \"1101\";
+    tail_bits(0) := '1';
+    assert a = \"1111\";
+    set_first(copy_name);
+    assert a = \"0111\";
+    v(2 to 3) := \"00\";
+    assert a = \"0001\";",
+  bench "alias-formal-range"
+    "procedure align(variable x : inout bit_vector; constant y : in bit_vector) is
+      alias aligned : bit_vector(y'range) is x;
+    begin
+      aligned(y'range) := y(y'range);
+      aligned(y'left) := '0';
+    end procedure;
+    variable a : bit_vector(1 to 3);
+    constant b : bit_vector(5 downto 3) := \"101\";"
+    "align(a, b);
+    assert a = \"001\";",
   -- The inner array has its own direction. Copying a row preserves element order.
   bench "nested" nestedDecls
     "rows(i)(j) := '1';

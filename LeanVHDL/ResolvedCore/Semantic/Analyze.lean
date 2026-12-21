@@ -305,6 +305,19 @@ private partial def groupedActual (items : List Individual) (origin : Origin) :
     result := CST.Tree.node .association [choice, .token item.arrow, value] :: result
   return .node .aggregate result
 
+/-- A range attribute is parsed as a name until its prefix is resolved.
+Only unwrap the outer name so an index containing a nested slice stays scalar. -/
+private partial def rangeAttribute? (tree : CST.Tree) : Option CST.Tree := do
+  match tree.kind? with
+  | some .attributeName =>
+    let some attr := ((View.directTokens tree).dropWhile (·.text != "'"))[1]? | none
+    guard (["range", "reverse_range"].contains attr.canonical)
+    return tree
+  | some .expression | some .name =>
+    let [child] := View.nodes tree | none
+    rangeAttribute? child
+  | _ => none
+
 mutual
 
 /-- Resolve profiles before deciding which outer homographs are hidden. -/
@@ -322,8 +335,10 @@ private partial def denotations (ids : List DeclId) : AnalyzeM (List DeclId) := 
   let targets ← ids.mapM fun id => do
     let d ← declaration id
     if d.kind != .alias_ && d.kind != .overloadAlias then return id
-    let .alias_ target ← resolveDecl id | fail d.origin .invalidCore "missing alias target"
-    return target
+    match ← resolveDecl id with
+    | .alias_ target => return target
+    | .arrayAlias _ => return id
+    | _ => fail d.origin .invalidCore "missing alias target"
   return targets.eraseDups
 
 private partial def resolvedNames (point : Names.Point) (tree : CST.Tree) : AnalyzeM (List DeclId) := do
@@ -476,11 +491,29 @@ private partial def resolveAlias (id : DeclId) (d : Names.Declaration) : Analyze
   if let some actual := (← lib).index.actuals.find? (·.declaration == id) then
     return ← bindSubprogramActual id source actual
   let name ← View.required d.origin.source .name source.tree
-  let candidates ← resolvedNames source.visibleAt name
-  if (View.child? .subtypeIndication source.tree).isSome then
+  if let some indication := View.child? .subtypeIndication source.tree then
     if d.kind == .overloadAlias then
       fail d.origin .typeMismatch "a nonobject alias cannot specify a subtype indication"
-    fail d.origin .unsupported "subtype-bearing aliases require alias-view analysis"
+    let sid ← resolveSubtype source.visibleAt indication
+    let aliasType ← subtype sid
+    let target ← resolveExpr source.visibleAt name
+    let some root := denotedObject target | fail d.origin .typeMismatch "object alias requires an object name"
+    unless staticName 1024 target && d.name.acceptsAlias (← declaration root).kind 0 do
+      fail d.origin .typeMismatch "object alias requires a static name"
+    unless target.type == aliasType.base do
+      fail d.origin .typeMismatch "alias and object must have the same base type"
+    let .array [_] _ ← shape target.type
+      | fail d.origin .unsupported "a constrained alias requires a one-dimensional array"
+    let .array [some bounds] := aliasType.constraint | return .arrayAlias target
+    let library ← lib
+    if let some sourceType := target.subtype.bind (library.subtypes[·.index]?) then
+      if let .array [some sourceBounds] := sourceType.constraint then
+        if let some actual := rangeLength library sourceBounds then
+          if let some expected := rangeLength library bounds then
+            unless expected == actual do
+              fail d.origin .typeMismatch "alias length differs from its object"
+    return .arrayAlias {target with subtype := some sid, term := .arrayView sid target, origin := d.origin}
+  let candidates ← resolvedNames source.visibleAt name
   if let some tree := View.child? .signature source.tree then
     let profile ← aliasProfile source.visibleAt tree
     let mut matchesProfile := []
@@ -504,7 +537,7 @@ private partial def resolveAlias (id : DeclId) (d : Names.Declaration) : Analyze
     fail d.origin .typeMismatch "a subprogram or enumeration literal alias requires a signature"
   unless d.name.acceptsAlias original.kind 0 do
     fail d.origin .typeMismatch "alias designator is incompatible with its target"
-  discard (resolveDecl target)
+  if let .arrayAlias view ← resolveDecl target then return .arrayAlias view
   return .alias_ target
 
 private partial def resolveType (id : DeclId) : AnalyzeM Binding := do
@@ -725,7 +758,9 @@ private partial def attributePrefix (point : Names.Point) (tree : CST.Tree) :
   let head := CST.Tree.node .name parts
   let saved ← get
   let candidates ← try resolvedNames point head catch errors =>
-    unless parts.any (fun child => child.kind? == some .selectedName) do throw errors
+    unless parts.any (fun child => child.kind? == some .selectedName) ||
+        ((rangeAttribute? tree).isSome && parts.any (fun child => child.kind? == some .appliedName)) do
+      throw errors
     set saved
     let field ← resolveExpr point head
     unless (denotedObject field).isSome do
@@ -735,6 +770,7 @@ private partial def attributePrefix (point : Names.Point) (tree : CST.Tree) :
   let [id] := candidates | fail origin .ambiguous "attribute prefix is not unique"
   match ← resolveDecl id with
   | .subtype sid => return (.subtype sid, sid)
+  | .arrayAlias view => return (.value view, view.subtype.getD (← first view.type))
   | .object obj =>
     let value : Expr := {
       type := (← subtype obj.subtype).base, subtype := some obj.subtype,
@@ -763,11 +799,10 @@ private partial def resolveRange (point : Names.Point) (tree : CST.Tree) (expect
   let exprs := if tree.kind? == some .expression then [tree] else View.children .expression tree
   if exprs.length != 2 then
     let [expression] := exprs | fail origin .unsupported "range requires bounds, a subtype, or a range attribute"
-    if let some attrTree := (expression.find .attributeName).head? then
-      let tokens := attrTree.tokens
+    if let some attrTree := rangeAttribute? expression then
+      let tokens := View.directTokens attrTree
       let attributeTokens := tokens.dropWhile (·.text != "'") |>.drop 1
       let name := attributeTokens.head?.map (·.canonical) |>.getD ""
-      if !["range", "reverse_range"].contains name then fail origin .typeMismatch "expected a range attribute"
       let (base, sid) ← attributePrefix point attrTree
       let context ← subtype sid
       let range ← match context.constraint with
@@ -1249,6 +1284,9 @@ private partial def resolveName (point : Names.Point) (tree : CST.Tree) (expecte
   for id in candidates do
     let binding ← resolveDecl id
     match binding with
+    | .arrayAlias view =>
+      if context.isNone || context == some view.type then
+        expressions := expressions ++ [{view with origin}]
     | .object object =>
       let type := (← subtype object.subtype).base
       if context.isNone || context == some type then
@@ -1543,6 +1581,7 @@ private partial def resolveApplied (point : Names.Point) (tree : CST.Tree) (expe
           | _, _ => pure false
       if !valid then fail origin .typeMismatch "types are not closely related for conversion"
       return {type := target, subtype := some sid, term := .convert target value, staticness := value.staticness, origin}
+    | .arrayAlias view => resolveArray point view actuals origin
     | .object object =>
       let array : Expr := {
         type := (← subtype object.subtype).base, subtype := some object.subtype,
@@ -1554,9 +1593,14 @@ private partial def resolveApplied (point : Names.Point) (tree : CST.Tree) (expe
 
 private partial def resolveArray (point : Names.Point) (array : Expr) (actuals : List CST.Tree) (origin : Origin) : AnalyzeM Expr := do
   let .array indices element ← shape array.type | fail origin .typeMismatch "indexed object is not an array"
-  if actuals.length == 1 && (View.child? .range actuals[0]!).isSome then
+  let slice? := match actuals with
+    | [actual] => match View.nodes actual with
+      | [arg] => if arg.kind? == some .range || (rangeAttribute? arg).isSome then some arg else none
+      | _ => none
+    | _ => none
+  if let some bounds := slice? then
     if indices.length != 1 then fail origin .typeMismatch "slice requires a one-dimensional array"
-    let range ← resolveRange point (View.child? .range actuals[0]!).get! (some (← subtype indices[0]!).base)
+    let range ← resolveRange point bounds (some (← subtype indices[0]!).base)
     let sid ← addSubtype {base := array.type, constraint := .array [some range], resolution := (← subtype (array.subtype.getD (← first array.type))).resolution}
     return {type := array.type, subtype := some sid, term := .slice array range, staticness := array.staticness, origin}
   if actuals.length != indices.length then fail origin .typeMismatch "wrong number of array indices"

@@ -283,9 +283,9 @@ warning settings. Clause numbers refer to [IEEE Std 1076-2008][lrm].
 
 ## Array aggregates and assignment targets
 
-The [aggregate suite](LeanVHDLTest/Simulation/Aggregates.lean) checks 32
-designs. GHDL and LeanVHDL agree on the outcome of 29. The three
-exceptions below fail during GHDL code generation. The [comparison
+The [aggregate suite](LeanVHDLTest/Simulation/Aggregates.lean) checks 34
+designs. GHDL and LeanVHDL agree on 30. Three differences involve
+GHDL code generation and one involves alias analysis. The [comparison
 runner](LeanVHDLTest/Differential/Audit.lean) checks the native result
 first and recognizes only the recorded LLVM diagnostic for each case.
 `ghdl -s --std=08` runs the analysis separately from code generation.
@@ -295,13 +295,14 @@ first and recognizes only the recorded LLVM diagnostic for each case.
 | `named-target` | §§9.3.3.3 and 10.6 allow single index choices naming distinct locally static variables. | Analysis succeeds. [Translate_Variable_Array_Aggr](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap8.adb#L971-L998) handles positional choices only. An explicit index reaches `Error_Kind` with `IIR_KIND_CHOICE_BY_EXPRESSION`. | ✓ Order by index and swap the elements. The separate positional `swap` control runs on both tools. |
 | `slice-target` | §§9.3.3.3 and 10.6 allow two disjoint slice names of the aggregate type. | Analysis succeeds. The [slice translation](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap8.adb#L951-L966) calls [Slice_Base](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap3.adb#L3260-L3266). Its [element subtype lookup](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap3.adb#L1186-L1201) dereferences missing type information at line 1191. | ✓ Capture both slices before writing. Swapping the halves of `1011` yields `1110`. |
 | `overlap` | §10.6 prohibits identifying one variable twice. Both slices include index 2. | Analysis succeeds incorrectly. [Is_Disjoint](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-sem_stmts.adb#L138-L179) compares indexed names but falls through for slices. Code generation then fails at the same line 1191. | ✓ Reject during analysis. The internal failure is not counted as a rejection. |
+| `alias-overlap` | §10.6 prohibits selecting the same element twice. In `alias v : bit_vector(2 to 3) is a`, `v(2)` denotes the first element of `a(1 downto 0)`. | Accepts and executes `(a(1), v(2)) := a`. Comparing the spellings or index labels misses the shared destination. | ✓ Translate each index to its position in the original array before checking overlap. The `alias-disjoint` control uses equal labels for distinct elements. |
 | `mixed-guard` and Billowitch `tc1746` | §11.6 prohibits mixing guarded and unguarded signals in a concurrent target. | Rejects the mixture. | ✓ Check every destination. The initial implementation looked only for a single root and missed this case. |
 | `initial-shape`, `returned-shape` | §§5.3.2 and 10.6 require matching lengths for each dimension when copying an array into a constrained object. | Reports a bounds failure during initialization or after the function returns, respectively. | ✓ Check every dimension before folding an initializer or storing a function result. The initial elaborator incorrectly accepted a 2×3 value for a 3×2 constant. |
 
 ## Composite signals and ports
 
-The [signal suite](LeanVHDLTest/Simulation/Signals.lean) contains 17
-designs. Both tools produced the expected result in 16. The remaining
+The [signal suite](LeanVHDLTest/Simulation/Signals.lean) contains 18
+designs. Both tools produced the expected result in 17. The remaining
 design uses explicit `inertial` in an input association. The GHDL
 6.0.0 parser rejects that keyword before it analyzes the expression.
 The runner checks that diagnostic separately. Clause numbers refer to
@@ -600,9 +601,18 @@ keeps an unreachable bad index legal under the default policy.
 
 #### Historical negatives accepted under VHDL-2008
 
-We repeated all 33 GHDL acceptances with `--std=93c` and `--std=08`
-on the same compiler. Every case failed in the first mode and passed in
-the second. The table records analysis only. In particular, accepting a
+We repeated all 33 GHDL acceptances with `ghdl -s` on the same compiler.
+Every case failed under both `--std=93` and `--std=93c` and passed under
+`--std=08`. The [GHDL modes](https://ghdl.github.io/ghdl/using/ImplementationOfVHDL.html#vhdl-standards)
+differ because `93c` enables relaxed rules. For example,
+[`tc101`](https://github.com/ghdl/ghdl/blob/v6.0.0/testsuite/vests/vhdl-93/billowitch/non_compliant/analyzer_failure/tc101.vhd)
+reads `S'STABLE(T)` on an `out` port. The other direction matters too.
+In a separate architecture declaring `shared variable count : integer := 0;`,
+GHDL accepted the declaration under `--std=93` and rejected it under
+`--std=08`, as required by [§6.4.2.4](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=84).
+This example is outside the manifest counts.
+
+The table records analysis only. In particular, accepting a
 generic package does not show that the simulator can instantiate it.
 
 | Billowitch case numbers | [VHDL-2008][lrm] rule | LeanVHDL decision |
@@ -621,10 +631,12 @@ generic package does not show that the simulator can instantiate it.
 ### IEEE-SA package tests
 
 Both parsers accepted all 39 files in the [IEEE-SA snapshot](https://github.com/ieee-sa/IEEE-1076-Packages/tree/586ebeb9c3fcefd1ac9a07ce749d0e01e678503e/testbench).
-These are 2019 working group tests. We exercised 20 benches with the
+These are 2019 working group tests. We exercised 22 benches with the
 [standalone adapters](LeanVHDLTest/Differential/Upstream/README.md).
-Six further fixed-point and floating-point benches used local dispatchers.
-The other ten benches and three support files received syntax checks only.
+Four further fixed-point and floating-point benches used local dispatchers.
+The [selection table](LeanVHDLTest/Differential/Upstream/README.md#which-ieee-tests-run)
+identifies the ten syntax-only benches and the three package files used
+by the standalone drivers.
 
 | Experiment | Configurations | Both completed | Same expected warning stopped both | Blocked before execution |
 | --- | ---: | ---: | ---: | ---: |
@@ -659,39 +671,86 @@ replaces the VUnit dispatcher.
 We also tried `test_fixed`, `test_fixed2` and `test_fixed3` with a local
 dispatcher. GHDL reached completion for the runs with 167, 95 and 68
 active cases respectively. All three now resolve the math imports.
-LeanVHDL stops at `'range` in conversions in the first two benches and at
-the constrained alias `ex : ufixed (actual'range) is expected` in the
-third. These runs remain coverage gaps.
+The first two use `'range` to slice operands before conversion.
+The analyzer now resolves those selections as slices.
+
+The first run past those selections uncovered two additional differences.
+
+* In group 35 of `test_fixed`, the signed target was one bit too short.
+  The [width queries](LeanVHDL/Standard/VHDL2008/IEEE/FixedGenericPkg.lean#L4458)
+  count the sign separately. For a signed word with seven bits and three
+  fractional places, `sfix_high(6, 3)` returns 3. The
+  [conversion](LeanVHDL/Standard/VHDL2008/IEEE/FixedGenericPkg.lean#L4428)
+  uses the total width, so `to_sfix(bits, 7, 3)` returns `3 downto -3`.
+  LeanVHDL had used the unsigned query formula for both kinds of word.
+* In `test_fixed2`, the 18 intentional failures in `FROM_HSTRING` and
+  `FROM_OSTRING` matched on time, severity and text. LeanVHDL now records
+  the [failed assertions](LeanVHDL/Standard/VHDL2008/IEEE/FixedGenericPkg.lean#L7576)
+  as assertions. The [local tests](LeanVHDLTest/Standard/Fixed.lean) check
+  this distinction and the width calculations for both operands.
+  All 95 groups now complete at 239 ns with 175 identical messages.
+
+Group 39 of `test_fixed` still stops at `resize` on an ascending
+`ufixed(-3 to 3)`. The package's [CLEANVEC](LeanVHDL/Standard/VHDL2008/IEEE/FixedGenericPkg.lean#L1563)
+raises an assertion error and returns the input if simulation continues.
+GHDL continues, while LeanVHDL currently rejects the direction before
+calling the fixed-point evaluator. This is a LeanVHDL limitation.
+
+The [alias and slice cases](LeanVHDLTest/Simulation/Arrays.lean) check
+the index mapping independently. Both tools also completed groups 3
+and 4 of `test_fixed3` in isolation, using the original signed and
+unsigned resize processes. Their local `rewrap` procedures declare
+`ex` with the bounds of `actual` and the storage of `expected`.
+The markers at 1 ns and 2 ns and the completion note agreed. In the
+complete design LeanVHDL now reaches the `FILE_OPEN` call in the
+`fileio` process and stops during analysis.
 
 The [floating-point adapter](LeanVHDLTest/Differential/Upstream/Unsigned.lean)
 keeps the original assertion bodies. For `test_fphdl128` it substitutes
-markers for the VUnit setup and cleanup. Three benches use the worker
+markers for the VUnit setup and cleanup. Five benches use the worker
 selector and retain their original `MATH_REAL` imports. The 16-bit bench
 loads `float_noround_pkg` and `test_fphdl` uses `float_roundneg_pkg`.
 Both tools produced these results.
 
-| Bench | Active groups | Notes including completion | Errors |
-| --- | ---: | ---: | ---: |
-| `test_fphdl128` | 1 | 2 | 0 |
-| `test_fphdl16` | 5 | 6 | 0 |
-| `test_fpfixed` | 4 | 5 | 0 |
-| `test_fphdl` | 14 | 15 | 0 |
+| Bench | Active groups | Notes including completion | Warnings | Errors |
+| --- | ---: | ---: | ---: | ---: |
+| `test_fphdl128` | 1 | 2 | 0 | 0 |
+| `test_fphdl16` | 5 | 6 | 0 | 0 |
+| `test_fpfixed` | 4 | 5 | 0 | 0 |
+| `test_fphdl` | 14 | 15 | 0 | 0 |
+| [`test_fp32`](tests/IEEE/test_fp32.md) | 39 | 40 | 2 | 12 |
+| [`test_fphdlbase`](tests/IEEE/test_fphdlbase.md) | 86 | 87 | 0 | 82 |
 
-The remaining floating-point runs use local worker selectors. GHDL
-completed 39, 20 and 86 groups in `test_fp32`, `test_fphdl64` and
-`test_fphdlbase` respectively. The selector for
+All 251 messages matched in time, kind, severity, text and order. The
+last two benches deliberately trigger package diagnostics and continue
+after errors. The selector for
 `test_fphdlbase` must lower `start_fromstrtest` after each completion
 so the next assignment produces an event. The 14 groups of
 `test_fphdl` reached the completion report at 158 ns in both tools.
+
+The separate [`test_fphdl64` experiment](tests/IEEE/exploratory.md)
+still has a one-bit difference in the REAL reference calculation.
 
 The seventh group of `test_fphdlbase` supplies the unbounded literal
 `"00000000"` to addition with `t7 : float(3 downto -3)`. The embedded
 [range helper](LeanVHDL/Standard/VHDL2008/IEEE/FloatGenericPkg.lean#L1089)
 reports an error and [ADD](LeanVHDL/Standard/VHDL2008/IEEE/FloatGenericPkg.lean#L1757)
-returns unknown bits. GHDL reports the error and continues with
-`X:XXX:`. LeanVHDL loses the format of the literal and currently stops
-with `expected a numeric operand`. This is a LeanVHDL gap in floating-point
-error recovery. It also reproduces without either math package.
+returns unknown bits. LeanVHDL previously treated the unbounded array
+as a scalar. The [recovery test](LeanVHDLTest/Standard/Floating.lean)
+now checks both orders. Both tools report the same error and continue
+with `X:XXX:`. An ascending array with a declared left index, such as
+`float(-3 to 3)`, instead triggers the bad-range diagnostic in CLASSFP.
+
+Group 67 tests the matching operators with unknown and weak bits.
+The [float body](LeanVHDL/Standard/VHDL2008/IEEE/FloatGenericPkg.lean#L3121)
+resizes each operand and compares two `STD_ULOGIC_VECTOR` values. In
+`"0000-00L" ?/= "0U00100H"`, the last pair differs, so the result is
+`'1'` even with the earlier `'U'`. LeanVHDL had delegated to the
+[unsigned overload](LeanVHDL/Standard/VHDL2008/IEEE/NumericStd.lean#L4399),
+which returns `'U'` as soon as it sees that state. The float evaluator now
+combines individual matches with logical AND before applying negation.
+The [regression](LeanVHDLTest/Standard/Floating.lean) also checks the
+case where no definite mismatch masks an unknown bit.
 
 ### Math package decisions
 
@@ -724,13 +783,14 @@ aligns the digits of `157.4de_f00` around the point. In
 `1:57:4de_f00` it reads a separate sign first. LeanVHDL previously
 discarded the separators and packed both as ordinary digits. Both
 tools now read `ABA6F780` in the [focused regression](LeanVHDLTest/Standard/Math.lean).
-The original `test_fp32` now reaches completion at 39 ns. All 54 messages
-agree on time, kind and severity. For the four intentional OREAD errors
-at 3 through 6 ns, the [LeanVHDL reader](LeanVHDL/Simulation/Fixed.lean)
-uses one generic message. The [supplied body](LeanVHDL/Standard/VHDL2008/IEEE/FloatGenericPkg.lean#L6325)
-distinguishes a short field, an invalid sign and a failed digit read.
-The other 50 messages agree in full. Keep the four diagnostic differences
-visible until the decoder carries the failure reason and remaining text.
+The original `test_fp32` reaches completion at 39 ns. All 54 messages
+agree on time, kind, severity and text. Four intentional OREAD failures
+previously lost their diagnostic details. The
+[decoder](LeanVHDL/Standard/Floating/Text.lean) now retains the unread
+suffix and distinguishes a short field, an invalid sign and a failed
+digit read. The overload without GOOD reports the same text as the
+[supplied body](LeanVHDL/Standard/VHDL2008/IEEE/FloatGenericPkg.lean#L6325).
+The overload with GOOD returns false without reporting the failure.
 
 ### Numeric package decisions
 

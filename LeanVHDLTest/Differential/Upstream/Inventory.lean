@@ -52,7 +52,7 @@ private def checkSyntax (dir path : FilePath) : IO String := do
 /-- Process bounded batches in parallel, copying results in deterministic
 path order. Report paths must be new so an earlier baseline cannot be lost. -/
 def inventory (paths : List α) (report : FilePath) (header : List String)
-    (check : α → IO String) (jobs := 4) : IO Unit := do
+    (check : α → IO String) (jobs := 2) : IO Unit := do
   let out ← IO.FS.Handle.mk report .writeNew
   out.putStrLn (row header)
   let mut remaining := paths

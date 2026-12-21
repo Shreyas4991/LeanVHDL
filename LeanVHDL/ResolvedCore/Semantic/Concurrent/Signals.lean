@@ -107,6 +107,12 @@ private def select (views : List (DeclId × Selected)) : Nat → Design → Inst
       let object := design.objects[oid.index]!
       if object.class_ != .signal then errorAt expression.origin .invalidPortMap "association or driver requires a signal name"
       return {subtype := object.subtype, leaves := ← objectLeaves design oid}
+    | .arrayView sid value =>
+      let base ← select views fuel design owner aliases strict value
+      let subtype ← specialize design owner sid
+      unless matchingDimensions subtype.indices base.subtype.indices do
+        errorAt expression.origin .typeMismatch "alias length differs from its signal"
+      return {base with subtype}
     | .checkSubtype _ value => select views fuel design owner aliases strict value
     | .field record field =>
       let base ← select views fuel design owner aliases strict record

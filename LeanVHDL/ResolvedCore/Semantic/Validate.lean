@@ -242,7 +242,7 @@ def validateExpression (library : Library) : Nat → Expr → Result Unit
               validateExpression library fuel range.right
               require (range.left.type == range.right.type && range.left.type == (← getSubtype library indices[0]!).base) "aggregate range/type mismatch" expr.origin
       | _ => errorAt expr.origin .invalidCore "aggregate has a scalar type"
-    | .qualify sid value | .checkSubtype sid value =>
+    | .arrayView sid value | .qualify sid value | .checkSubtype sid value =>
       validateExpression library fuel value
       let target ← getSubtype library sid
       require (target.base == expr.type && value.type == expr.type) "qualification/type mismatch" expr.origin
@@ -410,7 +410,8 @@ def validateLibrary (library : Library) : Result Unit := do
     let d := library.names.declarations[n]!
     require (d.signature != .pending) "unresolved overload profile in typed library" d.origin
     if d.kind == .overloadAlias || d.kind == .alias_ then
-      let .alias_ _ ← getBinding library ⟨n⟩ | errorAt d.origin .invalidCore "missing alias binding"
+      unless (← getBinding library ⟨n⟩) matches .alias_ _ | .arrayAlias _ do
+        errorAt d.origin .invalidCore "missing alias binding"
     if let some binding := library.bindings[n]! then
       match binding with
       | .subtype sid => let _ ← getSubtype library sid; pure ()
@@ -422,6 +423,10 @@ def validateLibrary (library : Library) : Result Unit := do
           if let some value := staticValue library initial then require (valueFits library subtype value) "initializer violates object subtype" initial.origin
       | .enumeration type position => require (valueHasType library 1024 type (.enumeration position)) "invalid enumeration binding" d.origin
       | .unit type _ => let .physical _ := (← getType library type).shape | errorAt d.origin .invalidCore "unit has non-physical type"
+      | .arrayAlias view =>
+        require (d.kind == .alias_ && (denotedObject view).isSome && staticName 1024 view)
+          "invalid array alias" d.origin
+        validateExpression library 1024 view
       | .alias_ target =>
         let original ← library.names.getDeclaration target
         let binding ← getBinding library target

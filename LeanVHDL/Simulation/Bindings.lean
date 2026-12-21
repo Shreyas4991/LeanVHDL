@@ -241,6 +241,9 @@ private def targetIndices (read : CompileRead) (ctx : Context) (base : Expr) :
     return fun _ locals => do
       let some obj := locals.lookup id | errorAt base.origin .invalidCore "unbound target"
       return obj.indices
+  | .arrayView sid _ =>
+    let (_, bounds) ← compileSubtype read ctx sid
+    return fun snapshot locals => do return (← bounds snapshot locals).indices
   | .slice _ range =>
     let load ← readRange read ctx range
     return fun snapshot locals => do return [← load snapshot locals]
@@ -279,6 +282,14 @@ private def targetPath (read : CompileRead) (ctx : Context) :
   | fuel + 1, e => do
     match e.term with
     | .reference _ => return fun _ _ => pure []
+    | .arrayView _ source =>
+      let path ← targetPath read ctx fuel source
+      -- A writable view can depend on two different unconstrained formals.
+      -- Validate their lengths even if the operation only writes one element.
+      let check ← read ctx e
+      return fun snapshot locals => do
+        discard (check snapshot locals)
+        path snapshot locals
     | .field base _ | .index base _ | .slice base _ =>
       let path ← targetPath read ctx fuel base
       let step ← selectionStep read ctx e

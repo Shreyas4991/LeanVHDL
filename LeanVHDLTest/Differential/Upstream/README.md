@@ -8,7 +8,7 @@ SPDX-License-Identifier: GPL-3.0-only
 
 The upstream driver records what each compiler did with each input. A
 successful TSV command means it wrote the inventory. The `ieee-unsigned`,
-`ieee-fixed` and `ieee-float` commands compare messages directly and fail on a difference. Check the rows before
+`ieee-fixed`, `ieee-float` and `ieee-math` commands compare messages directly and fail on a difference. Check the rows before
 drawing conclusions about agreement. The [comparison ledger](../../../VHDL2008StandardVsGHDL.md#upstream-test-suites)
 explains the findings. The [native tests](../../Upstream) keep small
 regressions runnable without GHDL or either source tree.
@@ -60,6 +60,36 @@ cut -f2,3 "$out/syntax.tsv" | tail -n +2 | sort | uniq -c
 cut -f2-4 "$out/vests.tsv" | tail -n +2 | sort | uniq -c
 cut -f3,4 "$out/ieee.tsv" | tail -n +2 | sort | uniq -c
 ```
+
+## Which IEEE tests run?
+
+The syntax inventory includes every VHDL file in the pinned `testbench`
+directory. The simulation drivers name benches explicitly. We started
+with the numeric packages because those were the implementations under
+review. The upstream VUnit runner selects cases, supplies configuration
+and sometimes evaluates checks. To run the same design in LeanVHDL and
+GHDL without VUnit, we need to reproduce that work for each bench.
+
+The table uses file stems. Each name has the extension `.vhdl`.
+
+| Files | Count | What runs and why |
+| --- | ---: | --- |
+| `numeric_std_tb1` through `numeric_std_tb5`, `numeric_bit_tb1` through `numeric_bit_tb5` | 10 | [Branch driver](IEEE.lean). Each named branch becomes a process with the upstream stopping levels. Both tools receive the same statements. Blocked configurations stay in the original results. |
+| `test_nbuns`, `test_nuns`, `test_nuns_su` | 3 | [Worker driver](Unsigned.lean). Run every active group with the typed length helper described below. |
+| `test_fixed_nr` | 1 | Run all three workers against the upstream package instance with truncation and wrapping. |
+| `test_fp32`, `test_fpfixed`, `test_fphdl`, `test_fphdl128`, `test_fphdl16`, `test_fphdlbase` | 6 | Run the single binary128 process and all active worker groups in the other five benches. Keep deliberate errors and check that later groups still run. |
+| `real_tests`, `complex_tests` | 2 | Run the workers with the upstream error calculations and thresholds. VHDL assertions replace VUnit checks. |
+| `test_fixed`, `test_fixed2`, `test_fixed3`, `test_fphdl64` | 4 | [Separate experiments](../../../tests/IEEE/exploratory.md). Local dispatchers exist, but these runs are outside the automated driver. The report records both the completed run and the remaining limitations. |
+| `test_bminmax`, `test_breduce_pack`, `test_bstring`, `test_logical`, `test_minmax`, `test_new1164`, `test_reduce`, `test_reduce_pack`, `test_shift`, `test_string` | 10 | Syntax only. We have yet to reproduce and verify case selection and completion for these logic, reduction, shift and string benches. No simulation outcome is known from the inventory. |
+| `fixed_noround_pkg`, `float_noround_pkg`, `float_roundneg_pkg` | 3 | Package instances used by the workers. They have no independent test process. |
+
+A bench enters the automated comparison when its driver can account for
+every active case and preserve the checks. The drivers validate expected
+case counts. The worker driver also checks case markers, completion and
+the diagnostic stream. An unexpected layout or a failed comparison
+stops publication of the new snapshot. The previous report remains
+available. No case is dropped because a simulator rejects it. A modified
+probe has its own result and cannot turn a blocked original into a pass.
 
 ## What each comparison measures
 
@@ -116,6 +146,10 @@ The `ieee-float` command runs `test_fphdl128` as a single process, then
 the five `test_fphdl16` groups, the four `test_fpfixed` groups and
 the 14 `test_fphdl` groups. It keeps the original assertions, imports
 and the `float_noround_pkg` and `float_roundneg_pkg` instantiations.
+The `test_fp32` and `test_fphdlbase` workers check recovery after deliberate
+errors. The selector lowers `start_fromstrtest` after completion so that
+the following case gets a new event. The comparison includes the time,
+kind, severity and text of every diagnostic, including trailing spaces.
 
 The `ieee-math` command runs all 31 real and 58 complex groups. The
 adapter keeps the default summary mode and replaces VUnit's two check

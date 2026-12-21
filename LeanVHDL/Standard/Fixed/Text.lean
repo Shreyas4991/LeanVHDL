@@ -112,7 +112,7 @@ def fromText (op : String) (signed : Bool) (args : List Input) : Except String O
   let (some w, _) := readText op signed f source | do
     return {
       value := .array (List.replicate f.width (bit .u)), format := some f,
-      message := some s!"{op}: Bad string {source}", kind := .reportError}
+      message := some s!"{op}: Bad string {source}", kind := .assertionError}
   return w.output
 
 end LeanVHDL.ResolvedCore.Semantic.Fixed

@@ -210,6 +210,15 @@ def cases : List Case := [
     end procedure;"
     "set_bits(x(i downto i-2));
     assert x = \"010100\";",
+  bench "alias-disjoint"
+    "variable a : bit_vector(1 downto 0) := \"10\";
+    alias v : bit_vector(0 to 1) is a;"
+    "(a(1), v(1)) := bit_vector'(a(0), a(1));
+    assert a = \"01\";",
+  bench "alias-overlap"
+    "variable a : bit_vector(1 downto 0);
+    alias v : bit_vector(2 to 3) is a;"
+    "(a(1), v(2)) := a;" (.reject "overlapping aggregate targets"),
   bench "duplicate-target" pair "(p(0), p(0)) := p;" (.reject "overlapping aggregate targets"),
   bench "dynamic-target" pair "(p(i), p(1)) := p;" (.reject "locally static name"),
   bench "others-target" pair "(p(0), others => p(1)) := p;" (.reject "others is not allowed"),

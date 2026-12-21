@@ -111,6 +111,40 @@ Make sure both projects use the same [Lean version](lean-toolchain), then
 run `lake update LeanVHDL` in your project. You can now `import LeanVHDL`
 and try the clock example there.
 
+## Tests and results
+
+The [test index](tests/README.md) lists the results for each suite and
+links to the full Markdown reports.
+
+| Test suite | What we check |
+| --- | --- |
+| [LeanVHDL regression tests](tests/Native.md) | Run `lake test` to check the parser, simulator and waveform viewer without GHDL. |
+| [Local comparisons with GHDL](tests/README.md#local-comparisons-with-ghdl) | We run the same designs in both tools and compare diagnostics, outputs and waveforms. |
+| [GHDL 6.0.0 testsuite](tests/README.md#ghdl-testsuite) | We compare how both tools parse the VHDL files in the suite. |
+| [Billowitch VESTs](tests/README.md#billowitch-vests) | We check all 3,096 enabled VHDL-93 cases under VHDL-2008 rules. |
+| [IEEE-SA package tests](tests/README.md#ieee-package-tests) | We parse all 39 files and automatically compare 22 of the 36 testbenches. |
+
+**Which IEEE tests run?** The working group uses VUnit to start each
+test. We started with the numeric packages. We automate a bench once
+we can run every active case in both tools and preserve its checks
+without VUnit. A failure stays in the results.
+Four more benches have [separate runs](tests/IEEE/exploratory.md),
+ten have syntax checks only, and three files define support packages.
+The [selection table](LeanVHDLTest/Differential/Upstream/README.md#which-ieee-tests-run)
+lists every file and explains the adaptations.
+
+**Why use VHDL-93 tests?** Many rules survived the revision. We take
+every enabled entry in the three Billowitch manifests. Expected analysis
+errors and tests that exchange files stop at analysis. We compare both
+tools under 2008 rules and keep the original expectations for context.
+
+VHDL-2008 is **not fully backward compatible**.
+For example, a shared integer variable was legal in 1993, but
+[2008 requires a protected type](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=84).
+Other restrictions were lifted. Reading an `out` port is now legal.
+We [checked 33 historical negatives](VHDL2008StandardVsGHDL.md#historical-negatives-accepted-under-vhdl-2008)
+that GHDL rejects in 1993 mode and accepts in 2008 mode.
+
 ## Further reading
 
 See the [implementation notes](ImplementationNotes.md) for current limits,

@@ -321,11 +321,63 @@ vhdl realBoundary where
   end architecture;
 end vhdl
 
+/-- Exercise the error paths with and without GOOD. The process must
+continue after each report and keep the result width and LINE suffix. -/
+vhdl recovery where
+  library ieee; use ieee.std_logic_1164.all; use ieee.float_pkg.all;
+  use std.textio.all;
+
+  entity bench is
+  end entity;
+
+  architecture sim of bench is
+  begin
+    process
+      variable t : float(3 downto -3) := "1100000";
+      variable bad : float(3 downto 0);
+      variable a, b : float(3 downto -4);
+      variable x : float32;
+      variable l : line;
+      variable ok : boolean;
+    begin
+      a := "0000-00L";
+      b := "0U00100H";
+      assert (a ?/= b) = '1';
+      assert (b ?= a) = '0';
+      b := "0U00100L";
+      assert (a ?= b) = 'U';
+      b := "0Z00100L";
+      assert (a ?/= b) = 'X';
+      bad := t + "00000000";
+      report to_string(bad);
+      bad := "00000000" * t;
+      report to_string(bad);
+      l := new string'("0_24.34567_00");
+      oread(l, x);
+      deallocate(l);
+      l := new string'("4_24345.67_000");
+      oread(l, x);
+      deallocate(l);
+      l := new string'("4:_24345.67_000");
+      oread(l, x);
+      deallocate(l);
+      l := new string'("1:24345:67_000");
+      oread(l, x, ok);
+      assert not ok;
+      report l.all;
+      deallocate(l);
+      report "completed";
+      wait;
+    end process;
+  end architecture;
+end vhdl
+
 /-- Expected report payloads before each completion marker. -/
 def cases : List (String × VHDLFrontEnd.CST.Tree × List String) :=
   [("base", base, ["0:01111111:10000000000000000000000", "BE800000", "3FA00000", "3FE00000",
       "BEC00000", "C0C00000", "00000000", "00000000", "3F9CC471", "3F900000", "3F2AAAAB",
       "40C00000", "2", "pos_normal"]),
+   ("recovery", recovery, ["X:XXX:", "X:XXX:", "67_000"]),
    ("parts", parts, ["111000000000000000000000", "-1", "1", "BFE00000",
       "1.11000000000000000000000", "BFE00000", "110.010", "BFE00000"]),
    ("io", io, ["0:01111111:11000000000000000000000", "true", "3FE00000", "3FE00000", "true",
@@ -355,7 +407,15 @@ def run : IO Unit := do
     let notes := trace.messages.toList.filterMap fun m =>
       if m.severity == .note then some m.text else none
     ensure (notes == expected ++ ["completed"]) s!"{name} unexpected reports {notes}"
-    let errors := if name == "exceptions" then 3 else 0
+    let errors := if name == "exceptions" then 3 else if name == "recovery" then 5 else 0
+    if name == "recovery" then
+      let reports := (trace.messages.filter (·.severity == .error)).toList.map (·.text)
+      let packageName := ":ieee:float_generic_pkg:"
+      let unbounded := packageName ++ " Unbounded number passed, was a literal used?"
+      ensure (reports == [unbounded, unbounded,
+        packageName ++ "OREAD: short string encounted: 0_24.34567_00 needs to have 11 valid octal characters.",
+        packageName ++ "OREAD: error encounted reading STRING 67_000",
+        packageName ++ "OREAD: Illegal sign bit STRING encounted "]) "incorrect floating-point diagnostics"
     ensure ((trace.messages.filter (·.severity == .error)).size == errors &&
       trace.messages.size == notes.length + errors) s!"{name} unexpected diagnostics"
     if name == "precision" then
@@ -364,6 +424,6 @@ def run : IO Unit := do
       let some range := row.vectorRange | throw (IO.userError "missing floating-point bounds")
       ensure (range.left == 8 && range.right == -23 && !row.binary &&
         (← IO.ofExcept trace.toVcd).contains "double_result[11:-52]") "floating-point range lost"
-  IO.println "Floating point passed 37,632 independent checks and 9 VHDL benches."
+  IO.println s!"Floating point passed 37,632 independent checks and {cases.length} VHDL benches."
 
 end LeanVHDLTest.FloatingTests

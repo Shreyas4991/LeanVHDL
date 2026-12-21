@@ -64,6 +64,6 @@ def vests (root report : FilePath) : IO Unit := do
   let positive ← manifest (dir / "compliant") "compliant"
   let analysis ← manifest (bad / "analyzer_failure") "analysis-error"
   let simulation ← manifest (bad / "simulator_failure") "simulation-error"
-  inventory (positive ++ analysis ++ simulation) report columns checkVest 6
+  inventory (positive ++ analysis ++ simulation) report columns checkVest
 
 end LeanVHDLTest.Differential.Upstream

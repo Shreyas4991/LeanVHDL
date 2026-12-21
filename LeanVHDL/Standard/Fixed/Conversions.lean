@@ -142,13 +142,16 @@ def toNumeric (signed : Bool) (w : Word) (args : List Input) (p : Policy) :
   let word := resize w signed f (← options p styles)
   return {value := .array word.bits}
 
-/-- Compute range queries without allocating an array. The short spellings
-take a total width and fraction count instead of high and low indices. -/
+/-- Compute range queries without allocating an array. UFIX_HIGH and
+UFIX_LOW take the total width. SFIX_HIGH and SFIX_LOW exclude the sign
+bit from both width arguments, even though TO_SFIX includes it. -/
 def query (op : String) (args : List Input) : Except String Output := do
   let bounds := fun (l r : Input) => do
     let a ← l.integer
     let b ← r.integer
-    return if op.contains "fixed" then Format.mk a b else Format.mk (a - b - 1) (-b)
+    if op.contains "fixed" then return Format.mk a b
+    let high := if op.startsWith "s" then a - b else a - b - 1
+    return Format.mk high (-b)
   let (a, operation, b) ← match args with
     | [l,r,c,m,n] => pure (← bounds l r, c, ← bounds m n)
     | [l,c,r] => pure ((← l.word).format, c, (← r.word).format)

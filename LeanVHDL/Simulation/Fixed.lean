@@ -141,13 +141,17 @@ def arithmeticProcedure (compile : CompileOperand) (ctx : Context) (id : DeclId)
     let setGood ← status.mapM (· snapshot locals)
     let text ← TextIO.lineText (← source snapshot locals) origin
     let f := (← word snapshot locals).format
-    let (result, rest) := if floating then Floating.readText name f text else Fixed.readText name signed f text
+    let field := if floating then Floating.readField name f text else
+      let (word, rest) := Fixed.readText name signed f text
+      Floating.ReadResult.mk word rest none
+    let result := field.word
     let bits := (result.map (·.bits)).getD (List.replicate f.width (Fixed.bit .u))
     let updated ← setValue (.array bits) (← flushLocals locals)
-    let updated ← setLine (TextIO.characters rest) updated
+    let updated ← setLine (TextIO.characters field.rest) updated
     if let some set := setGood then return ← set (boolValue result.isSome) updated
     if result.isNone then
-      recordMessage snapshot.now .report .error s!"{name.toUpper} failed to read a numeric value" origin
+      let message := field.diagnostic.getD s!"{name.toUpper} failed to read a numeric value"
+      recordMessage snapshot.now .report .error message origin
     return updated
 
 end LeanVHDL.Simulation.Compiler

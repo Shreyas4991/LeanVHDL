@@ -35,6 +35,12 @@ private def workerDesign (source top : String) (count : Nat) (vector : Option St
   let (loop, workers) ← splitRunner runner "test_runner_cleanup(runner);"
   let (_, body) ← splitRunner loop "while test_suite loop"
   let (dispatch, _) ← splitRunner body "end loop;"
+  -- VUnit normally restarts this bench for each case. Re-arm the final
+  -- worker so consecutive string conversion cases each receive an event.
+  let dispatch := if top == "test_fphdlbase" then
+      dispatch.replace "wait until fromstrtest_done;"
+        "wait until fromstrtest_done; start_fromstrtest <= false;"
+    else dispatch
   let names ← ((dispatch.splitOn "run(\"").drop 1).mapM fun part => do
     let name :: _ :: _ := part.splitOn "\")" | throw (IO.userError "invalid VUnit case name")
     return name
@@ -136,7 +142,8 @@ def ieeeFixed (root : FilePath) : IO Unit := do
 
 /-- Compare the original binary128 assertions, then the five custom
 format workers, four fixed/float conversion workers and the 14 groups
-of the negative-rounding instance. -/
+of the negative-rounding instance. The binary32 and base benches also
+exercise recovery after deliberate bad inputs. -/
 def ieeeFloat (root : FilePath) : IO Unit := do
   let source ← IO.FS.readFile (root / "test_fphdl128.vhdl")
   let (_, architecture) ← splitRunner source "end entity test_fphdl128;"
@@ -145,7 +152,8 @@ def ieeeFloat (root : FilePath) : IO Unit := do
   let design := "entity test_fphdl128 is\nend entity;\n" ++ before ++
     "wait for 1 ns;\n    report \"case 1\";" ++ tests ++ "report \"completed\";" ++ after
   checkWorkers "test_fphdl128" design ["binary128"] 0
-  for (top, count) in [("test_fphdl16", 5), ("test_fpfixed", 4), ("test_fphdl", 14)] do
+  for (top, count, errors) in [("test_fphdl16", 5, 0), ("test_fpfixed", 4, 0),
+      ("test_fphdl", 14, 0), ("test_fp32", 39, 12), ("test_fphdlbase", 86, 82)] do
     let bench ← IO.FS.readFile (root / s!"{top}.vhdl")
     let (worker, names) ← workerDesign bench top count none
     let dependencies ← if top == "test_fphdl16" then
@@ -153,7 +161,7 @@ def ieeeFloat (root : FilePath) : IO Unit := do
       else if top == "test_fphdl" then
         IO.FS.readFile (root / "float_roundneg_pkg.vhdl")
       else pure ""
-    checkWorkers top (dependencies ++ "\n" ++ worker) names 0
+    checkWorkers top (dependencies ++ "\n" ++ worker) names errors
 
 /-- Run every active IEEE real and complex test using its own accuracy criterion. -/
 def ieeeMath (root : FilePath) : IO Unit := do
