@@ -82,16 +82,67 @@ private def logical (op : String) (values : List Value) : Option Value := do
 
 /-- Negative distances reverse direction. Bound the amount of zero filling
 by the vector length even when the shift distance is a large INTEGER. -/
-private def shift (op : String) (xs : List Value) (distance : Int) : List Value := Id.run do
+def shift (op : String) (xs : List Value) (distance : Int) (zero : Value) : List Value := Id.run do
   if xs.isEmpty then return []
-  let left := (op == "sll" || op == "rol") != (distance < 0)
+  let left := (op == "sll" || op == "sla" || op == "rol") != (distance < 0)
   if op == "rol" || op == "ror" then
     let amount := distance.natAbs % xs.length
     let n := if left then amount else xs.length - amount
     return xs.drop n ++ xs.take n
   let n := min xs.length distance.natAbs
-  let zeros := List.replicate n (encode .zero)
-  return if left then xs.drop n ++ zeros else zeros ++ xs.take (xs.length - n)
+  let fill := if op == "sla" || op == "sra" then
+      if left then xs.getLastD zero else xs.headD zero
+    else zero
+  let padding := List.replicate n fill
+  return if left then xs.drop n ++ padding else padding ++ xs.take (xs.length - n)
+
+/-- Equality in §9.2.3 treats a dash as a wildcard before testing for U.
+A known mismatch controls a vector comparison even when another pair is unknown. -/
+def matchingEquality (a b : Logic) : Logic :=
+  if a == .dc || b == .dc then .one
+  else if a == .u || b == .u then .u
+  else if a.toX01 == .x || b.toX01 == .x then .x
+  else if a.toX01 == b.toX01 then .one else .zero
+
+/-- Scalar matching order uses a different dash rule from equality.
+The compound relations are defined in terms of the two tables and logic gates. -/
+private def matchingScalar (op : String) (a b : Logic) : Logic :=
+  let equal := matchingEquality a b
+  let less := if a == .dc || b == .dc then Logic.x
+    else if a == .u || b == .u then .u
+    else if a.toX01 == .x || b.toX01 == .x then .x
+    else if a.toX01 == .zero && b.toX01 == .one then .one else .zero
+  match op with
+  | "?=" => equal
+  | "?/=" => equal.not
+  | "?<" => less
+  | "?<=" => less.or equal
+  | "?>" => (less.or equal).not
+  | _ => less.not
+
+/-- Return the matching value and any recoverable assertion. The return
+type identifies the two-state or nine-state element even for user arrays. -/
+def matching (op : String) (result : TypeId) (values : List Value) :
+    Option (Value × Option String) := do
+  let bit := result == Builtin.bit
+  let pack := fun (state : Logic) => if bit then Value.enumeration (if state == .one then 1 else 0) else encode state
+  match values with
+  | [.array xs, .array ys] =>
+    guard (op == "?=" || op == "?/=")
+    if xs.length != ys.length then
+      return (pack (if op == "?=" then .zero else .one),
+        some "parameters of '?=' array operator are not of the same length")
+    let mut equal := Logic.one
+    for x in xs, y in ys do
+      equal := equal.and (matchingEquality (← level bit x) (← level bit y))
+    return (pack (if op == "?=" then equal else equal.not), none)
+  | [x,y] =>
+    let a ← level bit x
+    let b ← level bit y
+    let invalid := op != "?=" && op != "?/=" && (a == .dc || b == .dc)
+    let issue := if invalid then some "STD_LOGIC_1164: '-' operand for matching ordering operator" else none
+    return (pack (matchingScalar op a b), issue)
+  | _ => none
 
 /-- Format binary, octal or hex digits. A group of Zs remains Z, including
 a partial leading group. A mixed group with a nonbinary level yields X. -/
@@ -138,7 +189,7 @@ def evaluate (op : String) (domain result : TypeId) (values : List Value) : Opti
   if ["sll", "srl", "rol", "ror"].contains op then
     let [.array xs, .number n] := values | none
     guard (n.den == 1)
-    return .array (shift op xs n.num)
+    return .array (shift op xs n.num (encode .zero))
   let first :: extra := values | none
   let raw := match first with | .array xs => xs | item => [item]
   let xs ← raw.mapM (level (domain == Builtin.bit || domain == Builtin.bitVector))

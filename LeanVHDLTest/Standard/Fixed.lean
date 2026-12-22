@@ -335,6 +335,10 @@ vhdl diagnostics where
       variable recovered : sfixed(7 downto -1);
       variable sum : ufixed(2 downto 0);
       variable floating_bus : ufixed(4 downto 1) := "ZZZZ";
+      variable row : line;
+      variable good : boolean;
+      variable sample : ufixed(3 downto -2);
+      variable negative : sfixed(2 downto -1);
     begin
       report to_string(x / y);
       report to_string(x rem y);
@@ -369,6 +373,13 @@ vhdl diagnostics where
       floating_bus := "Z000";
       assert to_ostring(floating_bus) = "X0.0" severity failure;
       assert to_hstring(floating_bus) = "Z0.0" severity failure;
+      row := new string'("2.7 7.5 2.7 tail");
+      hread(row, sample);
+      assert to_string(sample) = "0010.01" severity failure;
+      oread(row, negative);
+      assert to_string(negative) = "111.1" severity failure;
+      hread(row, sample, good);
+      assert good and row.all = " tail" severity failure;
       sum := u + "0001";
       assert sum = 1 severity failure;
       report "completed";
@@ -407,7 +418,10 @@ def run : IO Unit := do
     let warnings := (trace.messages.filter (·.severity == .warning)).size
     let errors := (trace.messages.filter (·.severity == .error)).size
     if name == "diagnostics" then
-      ensure (trace.hasErrors && warnings == 9 && errors == 14) "fixed diagnostics changed"
+      ensure (trace.hasErrors && warnings == 11 && errors == 14) "fixed diagnostics changed"
+      let truncated := trace.messages.filter (·.text.endsWith "Vector truncated")
+      ensure (truncated.size == 2 && truncated.all (fun m => m.kind == .assertion && m.severity == .warning))
+        "HREAD and OREAD must warn once on discarded fractional ones without GOOD"
       let malformed := trace.messages.filter (·.text.contains "Bad string")
       ensure (malformed.size == 2 && malformed.all (·.kind == .assertion))
         "FROM_HSTRING and FROM_OSTRING must raise assertion errors"

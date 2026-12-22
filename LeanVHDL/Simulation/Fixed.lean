@@ -135,15 +135,26 @@ def arithmeticProcedure (compile : CompileOperand) (ctx : Context) (id : DeclId)
   unless name.endsWith "read" do errorAt origin .unsupported s!"unknown numeric procedure {name}"
   let dest ← variableTarget read ctx value
   let status ← more.head?.mapM (variableTarget read ctx)
+  let quiet ← if floating || status.isSome || name == "read" then pure true else do
+    let some settings := Fixed.settings library id | errorAt origin .invalidCore "missing fixed-point settings"
+    let constants ← liftM (settings.mapM (Concurrent.evaluate ctx.kernel.design ctx.owner))
+    let .ok policy := Fixed.policy constants | errorAt origin .invalidCore "invalid fixed-point settings"
+    pure policy.quiet
   return .store fun snapshot locals => do
     let setLine ← target snapshot locals
     let setValue ← dest snapshot locals
     let setGood ← status.mapM (· snapshot locals)
     let text ← TextIO.lineText (← source snapshot locals) origin
     let f := (← word snapshot locals).format
-    let field := if floating then Floating.readField name f text else
-      let (word, rest) := Fixed.readText name signed f text
-      Floating.ReadResult.mk word rest none
+    let field ← if floating then pure (Floating.readField name f text) else do
+      let field := Fixed.readField name signed f text
+      let kind := if signed then "sfixed" else "ufixed"
+      let msg := s!":ieee:fixed_generic_pkg:{name.toUpper}({kind}): Vector truncated"
+      -- The overload with GOOD reports only the validity of the high bits.
+      if field.truncated && field.word.isSome && !quiet then
+        recordMessage snapshot.now .assertion .warning msg origin
+      let diagnostic := if field.truncated && field.word.isNone then some (msg ++ ".") else none
+      pure (Floating.ReadResult.mk field.word field.rest diagnostic)
     let result := field.word
     let bits := (result.map (·.bits)).getD (List.replicate f.width (Fixed.bit .u))
     let updated ← setValue (.array bits) (← flushLocals locals)

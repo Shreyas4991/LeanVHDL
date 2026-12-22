@@ -80,6 +80,8 @@ def staticValue (library : Library) (expression : Expr) : Option Value :=
       | .call (.declaration id) args =>
         let some (.callable signature) := library.bindings[id.index]?.bind (fun x => x) | none
         let operator ← signature.primitive
+        if operator == "&" then
+          return ← concatenate expression.type args (← args.mapM (evaluate fuel))
         if MathReal.owns library id then
           let first ← args.head?
           let out ← (MathReal.evaluate operator first.type (← args.mapM (evaluate fuel))).toOption

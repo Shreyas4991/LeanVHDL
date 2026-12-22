@@ -20,8 +20,8 @@ open LeanVHDLTest.Differential
 
 /-- Command syntax printed for help and invalid invocations. -/
 private def usage : String :=
-  "usage: lake exe ghdl_tests [scalar|numeric|fixed|float|math|audit|upstream (ieee-unsigned|ieee-fixed|ieee-float|ieee-math|exploratory) ROOT|" ++
-  "upstream (syntax|vests|ieee|ieee-length|ieee-bit|ieee-bit-length) ROOT REPORT|" ++
+  "usage: lake exe ghdl_tests [scalar|numeric|fixed|float|math|audit|upstream (ieee-unsigned|ieee-fixed|ieee-float|ieee-math) ROOT|upstream exploratory ROOT [--filter BENCH]|" ++
+  "upstream (syntax|vests|vests-config|ieee|ieee-length|ieee-bit|ieee-bit-length) ROOT REPORT|" ++
   "semantic|behavior|netlist|timed [--filter TEXT]|" ++
   "concurrent [--filter TEXT] [--jobs N]]"
 
@@ -39,7 +39,11 @@ private def concurrentArgs : List String → String → Nat → Except String (I
 private def selectSuite : List String → Except String (String → IO Unit)
   | [] => .ok LeanVHDLTest.Differential.run
   | ["upstream", "syntax", root, report] => .ok (fun _ => Upstream.scan root report)
+  | ["upstream", "vests-config", root, report] =>
+    .ok (fun _ => Upstream.vestsConfigurations root report)
   | ["upstream", "vests", root, report] => .ok (fun _ => Upstream.vests root report)
+  | ["upstream", "exploratory", root, "--filter", bench] =>
+    .ok (fun _ => Upstream.exploratory root (some bench))
   | ["upstream", "exploratory", root] => .ok (fun _ => Upstream.exploratory root)
   | ["upstream", "ieee-math", root] => .ok (fun _ => Upstream.ieeeMath root)
   | ["upstream", "ieee-float", root] => .ok (fun _ => Upstream.ieeeFloat root)

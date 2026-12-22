@@ -1,17 +1,17 @@
 {
   "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
   "rows": [
-    {"ghdl": "Completed 1", "lean": "Blocked", "notes": "test_shift:26:16: no compatible subprogram overload — assert to_bitvector(suv sll shamt) = bv sll shamt", "suite": "exploratory", "test": "test_shift"},
+    {"ghdl": "Completed 1", "lean": "Completed 1", "notes": "All 2 messages matched.", "suite": "exploratory", "test": "test_shift"},
     {"ghdl": "Completed 2", "lean": "Completed 2", "notes": "All 3 messages matched.", "suite": "exploratory", "test": "test_reduce"},
     {"ghdl": "Completed 6", "lean": "Completed 6", "notes": "All 7 messages matched.", "suite": "exploratory", "test": "test_reduce_pack"},
-    {"ghdl": "Completed 6", "lean": "Blocked", "notes": "test_breduce_pack:43:13: no compatible subprogram overload — if (or (slv16) /= '0') then", "suite": "exploratory", "test": "test_breduce_pack"},
-    {"ghdl": "Completed 15", "lean": "Blocked", "notes": "test_logical:65:17: no compatible subprogram overload — s2 := s ?= s1;", "suite": "exploratory", "test": "test_logical"},
-    {"ghdl": "Completed 10", "lean": "Blocked", "notes": "test_new1164:668:16: no compatible subprogram overload — report \"??(\" & to_string(b1) & \") = \" & to_string(bo1) severity failure;", "suite": "exploratory", "test": "test_new1164"},
+    {"ghdl": "Completed 6", "lean": "Completed 6", "notes": "All 7 messages matched.", "suite": "exploratory", "test": "test_breduce_pack"},
+    {"ghdl": "Completed 15", "lean": "Completed 15", "notes": "All 20 messages matched.", "suite": "exploratory", "test": "test_logical"},
+    {"ghdl": "Completed 10", "lean": "Completed 10", "notes": "All 11 messages matched.", "suite": "exploratory", "test": "test_new1164"},
     {"ghdl": "Completed 10", "lean": "Completed 10", "notes": "All 16 messages matched.", "suite": "exploratory", "test": "test_bstring"},
     {"ghdl": "Completed 9", "lean": "Completed 9", "notes": "All 14 messages matched.", "suite": "exploratory", "test": "test_string"},
     {"ghdl": "Completed 10", "lean": "Completed 10", "notes": "All 11 messages matched.", "suite": "exploratory", "test": "test_bminmax"},
     {"ghdl": "Completed 46", "lean": "Completed 46", "notes": "All 59 messages matched.", "suite": "exploratory", "test": "test_minmax"},
-    {"ghdl": "Completed 167", "lean": "Blocked", "notes": "test_fixed:4001:29: numeric operand requires bounds — usc := resize (arg => usc & \"000\",", "suite": "exploratory", "test": "test_fixed"},
+    {"ghdl": "Completed 167", "lean": "Completed 167", "notes": "All 332 messages matched.", "suite": "exploratory", "test": "test_fixed"},
     {"ghdl": "Completed 68", "lean": "Blocked", "notes": "test_fixed3:3386:7: unknown source declaration — file_open (status        => file_status,", "suite": "exploratory", "test": "test_fixed3"},
     {"ghdl": "Completed 23", "lean": "Completed 23", "notes": "All 32 messages matched.", "suite": "exploratory", "test": "test_fixed3 (groups 1–23 without fileio)"}
   ]

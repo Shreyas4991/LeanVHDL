@@ -251,7 +251,18 @@ private def configurations : IO Unit := do
     architecture a of t is component other is generic(m:positive:=2);port(d:in bit;o:out bit);end component;
     for all:other use entity work.c(a) generic map(n=>m) port map(a=>d,q=>o);signal x,y:bit;
     begin u:other port map(x,y);end;"
-  let _ ← elaborate (cells ++ root ++ "for all:c use open;begin u:c port map(x,y);end;")
+  let ignored ← elaborate (cells ++ root ++ "for all:c use open;begin u:c port map(x,y);end;")
+  let some marker := ignored.instances.find? (fun i => i.kind matches .unbound _)
+    | throw (IO.userError "USE OPEN lost the unbound statement")
+  ensure (marker.objects.isEmpty && marker.scopes.isEmpty && marker.children.isEmpty &&
+    ignored.processes.isEmpty) "USE OPEN elaborated a component interface or design entity"
+  let absent ← elaborate (root ++ "begin u:c port map(not x,y);v:c port map(x,y);end;")
+  ensure (absent.processes.isEmpty && absent.drivers.isEmpty && absent.objects.size == 2)
+    "missing default binding created a port, driver or implicit input assignment"
+  reject (root ++ "begin u:c port map(42,y);end;")
+  reject ("entity c is
+    port(a:in bit;q:out bit);
+  end;" ++ root ++ "begin u:c port map(x,y);end;")
 
 /-- Keep language-rule regressions independent of GHDL support. -/
 private def lrmRegressions : IO Unit := do

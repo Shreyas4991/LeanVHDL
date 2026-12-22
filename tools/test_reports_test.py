@@ -23,6 +23,54 @@ class TestReports(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "test_shift"):
             reports.check_ieee_coverage(snapshots)
 
+    def test_completed_ieee_transcripts(self):
+        """A blocked or partial bench must not silently replace a matching transcript."""
+        rows = reports.read(reports.DATA / "exploratory.json")["rows"]
+        by_test = {row["test"]: row for row in rows}
+        expected = {"test_shift": (1, 2), "test_breduce_pack": (6, 7),
+                    "test_logical": (15, 20), "test_new1164": (10, 11),
+                    "test_fixed": (167, 332)}
+        for name, (groups, messages) in expected.items():
+            with self.subTest(bench=name):
+                row = by_test[name]
+                self.assertEqual(row["lean"], f"Completed {groups}")
+                self.assertEqual(row["ghdl"], row["lean"])
+                self.assertEqual(row["notes"], f"All {messages} messages matched.")
+
+    def test_crash_report_uses_current_outcomes(self):
+        notes = reports.read(reports.OUT / "annotations.json")
+        rows = [dict(suite="Arrays", test="null-concatenation", lean="Completed", ghdl="Compiler crash"),
+                dict(suite="Arrays", test="nullMatrices", lean="Equal", ghdl="Unequal"),
+                dict(suite="Arrays", test="slow", lean="Completed", ghdl="tool-error")]
+        data = {"local": dict(compiler="GHDL 6.0.0", rows=rows)}
+        count, text = reports.crash_report(data, notes)
+        self.assertEqual(count, 1)
+        self.assertIn("trans-chap7.adb:2060", text)
+        self.assertNotIn("nullMatrices", text)
+        self.assertNotIn("slow", text)
+        rows[0]["ghdl"] = "Completed"
+        self.assertEqual(reports.crash_report(data, notes)[0], 0)
+
+    def test_vests_crash_requires_internal_diagnostic(self):
+        args = ("vests", "tc45.vhd", "compliant", "witness", "crash", "")
+        reason = "analysis eval_scalar_compare: cannot handle IIR_KIND_ARRAY_TYPE_DEFINITION"
+        self.assertEqual(reports.execution_row(*args, reason)[3], "array-comparison")
+        with self.assertRaisesRegex(ValueError, "Unclassified"):
+            reports.execution_row(*args, "type of element is ambiguous")
+
+    def test_vests_configuration_probes_are_separate(self):
+        manifest = reports.read(reports.DATA / "vests.json")["rows"]
+        probes = reports.read(reports.DATA / "vests-config.json")["rows"]
+        self.assertEqual(len(manifest), 3096)
+        self.assertEqual(len(probes), 10)
+        ordinary = {row["test"] for row in manifest if row["suite"] == "compliant"}
+        names = {row["test"].split(" / ")[0] for row in probes}
+        self.assertEqual(len(names), len(probes))
+        self.assertTrue(names <= ordinary)
+        for row in probes:
+            self.assertEqual(row["suite"], "configurations")
+            self.assertRegex(row["test"], r"^tc[0-9]+[.]vhd / [a-z0-9_]+cfg$")
+
     def test_literal_table_cells(self):
         value = reports.cell("a|b\n<details>[x](file)  `")
         self.assertNotRegex(value, r"[|\n<\[`]")

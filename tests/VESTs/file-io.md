@@ -197,3 +197,5 @@ Analysis only. File producers and consumers require a shared execution environme
 | tc3204.vhd | analysis-unsupported | accepted | only the standard TEXTIO streams can be opened | — |
 | tc3205.vhd | analysis-unsupported | accepted | only the standard TEXTIO streams can be opened | — |
 | tc3206.vhd | analysis-unsupported | accepted | only the standard TEXTIO streams can be opened | — |
+
+The manifest groups tests by their original VHDL-93 expectations. We reuse the designs to exercise language rules that still apply. Both tools run in VHDL-2008 mode. VHDL-2008 changed some rules in both directions. It permits reading an `out` port and requires a protected type for a shared variable. [Revision checks and clause references](../../VHDL2008StandardVsGHDL.md#historical-negatives-accepted-under-vhdl-2008) explain how we review changed outcomes.

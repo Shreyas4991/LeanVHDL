@@ -252,7 +252,10 @@ private def unitTests : IO Unit := do
   let scope := unit.scope
   let typed ← must (Semantic.analyzeIndex ops)
   let functions ← must (typed.names.lookup (typed.names.point scope) (.operatorSymbol "and"))
-  ensure (functions.length == 9) "missing scalar, vector, mixed or reduction AND overloads"
+  ensure (functions.length == 11) "missing scalar, vector, mixed or reduction AND overloads"
+  let bitAnd ← must (typed.names.selectOverload functions [Semantic.Builtin.bitVector]
+    (some Semantic.Builtin.bit))
+  ensure (typed.names.declarations[bitAnd.index]!.predefined) "BIT_VECTOR reduction must be predefined"
   let logicAnd ← must (typed.names.selectOverload functions [Standard.logic, Standard.logic] (some Standard.logic))
   ensure ((ops.names.declarations[logicAnd.index]!).kind == .function_) "logic overload has wrong declaration category"
   let _ ← lookup ops scope "true"

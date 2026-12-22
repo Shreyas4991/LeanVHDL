@@ -285,10 +285,14 @@ private def addImplicitOperators (scope : ScopeId) (owner : DeclId) (tree : CST.
       let (_, standard) ← index.standardDeclarations
       pure ((← index.names.getDeclaration standard).memberScope == some scope)
     else pure false
+  let standardBoolean ← if ownerDecl.name.key == "id:boolean" then do
+      let (_, standard) ← index.standardDeclarations
+      pure ((← index.names.getDeclaration standard).memberScope == some scope)
+    else pure false
   let conversions := if standardBit && ownerDecl.name.key == "id:bit_vector" then
       ["to_string", "to_hstring", "to_ostring", "to_bstring", "to_binary_string",
        "to_hex_string", "to_octal_string"]
-    else if logic || (numericArray && !fixed && !floating) || standardBit then ["to_string"]
+    else if standardBoolean || logic || (numericArray && !fixed && !floating) || standardBit then ["to_string"]
     else []
   for operator in conversions do
     let id ← declare scope (.identifier (.basic operator)) .function_ ownerDecl.origin
@@ -317,6 +321,19 @@ private def addImplicitOperators (scope : ScopeId) (owner : DeclId) (tree : CST.
       scalarLogic := (← env.getDeclaration standard).memberScope == some scope
       if scalarLogic && decl.name.key == "id:bit" then
         specs := specs ++ [("??", 1, .condition)]
+  if logic || standardBit then
+    for operator in ["minimum", "maximum"] do
+      let id ← declare scope (.identifier (.basic operator)) .function_ ownerDecl.origin
+      modify fun state => {state with index := {state.index with
+        implicitOperators := state.index.implicitOperators.push {
+          declaration := id, owner, operator, arity := 2, layout := .same}}}
+    if enumeration then
+      specs := specs ++ ["?=", "?/=", "?<", "?<=", "?>", "?>="].map (·, 2, .matching)
+  if array && !numericArray then
+    specs := specs ++ ["?=", "?/="].map (·, 2, .matching)
+    if !logic then
+      specs := specs ++ ["sll", "srl", "sla", "sra", "rol", "ror"].map (·, 2, .shift) ++
+        ["and", "or", "nand", "nor", "xor", "xnor"].map (·, 1, .reduction)
   if numeric then
     specs := specs ++ ["+", "-", "*", "/", "mod", "rem"].map (fun op => (op, 2, .same)) ++
       ["+", "-", "abs"].map (fun op => (op, 1, .same)) ++ [("**", 2, .exponent)]

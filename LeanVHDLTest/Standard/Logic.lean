@@ -166,6 +166,39 @@ vhdl vectors where
   end architecture;
 end vhdl
 
+/-- Matching equality applies wildcards before reducing the vector.
+Ordering a dash and comparing unequal widths exercise assertion recovery. -/
+vhdl matchingRelations where
+  library ieee; use ieee.std_logic_1164.all;
+
+  entity bench is
+  end entity;
+
+  architecture sim of bench is
+    constant a : bit_vector := bit_vector'("10") & '0';
+    constant b : bit_vector := a rol -1;
+  begin
+    process
+      variable v : std_ulogic_vector(3 downto 0) := "U-XH";
+      variable w : std_ulogic_vector(0 to 3) := "1U10";
+      variable x : std_ulogic := '-';
+      variable one : std_ulogic := '1';
+    begin
+      assert a'left = 0 and a'right = 2 and b = "010";
+      assert (v ?= w) = '0' and (v ?/= w) = '1';
+      w := "-U11";
+      assert (v ?= w) = 'X';
+      assert (x ?= one) = '1' and (one ?= 'H') = '1';
+      assert (x ?< one) = 'X';
+      assert (v ?= w(0 to 1)) = '0';
+      assert to_string(true) = "true" and to_string(false) = "false";
+      assert maximum(v, w) = w and minimum(w, v) = v;
+      report "completed";
+      wait;
+    end process;
+  end architecture;
+end vhdl
+
 /-- Binary input preserves drive strength. Only a group of Zs prints as Z.
 The final malformed scalar consumes the offending character and sets GOOD false. -/
 vhdl streams where
@@ -285,6 +318,12 @@ private def packageBindings : IO Unit := do
 def run : IO Unit := do
   packageBindings
   checkPairs
+  let comparison ← IO.ofExcept (LeanVHDL.trace matchingRelations)
+  ensure (comparison.messages.map (·.text) == #[
+    "STD_LOGIC_1164: '-' operand for matching ordering operator",
+    "parameters of '?=' array operator are not of the same length", "completed"] &&
+    (comparison.messages.take 2).all (fun m => m.kind == .assertion && m.severity == .error))
+    s!"matching relation results {repr comparison.messages}"
   let result ← IO.ofExcept (LeanVHDL.trace vectors)
   let got := result.messages.map (·.text)
   ensure (!result.hasErrors && got == #["1010", "011X", "011Z", "011X", "XXXX", "0010",

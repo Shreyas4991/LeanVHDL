@@ -190,10 +190,15 @@ structure SourceRef where
   position : Nat
   deriving Repr, BEq, Inhabited
 
+/-- The hierarchy records both elaborated regions and inert unbound statements. -/
 inductive InstanceKind where
+  /-- The selected entity declaration and architecture body. -/
   | entity (entity architecture : DeclId)
+  /-- An elaborated component interface enclosing one bound design entity. -/
   | component (declaration : DeclId)
-  | block_ | generate | process_ | unbound (component : DeclId)
+  | block_ | generate | process_
+  /-- Source marker only. No interface objects, processes or child instances exist. -/
+  | unbound (component : DeclId)
   deriving Repr, BEq, Inhabited
 
 structure Instance where

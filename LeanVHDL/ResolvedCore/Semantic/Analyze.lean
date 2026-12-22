@@ -1114,6 +1114,17 @@ private partial def resolveImplicit (implicitOp : Units.ImplicitOperator) : Anal
       pure_ := false }
     bindProfile implicitOp.declaration signature
     return .callable signature
+  | .shift | .reduction =>
+    if let some element := arrayElement then
+      enabled := [Builtin.bit, Builtin.boolean].contains (← subtype element).base
+      if implicitOp.layout == .shift then args := [owner, integer]
+      else result ← baseOf (← subtype element).base
+    else enabled := false
+  | .matching =>
+    if let some element := arrayElement then
+      enabled := [Builtin.bit, Builtin.logic].contains (← subtype element).base
+      result ← baseOf (← subtype element).base
+    else enabled := [Builtin.bit, Builtin.logic].contains type
   | .condition => result := boolean
   | .comparison =>
     result := boolean

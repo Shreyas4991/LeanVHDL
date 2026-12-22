@@ -57,8 +57,7 @@ private def knownGap (label : String) (out : IO.Process.Output) : Bool :=
   | "inertial input name" | "inertial input constant" =>
     out.exitCode == 1 && out.stderr.contains "unexpected token 'inertial' in a primary"
   | "configuration generate index outside" | "configuration empty block index outside"
-  | "concurrent null waveform rejected" | "two undriven output ports"
-  | "two unbound output ports" => out.exitCode == 0
+  | "concurrent null waveform rejected" | "two undriven output ports" => out.exitCode == 0
   | "direct entity forward architecture" =>
     out.exitCode == 1 && out.stderr.contains "Undefined symbols" &&
       out.stderr.contains "ARCH__a__DECL_ELAB"

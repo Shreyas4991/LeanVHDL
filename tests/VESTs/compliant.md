@@ -40,7 +40,7 @@ A witness is the expected success report. Matching reports establish that both t
 | tc40.vhd | witness | witness | — | — |
 | tc41.vhd | witness | witness | — | — |
 | tc43.vhd | witness | witness | — | — |
-| tc45.vhd | witness | tool-error | — | After reporting ambiguity, eval_scalar_compare encounters an array type and crashes. |
+| tc45.vhd | witness | crash | — | After reporting ambiguity, eval_scalar_compare encounters an array type and crashes. |
 | tc52.vhd | witness | witness | — | — |
 | tc53.vhd | witness | witness | — | — |
 | tc54.vhd | witness | witness | — | — |
@@ -119,7 +119,7 @@ A witness is the expected success report. Matching reports establish that both t
 | tc209.vhd | witness | witness | — | — |
 | tc211.vhd | witness | witness | — | — |
 | tc213.vhd | witness | witness | — | — |
-| tc217.vhd | no-marker | no-marker | — | — |
+| tc217.vhd | no-marker | no-marker | The success condition expects CHARACTER'RIGHT at 127 and the error check expects 255. | — |
 | tc218.vhd | witness | witness | — | — |
 | tc219.vhd | witness | witness | — | — |
 | tc220.vhd | witness | witness | — | — |
@@ -367,12 +367,12 @@ A witness is the expected success report. Matching reports establish that both t
 | tc805.vhd | witness | witness | — | — |
 | tc817.vhd | witness | witness | — | — |
 | tc820.vhd | witness | witness | — | — |
-| tc837.vhd | simulation-unsupported | no-marker | unbound component in simulation | — |
-| tc840.vhd | simulation-unsupported | witness | unbound component in simulation | — |
-| tc842.vhd | simulation-unsupported | witness | unbound component in simulation | — |
-| tc843.vhd | simulation-unsupported | witness | unbound component in simulation | — |
-| tc844.vhd | simulation-unsupported | witness | unbound component in simulation | — |
-| tc846.vhd | simulation-unsupported | witness | unbound component in simulation | — |
+| tc837.vhd | no-marker | no-marker | — | — |
+| tc840.vhd | witness | witness | — | — |
+| tc842.vhd | witness | witness | — | — |
+| tc843.vhd | witness | witness | — | — |
+| tc844.vhd | witness | witness | — | — |
+| tc846.vhd | witness | witness | — | — |
 | tc849.vhd | witness | witness | — | — |
 | tc850.vhd | witness | witness | — | — |
 | tc852.vhd | analysis-unsupported | witness | attribute 'range' is not implemented | — |
@@ -396,9 +396,9 @@ A witness is the expected success report. Matching reports establish that both t
 | tc871.vhd | witness | witness | — | — |
 | tc872.vhd | witness | witness | — | — |
 | tc873.vhd | witness | witness | — | — |
-| tc874.vhd | simulation-unsupported | witness | unbound component in simulation | — |
+| tc874.vhd | witness | witness | — | — |
 | tc876.vhd | witness | witness | — | — |
-| tc877.vhd | simulation-unsupported | witness | unbound component in simulation | — |
+| tc877.vhd | witness | witness | — | — |
 | tc878.vhd | witness | witness | — | — |
 | tc879.vhd | witness | witness | — | — |
 | tc880.vhd | witness | witness | — | — |
@@ -406,7 +406,7 @@ A witness is the expected success report. Matching reports establish that both t
 | tc883.vhd | witness | witness | — | — |
 | tc884.vhd | witness | witness | — | — |
 | tc885.vhd | witness | witness | — | — |
-| tc886.vhd | simulation-unsupported | no-marker | unbound component in simulation | — |
+| tc886.vhd | no-marker | no-marker | — | — |
 | tc887.vhd | witness | witness | — | — |
 | tc888.vhd | witness | witness | — | — |
 | tc889.vhd | witness | witness | — | — |
@@ -429,10 +429,10 @@ A witness is the expected success report. Matching reports establish that both t
 | tc916.vhd | witness | witness | — | — |
 | tc917.vhd | witness | witness | — | — |
 | tc918.vhd | witness | witness | — | — |
-| tc919.vhd | simulation-unsupported | no-marker | unbound component in simulation | — |
-| tc920.vhd | simulation-unsupported | no-marker | unbound component in simulation | — |
-| tc921.vhd | simulation-unsupported | no-marker | unbound component in simulation | — |
-| tc922.vhd | simulation-unsupported | no-marker | unbound component in simulation | — |
+| tc919.vhd | no-marker | no-marker | — | — |
+| tc920.vhd | no-marker | no-marker | — | — |
+| tc921.vhd | no-marker | no-marker | — | — |
+| tc922.vhd | no-marker | no-marker | — | — |
 | tc923.vhd | analysis | witness | selected prefix is not unique | — |
 | tc924.vhd | witness | witness | — | — |
 | tc925.vhd | witness | witness | — | — |
@@ -441,7 +441,7 @@ A witness is the expected success report. Matching reports establish that both t
 | tc930.vhd | witness | witness | — | — |
 | tc931.vhd | witness | witness | — | — |
 | tc932.vhd | witness | witness | — | — |
-| tc933.vhd | simulation-unsupported | no-marker | unbound component in simulation | — |
+| tc933.vhd | no-marker | no-marker | — | — |
 | tc934.vhd | witness | witness | — | — |
 | tc935.vhd | witness | witness | — | — |
 | tc936.vhd | witness | witness | — | — |
@@ -804,7 +804,7 @@ A witness is the expected success report. Matching reports establish that both t
 | tc1735.vhd | witness | analysis | The success marker requests manual comparison of the assertion notes. | The parser reads BOOLEAN as a PSL keyword in a VHDL assertion. |
 | tc1736.vhd | witness | witness | — | — |
 | tc1739.vhd | witness | witness | — | — |
-| tc1744.vhd | simulation-unsupported | witness | guarded assignments are pending | — |
+| tc1744.vhd | witness | witness | — | — |
 | tc1745.vhd | witness | witness | — | — |
 | tc1747.vhd | simulation-unsupported | witness | block guards require implicit guard signal updates | — |
 | tc1748.vhd | simulation-unsupported | witness | block guards require implicit guard signal updates | — |
@@ -923,8 +923,8 @@ A witness is the expected success report. Matching reports establish that both t
 | tc2062.vhd | witness | witness | — | — |
 | tc2063.vhd | witness | witness | — | — |
 | tc2077.vhd | witness | witness | — | — |
-| tc2078.vhd | simulation-unsupported | witness | object bounds are unavailable | — |
-| tc2079.vhd | elaboration | witness | elaborated initial/generic value violates its subtype | — |
+| tc2078.vhd | witness | witness | — | — |
+| tc2079.vhd | witness | witness | — | — |
 | tc2080.vhd | witness | witness | — | — |
 | tc2081.vhd | witness | witness | — | — |
 | tc2082.vhd | witness | witness | — | — |
@@ -940,7 +940,7 @@ A witness is the expected success report. Matching reports establish that both t
 | tc2092.vhd | witness | witness | — | — |
 | tc2093.vhd | witness | witness | — | — |
 | tc2094.vhd | witness | witness | — | — |
-| tc2095.vhd | elaboration-unsupported | witness | c07s02b04x00p20n01i02095ent: unconstrained array port has no actual bounds | — |
+| tc2095.vhd | witness | witness | — | — |
 | tc2096.vhd | witness | witness | — | — |
 | tc2097.vhd | witness | witness | — | — |
 | tc2098.vhd | witness | witness | — | — |
@@ -969,7 +969,7 @@ A witness is the expected success report. Matching reports establish that both t
 | tc2121.vhd | witness | witness | — | — |
 | tc2122.vhd | witness | witness | — | — |
 | tc2123.vhd | witness | witness | — | — |
-| tc2124.vhd | simulation-unsupported | witness | object bounds are unavailable | — |
+| tc2124.vhd | witness | witness | — | — |
 | tc2125.vhd | witness | witness | — | — |
 | tc2126.vhd | witness | witness | — | — |
 | tc2127.vhd | witness | witness | — | — |
@@ -1245,7 +1245,7 @@ A witness is the expected success report. Matching reports establish that both t
 | tc2742.vhd | witness | witness | — | — |
 | tc2743.vhd | witness | witness | — | — |
 | tc2744.vhd | witness | witness | — | — |
-| tc2745.vhd | elaboration-unsupported | witness | c13s06b00x00p10n01i02745ent: unconstrained array port has no actual bounds | — |
+| tc2745.vhd | witness | witness | — | — |
 | tc2747.vhd | witness | witness | — | — |
 | tc2758.vhd | witness | witness | — | — |
 | tc2759.vhd | witness | witness | — | — |
@@ -1380,24 +1380,24 @@ A witness is the expected success report. Matching reports establish that both t
 | tc3110.vhd | analysis-unsupported | witness | attribute 'a' is not implemented | — |
 | tc3111.vhd | witness | witness | — | — |
 | tc3112.vhd | witness | witness | — | — |
-| tc3113.vhd | simulation-unsupported | witness | unbound component in simulation | — |
+| tc3113.vhd | witness | witness | — | — |
 | tc3114.vhd | witness | witness | — | — |
-| tc3115.vhd | simulation-unsupported | witness | unbound component in simulation | — |
+| tc3115.vhd | witness | witness | — | — |
 | tc3116.vhd | witness | witness | — | — |
-| tc3117.vhd | simulation-unsupported | witness | unbound component in simulation | — |
+| tc3117.vhd | witness | witness | — | — |
 | tc3118.vhd | witness | witness | — | — |
-| tc3119.vhd | simulation-unsupported | witness | unbound component in simulation | — |
+| tc3119.vhd | witness | witness | — | — |
 | tc3120.vhd | witness | witness | — | — |
-| tc3121.vhd | simulation-unsupported | witness | unbound component in simulation | — |
-| tc3122.vhd | simulation-unsupported | witness | unbound component in simulation | — |
+| tc3121.vhd | witness | witness | — | — |
+| tc3122.vhd | witness | witness | — | — |
 | tc3123.vhd | witness | witness | — | — |
-| tc3125.vhd | simulation-unsupported | no-marker | unbound component in simulation | — |
+| tc3125.vhd | no-marker | no-marker | — | — |
 | tc3126.vhd | witness | witness | — | — |
-| tc3127.vhd | simulation-unsupported | no-marker | unbound component in simulation | — |
+| tc3127.vhd | no-marker | no-marker | — | — |
 | tc3128.vhd | witness | witness | — | — |
-| tc3137.vhd | simulation-unsupported | witness | unbound component in simulation | — |
-| tc3138.vhd | simulation-unsupported | witness | unbound component in simulation | — |
-| tc3139.vhd | simulation-unsupported | witness | unbound component in simulation | — |
+| tc3137.vhd | witness | witness | — | — |
+| tc3138.vhd | witness | witness | — | — |
+| tc3139.vhd | witness | witness | — | — |
 | tc3140.vhd | witness | witness | — | — |
 | tc3141.vhd | witness | witness | — | — |
 | tc3142.vhd | witness | witness | — | — |
@@ -1405,7 +1405,7 @@ A witness is the expected success report. Matching reports establish that both t
 | tc3144.vhd | witness | witness | — | — |
 | tc3145.vhd | witness | witness | — | — |
 | tc3146.vhd | witness | witness | — | — |
-| tc3147.vhd | simulation-unsupported | no-marker | unbound component in simulation | — |
+| tc3147.vhd | no-marker | no-marker | — | — |
 | tc3148.vhd | witness | witness | — | — |
 | tc3149.vhd | witness | witness | — | — |
 | tc3150.vhd | witness | witness | — | — |
@@ -1415,9 +1415,9 @@ A witness is the expected success report. Matching reports establish that both t
 | tc3154.vhd | input | witness | expected a supported VHDL declaration; found 'disconnect' | — |
 | tc3155.vhd | input | witness | expected a supported VHDL declaration; found 'disconnect' | — |
 | tc3156.vhd | input | witness | expected a supported VHDL declaration; found 'disconnect' | — |
-| tc3157.vhd | simulation-unsupported | witness | guarded assignments are pending | — |
-| tc3158.vhd | simulation-unsupported | witness | guarded assignments are pending | — |
-| tc3159.vhd | simulation-unsupported | witness | guarded assignments are pending | — |
+| tc3157.vhd | simulation-unsupported | witness | guarded targets require disconnection transactions | — |
+| tc3158.vhd | simulation-unsupported | witness | guarded targets require disconnection transactions | — |
+| tc3159.vhd | simulation-unsupported | witness | guarded targets require disconnection transactions | — |
 | tc3160.vhd | witness | witness | — | — |
 | tc3162.vhd | analysis-unsupported | witness | expected a simple or package-selected name | — |
 | tc3163.vhd | witness | witness | — | — |
@@ -1442,3 +1442,5 @@ A witness is the expected success report. Matching reports establish that both t
 | tc3182.vhd | analysis-unsupported | witness | expected LeanVHDL.VHDLFrontEnd.CST.Kind.range | — |
 | tc3183.vhd | analysis-unsupported | witness | expected LeanVHDL.VHDLFrontEnd.CST.Kind.range | — |
 | tc3184.vhd | witness | witness | — | — |
+
+The manifest groups tests by their original VHDL-93 expectations. We reuse the designs to exercise language rules that still apply. Both tools run in VHDL-2008 mode. VHDL-2008 changed some rules in both directions. It permits reading an `out` port and requires a protected type for a shared variable. [Revision checks and clause references](../../VHDL2008StandardVsGHDL.md#historical-negatives-accepted-under-vhdl-2008) explain how we review changed outcomes.

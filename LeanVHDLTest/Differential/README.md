@@ -52,6 +52,12 @@ exceptional designs, the usual checks apply.
 `lake exe ghdl_tests timed --filter "gray code"` compares both Gray code
 outputs and the changing address with the VCD from the same quoted design.
 
+The [array fixtures](../Simulation/Arrays.lean) check the bounds passed to
+unconstrained formals after shifts and concatenation. Two statically null
+operands expose a [GHDL 6.0.0 LLVM crash](../../VHDL2008StandardVsGHDL.md#local-arrays).
+The driver requires successful semantic analysis for this case and a
+successful simulation for the dynamic control.
+
 ## Fixed-point comparisons
 
 Run `lake exe ghdl_tests fixed` to compare the

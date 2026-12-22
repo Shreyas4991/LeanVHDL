@@ -291,9 +291,13 @@ private def checkAlternativeLabels (source : Nat) (trees : List CST.Tree) : Buil
           if [.identifier,.extendedIdentifier].contains closing.kind then
             if !name.any (·.key == (Names.Designator.ofToken closing).key) then fail (View.origin source tree) .invalidBinding "generate body end label does not match its alternative label"
 
-def validateConcurrentWaveforms (library : Library) (guarded : Bool) : Nat → List Behavior.Statement → Result Unit
+/-- Check each waveform and identify targets that require disconnection when GUARD is false.
+Conditional and selected assignments share one destination across their alternatives. -/
+private def checkTargets (library : Library) (guarded : Bool) :
+    Nat → List Behavior.Statement → Result Bool
   | 0, _ => errorAt {} .invalidBinding "concurrent assignment exceeds statement-depth resource bound"
   | fuel+1, statements => do
+    let mut disconnect := false
     for statement in statements do
       match statement.node with
       | .assignSignal target _ waveform =>
@@ -302,13 +306,24 @@ def validateConcurrentWaveforms (library : Library) (guarded : Bool) : Nat → L
             site.declaration == id && (View.hasToken "bus" site.tree || View.hasToken "register" site.tree)
         if guards.contains true && guards.contains false then
           errorAt target.origin .typeMismatch "aggregate target mixes guarded and unguarded signals"
-        if guards.contains true && !guarded then
-          errorAt statement.origin .invalidBinding "assignment to a guarded target requires guarded"
+        if guards.contains true then
+          unless guarded do
+            errorAt statement.origin .invalidBinding "assignment to a guarded target requires guarded"
+          disconnect := true
         if let .transactions elements := waveform then
           if elements.any (·.value.isNone) then errorAt statement.origin .invalidBinding "a concurrent waveform cannot contain a null transaction"
-      | .branch _ yes no => validateConcurrentWaveforms library guarded fuel (yes ++ no)
-      | .case_ _ alternatives => validateConcurrentWaveforms library guarded fuel (alternatives.flatMap (·.statements))
+      | .branch _ yes no =>
+        if ← checkTargets library guarded fuel (yes ++ no) then disconnect := true
+      | .case_ _ alternatives =>
+        if ← checkTargets library guarded fuel (alternatives.flatMap (·.statements)) then
+          disconnect := true
       | _ => pure ()
+    return disconnect
+
+/-- Recheck the assignment rules on a stored concurrent template. -/
+def validateConcurrentWaveforms (library : Library) (guarded : Bool) (fuel : Nat)
+    (statements : List Behavior.Statement) : Result Unit :=
+  discard (checkTargets library guarded fuel statements)
 
 private def analyzeStatement (point : Names.Point) (source : Nat) (raw : CST.Tree) : Build Statement := do
   let origin := View.origin source raw
@@ -401,8 +416,18 @@ private def analyzeStatement (point : Names.Point) (source : Nat) (raw : CST.Tre
       let (statement,library) ← Behavior.analyzeConcurrentStatement (← get) point source tree
       set library
       Behavior.validateConcurrentStatement library point.scope statement
-      validateConcurrentWaveforms library guarded 1024 [statement]
-      pure (.equivalent statement (View.hasToken "postponed" tree) guard)
+      let disconnect ← checkTargets library guarded 1024 [statement]
+      let postponed := View.hasToken "postponed" tree
+      -- §11.6. For ordinary targets a false GUARD schedules nothing. Wrapping
+      -- the entire transform also guards evaluation of selectors and delays.
+      if let some id := guard.filter (fun _ => !disconnect) then
+        let obj ← object id
+        let condition : Expr := {
+          origin, type := Builtin.boolean, subtype := some obj.subtype, term := .reference id }
+        let gated : Behavior.Statement := {origin, node := .branch condition [statement] []}
+        pure (.equivalent gated postponed none)
+      else
+        pure (.equivalent statement postponed guard)
   | _ => fail origin .unsupported s!"unsupported concurrent statement {repr tree.kind?}"
   return {label, origin, node}
 

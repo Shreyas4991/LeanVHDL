@@ -219,6 +219,7 @@ private def measure (top label source : String) (count : Nat) : IO Unit :=
     let record := fun (status detail : String) => do
       Results.record "exploratory" label status completed detail
       IO.println s!"{label} {status}. {detail}"
+      (← IO.getStdout).flush
     let file ← IO.ofExcept (SourceFile.ofText "fixture.vhdl" source)
     match LeanVHDL.trace file.tree (limits := {maxStatements := 5000000}) with
     | .error message =>
@@ -248,12 +249,17 @@ private def measure (top label source : String) (count : Nat) : IO Unit :=
 /-- Run every bench still outside the strict comparison sets. The extra
 FIXED3 probe omits the file process and restricts dispatch to its first
 23 cases. Keep the measurement of the entire design alongside it. -/
-def exploratory (root : FilePath) : IO Unit := do
-  let shift ← singleDesign (← IO.FS.readFile (root / "test_shift.vhdl")) "test_shift"
-  measure "test_shift" "test_shift" shift 1
-  for (top, count) in [("test_reduce", 2), ("test_reduce_pack", 6), ("test_breduce_pack", 6),
+def exploratory (root : FilePath) (only : Option String := none) : IO Unit := do
+  let benches := [("test_reduce", 2), ("test_reduce_pack", 6), ("test_breduce_pack", 6),
       ("test_logical", 15), ("test_new1164", 10), ("test_bstring", 10), ("test_string", 9),
-      ("test_bminmax", 10), ("test_minmax", 46), ("test_fixed", 167), ("test_fixed3", 68)] do
+      ("test_bminmax", 10), ("test_minmax", 46), ("test_fixed", 167), ("test_fixed3", 68)]
+  if only.all (· == "test_shift") then
+    let shift ← singleDesign (← IO.FS.readFile (root / "test_shift.vhdl")) "test_shift"
+    measure "test_shift" "test_shift" shift 1
+  else if !benches.any (fun entry => some entry.1 == only) then
+    throw (IO.userError s!"unknown IEEE coverage bench {only.getD ""}")
+  for (top, count) in benches do
+    if only.any (· != top) then continue
     let bench ← IO.FS.readFile (root / s!"{top}.vhdl")
     let (source, _) ← workerDesign bench top count none
     measure top top source count

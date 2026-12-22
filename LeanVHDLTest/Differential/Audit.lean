@@ -239,13 +239,23 @@ private def booleanPrefix (version : String) : IO Unit := do
     IO.println "Checked booleanPrefix. One assertion note."
 
 /-- Use ordinary simulation for array errors so an analyzer warning cannot
-satisfy a runtime test. Only the exact null-matrix observation on GHDL
-6.0.0 is accepted alongside the standard result. -/
+satisfy a runtime test. Check the two GHDL 6.0.0 exceptions by fixture
+and exact observation. A repaired compiler must execute the original checks. -/
 private def arrays (version : String) : IO Unit := do
   for test in ArrayTests.cases do
     withDesign test.label test.source fun dir => do
       ArrayTests.check test
-      discard <| checkedGhdl dir #["-a", "--std=08", "fixture.vhdl"]
+      let analysis ← ghdl dir #["-a", "--std=08", "fixture.vhdl"]
+      if analysis.exitCode != 0 then
+        let log := analysis.stdout ++ analysis.stderr
+        unless test.label == "null-concatenation" && version.startsWith "GHDL 6.0.0 " &&
+            analysis.exitCode == 1 && log.contains "GHDL Bug occurred" && log.contains "ghdl1-llvm" &&
+            log.contains "raised ADA.ASSERTIONS.ASSERTION_ERROR : trans-chap7.adb:2060" do
+          throw (IO.userError (describe analysis))
+        discard <| checkedGhdl dir #["-s", "--std=08", "fixture.vhdl"]
+        Results.record "Arrays" test.label "Completed" "Compiler crash"
+        IO.println "Known difference in null-concatenation. GHDL fails translating two static null arrays."
+        return
       let result ← ghdl dir #["--elab-run", "--std=08", "bench", "--assert-level=error"]
       let log := result.stdout ++ result.stderr
       if test.failure.isSome then
@@ -358,6 +368,14 @@ private def composites (version suite : String) (cases : List Composite.Case) : 
         return
       unless analysis.exitCode == 0 do throw (IO.userError (describe analysis))
       let result ← ghdl dir #["--elab-run", "--std=08", "bench", "--assert-level=error"]
+      -- §14.5.4 gives an unbound instance no effect. GHDL 6.0.0 initializes
+      -- the caller's bit from the formal port even when no design is bound.
+      if version.startsWith "GHDL 6.0.0 " && suite == "Subprograms" &&
+          ["explicitOpen", "missingBinding"].contains test.label && result.exitCode == 1 &&
+          result.stdout.contains "@1ns:(assertion failure): unbound output changed q to zero" &&
+          !(result.stdout ++ result.stderr).contains "GHDL Bug occurred" then
+        record "Signal changed to zero"
+        return
       if let .drivers _ diagnostic := test.expected then
         let log := result.stdout ++ result.stderr
         unless result.exitCode == 1 && log.contains diagnostic && !log.contains "GHDL Bug occurred" do

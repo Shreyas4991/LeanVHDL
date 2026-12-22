@@ -79,6 +79,12 @@ private def operation (library : Library) (op : String) (domain result : TypeId)
         recordMessage values.now (if outcome.kind == .reportError then .report else .assertion)
           (if outcome.kind == .warning then .warning else .error) message origin
       return outcome.value
+  if isMatchingRelation op then
+    let some (value, issue) := IEEE.matching op result operands
+      | errorAt origin .invalidLiteral "invalid matching operands"
+    if let some message := issue then
+      recordMessage values.now .assertion .error message origin
+    return value
   let some value := evalOperation library op domain result operands
     | errorAt origin .invalidLiteral s!"cannot evaluate operation '{op}'"
   return value
@@ -462,7 +468,30 @@ private def operationReader (compile : CompileOperand) (ctx : Context) (e : Expr
     | .aggregate items => return ← aggregate compile ctx e items
     | .call (.declaration id) arguments =>
       if let .callable signature ← Behavior.binding library id then
-        if let some op := signature.primitive.filter (· != "&") then
+        if signature.primitive == some "&" then
+          let .array [index] _ := library.types[e.type.index]!.shape
+            | errorAt e.origin .invalidCore "invalid concatenation result"
+          let some range := (← liftM (Concurrent.specialize design ctx.owner index)).scalarRange
+            | errorAt e.origin .invalidCore "missing concatenation index range"
+          let [left, right] ← arguments.mapM (compile ctx)
+            | errorAt e.origin .invalidCore "concatenation requires two operands"
+          return fun snapshot locals => do
+            let a ← left snapshot locals
+            let b ← right snapshot locals
+            let some (.array xs) := concatenate e.type arguments [a.value, b.value]
+              | errorAt e.origin .invalidCore "invalid concatenation operands"
+            let bounds ← liftM (Concurrent.concatenationBounds range xs.length b.indices e.origin)
+            return {value := .array xs, indices := [bounds]}
+        if let some op := signature.primitive then
+          if isPredefinedShift op && library.names.declarations[id.index]!.predefined then
+            let [left, right] ← arguments.mapM (compile ctx)
+              | errorAt e.origin .invalidCore "shift requires two operands"
+            return fun snapshot locals => do
+              let x ← left snapshot locals
+              let distance ← right snapshot locals
+              let some value := evalOperation library op e.type e.type [x.value, distance.value]
+                | errorAt e.origin .invalidLiteral "invalid shift operands"
+              return {x with value}
           if MathReal.owns library id then
             let first :: _ := arguments | errorAt e.origin .invalidCore "missing real operand"
             let reads ← arguments.mapM (compile ctx)
@@ -603,7 +632,8 @@ private def compileProcess (kernel : Kernel) (pid : ProcessId) : Compile Process
     let (nested, locals) ← processLocals ctx
     compileBody nested locals body.origin body.statements
   | .equivalent stmt guard =>
-    if guard.isSome then errorAt stmt.origin .unsupported "guarded assignments are pending"
+    if guard.isSome then
+      errorAt stmt.origin .unsupported "guarded targets require disconnection transactions"
     compileBody ctx [] stmt.origin [stmt]
   | .association _ target actual =>
     let .explicit signals := process.sensitivity

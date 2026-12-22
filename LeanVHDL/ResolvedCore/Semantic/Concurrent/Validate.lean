@@ -318,7 +318,9 @@ private def hierarchyCoverage (design : Design) : Result Unit := do
       for id in inst.children do
         let some child := design.instances[id.index]? | errorAt {} .invalidCore "component child is missing"
         let .entity _ _ := child.kind | errorAt {} .invalidCore "component child is not a design entity"
-    | .unbound _ => require inst.children.isEmpty "unbound component has a design entity"
+    | .unbound _ =>
+      require (inst.scopes.isEmpty && inst.objects.isEmpty && inst.children.isEmpty &&
+        !design.processes.any (·.owner == owner)) "unbound component has elaborated state"
     | .process_ => require ((design.processes.toList.filter (·.owner == owner)).length == 1) "process instance has missing/extra process code"
     | _ => pure ()
 

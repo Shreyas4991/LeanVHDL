@@ -94,6 +94,37 @@ private def mark (label other : String) (expected : Outcome) : Case :=
 
 /-- The optional comparison suite uses exactly these sources. -/
 def cases : List Case := [
+  design "guarded-transport"
+    "signal guard : boolean := false;
+    signal d : bit := '1';
+    signal q : bit := '0';"
+    "guard <= true after 1 ns, false after 2 ns, true after 6 ns;
+    d <= '0' after 3 ns;
+    q <= guarded transport d after 3 ns;"
+    "wait for 3500 ps;
+    assert q = '0' severity failure;
+    wait for 1 ns;
+    assert q = '1' severity failure;
+    wait for 3 ns;
+    assert q = '1' severity failure;
+    wait for 2 ns;
+    assert q = '0' severity failure;",
+  design "guarded-selection"
+    "signal guard : boolean := false;
+    signal choose : bit := '0';
+    signal a, b : bit := '0';"
+    "guard <= true after 2 ns, false after 4 ns;
+    choose <= '1' after 3 ns, '0' after 5 ns;
+    a <= guarded '1' when choose = '0' else '0';
+    with choose select b <= guarded '1' when '0', '0' when '1';"
+    "wait for 1 ns;
+    assert a = '0' and b = '0' severity failure;
+    wait for 1500 ps;
+    assert a = '1' and b = '1' severity failure;
+    wait for 1 ns;
+    assert a = '0' and b = '0' severity failure;
+    wait for 2 ns;
+    assert a = '0' and b = '0' severity failure;",
   design "alias-driver"
     "signal a : bit_vector(3 downto 0);
     alias v : bit_vector(5 to 8) is a;"

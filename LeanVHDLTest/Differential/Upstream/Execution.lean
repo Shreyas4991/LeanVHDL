@@ -59,6 +59,13 @@ private def native (dir path : FilePath) (top marker severity : String) : IO Obs
   if witnesses.isEmpty then return ⟨"no-marker", diagnostics.back?.getD ""⟩
   return ⟨"witness", String.intercalate " / " witnesses.toList⟩
 
+/-- Preserve the cause of an internal failure before truncating the TSV
+diagnostic. Earlier semantic errors may occupy the entire excerpt. -/
+private def compilerCrash (stage log : String) : Observation :=
+  let lines := log.splitOn "\n"
+  let cause := lines.find? (fun line => line.contains "cannot handle" || line.startsWith "raised ")
+  ⟨"crash", stage ++ " " ++ cause.getD "GHDL Bug occurred"⟩
+
 /-- GHDL's LLVM backend may issue linker messages on stderr even on success. -/
 private def reference (dir path : FilePath) (top marker severity : String)
     (analyzeOnly : Bool) : IO Observation := do
@@ -66,13 +73,15 @@ private def reference (dir path : FilePath) (top marker severity : String)
     "-Werror=runtime-error", path.toString]
   let log := analysis.stdout ++ analysis.stderr
   if analysis.exitCode != 0 then
-    if analysis.exitCode != 1 || log.contains "GHDL Bug occurred" then return ⟨"tool-error", log⟩
+    if log.contains "GHDL Bug occurred" then return compilerCrash "analysis" log
+    if analysis.exitCode != 1 then return ⟨"tool-error", log⟩
     return ⟨"analysis", (log.splitOn "\n").headD ""⟩
   if analyzeOnly then return ⟨"accepted", ""⟩
   let result ← ghdl dir #["--elab-run", "--std=08", top, "--assert-level=" ++ severity]
   let output := result.stdout ++ result.stderr
   if result.exitCode != 0 then
-    if result.exitCode != 1 || output.contains "GHDL Bug occurred" then return ⟨"tool-error", output⟩
+    if output.contains "GHDL Bug occurred" then return compilerCrash "elaboration/run" output
+    if result.exitCode != 1 then return ⟨"tool-error", output⟩
     let lines := output.splitOn "\n"
     if let some line := lines.find? (fun l => l.contains "(assertion " || l.contains "(report ") then
       return ⟨"assertion", line⟩

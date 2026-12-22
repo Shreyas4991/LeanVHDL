@@ -70,6 +70,12 @@ structure IndexedUnit where
 inductive ImplicitLayout where
   | same | comparison | exponent | integerLeft | integerRight | realLeft | realRight
   | ratio | elementLeft | elementRight | elementPair
+  /-- The left operand is the array and the right operand is an INTEGER distance. -/
+  | shift
+  /-- One array operand, returning a single element. -/
+  | reduction
+  /-- Matching relations return BIT or STD_ULOGIC, including for array equality. -/
+  | matching
   /-- The condition conversion from STANDARD.BIT to BOOLEAN. -/
   | condition
   /-- The impure ENDFILE function declared implicitly for a file type. -/

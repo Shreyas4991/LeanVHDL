@@ -15,16 +15,16 @@ The adapter replaces VUnit dispatch. Each row describes a full bench or a labele
 
 | Test | LeanVHDL | GHDL | Notes | GHDL bug |
 | --- | --- | --- | --- | --- |
-| test_shift | Blocked | Completed 1 | test_shift:26:16: no compatible subprogram overload — assert to_bitvector(suv sll shamt) = bv sll shamt | — |
+| test_shift | Completed 1 | Completed 1 | All 2 messages matched. | — |
 | test_reduce | Completed 2 | Completed 2 | All 3 messages matched. | — |
 | test_reduce_pack | Completed 6 | Completed 6 | All 7 messages matched. | — |
-| test_breduce_pack | Blocked | Completed 6 | test_breduce_pack:43:13: no compatible subprogram overload — if (or (slv16) /= '0') then | — |
-| test_logical | Blocked | Completed 15 | test_logical:65:17: no compatible subprogram overload — s2 := s ?= s1; | — |
-| test_new1164 | Blocked | Completed 10 | test_new1164:668:16: no compatible subprogram overload — report "??(" &amp; to_string(b1) &amp; ") = " &amp; to_string(bo1) severity failure; | — |
+| test_breduce_pack | Completed 6 | Completed 6 | All 7 messages matched. | — |
+| test_logical | Completed 15 | Completed 15 | All 20 messages matched. | — |
+| test_new1164 | Completed 10 | Completed 10 | All 11 messages matched. | — |
 | test_bstring | Completed 10 | Completed 10 | All 16 messages matched. | — |
 | test_string | Completed 9 | Completed 9 | All 14 messages matched. | — |
 | test_bminmax | Completed 10 | Completed 10 | All 11 messages matched. | — |
 | test_minmax | Completed 46 | Completed 46 | All 59 messages matched. | — |
-| test_fixed | Blocked | Completed 167 | test_fixed:4001:29: numeric operand requires bounds — usc := resize (arg =&gt; usc &amp; "000", | — |
+| test_fixed | Completed 167 | Completed 167 | All 332 messages matched. | — |
 | test_fixed3 | Blocked | Completed 68 | test_fixed3:3386:7: unknown source declaration — file_open (status&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;=&gt; file_status, | — |
 | test_fixed3 (groups 1–23 without fileio) | Completed 23 | Completed 23 | All 32 messages matched. | — |

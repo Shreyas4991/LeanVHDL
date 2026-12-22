@@ -1033,6 +1033,26 @@ checks the 39 source files against the three support packages and the
 primary comparison for each bench. The additional `test_fixed3` probe
 excludes the file process. Its result cannot replace the full run.
 
+To investigate a single coverage result, run
+`lake exe ghdl_tests upstream exploratory "$ieee_src/testbench" --filter test_fixed`
+with `ieee_src` set to the pinned IEEE source directory. Use the exact
+file stem. A filtered run prints its result and leaves the full JSON
+snapshot unchanged.
+
+The [GHDL crash report](tests/GHDL/Crashes.md) collects rows marked
+`crash` in upstream inventories and `Compiler crash` in the local driver.
+It counts observations, so several inputs can point to the same defect.
+The generator uses the recorded result for the current run. An annotation
+alone cannot add a row. A repaired compiler removes the row on the next
+successful refresh. Earlier reports remain in Git.
+
+The execution driver extracts the internal failure before shortening the
+diagnostic. This matters when analysis reports legal or ambiguous syntax
+before crashing. The importer requires a reviewed failure for each crash.
+A timeout or missing executable still stops publication. See
+[the VHDL-2008 ledger](VHDL2008StandardVsGHDL.md#local-arrays) for the
+separate semantic and simulation controls for null concatenation.
+
 Keep reviewed explanations in [annotations.json](tests/annotations.json)
 and the reasoning in [the comparison ledger](VHDL2008StandardVsGHDL.md).
 Use `comments` for context that applies even when both tools agree.
@@ -1229,7 +1249,7 @@ lake exe ghdl_tests
 | [`lake exe ghdl_tests netlist`](LeanVHDLTest/Differential/Netlist.lean) | Settled output vectors from the CLI and a GHDL testbench |
 | [`lake exe ghdl_tests timed`](LeanVHDLTest/Differential/Timed.lean) | Settled initial values and physical transitions on every displayed channel in 19 testbenches |
 
-The `audit` command runs 20 [array simulations](LeanVHDLTest/Simulation/Arrays.lean),
+The `audit` command runs 22 [array simulations](LeanVHDLTest/Simulation/Arrays.lean),
 24 [record cases](LeanVHDLTest/Simulation/Records.lean), 34 [aggregate cases](LeanVHDLTest/Simulation/Aggregates.lean),
 18 [signal cases](LeanVHDLTest/Simulation/Signals.lean),
 28 [generic and subprogram cases](LeanVHDLTest/Simulation/Generics.lean) plus

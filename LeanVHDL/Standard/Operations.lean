@@ -148,9 +148,42 @@ private def arrayOrder : List Value → List Value → Option Ordering
       | .number i, .number j => some (if i < j then .lt else .gt)
       | _, _ => none
 
+/-- The selected parameter types distinguish array elements from arrays.
+An element may itself be an array, so inspecting its value alone is insufficient. -/
+def concatenate (result : TypeId) (args : List Expr) (values : List Value) : Option Value := do
+  let [a,b] := args | none
+  let [x,y] := values | none
+  let elements := fun (e : Expr) (v : Value) => do
+    if e.type != result then return [v]
+    let .array xs := v | none
+    return xs
+  return .array ((← elements a x) ++ (← elements b y))
+
+/-- The six predefined shifts and rotations share a vector and INTEGER profile. -/
+def isPredefinedShift (op : String) : Bool :=
+  ["sll", "srl", "sla", "sra", "rol", "ror"].contains op
+
+/-- Matching operators have a scalar logic result, unlike ordinary comparisons. -/
+def isMatchingRelation (op : String) : Bool :=
+  ["?=", "?/=", "?<", "?<=", "?>", "?>="].contains op
+
+/-- BIT and BOOLEAN reductions complement the final result once for
+NAND, NOR and XNOR. Null arrays return the corresponding identity. -/
+private def reduction (op : String) (xs : List Value) : Value :=
+  let one := boolValue true
+  let state := match op with
+    | "and" | "nand" => xs.all (· == one)
+    | "or" | "nor" => xs.any (· == one)
+    | _ => xs.foldl (fun b x => b != (x == one)) false
+  boolValue (state != ["nand", "nor", "xnor"].contains op)
+
 /-- Pure predefined operations; history-dependent operations intentionally have no static value. -/
 def evalOperation (library : Library) (operator : String) (domain result : TypeId)
     (values : List Value) : Option Value := do
+  if domain == Builtin.boolean && operator == "to_string" then
+    let [.enumeration n] := values | none
+    let text := if n == 0 then "false" else "true"
+    return .array (text.toList.map fun c => .enumeration c.toNat)
   if [Builtin.bit, Builtin.bitVector].contains domain && result == Builtin.string then
     let name := match operator with
       | "to_hex_string" => "to_hstring"
@@ -162,6 +195,20 @@ def evalOperation (library : Library) (operator : String) (domain result : TypeI
     let outcome ← (Numeric.evaluate operator domain result values).toOption
     guard (outcome.kind == .warning)
     return outcome.value
+  if isMatchingRelation operator then
+    let (value, issue) ← IEEE.matching operator result values
+    guard issue.isNone
+    return value
+  if operator == "minimum" || operator == "maximum" then
+    let [a,b] := values | none
+    let order ← match a,b with
+      | .array xs, .array ys => arrayOrder xs ys
+      | _, _ => arrayOrder [a] [b]
+    return if order == (if operator == "maximum" then .lt else .gt) then b else a
+  if isPredefinedShift operator && domain != Builtin.logicVector then
+    let [.array xs, .number n] := values | none
+    guard (n.den == 1)
+    return .array (IEEE.shift operator xs n.num (boolValue false))
   if operator == "=" || operator == "/=" then
     let [a,b] := values | none
     return boolValue (if operator == "=" then a == b else a != b)
@@ -181,7 +228,9 @@ def evalOperation (library : Library) (operator : String) (domain result : TypeI
     if ["not", "and", "or", "nand", "nor", "xor", "xnor"].contains operator then
       let elementType ← (library.subtypes[element.index]?).map Subtype.base
       match values with
-      | [.array a] => return .array (← a.mapM (fun v => evalLogic elementType operator [v]))
+      | [.array a] =>
+        if operator != "not" then return reduction operator a
+        return .array (← a.mapM (fun v => evalLogic elementType operator [v]))
       | [.array a, .array b] =>
         if a.length != b.length then none
         else return .array (← (a.zip b).mapM (fun (a,b) => evalLogic elementType operator [a,b]))
@@ -272,11 +321,25 @@ def nativeProcedure (library : Library) (id : DeclId) : Bool :=
 def primitiveSignature (library : Library) (op : String) (args : List TypeId) (result : TypeId) : Bool := Id.run do
   if op == "??" && args == [Builtin.bit] && result == Builtin.boolean then return true
   if result == Builtin.string then
-    if op == "to_string" && args == [Builtin.bit] then return true
+    if op == "to_string" && [[Builtin.bit], [Builtin.boolean]].contains args then return true
     if args == [Builtin.bitVector] && ["to_string", "to_hstring", "to_ostring",
         "to_bstring", "to_binary_string", "to_hex_string", "to_octal_string"].contains op then
       return true
   if Numeric.signature op args result || IEEE.signature op args result then return true
+  let element := fun (type : TypeId) => do
+    let .array [_] sid := (← library.types[type.index]?).shape | none
+    return (← library.subtypes[sid.index]?).base
+  if let [a,b] := args then
+    if op == "minimum" || op == "maximum" then
+      return a == b && b == result && [Builtin.logic, Builtin.logicVector, Builtin.bit, Builtin.bitVector].contains a
+    if isMatchingRelation op then
+      return a == b && [Builtin.logic, Builtin.bit].contains result &&
+        (a == result || (["?=", "?/="].contains op && element a == some result))
+    if isPredefinedShift op then
+      return a == result && b == Builtin.integer && (element a).any ([Builtin.bit, Builtin.boolean].contains ·)
+  if let [a] := args then
+    if ["and", "nand", "or", "nor", "xor", "xnor"].contains op then
+      return [Builtin.bit, Builtin.boolean].contains result && element a == some result
   let same := args.all (· == result)
   let numericResult := numeric library result
   let physical (id : TypeId) := match (library.types[id.index]?).map NominalType.shape with | some (.physical _) => true | _ => false

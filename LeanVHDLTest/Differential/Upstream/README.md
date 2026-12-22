@@ -40,6 +40,7 @@ lake build leanvhdl ghdl_tests
 runner=.lake/build/bin/ghdl_tests
 "$runner" upstream syntax "$ghdl_src/testsuite" "$out/syntax.tsv"
 "$runner" upstream vests "$ghdl_src/testsuite/vests/vhdl-93/billowitch" "$out/vests.tsv"
+"$runner" upstream vests-config "$ghdl_src/testsuite/vests/vhdl-93/billowitch" "$out/vests-config.tsv"
 "$runner" upstream syntax "$ieee_src/testbench" "$out/ieee-syntax.tsv"
 "$runner" upstream ieee "$ieee_src/testbench" "$out/ieee.tsv"
 "$runner" upstream ieee-length "$ieee_src/testbench" "$out/ieee-length.tsv"
@@ -99,6 +100,11 @@ reset completion signal for each group. The driver re-arms these
 signals without changing the assertions. An unexpected dispatch layout
 or missing reference marker stops publication of the new snapshot.
 
+The optional `--filter` argument to `exploratory` selects one file stem.
+For example, `"$runner" upstream exploratory "$ieee_src/testbench" --filter test_logical`
+checks all 15 groups and the deliberate unequal-width assertions. Filtered
+runs never publish a partial snapshot.
+
 ## What each comparison measures
 
 [Syntax](Inventory.lean) visits all `.vhd` and `.vhdl` files, including
@@ -120,6 +126,14 @@ These settings promote provable runtime failures to analysis errors.
 Rerun an unexpected rejection without those options before treating it
 as a language legality rule. The [small analysis cases](../../Upstream/Analysis.lean)
 run with the same policy in `lake test` and `lake exe ghdl_tests`.
+
+Ten entity tops leave the component containing the test unbound. The
+[`vests-config` probes](../../../tests/VESTs/configurations.md) use the
+same files with their outer configuration names as tops. The reviewed
+list in [Vests.lean](Vests.lean) keeps those names stable across reruns.
+Both tools receive the same top. The 3,096 original outcomes remain
+separate. The eleventh missing success marker, `tc217`, comes from
+inconsistent assertions in the source.
 
 [IEEE](IEEE.lean) extracts 172 named branches from `numeric_std_tb1`
 through `numeric_std_tb5` and 130 from the corresponding `numeric_bit`
@@ -171,7 +185,9 @@ A `witness` requires a successful exit and the expected note, either
 `PASSED TEST` or the IEEE completion report. Compare the witness text
 too. A `no-marker` result needs inspection. Some historical tests expect
 manual review. An `assertion` may be the intended outcome at a warning
-threshold. Compare the actual message and severity. `tool-error` records
+threshold. Compare the actual message and severity. A GHDL internal
+failure is recorded as `crash` and included in the
+[crash report](../../../tests/GHDL/Crashes.md). `tool-error` records
 an execution failure separately from VHDL rejection. The CLI allows
 1,000,000 instructions per activation here to accommodate long arithmetic
 loops. Its usual limit remains 10,000.

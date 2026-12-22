@@ -130,11 +130,7 @@ private def vectorMatch (left right : Value) : Except String Logic := do
   for x in xs, y in ys do
     let (.enumeration i, .enumeration j) := (x, y) | throw "expected logic values"
     let (some l, some r) := (Logic.all[i]?, Logic.all[j]?) | throw "invalid logic code"
-    if l == .dc || r == .dc then continue
-    let equal := if l == .u || r == .u then Logic.u
-      else if l.toX01 == .x || r.toX01 == .x then .x
-      else if l.toX01 == r.toX01 then .one else .zero
-    result := result.and equal
+    result := result.and (IEEE.matchingEquality l r)
   return result
 
 /-- Evaluate Boolean and matching relations. The matching equality

@@ -24,7 +24,7 @@ Each row is a checked fixture from the local GHDL comparison runner. A rejection
 | streams | Completed | Completed | 6 messages | — |
 | wide | Completed | Completed | 3 messages | — |
 | named | Completed | Completed | 3 messages | — |
-| diagnostics | Completed | Completed | 46 messages | — |
+| diagnostics | Completed | Completed | 48 messages | — |
 | gain | Completed | Completed | 1 messages | — |
 | logic levels | Completed | Completed | 1849 messages | — |
 | ufixed(1:-2) by (2:0) | Completed | Completed | 113 messages | — |

@@ -30,6 +30,23 @@ def numericBounds (op : String) (size : Nat) : Bounds :=
   else if size == 0 then {left := .number 0, right := .number 1, direction := .downto}
   else {left := .number (size - 1), right := .number 0, direction := .downto}
 
+/-- Derive the result of predefined concatenation from the base index
+subtype (§9.2.5). Two null arrays preserve the entire right range.
+Only the length controls allocation, even for an INTEGER'LEFT index. -/
+def concatenationBounds (index : Bounds) (size : Nat) (right : List Bounds)
+    (origin : Origin) : Result Bounds := do
+  if size == 0 then
+    if let [range] := right then return range
+  let some left := rank? index.left | errorAt origin .invalidCore "invalid concatenation index"
+  if size > index.length.getD 0 then
+    errorAt origin .typeMismatch "concatenation exceeds the base index subtype"
+  let offset := Int.ofNat size - 1
+  let last := if index.direction == .to then left + offset else left - offset
+  let bound := match index.left with
+    | .enumeration _ => Value.enumeration last.toNat
+    | _ => Value.number (Rat.ofInt last)
+  return {index with right := bound}
+
 /-- Look up a lexical object first. Only library package scopes are shared
 across entity boundaries, even when sibling instances use the same code. -/
 def findObject (design : Design) (owner : InstanceId) (declaration : DeclId) : Option ObjectId := Id.run do
@@ -290,6 +307,10 @@ private partial def evalRaw (context : EvaluationContext) (expression : Expr) : 
     | .declaration id =>
       let .callable callable ← Behavior.binding library id | fail expression.origin "callee is not a function"
       if let some op := callable.primitive then
+        if op == "&" then
+          let some result := concatenate expression.type args values
+            | fail expression.origin "invalid concatenation operands"
+          return result
         if MathReal.owns library id then
           let first :: _ := args | fail expression.origin "missing real operand"
           match MathReal.evaluate op first.type values with
@@ -477,6 +498,21 @@ private partial def expressionSubtype (context : EvaluationContext) (expression 
     if let .call (.declaration id) args := expression.term then
       if let .array .. := library.types[expression.type.index]!.shape then
         let .callable signature ← Behavior.binding library id | fail expression.origin "invalid call"
+        if signature.primitive == some "&" then
+          let .array [index] _ := library.types[expression.type.index]!.shape
+            | fail expression.origin "invalid concatenation result"
+          let some range := (← concrete context index none).scalarRange
+            | fail expression.origin "missing concatenation index range"
+          let .array xs ← eval context expression | fail expression.origin "expected concatenation"
+          let right ← if xs.isEmpty then do
+              let some arg := args.getLast? | fail expression.origin "missing right operand"
+              pure (← expressionSubtype context arg).indices
+            else pure []
+          let result ← liftM (concatenationBounds range xs.length right expression.origin)
+          return {subtype with indices := [result]}
+        if signature.primitive.any isPredefinedShift && library.names.declarations[id.index]!.predefined then
+          if let arg :: _ := args then
+            return {subtype with indices := (← expressionSubtype context arg).indices}
         if let some out ← arithmeticCall context expression id args then
           return {subtype with indices := arithmeticIndices expression.type out}
         if signature.pure_ && signature.primitive.isNone then

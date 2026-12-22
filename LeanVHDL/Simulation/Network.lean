@@ -104,8 +104,6 @@ def prepareNetwork (design : Concurrent.Design) (limits : Limits) :
     Result (Kernel × Array Signal) := do
   let library := design.program.behavior.library
   for inst in design.instances do
-    if let .unbound id := inst.kind then
-      errorAt (← library.names.getDeclaration id).origin .unsupported "unbound component in simulation"
     if let some (_, guard) := inst.guard then
       errorAt guard.origin .unsupported "block guards require implicit guard signal updates"
   let mut values := design.objects.map (·.initial)

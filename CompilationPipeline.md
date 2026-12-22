@@ -855,6 +855,22 @@ source. A type called `BIT` in `WORK.STANDARD` receives a fresh ID. The
 indexer adds the scalar logic operators only for `BIT` and `BOOLEAN` in
 the predefined package.
 
+The [indexer](LeanVHDL/ResolvedCore/Index.lean) reserves candidate
+operators before it knows the element subtype of a user array.
+`resolveImplicit` enables predefined shifts and unary logical reductions
+only for one-dimensional arrays of BIT or BOOLEAN. A reduction returns
+the element base type. Matching equality accepts arrays of BIT or
+STD_ULOGIC, while matching order requires scalar operands. Numeric
+packages with their own overloads keep their declared profiles.
+
+The [logic evaluator](LeanVHDL/Standard/LogicOperations.lean) compares
+matching vector positions in declaration order. It combines the results
+with the nine-valued AND table. A definite mismatch therefore determines
+the result even if another position yields U. The numeric packages use
+their own comparison rules. A runtime comparison returns any assertion
+alongside its result so that the process can record it at the current
+simulation instant. Constant folding declines a call with a diagnostic.
+
 Reservation leaves type definitions pending. The analyzer binds enumeration
 literals in declaration order within the owning scope, resolves array index
 subtypes and evaluates physical units in sequence. Two details of the
@@ -1026,6 +1042,27 @@ starts at the declared left bound and fills the remaining positions.
 Thus `('1', others => '0')` sets the sign bit of a descending signed
 vector. The same code sets the first element of an ascending array.
 
+### Array results from concatenation and shifts
+
+For `a & b`, the [selected profile](LeanVHDL/Standard/Operations.lean)
+determines which actuals supply individual elements. An element of an
+array of words can itself be an array. Treating every array value as a
+sequence to append would flatten those words.
+
+[Elaboration](LeanVHDL/ResolvedCore/Semantic/Concurrent/Evaluate.lean)
+and the [process evaluator](LeanVHDL/Simulation/Process.lean) share
+`concatenationBounds`. A nonempty result starts at the left endpoint
+of the base array type's index subtype and follows its direction.
+Two null operands retain the right range. Only the element count
+determines storage size. In particular, a concatenation of UFIXED
+values can start at INTEGER'LEFT. Passing the range onward lets RESIZE
+diagnose the unbounded value without allocating billions of elements.
+
+A predefined shift or rotation preserves the left operand's bounds.
+The process reads both actuals once and carries the original bounds
+with the new contents. Negative counts reverse direction. Rotations
+reduce the count modulo the length after handling the null array.
+
 ### Array slices and alias views
 
 A range attribute in a selection has the same syntax as an expression
@@ -1158,6 +1195,22 @@ element in either array direction.
   `inertial` actual gets an implicit assignment. Initialization replaces
   only the selected part with its default. For the input in `expr-port`,
   `x(0)` keeps its constant value while `x(1)` follows the indexed input.
+- A component's actuals undergo static checks even when the component
+  remains unbound. The [elaborator](LeanVHDL/ResolvedCore/Semantic/Concurrent/Elaborate.lean)
+  resolves the binding before evaluating any interface expressions.
+  With an explicit `use open` or no default entity it retains a marker
+  for source coverage and netlist diagnostics. The marker has no scopes,
+  objects, children or process code. The simulator therefore creates no
+  port, driver or implicit input assignment. If binding selects an entity
+  whose architecture is missing, elaboration still fails.
+- A guarded assignment to an ordinary signal becomes an `if GUARD then`
+  statement around the entire signal assignment. The normal sensitivity
+  pass sees both GUARD and the original inputs. When GUARD is false,
+  the simulator skips selection, delay evaluation and scheduling.
+  Previously scheduled transactions keep their delivery times. For
+  `bus` and `register` targets the false branch requires disconnection.
+  The analyzer retains that distinction and simulation reports an
+  unsupported operation until disconnection is implemented.
 
 [`checkDesign`](LeanVHDL/ResolvedCore/Semantic/Concurrent/Validate.lean)
 checks the assembled hierarchy before either execution path receives it.

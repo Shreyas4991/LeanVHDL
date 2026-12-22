@@ -114,7 +114,8 @@ and try the clock example there.
 ## Tests and results
 
 The [test index](tests/README.md) lists the results for each suite and
-links to the full Markdown reports.
+links to the full Markdown reports. The [GHDL crash report](tests/GHDL/Crashes.md)
+lists the affected tests and what LeanVHDL did in each case.
 
 | Test suite | What we check |
 | --- | --- |

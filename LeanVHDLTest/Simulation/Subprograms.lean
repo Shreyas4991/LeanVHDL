@@ -969,6 +969,42 @@ begin
   end process;
 end architecture;"}
 
+/-- A missing default binding and an explicit OPEN both leave the caller's signal alone.
+The same-named entity drives zero if elaboration incorrectly falls back to it. -/
+private def unboundCase (explicitOpen : Bool) : Case :=
+  let label := if explicitOpen then "explicitOpen" else "missingBinding"
+  let name := if explicitOpen then "cell" else "missing"
+  let binding := if explicitOpen then "for u : cell use open;" else ""
+  {label, expected := .complete, source := s!"entity cell is
+  port (q : out bit);
+end entity;
+
+architecture rtl of cell is
+begin
+  q <= '0';
+end architecture;
+
+entity bench is
+end entity;
+
+architecture sim of bench is
+  component {name} is
+    port (q : out bit);
+  end component;
+  {binding}
+  signal q : bit := '1';
+begin
+  u : {name} port map (q);
+
+  process
+  begin
+    wait for 1 ns;
+    assert q = '1' report \"unbound output changed q to zero\" severity failure;
+    report \"completed\";
+    wait;
+  end process;
+end architecture;"}
+
 /-- Run every bench in both suites, with identical labels and expected outcomes. -/
 def cases : List Case := [
   pickCase, badunusedCase, markCase, componentCase,
@@ -980,7 +1016,7 @@ def cases : List Case := [
   rawuseCase, recurattrCase, swappedCase, mappedpkgCase,
   mappedfuncCase, mappedblockCase, compmapCase, seededCase,
   inputdefaultCase, badinputCase, baddefaultCase, defaultnowCase,
-  rangecontextCase, badrangeCase]
+  rangecontextCase, badrangeCase, unboundCase true, unboundCase false]
 
 /-- Check the configured call limit independently of the instruction budget. -/
 private def checkLimit (test : Case) (limits : Simulation.Limits) (expected : String) : IO Unit := do

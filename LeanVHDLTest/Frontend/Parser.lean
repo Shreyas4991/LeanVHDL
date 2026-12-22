@@ -110,6 +110,7 @@ def unitTests : IO Unit := do
       "g: for I in 3 downto 0 generate Q(I) <= D(I); end generate g;",
       "g: if E generate Q <= D; else generate Q <= '0'; end generate g;",
       "with S select Q <= A when 0, B when others;",
+      "with S select Q <= guarded transport A after 1 ns when 0, B when others;",
       "assert A = B report \"mismatch\" severity error;"] do
     discard (accepted .concurrent source)
   for source in [
@@ -137,6 +138,8 @@ def unitTests : IO Unit := do
       port (a : in bit;);
     end entity;"
   rejected .concurrent "Q <= A after;"
+  rejected .concurrent "with S select Q <= transport guarded A when others;"
+  rejected .sequential "with S select Q <= guarded A when others;"
   rejected .concurrent "p: process(all) begin Q <= A;"
   for source in ["\"unterminated", "\\unterminated", "x__y", "x_", "1e+"] do
     check (match lex source with | .error _ => true | .ok _ => false)

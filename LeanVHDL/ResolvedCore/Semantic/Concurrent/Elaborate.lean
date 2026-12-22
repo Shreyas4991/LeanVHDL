@@ -493,10 +493,14 @@ private partial def expandRegion (owner : InstanceId) (scope : ScopeId) (depth :
           else do pure ((← defaultEntity component).map (fun entity => Target.entity entity none))
         else do pure ((← defaultEntity component).map (fun entity => Target.entity entity none))
         let kind := if binding.isSome then InstanceKind.component component else .unbound component
-        let id ← newInstance {kind,parent := some owner,lexicalParent := some owner,scopes := [scope],path,source := some reference}
-        newInterface id scope owner .generic_ template.generics
-        newInterface id scope owner .port template.ports
+        -- §14.5.4. Keep a source marker for hierarchy checks and netlist diagnostics.
+        -- An unbound statement creates no interface and evaluates no actuals.
+        let scopes := if binding.isSome then [scope] else []
+        let id ← newInstance {
+          kind, parent := some owner, lexicalParent := some owner, scopes, path, source := some reference }
         if let some binding := binding then
+          newInterface id scope owner .generic_ template.generics
+          newInterface id scope owner .port template.ports
           let (entity,architecture,configuration) ← match binding with
             | .entity entity architecture => pure (entity,architecture,none)
             | .configuration id =>

@@ -30,3 +30,5 @@ These designs should stop with an error. The stage shows how far each tool got. 
 | tc1401.vhd | simulation | run-error | value violates its declared subtype | — |
 | tc1402.vhd | simulation | run-error | value violates its declared subtype | — |
 | tc1404.vhd | simulation | run-error | value violates its declared subtype | — |
+
+The manifest groups tests by their original VHDL-93 expectations. We reuse the designs to exercise language rules that still apply. Both tools run in VHDL-2008 mode. VHDL-2008 changed some rules in both directions. It permits reading an `out` port and requires a protected type for a shared variable. [Revision checks and clause references](../../VHDL2008StandardVsGHDL.md#historical-negatives-accepted-under-vhdl-2008) explain how we review changed outcomes.

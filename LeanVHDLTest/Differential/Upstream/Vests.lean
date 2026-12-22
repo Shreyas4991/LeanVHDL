@@ -66,4 +66,27 @@ def vests (root report : FilePath) : IO Unit := do
   let simulation ← manifest (bad / "simulator_failure") "simulation-error"
   inventory (positive ++ analysis ++ simulation) report columns checkVest
 
+/-- Reviewed configuration tops for the ten manifest runs that leave the
+test component unbound. Keep the primary entity observations unchanged.
+The names come from each file's outer configuration declaration. -/
+private def configuredTops : List (String × String) := [
+  ("tc837.vhd", "c01s03b01x00p02n01i00837cfg"),
+  ("tc886.vhd", "c10s01b00x00p11n01i00886cfg"),
+  ("tc919.vhd", "c10s03b00x00p14n01i00919cfg"),
+  ("tc920.vhd", "c10s03b00x00p15n01i00920cfg"),
+  ("tc921.vhd", "c10s03b00x00p16n01i00921cfg"),
+  ("tc922.vhd", "c10s03b00x00p17n01i00922cfg"),
+  ("tc933.vhd", "c10s04b00x00p04n01i00933cfg"),
+  ("tc3125.vhd", "c05s02b01x02p08n01i03125cfg"),
+  ("tc3127.vhd", "c05s02b01x02p12n01i03127_cfg"),
+  ("tc3147.vhd", "c05s02b02x00p08n01i03147cfg")]
+
+/-- Run each configured design in an isolated WORK library. The TSV records
+the actual top so the companion report can distinguish both experiments. -/
+def vestsConfigurations (root report : FilePath) : IO Unit := do
+  let dir ← IO.FS.realPath (root / "compliant")
+  let entries := configuredTops.map fun (name, top) =>
+    {path := dir / name, top := some top, group := top : Vest}
+  inventory entries report columns checkVest
+
 end LeanVHDLTest.Differential.Upstream

@@ -65,10 +65,20 @@ def digit (size : Nat) (c : Char) : Option (List Value) := do
   guard (n < 2 ^ size)
   return Numeric.encode size n
 
+/-- A grouped read can succeed while dropping nonzero fractional bits.
+Invalid sign padding instead consumes the field and leaves the word undefined. -/
+structure FieldRead where
+  /-- Retained bits if the field and leading padding were valid. -/
+  word : Option Word := none
+  /-- Unconsumed suffix of the input line. -/
+  rest : String
+  /-- Excess high bits on failure or discarded low ones on success. -/
+  truncated : Bool := false
+
 /-- Read exactly the requested digit positions, allowing underscores and an
 optional correctly placed point. Verify sign padding before dropping it. -/
-def readText (name : String) (signed : Bool) (f : Format) (source : String) :
-    Option Word × String := Id.run do
+def readField (name : String) (signed : Bool) (f : Format) (source : String) :
+    FieldRead := Id.run do
   let size := group name
   let full := if size == 1 then f else
     Format.mk (Int.ofNat (max 1 (digits (f.hi + 1).toNat size) * size) - 1)
@@ -81,22 +91,32 @@ def readText (name : String) (signed : Bool) (f : Format) (source : String) :
     if bits.size == full.width then break
     remaining := remaining.drop 1
     if c == '_' then
-      if separator || bits.isEmpty then return (none, String.ofList remaining)
+      if separator || bits.isEmpty then return {rest := String.ofList remaining}
       separator := true
     else if c == '.' then
-      if point || full.hi - bits.size != -1 then return (none, String.ofList remaining)
+      if point || full.hi - bits.size != -1 then return {rest := String.ofList remaining}
       point := true
       separator := false
     else
-      let some d := digit size c | return (none, String.ofList remaining)
+      let some d := digit size c | return {rest := String.ofList remaining}
       bits := bits ++ d.toArray
       separator := false
   let rest := String.ofList remaining
-  if bits.size != full.width then return (none, rest)
+  if bits.size != full.width then return {rest}
   let skip := (full.hi - f.hi).toNat
   let high := if signed then bits[skip]?.getD (bit .zero) else bit .zero
-  if !(bits.toList.take skip).all (· == high) then return (none, rest)
-  return (some ⟨f, (bits.toList.drop skip).take f.width⟩, rest)
+  if !(bits.toList.take skip).all (· == high) then return {rest, truncated := true}
+  let field := bits.toList.drop skip
+  return {
+    word := some ⟨f, field.take f.width⟩
+    rest
+    truncated := (field.drop f.width).contains (bit .one) }
+
+/-- String conversions and floating-point readers need only the value and suffix. -/
+def readText (name : String) (signed : Bool) (f : Format) (source : String) :
+    Option Word × String :=
+  let field := readField name signed f source
+  (field.word, field.rest)
 
 /-- Resolve explicit and inferred widths for the FROM_*STRING family. -/
 def fromText (op : String) (signed : Bool) (args : List Input) : Except String Output := do

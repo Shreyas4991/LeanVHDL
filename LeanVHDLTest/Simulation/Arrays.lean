@@ -79,6 +79,42 @@ private def sliceIndexTargetDecls : String :=
 
 /-- Simulation cases shared by the native and optional comparison suites. -/
 def cases : List Case := [
+  -- Keep the known GHDL translation failure separate from the dynamic control.
+  bench "null-concatenation"
+    "variable a : bit_vector(6 downto 7);
+    variable b : bit_vector(2 to 1);
+    function right_range(x : bit_vector) return boolean is
+    begin
+      return x'left = 2 and x'right = 1 and x'ascending;
+    end function;"
+    "assert right_range(a & b);",
+  bench "concatenation-and-shift-ranges"
+    "variable a : bit_vector(7 downto 4) := \"1011\";
+    variable empty : bit_vector(6 downto 7);
+    variable other : bit_vector(2 to 1);
+    function bounds_match(x : bit_vector; l, r : integer) return boolean is
+    begin
+      return x'left = l and x'right = r;
+    end function;
+    function joined(x, y : bit_vector) return boolean is
+    begin
+      return bounds_match(x & y, 2, 1);
+    end function;"
+    "assert bounds_match(a & a, 0, 7);
+    assert bounds_match(a & '0', 0, 4);
+    assert bounds_match('1' & a, 0, 4);
+    assert bounds_match('1' & '0', 0, 1);
+    assert joined(empty, other);
+    assert bounds_match(empty & a, 0, 3);
+    assert bounds_match(a srl 1, 7, 4);
+    assert bounds_match(a rol -17, 7, 4);
+    assert (a sla 1) = \"0111\";
+    assert (a sra 2) = \"1110\";
+    assert (a sla -5) = \"1111\";
+    assert (a sll integer'low) = \"0000\";
+    assert (a ror -1) = \"0111\";
+    assert (and empty) = '1' and (nor empty) = '1';
+    assert (xor a) = '1' and (xnor a) = '0';",
   bench "attribute-slices"
     "variable a : bit_vector(7 downto 0) := \"11001010\";
     variable span : bit_vector(2 to 5);

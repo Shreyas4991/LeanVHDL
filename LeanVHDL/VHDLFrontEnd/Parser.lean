@@ -728,7 +728,7 @@ private partial def sequential : P Unit := do
       optionalEndName
       if ← accept "when" then expression
       expect ";"
-  | "with" => selectedAssignment
+  | "with" => selectedAssignment false
   | _ => simpleStatement false
 
 private partial def conditional (generate : Bool) : P Unit := node (if generate then .ifGenerate else .ifStmt) do
@@ -789,14 +789,19 @@ private partial def assignmentTarget : P Bool := do
   unless (← get).output.back!.kind? == some .aggregate do fail "expected an aggregate target"
   return true
 
-private partial def selectedAssignment : P Unit := node .selectedAssignment do
+/-- A concurrent selected assignment may place GUARDED before its delay mechanism.
+The sequential form also permits variable targets and has no guard keyword. -/
+private partial def selectedAssignment (concurrent : Bool) : P Unit := node .selectedAssignment do
   expect "with"
   expression
   expect "select"
   discard (accept "?")
   discard assignmentTarget
   let isVariable ← accept ":="
-  if !isVariable then expect "<="; delayMechanism
+  if !isVariable then
+    expect "<="
+    if concurrent then discard (accept "guarded")
+    delayMechanism
   repeat
     if isVariable then expression else waveform
     expect "when"
@@ -894,7 +899,7 @@ private partial def concurrent : P Unit := do
       if ← isAt "port" then mapClause false
       expect ";"
     | "assert" => assertion; if postponed then flattenPostponed concurrentStart
-    | "with" => selectedAssignment; if postponed then flattenPostponed concurrentStart
+    | "with" => selectedAssignment true; if postponed then flattenPostponed concurrentStart
     | _ =>
       simpleStatement true
       if postponed then

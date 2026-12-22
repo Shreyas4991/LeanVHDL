@@ -64,7 +64,16 @@ names also work as filters for the comparison runner.
 | [direct entity forward architecture](LeanVHDLTest/Differential/HierarchyCases.lean#L517) | A direct instance can select an architecture available at elaboration. [§11.7.1][direct] | The LLVM build fails to link the later architecture. | ✓ Accept the instance. Its entity is already analyzed and its architecture is available at elaboration. |
 | [concurrent null waveform rejected](LeanVHDLTest/Differential/HierarchyCases.lean#L633) | A concurrent assignment cannot contain an explicit null waveform element. [§11.6][concurrent] | Accepts `q <= guarded null`. | ✓ Reject the concurrent assignment. |
 | [two undriven output ports](LeanVHDLTest/Differential/HierarchyCases.lean#L637) | Each associated output port is a source. An unresolved signal can have at most one. [§6.4.2.3][sources] | Accepts two undriven outputs connected to one `bit`. | ✓ Reject the multiple sources even when neither output is assigned. |
-| [two unbound output ports](LeanVHDLTest/Differential/HierarchyCases.lean#L645) | The output ports of component instances count as sources. [§6.4.2.3][sources] | Accepts two unbound outputs connected to one `bit`. | ✓ Reject the multiple sources even when the components are unbound. |
+| [Two unbound output ports](LeanVHDLTest/Differential/HierarchyCases.lean#L650) | An unbound instance has no elaboration effect. [§14.5.4](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=226) | Accepts two unbound instances connected to one unresolved signal. | ✓ Accept. We previously counted both outputs as sources. |
+| [Explicit OPEN and missing default binding](LeanVHDLTest/Simulation/Subprograms.lean#L972) | Neither instance creates a port. [§7.3.3](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=116) and §14.5.4 | In both cases the instance tree contains a formal output. The caller’s bit is `'0'` at 1 ns. | ✓ Preserve the caller’s initial `'1'`. |
+
+The two [signal probes](tests/GHDL/Subprograms.md) each use one output.
+One uses `use open` with a matching entity available. The other has
+no matching entity. In both runs, GHDL's `--disp-tree=port` shows
+the unbound output. Removing the instantiation leaves the bit at
+`'1'` in GHDL. A bound entity with an undriven output is a separate
+case. That port exists after elaboration and contributes a source
+under [§6.4.2.3][sources].
 
 ## IEEE logic conversions
 
@@ -255,9 +264,21 @@ where the GHDL package still differs.
 | --- | --- | --- | --- |
 | Bit matrices | §9.2.2 limits predefined array logical operators on `BIT` and `BOOLEAN` to one dimension. | Accepts the matrix declaration. | ✓ Create logical operator profiles only for eligible one-dimensional arrays. An invalid profile previously prevented analysis of the entire matrix declaration. |
 | Equal storage size, different shape | §9.2.3 matches elements by position in each dimension. | Two nonempty matrices with lengths `(2, 3)` and `(3, 2)` compare unequal. Assignment fails. | ✓ Compare the dimensions before relying on the flat values. Check lengths per dimension at assignment. |
+| Two null operands of `&` | [§9.2.5(a)](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=139) makes the result the right operand. | The LLVM backend crashes with two statically null ranges. The unconstrained formal control returns `2 to 1`. | ✓ Preserve the right range for both static and runtime inputs. |
 | Two null matrices | §§5.3.2 and 9.2.3. A null range in any dimension makes the array null. Two null arrays of the same type compare equal. | Reports unequal for lengths `(0, 3)` and `(3, 0)`. | ✓ Follow [IEEE Std 1076-2008][lrm]. Equality returns true and inequality returns false. |
 | Indexing a slice in `tc1127` | §§8.4–5. The slice determines the index range for the next selection. | Stops on index 1 into `2 to 2`. | ✓ Use the immediate prefix's range, including for a nested write. |
 | Whole array assignment in `tc1416` | §10.6. Source and target have different lengths. | Stops on a 20-element source and a 10-element target. | ✓ Report the length mismatch during ordinary execution. |
+
+The [`null-concatenation` fixture](LeanVHDLTest/Simulation/Arrays.lean)
+combines `bit_vector(6 downto 7)` and `bit_vector(2 to 1)`. Both lengths
+are zero. GHDL 6.0.0 accepts the semantic check with `-s`. During
+[LLVM translation](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap7.adb#L2051-L2061)
+the static length contributes no expression and there are no dynamic
+lengths to add. The assertion at line 2060 fails because the generated
+length expression is still absent. The [driver](LeanVHDLTest/Differential/Audit.lean)
+recognizes only this crash on this fixture, and separately checks `-s`.
+The control passes the arrays through unconstrained parameters. Both
+tools must run that control and preserve the right range.
 
 The [`nullMatrices` fixture](LeanVHDLTest/Simulation/Arrays.lean) compares
 two variables of one two-dimensional array type. Their constraints are
@@ -302,6 +323,7 @@ first and recognizes only the recorded LLVM diagnostic for each case.
 | `slice-target` | §§9.3.3.3 and 10.6 allow two disjoint slice names of the aggregate type. | Analysis succeeds. The [slice translation](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap8.adb#L951-L966) calls [Slice_Base](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap3.adb#L3260-L3266). Its [element subtype lookup](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap3.adb#L1186-L1201) dereferences missing type information at line 1191. | ✓ Capture both slices before writing. Swapping the halves of `1011` yields `1110`. |
 | `overlap` | §10.6 prohibits identifying one variable twice. Both slices include index 2. | Analysis succeeds incorrectly. [Is_Disjoint](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-sem_stmts.adb#L138-L179) compares indexed names but falls through for slices. Code generation then fails at the same line 1191. | ✓ Reject during analysis. The internal failure is not counted as a rejection. |
 | `alias-overlap` | §10.6 prohibits selecting the same element twice. In `alias v : bit_vector(2 to 3) is a`, `v(2)` denotes the first element of `a(1 downto 0)`. | Accepts and executes `(a(1), v(2)) := a`. Comparing the spellings or index labels misses the shared destination. | ✓ Translate each index to its position in the original array before checking overlap. The `alias-disjoint` control uses equal labels for distinct elements. |
+| [Guarded transport and selection](LeanVHDLTest/Simulation/Signals.lean#L97) | [§11.6](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=189) gates the entire assignment to an ordinary target. | A transport transaction scheduled at 1 ns survives the guard falling at 2 ns. | ✓ Deliver at 4 ns. Re-evaluate the inputs when the guard rises again. |
 | `mixed-guard` and Billowitch `tc1746` | §11.6 prohibits mixing guarded and unguarded signals in a concurrent target. | Rejects the mixture. | ✓ Check every destination. The initial implementation looked only for a single root and missed this case. |
 | `initial-shape`, `returned-shape` | §§5.3.2 and 10.6 require matching lengths for each dimension when copying an array into a constrained object. | Reports a bounds failure during initialization or after the function returns, respectively. | ✓ Check every dimension before folding an initializer or storing a function result. The initial elaborator incorrectly accepted a 2×3 value for a 3×2 constant. |
 
@@ -431,6 +453,10 @@ malformed or target other revisions. The inventory compares the Lean
 parser with `ghdl -f --std=08`, so it cannot establish that either tool
 accepts a complete legal design.
 
+The [generated crash report](tests/GHDL/Crashes.md) lists individual
+failures from the file inventory, the local driver and VESTs. It keeps
+the outcome of each LeanVHDL run alongside the GHDL failure.
+
 Of the 107 listing failures, 105 reach the null-node assertion in
 [Get_Identifier](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-nodes.adb#L3842).
 One reproducer is `gna/bug090/crash2.vhdl`. The other two,
@@ -456,16 +482,18 @@ establish waveform equivalence.
 
 | Group | Entries | Observation |
 | --- | ---: | --- |
-| Compliant, independent | 1,427 | 1,227 identical success reports. LeanVHDL alone reached the success report for `tc1735` and `tc45`. |
+| Compliant, independent | 1,427 | 1,249 identical success reports. LeanVHDL alone reached the success report for `tc1735` and `tc45`. |
 | File producers and consumers | 182 | Analysis only. LeanVHDL reported unsupported constructs for all 182. GHDL accepted 177. |
 | Expected analysis error | 1,472 | 1,366 rejected by both, 73 unsupported in LeanVHDL and rejected by GHDL, 33 accepted by both under VHDL-2008. No case accepted only by LeanVHDL. |
 | Expected simulation error | 15 | Both tools stopped in all cases. LeanVHDL stopped at analysis in one and elaboration in two. |
 
-For the independent compliant cases, 171 reached the success report only
-in GHDL. Of those, 119 reached an explicit unsupported diagnostic in
-LeanVHDL. Common gaps include component binding, user-defined attributes
-and aliases of record fields. Eleven successful GHDL runs lacked
-the expected note, and 16 designs failed before execution in both tools.
+The array and logic fixes added five shared reports in `tc2078`, `tc2079`,
+`tc2095`, `tc2124` and `tc2745`. Skipping elaboration of unbound
+components added 16 more. A guarded transport assignment to an ordinary
+output added `tc1744`. Of the 149 cases that reached the success report
+only in GHDL, 98 stopped at an explicit unsupported diagnostic in
+LeanVHDL. Both tools stopped before execution in 16 cases. Eleven
+designs ran without the expected success note in either simulator.
 
 Resolving the implicit `DEALLOCATE` procedure moved `tc524` through
 `tc528`, `tc531`, `tc541` and `tc542` past analysis. They still require
@@ -547,6 +575,15 @@ The two assertions disagree about `character'pos(character'right)`.
 The success condition expects 127 and the error check expects 255.
 Both tools use 255 and produce neither report. This case is excluded
 from the identical success count.
+
+The other ten manifest entries use the last entity as the top.
+That leaves a test component unbound. For example, in
+[`tc837`](https://github.com/ghdl/ghdl/blob/v6.0.0/testsuite/vests/vhdl-93/billowitch/compliant/tc837.vhd)
+the configuration binds `LS : FOUR` inside `DBLK`. Choosing the entity
+alone skips the process that checks `S1`. Selecting the outer configuration
+in each file produced ten identical success messages in the two tools.
+The [configuration probes](tests/VESTs/configurations.md) use the
+same VHDL-2008 settings and are separate from the manifest counts.
 
 The record pass also exposed a gap in chained attributes. LeanVHDL
 previously reported an overload error for `tc1172`, `tc3161` and `tc3162`.
@@ -690,18 +727,22 @@ groups. The original process checks the first rising edge at exactly
 by a delta cycle for that bench. Both tools receive the same clock and
 the original absolute-time assertions.
 
-Six more full benches matched all messages. The two reduction benches
-covered 8 groups, the two string benches 19 and the two minimum and
-maximum benches 56. Four designs stop at overload resolution. GHDL
-completed each of them. These are LeanVHDL coverage gaps. A blocked
-design supplies no evidence about later statements.
+The [coverage driver](tests/IEEE/exploratory.md) also compares the
+original logic, string, reduction and extrema workers. Four benches
+previously stopped at overload resolution. They now complete.
 
-| Bench | First expression LeanVHDL could not resolve |
-| --- | --- |
-| `test_shift` | `to_bitvector(suv sll shamt) = bv sll shamt` compares a shifted logic vector to a shifted `BIT_VECTOR`. |
-| `test_breduce_pack` | Unary `or` reduces a `BIT_VECTOR` to a single bit before comparison. |
-| `test_logical` | The matching operator `?=` on two `STD_ULOGIC` operands returns a logic value. |
-| `test_new1164` | A failure report concatenates text from `to_string` on a logic value and a boolean. Analysis checks the report even when the assertion succeeds. |
+| Bench | Groups | Messages matched | LeanVHDL decision |
+| --- | ---: | ---: | --- |
+| `test_shift` | 1 | 2 | ✓ [§9.2.4](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=138) preserves the left operand’s index range. Negative distances reverse the direction. |
+| `test_breduce_pack` | 6 | 7 | ✓ [§9.2.2](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=134) defines unary logical operators on BIT and BOOLEAN arrays. Each returns one element, including the identity for a null input and its complement for the negated operators. |
+| `test_logical` | 15 | 20 | ✓ [§9.2.3](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=137) requires equal lengths for array matching. Both tools report four deliberate errors and continue. LeanVHDL follows GHDL's recovery values of zero for `?=` and one for `?/=`. |
+| `test_new1164` | 10 | 11 | ✓ Resolve BOOLEAN `to_string` in the assertion report. Compare logic vectors lexicographically for the implicit minimum and maximum functions. |
+
+The [native checks](LeanVHDLTest/Standard/Logic.lean) also cover a dash
+in a matching ordering comparison. It raises a severity ERROR assertion.
+For equality a dash matches any level, including U. The comparison of
+two logic vectors combines the positional results with AND. A known
+mismatch forces zero even when a different pair gives X or U.
 
 The [fixed-point adapter](LeanVHDLTest/Differential/Upstream/Unsigned.lean)
 ran all three groups of `test_fixed_nr`, including the original wrapping
@@ -748,14 +789,29 @@ That function pads a leading partial group with `Z` when its first bit is
 and hexadecimal should give `ZZ.Z`. A group containing both `Z` and
 zero still gives `X`.
 
-The rerun passed the formatting checks and stopped in group 107 of
-167. The original expression `resize(arg => usc & "000", ...)`
-concatenates a two-bit `ufixed` and three literal bits. The process
-[evaluator](LeanVHDL/Simulation/Process.lean#L555) excludes `&` from
-the numeric result path. The next call receives the elements without
-the array bounds needed to interpret their scale. This is a LeanVHDL
-simulation gap. GHDL reaches the last group. The [coverage report](tests/IEEE/exploratory.md)
-records the full bench as blocked.
+Group 107 of `test_fixed` calls `resize(arg => usc & "000", ...)`.
+LeanVHDL originally passed on the five elements without their bounds.
+Under [§9.2.5](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=139)
+a nonempty concatenation takes its left bound and direction from
+the index subtype of the result's base array type. For `ufixed`
+that gives an ascending range starting at `INTEGER'LEFT`. Preserving
+that range lets the package detect the unbounded operand. It also
+keeps the allocation proportional to the five actual elements.
+
+After the last group ran, the transcript comparison caught a missing
+warning at 24 ns. [HREAD](LeanVHDL/Standard/VHDL2008/IEEE/FixedGenericPkg.lean#L7207)
+and [OREAD](LeanVHDL/Standard/VHDL2008/IEEE/FixedGenericPkg.lean#L6983)
+can discard nonzero fractional bits while returning a valid value.
+The overload without `GOOD` raises an assertion warning unless
+`no_warning` is set. Invalid leading padding instead causes a read
+failure. The [local regressions](LeanVHDLTest/Standard/Fixed.lean)
+check both the retained bits and the unread suffix of the line.
+
+The [complete rerun](tests/IEEE/exploratory.md) finished all 167 groups at
+167 ns. All 332 messages matched in timestamp, kind, severity, text and
+order, including the 97 reports for unbounded arguments. The runner
+compares simulator output after linking, so linker diagnostics are
+outside this count.
 
 The [alias and slice cases](LeanVHDLTest/Simulation/Arrays.lean) check
 the index mapping independently. Both tools also completed groups 3

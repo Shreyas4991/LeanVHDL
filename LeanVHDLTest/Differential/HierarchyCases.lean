@@ -642,7 +642,12 @@ private def drivers : List Fixture := [
 
       architecture a of c is begin end;" ++
       design "signal q:bit;" "u:entity work.c port map(q);v:entity work.c port map(q);"),
-  fixture "two unbound output ports" .reject
+  fixture "unbound invalid input" .reject
+    (design "component c is port(d:in bit);end component;" "u:c port map(42);"),
+  fixture "component with missing architecture" .reject
+    ("entity c is
+      end;" ++ design "component c is end component;" "u:c;"),
+  fixture "two unbound output ports" .accept
     (design "component c is port(q:out bit);end component;signal q:bit;"
       "u:c port map(q);v:c port map(q);")
 ]
