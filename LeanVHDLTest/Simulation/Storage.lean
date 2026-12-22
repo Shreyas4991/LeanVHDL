@@ -103,7 +103,8 @@ private def strings : Case :=
     file_close(f);
     file_open(f, \"strings\");
     read(f, v, n);
-    assert v = \"abc\" and n = 6;"
+    assert v = \"abc\" and endfile(f);
+    assert n = 6 report \"record length \" & integer'image(n);"
 
 /-- Each counter owns its private state. A helper is visible only in its body. -/
 private def counter : String :=

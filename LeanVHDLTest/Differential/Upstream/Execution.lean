@@ -67,7 +67,7 @@ private def compilerCrash (stage log : String) : Observation :=
   ⟨"crash", stage ++ " " ++ cause.getD "GHDL Bug occurred"⟩
 
 /-- GHDL's LLVM backend may issue linker messages on stderr even on success. -/
-private def reference (dir path : FilePath) (top marker severity : String)
+def reference (dir path : FilePath) (top marker severity : String)
     (analyzeOnly : Bool) : IO Observation := do
   let analysis ← ghdl dir #[if analyzeOnly then "-s" else "-a", "--std=08",
     "-Werror=runtime-error", path.toString]
@@ -94,7 +94,7 @@ private def reference (dir path : FilePath) (top marker severity : String)
   return ⟨"no-marker", result.stdout⟩
 
 /-- Keep a failed subprocess visible in the report without skipping later cases. -/
-private def observe (action : IO Observation) : IO Observation := do
+def observe (action : IO Observation) : IO Observation := do
   try action catch e => return ⟨"tool-error", e.toString⟩
 
 /-- Column names shared by all execution inventories. -/

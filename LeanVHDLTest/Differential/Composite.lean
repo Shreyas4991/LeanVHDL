@@ -111,6 +111,9 @@ private def rejection (version suite label : String) (dir : FilePath)
   unless ← accepted analysis do return "Rejected"
   if version.startsWith "GHDL 6.0.0 " then
     if suite == "Guards" then return ← guardRejection dir label
+    if suite == "Storage" && label == "protected-wait" then
+      let run ← checkedGhdl dir #["--elab-run", "--std=08", "bench", "--assert-level=error"]
+      if run.stdout.trimAscii.toString.endsWith "(report note): completed" then return "Accepted"
     if ["alias-overlap", "force-member", "force-release-member"].contains label then
       let run ← checkedGhdl dir #["--elab-run", "--std=08", "bench", "--assert-level=error"]
       if run.stdout.trimAscii.toString.endsWith "(report note): completed" then return "Accepted"
@@ -165,6 +168,12 @@ private def reference (version suite : String) (dir : FilePath) (test : Composit
   if test.expected matches .reject _ then return ← rejection version suite test.label dir analysis
   unless analysis.exitCode == 0 do throw (IO.userError (describe analysis))
   let run ← ghdl dir #["--elab-run", "--std=08", "bench", "--assert-level=error"]
+  if version.startsWith "GHDL 6.0.0 " && suite == "Storage" then
+    if test.label == "access-constraint" && matchesOutcome {test with expected := .complete} run then
+      return "Completed"
+    if test.label == "file-array" && run.exitCode == 1 &&
+        run.stdout.contains "@0ms:(assertion error): record length 3\n" &&
+        run.stdout.contains "simulation failed" then return "Returned length 3"
   if let some issue := executionIssue version suite test.label run then return issue
   unless matchesOutcome test run do throw (IO.userError (describe run))
   return status

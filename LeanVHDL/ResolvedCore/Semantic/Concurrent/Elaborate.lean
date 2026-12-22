@@ -286,6 +286,9 @@ private partial def locals (owner : InstanceId) (scope : ScopeId)
     let entry : Option Binding := lib.bindings[id.index]?.join
     if let some (.object source) := entry then
       if packagePath.isSome && ![.signal, .file, .variable].contains source.class_ then continue
+      -- INPUT and OUTPUT already have reserved simulation handles. Allocating
+      -- them here makes every IEEE logic design appear to contain user files.
+      if source.class_ == .file && (textIOName? lib id).isSome then continue
       if [.generic_,.parameter,.field,.loopParameter].contains source.class_ || (← declaration id).kind == .port then continue
       let inferred ← source.initial.mapM (fun expression => do return (inferExpressionSubtype (← get) owner expression).toOption)
       let subtype ← specialize (← get) owner source.subtype inferred.join

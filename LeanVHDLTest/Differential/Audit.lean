@@ -14,6 +14,7 @@ import LeanVHDLTest.Simulation.Guards
 import LeanVHDLTest.Simulation.Subprograms
 import LeanVHDLTest.Simulation.Records
 import LeanVHDLTest.Simulation.Signals
+import LeanVHDLTest.Simulation.Storage
 import LeanVHDLTest.Standard.Conformance
 import LeanVHDLTest.Upstream.Semantics
 
@@ -321,6 +322,23 @@ private def compareScalars (version : String) : IO Unit := do
     ["t / j", "t / real(j)", "t * 0.5", "-t", "abs t", "t mod (j * 1 fs)", "t rem (j * 1 fs)",
      "t / 2 fs", "integer(real(i) * 0.5)", "integer(real(i) * 1.25)"]
 
+/-- Compare both TEE destinations against the same three independent totals. -/
+private def scoreboard : IO Unit := do
+  let input := Examples.Scoreboard.samples
+  let trace ← IO.ofExcept (LeanVHDL.trace Examples.Scoreboard.source (limits := {files := input}))
+  let expected := #["4", "3", "8"]
+  let records ← IO.ofExcept (trace.textFile "totals.txt")
+  unless !trace.hasErrors && records == expected && trace.outputLines == expected do
+    throw (IO.userError "unexpected LeanVHDL scoreboard totals")
+  withDesign "scoreboard" Examples.Scoreboard.source.source fun dir => do
+    let samples ← IO.ofExcept (trace.textFile "samples.txt")
+    IO.FS.writeFile (dir / "samples.txt") (String.intercalate "\n" samples.toList ++ "\n")
+    discard (checkedGhdl dir #["-a", "--std=08", "fixture.vhdl"])
+    let run ← checkedGhdl dir #["--elab-run", "--std=08", "bench", "--assert-level=error"]
+    unless (← IO.FS.lines (dir / "totals.txt")) == expected && run.stdout == "4\n3\n8\n" do
+      throw (IO.userError (describe run))
+    Results.record "Storage" "scoreboard" "Completed" "Completed" "TEE wrote 4, 3 and 8 to both destinations."
+
 /-- Compare the small regressions, controls on both sides of expiry and the
 full operand sweeps. The native expectations must hold before allowing an exception. -/
 def run (version : String) : IO Unit := do
@@ -331,6 +349,9 @@ def run (version : String) : IO Unit := do
   CompositeChecks.run version "Signals" SignalTests.cases
   CompositeChecks.run version "Guards" GuardTests.cases
   CompositeChecks.run version "Force" ForceTests.cases
+  -- A dangling dereference has no portable result. Keep its safety check in the native suite.
+  CompositeChecks.run version "Storage" (StorageTests.cases.filter (·.label != "access-dangling"))
+  scoreboard
   CompositeChecks.run version "Generics" GenericTests.cases
   CompositeChecks.run version "Subprograms" SubprogramTests.cases
   booleanPrefix version

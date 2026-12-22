@@ -28,6 +28,9 @@ open VHDLFrontEnd
 private structure State where
   library : Library
   resolved : List DeclId := []
+  /-- After declaration analysis every existing binding is complete. During
+  declaration analysis a type can instead be reserved but still incomplete. -/
+  bindingsComplete : Bool := false
   busy : List DeclId := []
   /-- Only interface defaults may refer to a still-deferred constant (§4.8). -/
   defaultPoint : Option Names.Point := none
@@ -420,6 +423,8 @@ private partial def resolvedNames (point : Names.Point) (tree : CST.Tree) : Anal
 
 private partial def resolveDecl (id : DeclId) (allowIncomplete : Bool := false) : AnalyzeM Binding := do
   let state ← get
+  if state.bindingsComplete then
+    if let some value := state.library.bindings[id.index]?.join then return value
   if state.resolved.contains id then
     let some value := state.library.bindings[id.index]?.bind (fun x => x) | fail {} .invalidCore "missing analyzed binding"
     return value
@@ -2421,13 +2426,22 @@ def analyzeIndex (index : Units.Index) : Result Library := do
 def analyzeFiles (files : List SourceFile) : Result Library := do
   analyzeIndex (← indexFiles files)
 
+/-!
+## Resolving expressions during a statement pass
+
+The sequential and concurrent passes validate the library at their boundaries.
+Inside a pass, validate each new expression against its updated subtype table.
+Revalidating every declaration and earlier constraint at every syntax node
+makes large testbenches quadratic. Standalone queries below still check both
+the input and the resulting library.
+-/
+
+namespace Batch
+
 /-- Resolve an expression against a checked library and validate the
 result, including any newly inferred array constraints. -/
 private def checkedExpression (library : Library) (action : AnalyzeM Expr) : Result (Expr × Library) := do
-  validateLibrary library
-  let (expression, state) ← action.run {
-    library, resolved := (List.range library.bindings.size).filterMap (fun n => if library.bindings[n]!.isSome then some ⟨n⟩ else none)}
-  validateLibrary state.library
+  let (expression, state) ← action.run {library, bindingsComplete := true}
   validateExpression state.library 1024 expression
   return (expression, state.library)
 
@@ -2462,11 +2476,57 @@ def analyzeCondition (point : Names.Point) (tree : CST.Tree) : StateT Library (E
         if conversion.any (·.code == .ambiguous) then throw conversion
         throw errors
 
+/-- Resolve a procedure in the current statement pass. -/
+def analyzeProcedureCall (library : Library) (point : Names.Point) (tree : CST.Tree)
+    : Result ((DeclId × List Expr × Option DeclId) × Library) := do
+  let (call, state) ← (resolveProcedure point tree).run {library, bindingsComplete := true}
+  return (call, state.library)
+
+/-- Resolve and check the discrete type of a range within a statement pass. -/
+def analyzeDiscreteRange (library : Library) (point : Names.Point) (tree : CST.Tree)
+    (expected : Option TypeId := none) : Result (DiscreteRange × Library) := do
+  let (range, state) ← (resolveRange point tree expected).run {library, bindingsComplete := true}
+  if !discrete state.library range.left.type then errorAt range.left.origin .typeMismatch "range is not discrete"
+  return (range, state.library)
+
+end Batch
+
+/-- Validate both boundaries of a standalone semantic query. -/
+private def query (library : Library) (action : Library → Result (α × Library)) :
+    Result (α × Library) := do
+  validateLibrary library
+  let (value, updated) ← action library
+  validateLibrary updated
+  return (value, updated)
+
+/-- Check an expression at a lexical point, including inferred subtype constraints. -/
+def analyzeExpression (library : Library) (point : Names.Point) (tree : CST.Tree)
+    (expected : Option SubtypeId := none) : Result (Expr × Library) :=
+  query library fun lib => Batch.analyzeExpression lib point tree expected
+
+/-- Resolve a writable aggregate using the source's composite subtype. -/
+def analyzeTargetAggregate (library : Library) (point : Names.Point) (tree : CST.Tree)
+    (expected : SubtypeId) : Result (Expr × Library) :=
+  query library fun lib => Batch.analyzeTargetAggregate lib point tree expected
+
+/-- Resolve a standalone condition and validate its updated library. -/
+def analyzeCondition (point : Names.Point) (tree : CST.Tree) : StateT Library (Except Diagnostics) Expr :=
+  fun lib => query lib (Batch.analyzeCondition point tree).run
+
+/-- Resolve the procedure, ordered actual arguments and optional protected receiver. -/
+def analyzeProcedureCall (library : Library) (point : Names.Point) (tree : CST.Tree)
+    : Result ((DeclId × List Expr × Option DeclId) × Library) :=
+  query library fun lib => Batch.analyzeProcedureCall lib point tree
+
+/-- Analyze a discrete range outside a statement pass. -/
+def analyzeDiscreteRange (library : Library) (point : Names.Point) (tree : CST.Tree)
+    (expected : Option TypeId := none) : Result (DiscreteRange × Library) :=
+  query library fun lib => Batch.analyzeDiscreteRange lib point tree expected
+
 /-- Resolve a subtype indication at a lexical point, preserving symbolic bounds. -/
 def analyzeSubtype (library : Library) (point : Names.Point) (tree : CST.Tree) : Result (SubtypeId × Library) := do
   validateLibrary library
-  let (sid, state) ← (resolveSubtype point tree).run {
-    library, resolved := (List.range library.bindings.size).filterMap (fun n => if library.bindings[n]!.isSome then some ⟨n⟩ else none)}
+  let (sid, state) ← (resolveSubtype point tree).run {library, bindingsComplete := true}
   validateLibrary state.library
   return (sid, state.library)
 
@@ -2477,27 +2537,5 @@ namespace LeanVHDL.ResolvedCore.Semantic
 /-- Analyze and retain evidence of the independent stage invariant check. -/
 def analyzeCheckedFiles (files : List SourceFile) : Result CheckedLibrary := do
   checkLibrary (← analyzeFiles files)
-
-end LeanVHDL.ResolvedCore.Semantic
-
-namespace LeanVHDL.ResolvedCore.Semantic
-open VHDLFrontEnd
-
-def analyzeProcedureCall (library : Library) (point : Names.Point) (tree : CST.Tree)
-    : Result ((DeclId × List Expr × Option DeclId) × Library) := do
-  validateLibrary library
-  let (call, state) ← (resolveProcedure point tree).run {
-    library, resolved := (List.range library.bindings.size).filterMap (fun n => if library.bindings[n]!.isSome then some ⟨n⟩ else none)}
-  validateLibrary state.library
-  return (call, state.library)
-
-def analyzeDiscreteRange (library : Library) (point : Names.Point) (tree : CST.Tree)
-    (expected : Option TypeId := none) : Result (DiscreteRange × Library) := do
-  validateLibrary library
-  let (range, state) ← (resolveRange point tree expected).run {
-    library, resolved := (List.range library.bindings.size).filterMap (fun n => if library.bindings[n]!.isSome then some ⟨n⟩ else none)}
-  if !discrete state.library range.left.type then errorAt range.left.origin .typeMismatch "range is not discrete"
-  validateLibrary state.library
-  return (range, state.library)
 
 end LeanVHDL.ResolvedCore.Semantic

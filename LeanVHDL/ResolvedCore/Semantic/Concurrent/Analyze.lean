@@ -27,7 +27,7 @@ open VHDLFrontEnd
 private abbrev Build := StateT Library (Except Diagnostics)
 private def fail (origin : Origin) (code : ErrorCode) (message : String) : Build α := liftM (errorAt origin code message)
 private def expr (point : Names.Point) (tree : CST.Tree) (expected : Option SubtypeId := none) : Build Expr := do
-  let (value, library) ← analyzeExpression (← get) point tree expected
+  let (value, library) ← Batch.analyzeExpression (← get) point tree expected
   set library
   return value
 private def object (id : DeclId) : Build Semantic.Object := do
@@ -264,7 +264,7 @@ private def requireStatic (value : Expr) : Build Unit :=
 private def choice (point : Names.Point) (source : Nat) (selector : Expr) (tree : CST.Tree) : Build Choice := do
   if View.hasToken "others" tree then return .others
   if tree.kind? == some .range then
-    let (range, library) ← analyzeDiscreteRange (← get) point tree (some selector.type)
+    let (range, library) ← Batch.analyzeDiscreteRange (← get) point tree (some selector.type)
     set library
     if range.left.staticness != .local || range.right.staticness != .local then fail (View.origin source tree) .typeMismatch "case generate choices must be locally static"
     return .range range
@@ -339,7 +339,7 @@ private def analyzeBlock (point : Names.Point) (source : Nat) (tree : CST.Tree) 
     let id ← library.names.lookupOne (library.names.point region.scope) (.identifier (.basic "guard"))
     -- The implicit declaration starts in the block declarative part.
     -- A GUARD in the condition therefore denotes an enclosing signal.
-    let value ← analyzeCondition point tree
+    let value ← Batch.analyzeCondition point tree
     pure (id,value)
   pure (.block_ region.scope generics ports guard)
 
@@ -359,12 +359,12 @@ private def analyzeForGenerate (point : Names.Point) (tree : CST.Tree) (origin :
 private def analyzeIfGenerate (point : Names.Point) (source : Nat) (tree : CST.Tree) : Build Node := do
   checkAlternativeLabels source (tree :: (View.nodes tree |>.filter (fun t => [.elsifBranch,.elseBranch].any (fun k => t.kind? == some k))))
   let region ← childRegion (← get) point.scope tree
-  let condition ← analyzeCondition point (← View.required source .expression tree)
+  let condition ← Batch.analyzeCondition point (← View.required source .expression tree)
   requireStatic condition
   let mut alternatives := [GenerateAlternative.mk region.scope (some condition) []]
   for alternative in View.nodes tree |>.filter (fun child => [.elsifBranch,.elseBranch].any (fun k => child.kind? == some k)) do
     let region ← childRegion (← get) point.scope alternative
-    let condition ← (View.child? .expression alternative).mapM (analyzeCondition point)
+    let condition ← (View.child? .expression alternative).mapM (Batch.analyzeCondition point)
     if let some condition := condition then requireStatic condition
     alternatives := alternatives ++ [{scope := region.scope, condition}]
   pure (.ifGenerate alternatives)
@@ -618,7 +618,7 @@ private def configuredSelection (owner : ScopeId) (source : Nat) (tree : CST.Tre
       if View.hasToken "=>" association then fail origin .invalidBinding "named association is not a generate specification"
       let [value] := View.nodes association | fail origin .invalidBinding "generate specification is not a value or range"
       if value.kind? == some .range then
-        let (range,library) ← analyzeDiscreteRange (← get) (library.names.point owner) value (some (library.subtypes[object.subtype.index]!).base)
+        let (range,library) ← Batch.analyzeDiscreteRange (← get) (library.names.point owner) value (some (library.subtypes[object.subtype.index]!).base)
         set library
         requireStatic range.left
         requireStatic range.right
@@ -765,6 +765,7 @@ def analyzeBehavior (behavior : Behavior.Program) : Result Program := do
     return (rules,configurations)
   let ((bindingRules,configurations),library) ← configure.run library
   let (disconnections, library) ← analyzeDisconnections library
+  validateLibrary library
   return {behavior := {behavior with library}, regions, bindingRules, configurations, disconnections}
 
 /-- Analyze an entire design, optionally rejecting statically provable

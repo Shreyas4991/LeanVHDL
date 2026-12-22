@@ -1,5 +1,8 @@
 {
   "bugs": {
+    "Storage/protected-wait": "GHDL accepts WAIT in a protected method body. Section 10.2 prohibits it even if the method is never called.",
+    "Storage/access-constraint": "The assignment stores a three-element designated value through a two-element access subtype. Section 5.4.1 requires the designated value to satisfy the constraint.",
+    "Storage/file-array": "READ consumes the whole six-character record but returns the three characters copied as LENGTH. Section 5.5.2 requires the record length.",
     "null-node": "File listing calls Get_Identifier on a null node and fails at vhdl-nodes.adb:3842.",
     "architecture-string": "Architecture lookup receives a string literal and raises an internal error.",
     "architecture-attribute": "Architecture lookup receives an attribute name and raises an internal error.",

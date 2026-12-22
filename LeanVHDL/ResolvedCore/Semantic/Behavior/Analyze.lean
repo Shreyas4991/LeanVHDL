@@ -28,7 +28,7 @@ private abbrev Build := StateT Library (Except Diagnostics)
 private def fail (origin : Origin) (code : ErrorCode) (message : String) : Build α :=
   liftM (errorAt origin code message)
 private def expr (point : Names.Point) (tree : CST.Tree) (expected : Option SubtypeId := none) : Build Expr := do
-  let (value, library) ← analyzeExpression (← get) point tree expected
+  let (value, library) ← Batch.analyzeExpression (← get) point tree expected
   set library
   return value
 private def first (type : TypeId) : Build SubtypeId := do
@@ -131,7 +131,7 @@ private def assignmentTarget (context : Context) (tree : CST.Tree) (variableTarg
       let some source := source | fail (origin context tree) .typeMismatch "aggregate target needs a typed source"
       let value ← expr context.point source
       let expected ← first value.type
-      let (target, library) ← analyzeTargetAggregate (← get) context.point aggregate expected
+      let (target, library) ← Batch.analyzeTargetAggregate (← get) context.point aggregate expected
       set library
       pure target
     else expr context.point (← required context .name tree)
@@ -165,17 +165,17 @@ private partial def statementWithLabel (context : Context) (tree : CST.Tree) (la
   | some .nullStmt => pure StatementNode.null_
   | some .variableAssignment | some .signalAssignment => assignment context tree
   | some .procedureCall =>
-    let (call, library) ← analyzeProcedureCall (← get) context.point tree
+    let (call, library) ← Batch.analyzeProcedureCall (← get) context.point tree
     set library
     return {origin := location, label, node := .call call.1 call.2.1, receiver := call.2.2}
   | some .ifStmt =>
-    let condition ← analyzeCondition context.point (← required context .expression tree)
+    let condition ← Batch.analyzeCondition context.point (← required context .expression tree)
     let yes ← statements context (← required context .sequentialStatements tree)
     let mut no := []
     if let some alternative := View.child? .elseBranch tree then
       no ← statements context (← required context .sequentialStatements alternative)
     for alternative in (View.children .elsifBranch tree).reverse do
-      let condition ← analyzeCondition context.point (← required context .expression alternative)
+      let condition ← Batch.analyzeCondition context.point (← required context .expression alternative)
       let yes ← statements context (← required context .sequentialStatements alternative)
       no := [{origin := origin context alternative, node := .branch condition yes no}]
     pure (.branch condition yes no)
@@ -196,14 +196,14 @@ private partial def statementWithLabel (context : Context) (tree : CST.Tree) (la
       let .object object ← binding library parameter | fail location .invalidCore "loop parameter was not typed"
       let .scalar range := (← subtype library object.subtype).constraint | fail location .invalidCore "loop parameter lacks its range"
       pure (LoopScheme.for_ parameter range)
-    else if View.hasToken "while" tree then pure (.while_ (← analyzeCondition context.point (← required context .expression tree)))
+    else if View.hasToken "while" tree then pure (.while_ (← Batch.analyzeCondition context.point (← required context .expression tree)))
     else pure .forever
     let child := {context with point := region.statementsAt.getD (library.names.point region.scope), loops := (region.scope,label) :: context.loops}
     let body ← statements child (← required context .sequentialStatements tree)
     pure (.loop_ region.scope scheme body)
   | some .nextStmt | some .exitStmt =>
     let target ← loopTarget context tree
-    let condition ← expressions.head?.mapM (fun tree => analyzeCondition context.point tree)
+    let condition ← expressions.head?.mapM (fun tree => Batch.analyzeCondition context.point tree)
     pure (if tree.kind? == some .nextStmt then .next_ target condition else .exit_ target condition)
   | some .returnStmt =>
     if let .process_ .. := context.owner then fail location .typeMismatch "return is only permitted in a subprogram"
@@ -216,12 +216,12 @@ private partial def statementWithLabel (context : Context) (tree : CST.Tree) (la
     if let .process_ _ sensitivity := context.owner then
       if sensitivity != .absent then fail location .typeMismatch "a process with sensitivity cannot contain wait"
     let signals ← (View.children .name tree).mapM (fun tree => expr context.point tree)
-    let condition ← if View.hasToken "until" tree then expressions.head?.mapM (fun tree => analyzeCondition context.point tree) else pure none
+    let condition ← if View.hasToken "until" tree then expressions.head?.mapM (fun tree => Batch.analyzeCondition context.point tree) else pure none
     let timeout ← if View.hasToken "for" tree then expressions.getLast?.mapM (staticDelay context) else pure none
     pure (.wait signals condition timeout)
   | some .assertionStmt =>
     let some condition := expressions.head? | fail location .invalidCore "assertion lacks condition"
-    let condition ← analyzeCondition context.point condition
+    let condition ← Batch.analyzeCondition context.point condition
     let message ← if View.hasToken "report" tree then expressions[1]?.mapM (fun tree => typed context.point tree Builtin.string) else pure none
     let severity ← if View.hasToken "severity" tree then expressions.getLast?.mapM (fun tree => typed context.point tree Builtin.severity) else pure none
     pure (.assert_ condition message severity)
@@ -254,7 +254,7 @@ private partial def assignment (context : Context) (tree : CST.Tree) : Build Sta
         expectingValue := false
       else
         let some value := pending | fail location .invalidCore "conditional assignment lacks a value"
-        branches := branches ++ [(value, some (← analyzeCondition context.point child))]
+        branches := branches ++ [(value, some (← Batch.analyzeCondition context.point child))]
         pending := none
         expectingValue := true
   if let some value := pending then branches := branches ++ [(value, none)]
@@ -302,7 +302,7 @@ private partial def choice (context : Context) (selector : Expr) (tree : CST.Tre
   if View.hasToken "others" tree then return .others
   let expected ← if let some sid := selector.subtype then pure sid else first selector.type
   if tree.kind? == some .range then
-    let (range, library) ← analyzeDiscreteRange (← get) context.point tree (some selector.type)
+    let (range, library) ← Batch.analyzeDiscreteRange (← get) context.point tree (some selector.type)
     set library
     return .range range
   return .value (← expr context.point tree (some expected))
