@@ -96,6 +96,21 @@ private def breakInstruction (compile : CompileOperand) (ctx : Context) (args : 
     let updated ← setExp (.array (Numeric.encode f.hi.toNat exp)) updated
     liftM (setSign level updated)
 
+/-- Read fixed-point fields with package-specific diagnostics. Fractional
+truncation is a warning on success. Invalid sign padding fails the read. -/
+private def readFixed (name : String) (signed quiet : Bool) (f : Fixed.Format) (text : String)
+    (now : Instant) (origin : Origin) : Runtime (Floating.ReadResult × MessageKind) := do
+  let field := Fixed.readField name signed f text
+  let kind := if signed then "sfixed" else "ufixed"
+  if let some error := field.error then
+    let (assertion, message) := error.diagnostic name kind
+    return (⟨none, field.rest, some message⟩, if assertion then .assertion else .report)
+  let msg := s!":ieee:fixed_generic_pkg:{name.toUpper}({kind}): Vector truncated"
+  if field.truncated && field.word.isSome && !quiet then
+    recordMessage now .assertion .warning msg origin
+  let diagnostic := if field.truncated && field.word.isNone then some (msg ++ ".") else none
+  return (⟨field.word, field.rest, diagnostic⟩, .report)
+
 /-- Format an aligned field or consume its digits from a LINE. An invalid
 read returns GOOD = false when provided, otherwise it reports an error. -/
 def arithmeticProcedure (compile : CompileOperand) (ctx : Context) (id : DeclId) (name : String)
@@ -148,15 +163,8 @@ def arithmeticProcedure (compile : CompileOperand) (ctx : Context) (id : DeclId)
     let old ← source snapshot locals
     let text ← TextIO.readLineValue old origin
     let f := (← word snapshot locals).format
-    let field ← if floating then pure (Floating.readField name f text) else do
-      let field := Fixed.readField name signed f text
-      let kind := if signed then "sfixed" else "ufixed"
-      let msg := s!":ieee:fixed_generic_pkg:{name.toUpper}({kind}): Vector truncated"
-      -- The overload with GOOD reports only the validity of the high bits.
-      if field.truncated && field.word.isSome && !quiet then
-        recordMessage snapshot.now .assertion .warning msg origin
-      let diagnostic := if field.truncated && field.word.isNone then some (msg ++ ".") else none
-      pure (Floating.ReadResult.mk field.word field.rest diagnostic)
+    let (field, kind) ← if floating then pure (Floating.readField name f text, MessageKind.report)
+      else readFixed name signed quiet f text snapshot.now origin
     let result := field.word
     let bits := (result.map (·.bits)).getD (List.replicate f.width (Fixed.bit .u))
     let updated ← setValue (.array bits) (← flushLocals locals)
@@ -164,7 +172,7 @@ def arithmeticProcedure (compile : CompileOperand) (ctx : Context) (id : DeclId)
     if let some set := setGood then return ← set (boolValue result.isSome) updated
     if result.isNone then
       let message := field.diagnostic.getD s!"{name.toUpper} failed to read a numeric value"
-      recordMessage snapshot.now .report .error message origin
+      recordMessage snapshot.now kind .error message origin
     return updated
 
 end LeanVHDL.Simulation.Compiler

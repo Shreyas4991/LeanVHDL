@@ -65,6 +65,42 @@ def digit (size : Nat) (c : Char) : Option (List Value) := do
   guard (n < 2 ^ size)
   return Numeric.encode size n
 
+/-- The first failed check in a fixed-point field, before GOOD determines
+whether the package should emit a diagnostic. -/
+inductive ReadError where
+  /-- The line ended before all requested digits were read. -/
+  | incomplete
+  /-- An underscore precedes the first digit. -/
+  | leading
+  /-- Two successive underscores are illegal. -/
+  | separator
+  /-- A second point appeared in the same field. -/
+  | repeated
+  /-- The point falls outside the boundary between indices 0 and −1. -/
+  | misplaced
+  /-- The character has no representation in the requested radix. -/
+  | invalid (character : Char)
+
+/-- Match the package's distinct binary and grouped reader messages. -/
+private def ReadError.reason (grouped : Bool) : ReadError → String
+  | .incomplete => if grouped then "Error: end of string encountered" else "End of string encountered"
+  | .leading => (if grouped then "Error: " else "") ++ "String begins with an \"_\""
+  | .separator => (if grouped then "Error: " else "") ++ "Two underscores detected in input string \"__\""
+  | .repeated => if grouped then "Two \".\" encounted in input string" else "Two binary points found in input string"
+  | .misplaced => if grouped then "encountered \".\" at wrong index" else "Decimal point does not match number format "
+  | .invalid c => if [' ', '\t', Char.ofNat 160].contains c then "Short read, Space encounted in input string"
+    else s!"Character '{c}' read, expected STD_ULOGIC literal."
+
+/-- Grouped digit conversion uses an assertion. The surrounding field reader
+uses REPORT for all other errors. -/
+def ReadError.diagnostic (reason : ReadError) (name kind : String) : Bool × String := Id.run do
+  let op := ":ieee:fixed_generic_pkg:" ++ name.toUpper
+  if let .invalid c := reason then
+    if name != "read" then
+      let expected := if name == "hread" then "a Hex character (0-F)." else "an Octal character (0-7)."
+      return (true, s!"{op} Error: Read a '{c}', expected {expected}")
+  return (false, s!"{op}({kind}) {reason.reason (name != "read")}")
+
 /-- A grouped read can succeed while dropping nonzero fractional bits.
 Invalid sign padding instead consumes the field and leaves the word undefined. -/
 structure FieldRead where
@@ -74,6 +110,8 @@ structure FieldRead where
   rest : String
   /-- Excess high bits on failure or discarded low ones on success. -/
   truncated : Bool := false
+  /-- Syntax error before padding and precision checks. -/
+  error : Option ReadError := none
 
 /-- Read exactly the requested digit positions, allowing underscores and an
 optional correctly placed point. Verify sign padding before dropping it. -/
@@ -91,18 +129,20 @@ def readField (name : String) (signed : Bool) (f : Format) (source : String) :
     if bits.size == full.width then break
     remaining := remaining.drop 1
     if c == '_' then
-      if separator || bits.isEmpty then return {rest := String.ofList remaining}
+      if bits.isEmpty then return {rest := String.ofList remaining, error := some .leading}
+      if separator then return {rest := String.ofList remaining, error := some .separator}
       separator := true
     else if c == '.' then
-      if point || full.hi - bits.size != -1 then return {rest := String.ofList remaining}
+      if point then return {rest := String.ofList remaining, error := some .repeated}
+      if full.hi - bits.size != -1 then return {rest := String.ofList remaining, error := some .misplaced}
       point := true
       separator := false
     else
-      let some d := digit size c | return {rest := String.ofList remaining}
+      let some d := digit size c | return {rest := String.ofList remaining, error := some (.invalid c)}
       bits := bits ++ d.toArray
       separator := false
   let rest := String.ofList remaining
-  if bits.size != full.width then return {rest}
+  if bits.size != full.width then return {rest, error := some .incomplete}
   let skip := (full.hi - f.hi).toNat
   let high := if signed then bits[skip]?.getD (bit .zero) else bit .zero
   if !(bits.toList.take skip).all (· == high) then return {rest, truncated := true}
