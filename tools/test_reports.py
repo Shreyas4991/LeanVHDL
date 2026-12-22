@@ -594,7 +594,7 @@ def render(snapshots, annotations):
                 f"| [{title}]({file}) | {len(rows):,} | {cell(summary)} | {bugs or '—'} |")
     crash_count, files["GHDL/Crashes.md"] = crash_report(snapshots, annotations)
     lines = [HEADER, "# Test results", "", "[Reproduce these results](#reproducing-the-results) · "
-             "[Statistics](Statistics.md)", "",
+             "[Statistics](Statistics.md) · [VHDL-2008 conformance inventory](VHDL2008Conformance.md)", "",
              f"[GHDL crashes by test](GHDL/Crashes.md) · {crash_count:,} affected rows. "
              "These rows also appear in their original suites.", "",
              "The tables show what each tool did. A negative test can pass by rejecting the design. "

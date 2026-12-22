@@ -580,8 +580,8 @@ open LeanVHDLTest.Examples.Verification.AndGate
 Both statements support an explicit `severity` expression. A successful
 assertion skips the message and severity expressions. Supported message
 expressions include string literals, concatenation and `'image` for integers,
-enumerations and time. Time images use the simulation resolution of 1 fs.
-Real and user-defined physical type images remain unsupported.
+enumerations, real values and time. Time images use the simulation resolution
+of 1 fs. Images of user-defined physical types remain unsupported.
 
 `Simulation.Limits.stopSeverity` sets the lowest severity that stops
 execution. The order is `note`, `warning`, `error`, `failure`. LeanVHDL
