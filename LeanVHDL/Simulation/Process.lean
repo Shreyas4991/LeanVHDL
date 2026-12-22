@@ -4,9 +4,10 @@ SPDX-License-Identifier: GPL-3.0-only
 Authors: LeanVHDL Contributors
 -/
 
-import LeanVHDL.Simulation.Bindings
+import LeanVHDL.Simulation.Access
+import LeanVHDL.Simulation.Subprogram
 import LeanVHDL.Simulation.Execute
-import LeanVHDL.Simulation.Waveform
+import LeanVHDL.Simulation.Force
 import LeanVHDL.Simulation.Fixed
 
 /-!
@@ -142,6 +143,12 @@ private def nativeCall (compile : CompileOperand) (ctx : Context) (id : DeclId)
   let read := contents compile
   let library := ctx.kernel.design.program.behavior.library
   let decl := library.names.declarations[id.index]!
+  if decl.predefined then
+    if let some op := library.index.implicitOperators.find? (·.declaration == id) then
+      if op.layout == .fileProcedure then return some (← fileProcedure compile ctx op.operator args origin)
+      if op.layout == .deallocate then
+        let [arg] := args | errorAt origin .invalidCore "invalid DEALLOCATE profile"
+        return some (← dispose read ctx arg)
   if library.fixedScopes.contains decl.scope || library.floatScopes.contains decl.scope then
     return some (← arithmeticProcedure compile ctx id decl.name.spelling.toLower args origin)
   if let some name := textIOName? library id then
@@ -169,10 +176,11 @@ private def loopInstruction (read : CompileRead) (ctx : Context) (scope : ScopeI
 the callee with the remaining statement depth and its bound parameters. -/
 private def callInstruction (compile : CompileOperand) (ctx : Context) (id : DeclId)
     (args : List Expr) (origin : Origin)
+    (receiver : Option DeclId)
     (nested : Context → List Behavior.Statement → Compile (List Instruction)) : Compile Instruction := do
   if let some instruction ← nativeCall compile ctx id args origin then return instruction
   let prepare ← prepareCall ctx id fun _ => do
-    let sub ← subprogram compile ctx id args origin
+    let sub ← subprogram compile ctx id args origin receiver
     return (sub.enter, ← nested sub.context sub.body.statements)
   return .call prepare
 
@@ -199,6 +207,10 @@ private def statements (compile : CompileOperand) (ctx : Context) :
       | .null_ | .assignSignal _ _ .unaffected => continue
       | .assignSignal target mode (.transactions elements) =>
         code := code.push (← assignment compile ctx target mode elements ctx.owner)
+      | .force target mode value =>
+        code := code.push (← forceAssignment compile ctx target mode (some value))
+      | .release target mode =>
+        code := code.push (← forceAssignment compile ctx target mode none)
       | .assignVariable target value =>
         code := code.push (← variableAssignment read ctx target value)
       | .assert_ condition message severity =>
@@ -227,9 +239,8 @@ private def statements (compile : CompileOperand) (ctx : Context) :
       | .return_ value =>
         code := code.push (.return_ (← value.mapM (compile ctx)))
       | .call id args =>
-        code := code.push (← callInstruction compile ctx id args stmt.origin
+        code := code.push (← callInstruction compile ctx id args stmt.origin stmt.receiver
           (fun inner => statements compile inner fuel))
-      | _ => errorAt stmt.origin .unsupported "unsupported sequential statement during simulation"
     return code.toList
 
 /-- Read one dimension of an array parameter or a scalar subtype. -/
@@ -334,6 +345,10 @@ private def primitiveCall (compile : CompileOperand) (ctx : Context) (e : Expr)
   let library := ctx.kernel.design.program.behavior.library
   let read := contents compile
   if let .declaration id := callee then
+    if library.index.implicitOperators.any (fun op => op.declaration == id && op.layout == .endfile) then
+      let [file] := arguments | errorAt e.origin .invalidCore "invalid ENDFILE profile"
+      let handle ← fileHandle ctx file
+      return fun _ locals => do return boolValue (← FileIO.atEnd (← handle locals) e.origin)
     if let some name := textIOName? library id then
       return ← TextIO.function read ctx name arguments e.origin
     if isNow library id then
@@ -371,7 +386,7 @@ private def plainExpression (compile : CompileOperand) (ctx : Context) (e : Expr
     let library := design.program.behavior.library
     let shape := library.types[e.type.index]?.map NominalType.shape
     let composite := shape.any fun t => t matches .array .. | .record ..
-    unless scalar library e.type || composite || isLine library e.type do
+    unless scalar library e.type || composite || shape.any (· matches .access _) do
       errorAt e.origin .unsupported "expected a scalar, array or record expression"
     match e.term with
     | .literal value => return fun _ _ => pure value
@@ -380,23 +395,9 @@ private def plainExpression (compile : CompileOperand) (ctx : Context) (e : Expr
         if obj.parameterClass.getD obj.class_ == .signal then
           return ← readSignal ctx e
         unless [.constant, .generic_, .loopParameter].contains obj.class_ do
-          errorAt e.origin .unsupported "shared variables are not supported"
+          errorAt e.origin .invalidBinding "object is unavailable in this frame"
       let value ← Concurrent.evaluate design owner e
       return fun _ _ => pure value
-    | .allocate _ (some initial) =>
-      -- A TEXTIO LINE owns a string value. Evaluate the qualified
-      -- initializer once, before replacing the previous line.
-      unless isLine library e.type do
-        errorAt e.origin .unsupported "only STD.TEXTIO.LINE allocation is supported"
-      return ← read ctx initial
-    | .dereference base =>
-      unless isLine library base.type do
-        errorAt e.origin .unsupported "only STD.TEXTIO.LINE can be dereferenced"
-      let load ← read ctx base
-      return fun snapshot locals => do
-        let value ← load snapshot locals
-        if value == .null_ then errorAt e.origin .typeMismatch "dereference of a null LINE"
-        return value
     | .field .. | .index .. | .slice .. => readSignal ctx e
     | .attribute_ (.subtype _) "image" [arg] =>
       let read ← read ctx arg
@@ -503,7 +504,7 @@ private def functionReader (compile : CompileOperand) (ctx : Context) (e : Expr)
     (arguments : List Expr) (id : DeclId) (sid : SubtypeId) : Compile ReadOperand := do
   let design := ctx.kernel.design
   let prepare ← prepareCall ctx id fun _ => do
-    let sub ← subprogram compile ctx id arguments e.origin
+    let sub ← subprogram compile ctx id arguments e.origin e.receiver
     return (sub.enter, ← statements compile sub.context 1024 sub.body.statements)
   let result ← Concurrent.specialize design ctx.owner sid
   return fun snapshot locals => do
@@ -576,8 +577,11 @@ private def operationReader (compile : CompileOperand) (ctx : Context) (e : Expr
     | .reference id =>
       if (ctx.objects.lookup id).isSome || ctx.loopParameters.contains id then
         return fun _ locals => do
-          let some value := (← currentLocals locals).lookup id | errorAt e.origin .invalidCore "unbound local object"
-          return value
+          ctx.local (← currentLocals locals) id e.origin
+    | .allocate sid init => return ← allocator compile ctx e sid init
+    | .dereference base =>
+      let load ← read ctx base
+      return fun snapshot locals => do return (← designated (← load snapshot locals) e.origin).2
     | .aggregate items => return ← aggregate compile ctx e items
     | .call (.declaration id) arguments =>
       if let .callable signature ← Behavior.binding library id then
@@ -707,15 +711,54 @@ private def compileGuards (kernel : Kernel) : Compile (Array ImplicitUpdate) := 
         work := child :: work
   return plan
 
+/-- Initializers can allocate or call methods. Run them in elaboration
+order exactly once, before the first activation of any process. -/
+abbrev Initialize := Snapshot → Array ProcessState → Runtime (Array ProcessState)
+
+/-- Process locals have a persistent frame. Files and protected objects also
+exist outside processes, including in packages and empty architectures. -/
+private def initializers (kernel : Kernel) : Compile Initialize := do
+  let design := kernel.design
+  let library := design.program.behavior.library
+  let compile : CompileOperand := fun c => expression c 1024
+  let mut steps : Array (Nat × (Snapshot → Locals → Runtime Locals)) := #[]
+  for obj in design.objects, index in [:design.objects.size] do
+    if obj.initial.isSome || ![.variable, .file].contains obj.class_ then continue
+    let id := obj.declaration
+    if (textIOName? library id).isSome then continue
+    let .object source ← Behavior.binding library id | continue
+    let pid := design.processes.findIdx (·.owner == obj.owner)
+    let (ctx, _) ← processLocals {kernel, pid := ⟨pid⟩, owner := obj.owner}
+    if let some e := source.initial then
+      let load ← compile ctx e
+      steps := steps.push (pid, fun snapshot locals => do
+        let value ← load snapshot locals
+        checkValue ctx obj.subtype e.origin value.value
+        let current ← flushLocals locals
+        return current.modify (current.findIdx (·.1 == id)) fun _ =>
+          (id, {value with indices := obj.subtype.indices}))
+    else
+      let setup ← staticObject compile ctx source
+      steps := steps.push (pid, fun snapshot locals => do
+        setup (index + 2) snapshot locals
+        flushLocals locals)
+  return fun snapshot processes => do
+    let mut result := processes
+    for (pid, step) in steps do
+      let locals ← step snapshot ((result[pid]?.map (·.locals)).getD [])
+      if pid < result.size then result := result.modify pid fun process => {process with locals}
+    return result
+
 /-- Compile every process in elaboration order, then freeze the shared
 attribute registry for initialization and subsequent simulation cycles. -/
-def prepareProcesses (kernel : Kernel) : Result (Kernel × Array ProcessState) := do
+def prepareProcesses (kernel : Kernel) : Result (Kernel × Array ProcessState × Initialize) := do
   let (guards, registry) ← (compileGuards kernel).run #[]
   let ids := Array.range kernel.design.processes.size
-  let (processes, implicitSignals) ← (ids.mapM fun i => compileProcess kernel ⟨i⟩).run registry
+  let (setup, initialRegistry) ← (initializers kernel).run registry
+  let (processes, implicitSignals) ← (ids.mapM fun i => compileProcess kernel ⟨i⟩).run initialRegistry
   let mut implicitUpdates := guards
   for i in [registry.size:implicitSignals.size] do
     implicitUpdates := implicitUpdates.push (.attribute_ i)
-  return ({kernel with implicitSignals, implicitUpdates}, processes)
+  return ({kernel with implicitSignals, implicitUpdates}, processes, setup)
 
 end LeanVHDL.Simulation

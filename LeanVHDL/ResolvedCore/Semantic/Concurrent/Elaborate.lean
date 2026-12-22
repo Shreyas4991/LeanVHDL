@@ -285,11 +285,14 @@ private partial def locals (owner : InstanceId) (scope : ScopeId)
       continue
     let entry : Option Binding := lib.bindings[id.index]?.join
     if let some (.object source) := entry then
-      if packagePath.isSome && source.class_ != .signal then continue
+      if packagePath.isSome && ![.signal, .file, .variable].contains source.class_ then continue
       if [.generic_,.parameter,.field,.loopParameter].contains source.class_ || (← declaration id).kind == .port then continue
       let inferred ← source.initial.mapM (fun expression => do return (inferExpressionSubtype (← get) owner expression).toOption)
       let subtype ← specialize (← get) owner source.subtype inferred.join
-      let initial ← if let some expression := source.initial then pure (some (← evaluate (← get) owner expression))
+      -- Runtime initializers can allocate objects and call impure functions.
+      let initial ← if source.class_ == .variable && source.initial.any (·.staticness == .dynamic) then
+          pure none
+        else if let some expression := source.initial then pure (some (← evaluate (← get) owner expression))
         else initialDefault (← get) owner subtype
       let _ ← addObject owner id subtype initial
       pure ()

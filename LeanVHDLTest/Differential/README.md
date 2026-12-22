@@ -37,6 +37,7 @@ The test compares settled values only.
 [records](../Simulation/Records.lean), [aggregates](../Simulation/Aggregates.lean),
 [composite signals](../Simulation/Signals.lean),
 [guarded signals](../Simulation/Guards.lean),
+[force and release](../Simulation/Force.lean),
 [generic instances](../Simulation/Generics.lean) and
 [subprogram calls and effects](../Simulation/Subprograms.lean).
 The [comparison checker](Composite.lean) distinguishes ordinary

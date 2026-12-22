@@ -33,6 +33,8 @@ Simulation options:
   --max-statements N     Process instruction budget per activation (default 10000)
   --stop-severity LEVEL  note, warning, error, failure (default), or none
   --input PATH           Supply records for STD.TEXTIO.INPUT
+  --read-file NAME=PATH  Supply a named TEXT file (repeatable)
+  --write-file NAME=PATH Save a named TEXT file at a new path (repeatable)
   --vcd PATH             Save settled values to a new VCD file
   --json PATH            Save the full run to a new JSON file
   --                     Treat all remaining arguments as filenames
@@ -51,6 +53,10 @@ private structure Options where
   inputs : Array System.FilePath := #[]
   /-- Optional record source for STD.TEXTIO.INPUT. -/
   textInput : Option System.FilePath := none
+  /-- Caller-selected host paths for named TEXT input files. -/
+  readFiles : List (String × String) := []
+  /-- Caller-selected paths for exporting named TEXT files after simulation. -/
+  writeFiles : List (String × String) := []
   /-- Optional settled waveform destination. A dash selects standard output. -/
   vcd : Option String := none
   /-- Optional full trace destination. A dash selects standard output. -/
@@ -65,6 +71,15 @@ private def parseSeverity (level : String) : Except String (Option Simulation.Se
   | "failure" => .ok (some .failure)
   | "none" => .ok none
   | _ => .error s!"unknown severity '{level}'"
+
+/-- Bind a simulation name to a path chosen explicitly by the CLI user. -/
+private def addMapping (files : List (String × String)) (arg : String) :
+    Except String (List (String × String)) := do
+  let name :: parts := arg.splitOn "=" | throw "expected NAME=PATH"
+  let path := String.intercalate "=" parts
+  if name.isEmpty || path.isEmpty || path == "-" then throw "expected NAME=PATH"
+  if (files.lookup name).isSome then throw s!"duplicate external file '{name}'"
+  return files ++ [(name, path)]
 
 /-- Accept options before or after files. Reject ambiguous invocations before
 opening any input or output, including two formats on standard output. -/
@@ -88,6 +103,8 @@ private def parseOptions (args : List String) : Except String Options := do
         options := {options with limits.maxStatements := n}
       | "--stop-severity" =>
         options := {options with limits.stopSeverity := ← parseSeverity arg}
+      | "--read-file" => options := {options with readFiles := ← addMapping options.readFiles arg}
+      | "--write-file" => options := {options with writeFiles := ← addMapping options.writeFiles arg}
       | "--input" => options := {options with textInput := some arg}
       | "--json" => options := {options with json := some arg}
       | _ => options := {options with vcd := some arg}
@@ -97,9 +114,9 @@ private def parseOptions (args : List String) : Except String Options := do
     else if arg == "--" then
       positional := true
     else
-      unless ["--strict-bounds", "--generic-map", "--until", "--max-statements", "--stop-severity", "--input", "--vcd", "--json"].contains arg do
+      unless ["--strict-bounds", "--generic-map", "--until", "--max-statements", "--stop-severity", "--input", "--read-file", "--write-file", "--vcd", "--json"].contains arg do
         throw s!"unknown simulation option '{arg}'"
-      if seen.contains arg then throw s!"duplicate option {arg}"
+      if seen.contains arg && !["--read-file", "--write-file"].contains arg then throw s!"duplicate option {arg}"
       seen := arg :: seen
       if arg == "--strict-bounds" then
         options := {options with strictBounds := true}
@@ -157,16 +174,18 @@ private def writeOutput (path text : String) : IO Unit := do
 /-- Keep machine-readable standard output free of tables and progress text.
 A test failure still exports its trace for inspection in CI. -/
 private def runSimulation (top : String) (options : Options) : IO UInt32 := do
-  let (files, inputLines) ← try
+  let (files, limits) ← try
     let files ← options.inputs.toList.mapM fun path => SourceFile.read path
     let records ← match options.textInput with
       | none => pure #[]
       | some path => IO.FS.lines path
-    pure (files, records.toList)
+    let named ← options.readFiles.mapM fun (name, path) => do
+      return (name, (← IO.FS.lines path).toList)
+    pure (files, {options.limits with inputLines := records.toList, files := Simulation.Files.ofText named})
   catch e =>
     IO.eprintln s!"input: {e}"
     return 3
-  let trace ← match simulate files top {options.limits with inputLines} options.strictBounds options.genericMap with
+  let trace ← match simulate files top limits options.strictBounds options.genericMap with
     | .ok trace => pure trace
     | .error message =>
       IO.eprintln message
@@ -175,6 +194,9 @@ private def runSimulation (top : String) (options : Options) : IO UInt32 := do
     if options.json != some "-" && options.vcd != some "-" then printTable files trace
     if let some path := options.json then writeOutput path trace.jsonText
     if let some path := options.vcd then writeOutput path (← IO.ofExcept trace.toVcd)
+    for (name, path) in options.writeFiles do
+      let lines ← IO.ofExcept (trace.textFile name)
+      writeOutput path (String.join (lines.toList.map (· ++ "\n")))
     return exitCode trace
   catch e =>
     IO.eprintln s!"output: {e}"

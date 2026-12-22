@@ -13,8 +13,7 @@ import LeanVHDL.Simulation.TextIO.Codec
 
 The analyzer has already selected an overload, ordered the actuals and
 inserted defaults. Each compiled instruction addresses the caller's local
-variables through the ordinary assignment machinery. Only calls on INPUT
-and OUTPUT can advance the stream state shared by processes in a run.
+variables through the ordinary assignment machinery. Standard and named files share the same record transfer operations.
 -/
 
 namespace LeanVHDL.Simulation.TextIO
@@ -23,43 +22,30 @@ open ResolvedCore hiding Value Expr
 open ResolvedCore.Semantic
 open Compiler
 
-/-- File objects are identified during compilation. No external name from
-VHDL is interpreted as a filesystem path. -/
-private def requireStream (ctx : Context) (arg : Expr) (expected : String) : Result Unit := do
-  let library := ctx.kernel.design.program.behavior.library
-  unless (denotedObject arg).bind (textIOName? library) == some expected do
-    errorAt arg.origin .unsupported s!"expected STD.TEXTIO.{expected.toUpper}"
-
-/-- READLINE consumes exactly one record, including an empty one. WRITELINE
-and TEE leave the variable designating an empty string. -/
+/-- READLINE consumes a record. WRITELINE and TEE leave a LINE designating
+an empty string. With TEE to OUTPUT both writes precede both line endings. -/
 private def transfer (read : CompileRead) (ctx : Context) (name : String) (file line : Expr)
     (origin : Origin) : Compile Instruction := do
-  let input := name == "readline"
-  requireStream ctx file (if input then "input" else "output")
+  let handle ← fileHandle ctx file
   let target ← variableTarget read ctx line
   let load ← read ctx line
   return .store fun snapshot locals => do
+    let key ← handle locals
     let write ← target snapshot locals
-    let streams := (← get).streams
-    if input then
-      let record :: tail := streams.remaining
-        | errorAt origin .invalidLiteral "READLINE at end of STD.TEXTIO.INPUT"
-      if record.length > streams.maxLength then
-        errorAt origin .invalidLiteral "TEXTIO line length limit exceeded"
-      if record.toList.any (fun c => c.toNat > 255 || c == '\n' || c == '\r') then
-        errorAt origin .invalidLiteral "expected one record of VHDL CHARACTER values"
-      modify fun state => {state with streams.remaining := tail}
-      return ← write (characters record) (← flushLocals locals)
-    let record ← lineText (← load snapshot locals) origin
-    -- TEE writes both payloads before either newline. Here the two
-    -- destinations are the same stream, so the second record is empty.
-    let written ← if name == "tee" then do
-      if 2 * record.length > streams.maxLength then
-        errorAt origin .invalidLiteral "TEXTIO line length limit exceeded"
-      pure ((streams.written.push (record ++ record)).push "")
-    else pure (streams.written.push record)
-    modify fun state => {state with streams.written := written}
-    liftM <| write (characters "") (← flushLocals locals)
+    let old ← load snapshot locals
+    let limit := (← get).storage.maxLength
+    let input := name == "readline"
+    let record ← if input then lineText (← FileIO.read key origin) origin
+      else readLineValue old origin
+    let doubled := name == "tee" && key == FileIO.output
+    if record.length * (if doubled then 2 else 1) > limit then
+      errorAt origin .invalidLiteral "TEXTIO line length limit exceeded"
+    unless input do
+      FileIO.write key (characters (if doubled then record ++ record else record)) origin
+      if name == "tee" then
+        FileIO.write FileIO.output (characters (if doubled then "" else record)) origin
+    deallocate old origin
+    write (← newLine (if input then record else "")) (← flushLocals locals)
 
 /-- Append a field after checking the space left in this LINE. -/
 private def appendField (read : CompileRead) (ctx : Context) (name : String)
@@ -70,14 +56,15 @@ private def appendField (read : CompileRead) (ctx : Context) (name : String)
   let params ← options.mapM (read ctx)
   return .store fun snapshot locals => do
     let write ← target snapshot locals
-    let text ← lineText (← load snapshot locals) origin
+    let old ← load snapshot locals
+    let text ← readLineValue old origin
     let data ← field snapshot locals
     let side :: width :: extra ← params.mapM (· snapshot locals)
       | errorAt origin .invalidCore "missing WRITE defaults"
-    let limit := (← get).streams.maxLength - text.length
+    let limit := (← get).storage.maxLength - text.length
     let raw ← formatField name value.type data extra limit origin
     let formatted ← justify raw side width limit origin
-    liftM <| write (characters (text ++ formatted)) (← flushLocals locals)
+    write (← replaceLine old (text ++ formatted) origin) (← flushLocals locals)
 
 /-- READ takes VALUE in mode OUT. As for an ordinary procedure, initialize
 the formal from its own subtype. Only array bounds come from the actual. -/
@@ -106,11 +93,12 @@ private def consumeField (read : CompileRead) (ctx : Context) (name : String)
     let setLine ← lineTarget snapshot locals
     let setValue ← valueTarget snapshot locals
     let setStatus ← statusTarget.mapM (· snapshot locals)
-    let text ← lineText (← load snapshot locals) origin
+    let old ← load snapshot locals
+    let text ← readLineValue old origin
     let locals ← flushLocals locals
     if let some rest := truncatedField? name value.type initial text then
       let locals ← setValue initial locals
-      let locals ← setLine (characters rest) locals
+      let locals ← setLine (← replaceLine old rest origin true) locals
       if let some write := setStatus then return ← write (boolValue false) locals
       let pkg := if value.type == Builtin.signed then "NUMERIC_STD" else "NUMERIC_BIT"
       recordMessage snapshot.now .assertion .error
@@ -119,7 +107,7 @@ private def consumeField (read : CompileRead) (ctx : Context) (name : String)
     if value.type == Builtin.logic || Builtin.logicArray value.type then
       let (data, rest) := readLogic name initial text (value.type == Builtin.signed)
       let locals ← setValue (data.getD initial) locals
-      let locals ← setLine (characters rest) locals
+      let locals ← setLine (← replaceLine old rest origin true) locals
       if let some write := setStatus then
         return ← write (boolValue data.isSome) locals
       if data.isNone then
@@ -130,7 +118,7 @@ private def consumeField (read : CompileRead) (ctx : Context) (name : String)
       | match setStatus with
         | some write => do
           let locals ← setValue initial locals
-          liftM <| write (.enumeration 0) locals
+          write (.enumeration 0) locals
         | none => do
           let library := ctx.kernel.design.program.behavior.library
           let field := match name with
@@ -138,9 +126,9 @@ private def consumeField (read : CompileRead) (ctx : Context) (name : String)
             | "oread" => "octal bit_vector"
             | _ => library.types[value.type.index]!.name.toLower
           recordMessage snapshot.now .assertion .failure (field ++ " read failure") origin
-          liftM <| setValue initial locals
+          setValue initial locals
     let locals ← setValue data locals
-    let locals ← setLine (characters rest) locals
+    let locals ← setLine (← replaceLine old rest origin true) locals
     if let some write := setStatus then
       return ← write (if name == "sread" then .number count else .enumeration 1) locals
     return locals
@@ -149,11 +137,6 @@ private def consumeField (read : CompileRead) (ctx : Context) (name : String)
 def procedure (read : CompileRead) (ctx : Context) (name : String) (args : List Expr)
     (origin : Origin) : Compile Instruction := do
   match name, args with
-  | "deallocate", [line] => do
-    let target ← variableTarget read ctx line
-    return .store fun snapshot locals => do
-      let write ← target snapshot locals
-      liftM <| write .null_ (← flushLocals locals)
   | "readline", [file, line] | "writeline", [file, line] | "tee", [file, line] =>
     transfer read ctx name file line origin
   | "write", l :: v :: opts | "owrite", l :: v :: opts | "hwrite", l :: v :: opts =>
@@ -162,15 +145,11 @@ def procedure (read : CompileRead) (ctx : Context) (name : String) (args : List 
     consumeField read ctx name l v xs.head? origin
   | _, _ => errorAt origin .unsupported s!"unsupported STD.TEXTIO procedure {name}"
 
-/-- ENDFILE inspects the live cursor without consuming a record. JUSTIFY
+/-- JUSTIFY
 uses the same field-width checks as WRITE. -/
 def function (read : CompileRead) (ctx : Context) (name : String) (args : List Expr)
     (origin : Origin) : Compile ReadValue := do
   match name, args with
-  | "endfile", [file] =>
-    requireStream ctx file "input"
-    return fun _ _ => do
-      return .enumeration (if (← get).streams.remaining.isEmpty then 1 else 0)
   | "justify", [value, side, width] =>
     let load ← read ctx value
     let direction ← read ctx side
@@ -178,7 +157,7 @@ def function (read : CompileRead) (ctx : Context) (name : String) (args : List E
     return fun snapshot locals => do
       let text ← lineText (← load snapshot locals) origin
       let result ← justify text (← direction snapshot locals) (← size snapshot locals)
-        (← get).streams.maxLength origin
+        (← get).storage.maxLength origin
       return characters result
   | _, _ => errorAt origin .unsupported s!"unsupported STD.TEXTIO function {name}"
 

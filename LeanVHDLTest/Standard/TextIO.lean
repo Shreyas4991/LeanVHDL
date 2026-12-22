@@ -231,7 +231,7 @@ def run : IO Unit := do
   reject badInput {} "end of STD.TEXTIO.INPUT"
   reject source {inputLines := ["1"], maxLineLength := 8} "line length limit"
   reject badInput {inputLines := ["λ"]} "VHDL CHARACTER"
-  reject externalFile {} "only the standard TEXTIO streams"
+  reject externalFile {} "FILE_OPEN NAME_ERROR"
   IO.println "TEXTIO passed stream, overload, formatting and failure checks."
 
 end LeanVHDLTest.StandardTextIO

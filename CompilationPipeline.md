@@ -772,12 +772,10 @@ checks the package scope and source of a resolved declaration before
 dispatching it to a Lean implementation. The VHDL body stays available as
 source. No foreign routines are loaded.
 
-Each LINE variable belongs to its enclosing process or subprogram frame.
-A null value and an allocated empty string are distinct. The simulator
-represents the designated string in declaration order. It reads `row.all`
-and `row.all'length` at execution time. A wait preserves that local value.
-This representation covers local buffers without modeling a heap or
-general access-value aliasing.
+A LINE variable contains a nullable reference to a STRING. A wait preserves
+the reference and its designated bounds. A field operation that replaces
+the string releases the old allocation. The same [heap](LeanVHDL/Simulation/Storage.lean)
+handles user-defined access types.
 
 [The field reader](LeanVHDL/Simulation/TextIO/Codec.lean) separates the
 sign, abstract literal and optional unit. Both source literals and TEXTIO
@@ -1289,6 +1287,10 @@ have many future transactions.
 | `state.timers` | Implicit signal index | Pending attribute updates |
 | `state.processes` | Process ID | Instructions, remaining work, locals, wait condition, sensitivity, deadline and postponed status |
 | `process.locals` | Declaration ID within this process | Current value of a process variable, loop parameter, subprogram parameter or local |
+| `storage.heap` | Allocation address | Designated value and array bounds |
+| `storage.members` | Protected object identity | Private bindings indexed by declaration ID |
+| `storage.handles` | File object identity | External name, mode and cursor |
+| `storage.files` | External name | Ordered values that survive a close and reopen |
 
 `processLocals` seeds the process variables from the owning instance once.
 `Locals` pairs each declaration with its current `Operand`, newest first.
@@ -1296,6 +1298,68 @@ The `value` field holds the contents. The `indices` field holds the actual array
 A read uses the declaration selected during analysis. Spelling plays no
 part in this lookup. Searching `state.values` for the example's `n` would
 report its initial value even after a successful increment.
+
+### Access values, files and protected state
+
+The [scheduler](LeanVHDL/Simulation/Scheduler.lean) initializes storage
+once per run. It reserves identities for INPUT and OUTPUT and assigns a
+distinct slot to each elaborated object. Allocators and local file or
+protected declarations draw fresh identities beyond those slots.
+Initializers that require a live store run in elaboration order before
+any process executes its first statement. The scheduler passes the
+updated store to the next activation in the same delta. Signal drivers
+continue to follow the ordinary update cycle.
+
+#### Access values
+
+[Allocation](LeanVHDL/Simulation/Access.lean) checks both the allocated
+subtype and the designated subtype, retaining actual array bounds with
+the operand. Assignment copies an address. Consequently two separate
+allocators with equal contents compare unequal, while a copy compares
+equal to its source. For a target such as `head.tail.data`, the last
+dereference selects the heap entry and the remaining field selects a
+position within it. A procedure captures this address and its selectors
+on entry. Its writer updates the current entry on return, preserving
+changes made through aliases to other fields. DEALLOCATE removes the
+entry and sets its actual to null. Addresses are never reused in a run.
+The runtime diagnoses both null and stale dereferences. See
+[IEEE 1076-2008 §5.4](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=67).
+
+#### Files
+
+The [index](LeanVHDL/ResolvedCore/Index.lean) records implicit declarations
+for each file type. Analysis enables exactly one READ profile based on the
+element constraint. It resolves FILE_OPEN with or without a status
+parameter and inserts READ_MODE when omitted. Compilation dispatches
+by declaration identity, preserving ordinary overloads with the same
+spelling. A formal borrows the caller's handle. Two distinct file
+objects can have different cursors into one external image. A return
+closes owned local files, including on an early return. A wait retains
+the frame and its handles. [File instructions](LeanVHDL/Simulation/Files.lean)
+implement the transfer rules in
+[§5.5.2](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=69).
+
+#### Protected objects
+
+The index keeps the interface and implementation in separate regions.
+A selected name can see only public methods. Profile matching links a
+method declaration to a conforming body. The resolved call records
+the receiver separately from the explicit arguments. This lets two
+objects share method code while keeping their data independent.
+Only protected variables can be shared in
+[VHDL-2008 §6.4.2.4](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=84).
+
+[Receiver binding](LeanVHDL/Simulation/Objects.lean) maps private
+declarations to the selected object's storage. An unqualified helper
+inherits those bindings. Local declarations inside a method still
+belong to the call frame. A protected object passed to a procedure
+retains its identity. The interpreter runs a process until suspension,
+return or termination. Validation rejects waits in methods and follows
+procedure calls to reject indirect suspension. Together these rules
+keep a method execution exclusive under the cooperative scheduler.
+The [scoreboard](LeanVHDLTest/Examples/LeanFiles/Verification/Scoreboard.lean)
+separates writes and observations in time so its result is independent
+of runnable process order.
 
 ### From typed statements to instructions
 
@@ -1533,7 +1597,7 @@ to an outer variable inside the loop or procedure.
 
 ### Values and signal identities across a call
 
-[`subprogram`](LeanVHDL/Simulation/Bindings.lean) resolves the body and
+[`subprogram`](LeanVHDL/Simulation/Subprogram.lean) resolves the body and
 uses its formal declarations. A package specification and body can give
 the same parameter different declaration IDs. Binding the specification's
 ID would leave the body's reference unbound.
@@ -1667,6 +1731,50 @@ the same Lean process. The optional GHDL executable runs separately from
 all of these steps.
 
 ## Signal updates and scheduling
+
+### Force and release
+
+A force masks a value until a release. In the
+[temporary fault example](LeanVHDLTest/Examples/LeanFiles/Scheduling/ForcedSignal.lean),
+`wire` stays low from 1 ns to 4 ns even though its driver receives a one
+at 2 ns. The process sees zero immediately after executing `release`.
+The next delta reveals the driver's one without another assignment.
+
+1. [Analysis](LeanVHDL/ResolvedCore/Semantic/Behavior/Analyze.lean)
+   lowers conditional and selected force expressions through the existing
+   branch and case instructions. Only the chosen expression runs. A
+   conditional statement with no matching alternative schedules nothing.
+   Release takes neither a value nor a condition.
+2. [Mode checking](LeanVHDL/ResolvedCore/Semantic/Behavior/Validate.lean)
+   uses the target declaration. A local signal or an input defaults to
+   `in`. An output, bidirectional or buffer interface defaults to `out`.
+   A signal parameter keeps its formal mode when its slot comes from the
+   actual. An input port permits an effective force even though an ordinary
+   signal assignment to the port would be illegal.
+3. [The compiler](LeanVHDL/Simulation/Force.lean) samples the value,
+   evaluates the target selectors and checks the selected subtype.
+   It distributes the value in positional order to the actual scalar
+   slots. A request can cover a whole resolved composite, but cannot
+   split one resolution group. The compiler checks the actual view again
+   for formals that hide the underlying resolver.
+4. [Scheduling](LeanVHDL/Simulation/Scheduler.lean) collects requests from
+   all activations, keyed by slot and side. Requests alone schedule
+   a delta. Each process reads the old snapshot until the update.
+   Release precedes force on the same side in a batch. For repeated
+   forces LeanVHDL keeps the last sampled value in execution order.
+   Avoid depending on the order of independent processes.
+5. [Propagation](LeanVHDL/Simulation/Network.lean) updates driver queues
+   normally, even while a force is held. A driving override takes effect
+   before passing a port's contribution to its parent. An effective
+   override takes effect on the return pass, before child inputs read
+   that signal. A register retains its driving value independently of
+   any masked effective value. A fresh request counts as activity. An
+   event still requires a change in the effective value.
+
+The two maps are independent of process driver ownership. A different
+process can release a force, and `S'DRIVING_VALUE` still reports the
+calling process's driver. See the [standards ledger](VHDL2008StandardVsGHDL.md#force-and-release)
+for the observed GHDL differences.
 
 ### Guarded signals
 

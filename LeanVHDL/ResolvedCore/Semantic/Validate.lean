@@ -75,7 +75,7 @@ def valueHasType (library : Library) : Nat → TypeId → Value → Bool
       (library.subtypes[element.index]?).any (fun s => values.all (valueHasType library fuel s.base))
     | some (.record fields), .record values => fields.length == values.length &&
       (fields.zip values).all (fun ((_,sid),value) => (library.subtypes[sid.index]?).any (fun s => valueHasType library fuel s.base value))
-    | some (.access _), .null_ => true
+    | some (.access _), .pointer _ | some (.access _), .null_ => true
     | _, _ => false
 
 private def noValueCycle (library : Library) : Nat → List TypeId → TypeId → Bool
@@ -131,6 +131,17 @@ private def checkLengths (library : Library) (target : Subtype) (value : Expr) :
       if let (some m, some n) := (rangeLength library a, rangeLength library b) then
         if m != n then errorAt value.origin .typeMismatch s!"array length {n} does not match target length {m}"
 
+/-- A selected call must designate a public operation of this particular
+receiver type. Private helpers use the enclosing frame instead. -/
+def validateReceiver (library : Library) (receiver : Option DeclId) (method : DeclId)
+    (origin : Origin) : Result Unit := do
+  let some id := receiver | return
+  let .object obj ← getBinding library id | errorAt origin .invalidCore "receiver is not an object"
+  let type ← getType library (← getSubtype library obj.subtype).base
+  let .protected_ members _ := type.shape | errorAt origin .invalidCore "receiver has no protected type"
+  let d ← library.names.getDeclaration method
+  require (members == d.scope) "method is not public on this receiver" origin
+
 /-- Reference and typing validation of resolved expressions, independent of source parsing. -/
 def validateExpression (library : Library) : Nat → Expr → Result Unit
   | 0, expr => errorAt expr.origin .invalidCore "expression exceeds validation depth"
@@ -148,6 +159,7 @@ def validateExpression (library : Library) : Nat → Expr → Result Unit
       for arg in args do validateExpression library fuel arg
       match callee with
       | .declaration id =>
+        validateReceiver library expr.receiver id expr.origin
         let .callable signature ← getBinding library id | errorAt expr.origin .invalidCore "callee is not a subprogram"
         let some result := signature.result | errorAt expr.origin .invalidCore "procedure used as expression"
         require (signature.parameters.length == args.length && (← getSubtype library result).base == expr.type) "call result/arity mismatch" expr.origin
@@ -363,6 +375,9 @@ def validateLibrary (library : Library) : Result Unit := do
     require (noValueCycle library (library.types.size+1) [] ⟨n⟩) "recursive composite type without an access boundary"
     require ((← getSubtype library type.firstSubtype).base == ⟨n⟩ && (← getSubtype library type.baseSubtype).base == ⟨n⟩) "first subtype has different nominal identity"
     match type.shape with
+    | .protected_ members implementation =>
+      for scope in [members, implementation] do
+        require (library.names.scopes[scope.index]?.any (·.kind == .protected_)) "invalid protected region"
     | .interface_ => pure ()
     | .incomplete => errorAt {} .invalidCore "uncompleted semantic type"
     | .enumeration literals => require (!literals.isEmpty && (literals.map (·.key)).eraseDups.length == literals.length) "invalid enumeration literals"
@@ -386,6 +401,9 @@ def validateLibrary (library : Library) : Result Unit := do
     | .access sid | .file sid => let _ ← getSubtype library sid; pure ()
   for subtype in library.subtypes do
     let type ← getType library subtype.base
+    if let some sid := subtype.designated then
+      let .access parent := type.shape | errorAt {} .invalidCore "designated constraint on non-access type"
+      require ((← getSubtype library parent).base == (← getSubtype library sid).base) "invalid access constraint"
     if let some mark := subtype.mark then
       require ((← getSubtype library mark).base == subtype.base) "subtype mark has another base type"
     if let some resolution := subtype.resolution then validateResolution library 1024 subtype.base resolution
@@ -419,6 +437,10 @@ def validateLibrary (library : Library) : Result Unit := do
       | .subtype sid => let _ ← getSubtype library sid; pure ()
       | .object object =>
         let subtype ← getSubtype library object.subtype
+        if let some opening := object.opening then
+          require (object.class_ == .file && opening.name.type == Builtin.string) "invalid file opening" d.origin
+          validateExpression library 1024 opening.mode
+          validateExpression library 1024 opening.name
         if let some initial := object.initial then
           validateExpression library 1024 initial
           require (initial.type == subtype.base) "initializer/object type mismatch" initial.origin

@@ -43,6 +43,10 @@ instance : ToString Severity where
     | .error => "error"
     | .failure => "failure"
 
+/-- Named external files for one run. Each entry holds VHDL values in
+transfer order. A TEXT element is one STRING without a line separator. -/
+abbrev Files := List (String × Array Value)
+
 /-- Resource bounds and diagnostic policy for one simulation run. -/
 structure Limits where
   /-- Maximum number of update cycles at one physical time. Initialization costs zero. -/
@@ -61,6 +65,8 @@ structure Limits where
   stopSeverity : Option Severity := some .failure
   /-- Records presented to STD.TEXTIO.INPUT in order, without newline separators. -/
   inputLines : List String := []
+  /-- Initial external files. Opening a name never grants host filesystem access. -/
+  files : Files := []
   /-- Maximum characters per TEXTIO record, including field padding. -/
   maxLineLength : Nat := 1048576
   deriving Repr, Inhabited
@@ -234,6 +240,8 @@ structure Trace where
   messages : Array Message := #[]
   /-- Complete records written to STD.TEXTIO.OUTPUT, including empty records. -/
   outputLines : Array String := #[]
+  /-- Final contents of the external files supplied or created during this run. -/
+  files : Files := []
   /-- Initial instant and each completed update, including wake-ups with no changes.
   A requested stop between updates adds a final observation at the bound. -/
   instants : Array Instant := #[{}]
@@ -300,6 +308,8 @@ structure Operand where
   value : Value
   /-- Actual index ranges, one for each dimension of an array. -/
   indices : List Concurrent.Bounds := []
+  /-- Only declarations own file and protected handles. Formals merely borrow them. -/
+  owned : Bool := false
   deriving Inhabited
 
 /-- Lexically scoped values, newest first. Process variables form the persistent
@@ -311,6 +321,8 @@ that leave the effective value unchanged. The initial value counts as neither. -
 structure History where
   /-- Effective value visible to all processes in this cycle. -/
   current : Value
+  /-- A register retains this driving value even if an effective force hides it. -/
+  registerValue : Option Value := none
   /-- Value immediately before the most recent event, initially the starting value. -/
   previous : Value
   /-- Most recent change of effective value, including its delta index. -/
@@ -361,9 +373,29 @@ structure Snapshot where
   /-- Individual process driving values. A disconnected driver has no value. -/
   drivers : Array (Option Value)
 
-/-- The input cursor and output records belong to one run. Each process sees
-changes from earlier calls immediately, including calls in the same delta. -/
-structure TextStreams where
+/-- An open file object has its own cursor into an external sequence. -/
+structure FileHandle where
+  /-- External name resolved at the most recent successful open. -/
+  name : String
+  /-- READ_MODE is the sole readable mode. WRITE and APPEND both append records. -/
+  readable : Bool
+  /-- Zero-based offset of the next record to read. -/
+  cursor : Nat := 0
+  deriving Inhabited
+
+/-- Mutable VHDL objects are local to a run. Changes are visible to the
+next statement, including calls and processes within the same delta. -/
+structure Storage where
+  /-- Addresses are never reused, so an invalid alias cannot designate a later allocation. -/
+  next : Nat := 0
+  /-- Designated variables with their bounds at allocation time. -/
+  heap : Std.TreeMap Nat Operand := {}
+  /-- Private variables indexed by protected object identity. -/
+  members : Std.TreeMap Nat Locals := {}
+  /-- Open file objects, distinct from their external contents. -/
+  handles : Std.TreeMap Nat FileHandle := {}
+  /-- External contents persist across close and reopen. -/
+  files : Files := []
   /-- Input records that READLINE has yet to consume. -/
   remaining : List String := []
   /-- Complete records in the order WRITELINE committed them. -/
@@ -372,12 +404,42 @@ structure TextStreams where
   maxLength : Nat
   deriving Inhabited
 
+/-- A scheduled change to one side of a signal. Release is distinct from
+an absent request, since even a redundant release causes activity. -/
+inductive ForceAction where
+  /-- Install the sampled value at the next signal update. -/
+  | force (value : Value)
+  /-- Remove a prior override at the next signal update. -/
+  | release
+  deriving Inhabited
+
+/-- Requests affecting one scalar in the upcoming delta cycle. -/
+structure ForceChange where
+  /-- OUT requests change the value supplied towards the parent. -/
+  driving : Option ForceAction := none
+  /-- IN requests change what readers and child inputs see. -/
+  effective : Option ForceAction := none
+  deriving Inhabited
+
+/-- Scalar slot indices, independent of the process driver table. -/
+abbrev ForceBatch := Std.TreeMap Nat ForceChange
+
+/-- Overrides in effect after the last signal update. -/
+structure Forces where
+  /-- Driving overrides before outward port propagation. -/
+  driving : Std.TreeMap Nat Value := {}
+  /-- Effective overrides after inward port propagation. -/
+  effective : Std.TreeMap Nat Value := {}
+  deriving Inhabited
+
 /-- Execution state shared by one process activation and its nested calls. -/
 structure Activation where
   /-- Function depth is bounded even when the instruction budget is large. -/
   depth : Nat := 0
   /-- Transactions scheduled by this process, shared with nested function calls. -/
   pending : Pending := {}
+  /-- Requests accumulated across all activations since the last update. -/
+  requests : ForceBatch := {}
   /-- Final registry, including attributes compiled after a recursive call site. -/
   implicitSignals : Array ImplicitSignal
   /-- Call bounds for this activation, including functions in wait conditions. -/
@@ -392,8 +454,8 @@ structure Activation where
   path : String
   /-- The configured cutoff for reports and assertions. -/
   stopSeverity : Option Severity
-  /-- Stream state carried through nested calls and returned on every exit. -/
-  streams : TextStreams
+  /-- Object and file state carried through nested calls and returned on every exit. -/
+  storage : Storage
   /-- Messages produced by this activation, including nested function calls. -/
   messages : Array Message := #[]
 
@@ -420,7 +482,7 @@ abbrev ReadValue := Snapshot → Locals → Runtime Value
 abbrev ReadOperand := Snapshot → Locals → Runtime Operand
 
 /-- A variable target whose indices have already been evaluated. -/
-abbrev WriteValue := Value → Locals → Result Locals
+abbrev WriteValue := Value → Locals → Runtime Locals
 
 /-- An output formal and its caller-side destination, retained across waits. -/
 structure CopyBack where
@@ -507,6 +569,8 @@ structure Route where
   /-- At the last leaf of a whole-composite resolver, the subtype and
   number of consecutive leaves resolved together in the outward pass. -/
   group : Option (Concurrent.SubtypeInstance × Nat) := none
+  /-- An implicit guard gets its current value from the ordered implicit update pass. -/
+  isGuard : Bool := false
   /-- A register retains its driving value when its last driver disconnects. -/
   isRegister : Bool := false
   /-- Local driver indices for this element. -/
@@ -570,10 +634,14 @@ structure State where
   drivers : Array (Option Value)
   /-- Future driver waveforms, including transactions due in the next delta. -/
   pending : Pending
+  /-- Active driving and effective overrides, indexed by scalar signal slot. -/
+  forces : Forces := {}
+  /-- Changes due next delta, even when there are no driver transactions. -/
+  requests : ForceBatch := {}
   /-- Future attribute updates indexed by implicit signal number. -/
   timers : Pending := {}
-  /-- Shared cursor and completed records for standard TEXTIO operations. -/
-  streams : TextStreams
+  /-- Persistent heap, protected objects and files shared across activations. -/
+  storage : Storage
   /-- All observations so far. -/
   trace : Trace
 

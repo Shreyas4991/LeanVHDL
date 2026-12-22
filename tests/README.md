@@ -21,7 +21,7 @@ These suites run without GHDL.
 
 | Test set | Rows | Outcomes | GHDL bug rows |
 | --- | ---: | --- | ---: |
-| [Native regression suites](Native.md) | 40 | 40 Passed | — |
+| [Native regression suites](Native.md) | 41 | 41 Passed | — |
 
 ## Local comparisons with GHDL
 
@@ -38,6 +38,7 @@ Rows represent fixtures, vectors, records or named sweeps.
 | [Declarations](GHDL/Declarations.md) | 23 | 13 Accepted, 10 Rejected | — |
 | [Fixed point](GHDL/fixed-point.md) | 34 | 33 Completed, 1 Completed / Rejected | 1 |
 | [Floating point](GHDL/floating-point.md) | 17 | 17 Completed | — |
+| [Force](GHDL/Force.md) | 32 | 20 matches, 12 differences | 12 |
 | [Generics](GHDL/Generics.md) | 28 | 16 Completed, 6 Rejected, 3 Completed / Compiler crash, 2 Completed / Rejected, 1 Rejected / Compiler crash | 6 |
 | [Guards](GHDL/Guards.md) | 27 | 18 matches, 9 differences | 8 |
 | [Hierarchy](GHDL/Hierarchy.md) | 101 | 58 Accepted, 36 Rejected, 4 Rejected / Accepted, 2 Accepted / Rejected, 1 Accepted / Link failure | 7 |

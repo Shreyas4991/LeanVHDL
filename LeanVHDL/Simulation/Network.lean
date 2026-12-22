@@ -119,7 +119,7 @@ private def appendRoutes (design : Concurrent.Design) (obj : Concurrent.Object)
     (prior : Array Route) : Result (Array Route) := do
   let library := design.program.behavior.library
   let mut routes := prior
-  let isRegister := library.signalKind obj.declaration == .register
+  let kind := library.signalKind obj.declaration
   let items ← Concurrent.flattenValue design.limits.maxDepth obj.subtype initial
   unless leaves.length == items.length do
     errorAt origin .invalidCore "signal leaf count differs from initial value"
@@ -140,7 +140,8 @@ private def appendRoutes (design : Concurrent.Design) (obj : Concurrent.Object)
     -- Propagation visits the last leaf first and resolves the entire group there.
     let last := routes.size + 1 == groupEnd
     routes := routes.push {
-      initial := item, isRegister, origin, resolve := if last then resolver else none
+      initial := item, isRegister := kind == .register, isGuard := kind == .implicitGuard
+      origin, resolve := if last then resolver else none
       group := if last then group else none}
   return routes
 
@@ -182,7 +183,9 @@ when it has the same value as in the previous cycle. -/
 structure Update where
   /-- Resolved driving value on the outward pass, effective value on the return pass. -/
   value : Value
-  /-- Whether a contributing source had a transaction in this cycle. -/
+  /-- Driving value retained by a register independently of its effective value. -/
+  registerValue : Option Value := none
+  /-- A contributing source was active or a force or release was scheduled. -/
   active : Bool := false
   deriving Inhabited
 
@@ -226,46 +229,71 @@ private def resolveScalar (route : Route) (sources : List Value) (previous : Opt
     if route.drivers.isEmpty then return route.initial
     if route.isRegister then
       let some old := previous | errorAt route.origin .invalidCore "missing register history"
-      return old.current
+      return old.registerValue.getD old.current
   if let some resolve := route.resolve then return ← resolve sources
   let [single] := sources | errorAt route.origin .invalidDriver "expected one unresolved source"
   return single
 
-/-- Reverse the scalar distribution for a whole-composite resolver.
-Driver discovery orders each leaf by process and connection binding
-orders outputs by child. Each column therefore denotes one source. -/
-private def resolveGroup (kernel : Kernel) (drivers : Array (Option Value)) (active : Std.TreeSet Nat)
-    (previous : Array History)
-    (updates : Array Update) (extra : Array (List Update)) (start width : Nat) (subtype : Concurrent.SubtypeInstance)
-    (resolve : List Value → Result Value) : Result (Array Update) := do
+/-- Values shared by both directions of one network traversal. -/
+private structure Cycle where
+  /-- Current process driver transactions, including nulls. -/
+  drivers : Array (Option Value)
+  /-- Drivers that committed a transaction this cycle. -/
+  active : Std.TreeSet Nat
+  /-- Prior history for registers and implicit signals. -/
+  previous : Array History
+  /-- Overrides after committing this cycle's batch. -/
+  forces : Forces
+  /-- The batch itself distinguishes a fresh request from a held force. -/
+  requests : ForceBatch
+
+/-- A force or release is activity even when the value stays the same. -/
+private def Cycle.touched (cycle : Cycle) (i : Nat) (route : Route)
+    (updates : Array Update) (converted : List Update) : Bool :=
+  cycle.requests.contains i || route.drivers.any cycle.active.contains ||
+    route.outputs.any (updates[·]!.active) || converted.any (·.active)
+
+/-- Driving forces bypass resolution. Ordinary driver transactions still
+commit, so a release can use their latest values. -/
+private def driveScalar (cycle : Cycle) (i : Nat) (route : Route) (updates : Array Update)
+    (converted : List Update) : Result Update := do
+  let active := cycle.touched i route updates converted
+  if route.isGuard then
+    return {value := (cycle.previous[i]?.map (·.current)).getD route.initial, active}
+  if let some value := cycle.forces.driving[i]? then return {value, active}
+  let sources := route.drivers.filterMap (cycle.drivers[·]!) ++
+    route.outputs.map (updates[·]!.value) ++ converted.map (·.value)
+  return {value := ← resolveScalar route sources cycle.previous[i]?, active}
+
+/-- Reverse scalar distribution for one whole-composite resolver. Each
+column corresponds to one process or port in the same order on every leaf. -/
+private def groupValues (kernel : Kernel) (cycle : Cycle) (updates : Array Update)
+    (extra : Array (List Update)) (start width : Nat) (subtype : Concurrent.SubtypeInstance)
+    (resolve : List Value → Result Value) : Result (List Value) := do
   let first := kernel.routes[start]!
+  if cycle.forces.driving.contains start then
+    return ← (List.range width).mapM fun offset => do
+      let some value := cycle.forces.driving[start + offset]?
+        | errorAt first.origin .invalidCore "incomplete composite force"
+      return value
   let count := first.drivers.length + first.outputs.length + (extra[start]?.getD []).length
-  if count == 0 then return updates
+  if count == 0 then return (kernel.routes.extract start (start + width)).toList.map (·.initial)
   let mut columns := Array.replicate count []
-  let mut touched := false
   for i in [start:start + width] do
     let route := kernel.routes[i]!
-    let converted := extra[i]?.getD []
-    let sources := route.drivers.map (drivers[·]!) ++ route.outputs.map (some updates[·]!.value) ++
-      converted.map (some ·.value)
+    let sources := route.drivers.map (cycle.drivers[·]!) ++ route.outputs.map (some updates[·]!.value) ++
+      (extra[i]?.getD []).map (some ·.value)
     unless sources.length == count do errorAt {} .invalidDriver "incomplete composite source"
     for source in sources, j in [:count] do
       columns := columns.modify j (source :: ·)
-    touched := touched || route.drivers.any active.contains || route.outputs.any (updates[·]!.active) || converted.any (·.active)
   let inputs ← connectedColumns columns subtype first.origin
-  let leaves ← if inputs.isEmpty && first.isRegister then
-      pure ((previous.extract start (start + width)).toList.map (·.current))
-    else Concurrent.flattenValue 1024 subtype (← resolve inputs)
-  let mut result := updates
-  for value in leaves, i in [start:start + width] do
-    result := result.set! i {value, active := touched}
-  return result
+  if inputs.isEmpty && first.isRegister then
+    return (cycle.previous.extract start (start + width)).toList.map fun h => h.registerValue.getD h.current
+  Concurrent.flattenValue 1024 subtype (← resolve inputs)
 
-/-- Resolve all sources of each leaf together. The checked design has already
-excluded multiple sources on unresolved leaves. The IEEE resolver preserves a single '-'. -/
-def Kernel.propagate (kernel : Kernel) (drivers : Array (Option Value)) (active : Std.TreeSet Nat)
-    (previous : Array History := #[]) :
-    Result (Array Update) := do
+/-- Pass driving values from each child towards its parent before applying
+effective forces. All members of one resolved composite share activity. -/
+private def drive (kernel : Kernel) (cycle : Cycle) : Result (Array Update) := do
   let mut updates : Array Update := kernel.routes.map fun r => {value := r.initial}
   let mut extra : Array (List Update) :=
     if kernel.design.converted.isEmpty then #[] else Array.replicate kernel.routes.size []
@@ -281,22 +309,35 @@ def Kernel.propagate (kernel : Kernel) (drivers : Array (Option Value)) (active 
     if let some (subtype, width) := route.group then
       let some resolve := route.resolve | errorAt {} .invalidCore "missing composite resolver"
       stop := i + 1 - width
-      updates ← resolveGroup kernel drivers active previous updates extra stop width subtype resolve
-      continue
-    let converted := extra[i]?.getD []
-    let sources := route.drivers.filterMap (drivers[·]!) ++ route.outputs.map (updates[·]!.value) ++
-      converted.map (·.value)
-    let value ← resolveScalar route sources previous[i]?
-    let touched := route.drivers.any active.contains || route.outputs.any (updates[·]!.active) || converted.any (·.active)
-    updates := updates.set! i {value, active := touched}
+      let values ← groupValues kernel cycle updates extra stop width subtype resolve
+      let mut active := false
+      for j in [stop:i+1] do
+        active := active || cycle.touched j kernel.routes[j]! updates (extra[j]?.getD [])
+      for value in values, j in [stop:i+1] do
+        updates := updates.set! j {value, active}
+    else
+      updates := updates.set! i (← driveScalar cycle i route updates (extra[i]?.getD []))
+  return updates
+
+/-- Resolve driving values outward, then distribute effective values inward.
+A forced input affects its own subtree without changing the enclosing actual. -/
+def Kernel.propagate (kernel : Kernel) (drivers : Array (Option Value)) (active : Std.TreeSet Nat)
+    (previous : Array History := #[]) (forces : Forces := {}) (requests : ForceBatch := {}) :
+    Result (Array Update) := do
+  let mut updates ← drive kernel {drivers, active, previous, forces, requests}
   for route in kernel.routes, i in [:kernel.routes.size] do
     if let some c := route.inward then
       let some expression := c.conversion.inward | errorAt {} .invalidCore "missing inverse conversion"
       let values ← convertPort kernel updates c.caller c.actual c.formal expression
       for value in values, j in [i:kernel.routes.size] do
         updates := updates.set! j value
-    if let some parent := route.input then
-      updates := updates.set! i updates[parent]!
+    let current := updates[i]!
+    let source := (route.input.map (updates[·]!)).getD current
+    let value := if route.isGuard then source.value else forces.effective.getD i source.value
+    let touched := source.active || current.active || requests.contains i
+    updates := updates.set! i {
+      value, active := touched
+      registerValue := if route.isRegister then some current.value else none}
   return updates
 
 /-- Reassemble a whole signal after the port and driver updates have settled. -/

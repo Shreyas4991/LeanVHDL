@@ -40,6 +40,14 @@ partial def actualParts (actual : Expr) : List Expr :=
   | .aggregate items => items.flatMap fun item => actualParts item.value
   | _ => [actual]
 
+/-- A selection beyond a dereference denotes a variable in its own right.
+The access value itself need not be a writable name. -/
+partial def designatesVariable (expr : Expr) : Bool :=
+  match expr.term with
+  | .dereference _ => true
+  | .arrayView _ e | .checkSubtype _ e | .field e _ | .index e _ | .slice e _ => designatesVariable e
+  | _ => false
+
 /-- Root object of a name/view. Explicit qualification and conversion are values,
 so they do not satisfy signal/variable/file formal requirements. -/
 def denotedObject (expression : Expr) : Option DeclId :=

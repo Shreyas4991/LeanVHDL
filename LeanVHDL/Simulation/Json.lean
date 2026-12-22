@@ -37,6 +37,7 @@ private def valueJson : Value → Json
   | .enumeration i => toJson i
   | .array elements => .arr (elements.map valueJson).toArray
   | .record fields => Json.mkObj [("fields", .arr (fields.map valueJson).toArray)]
+  | .pointer address => Json.mkObj [("address", toJson address)]
   | .null_ => .null
 
 /-- Positions address the native JSON tree. Suffixes retain the VHDL
@@ -94,7 +95,8 @@ def Trace.toJson (trace : Trace) : Json :=
     ("hasErrors", Lean.toJson trace.hasErrors), ("instants", .arr (trace.instants.map instantJson)),
     ("signals", .arr (trace.signals.map signalJson)), ("events", .arr events),
     ("messages", .arr (trace.messages.map messageJson)),
-    ("outputLines", Lean.toJson trace.outputLines)]
+    ("outputLines", Lean.toJson trace.outputLines),
+    ("files", Json.mkObj (trace.files.map fun (name, values) => (name, .arr (values.map valueJson))))]
 
 instance : Lean.ToJson Trace := ⟨Trace.toJson⟩
 

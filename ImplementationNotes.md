@@ -105,8 +105,9 @@ The embedded TEXTIO package provides the DIGITS overload for REAL.
 The additional FORMAT overload in [§16.4](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=288)
 is absent from this snapshot and remains unsupported.
 
-`LINE` supports local buffers, `row.all` and `row.all'length`. General
-access aliasing and user files remain work for checkpoint 18. The
+A `LINE` is an access value. An assignment such as `copy := row` shares
+the designated string. A TEXTIO operation that replaces the string can
+invalidate the old reference. The
 [conversion routines](LeanVHDL/Simulation/TextIO/Codec.lean) read a
 decimal field exactly before rounding to binary64. Default REAL formatting
 uses up to 17 significant digits to reproduce the stored value. The
@@ -120,6 +121,45 @@ coefficient separated from the unit by whitespace. For example, `0.01 ns`
 gives 10 ps, `fs` gives 1 fs and `2ns` fails. With GOOD, an unsuccessful
 read leaves the entire line available for retry. The tests check the
 [unread suffix](VHDL2008StandardVsGHDL.md#textio-input) as well as the value.
+
+### Named files, access types and shared variables
+
+Open the [scoreboard](LeanVHDLTest/Examples/LeanFiles/Verification/Scoreboard.lean)
+to see two processes share a counter. The producer reads 4, −1 and 5
+from `samples.txt`. Half a nanosecond after each update, the monitor
+records 4, 3 and 8 in `totals.txt` and on the waveform.
+
+```lean
+import LeanVHDLTest.Examples.LeanFiles.Verification.Scoreboard
+
+open LeanVHDL LeanVHDLTest.Examples
+
+#trace_vhdl Scoreboard.source (files := Scoreboard.samples)
+
+#eval do
+  let trace ← LeanVHDL.trace Scoreboard.source (limits := {files := Scoreboard.samples})
+  trace.textFile "totals.txt"
+```
+
+Each run has its own files. Pass a list of name and record pairs to
+`Simulation.Files.ofText` for TEXT. For other file types, `Limits.files`
+takes an array of semantic values per name. The final images are in
+`Trace.files`. A name in a VHDL design cannot select a host path.
+The CLI reads or creates host TEXT files only through explicit mappings.
+A typed file has no portable host binary encoding in this implementation.
+
+| Operation | Behavior |
+| --- | --- |
+| `FILE_OPEN` | Opens for reading by default. Write mode truncates. Append mode keeps existing records. The status overload leaves an existing connection intact on failure. |
+| `READ` | Transfers an element. For an unconstrained array the third argument receives its original length. A short transfer leaves the tail of the target alone. |
+| `WRITE`, `FLUSH` | Writes commit immediately. Both require a writable file. |
+| `ENDFILE`, `FILE_CLOSE` | A writable file always reports end of file. Closing a closed object has no effect. |
+
+For examples of recursive records, constrained access values, protected
+method calls and illegal shared declarations, see the
+[storage tests](LeanVHDLTest/Simulation/Storage.lean). The
+[compilation pipeline](CompilationPipeline.md#access-values-files-and-protected-state)
+explains where each kind of object lives.
 
 ### Including an existing VHDL file
 
@@ -196,6 +236,8 @@ begin with a dash. All files belong to `work`.
 | Option | Effect |
 | --- | --- |
 | `--input PATH` | Supply records for [STD.TEXTIO.INPUT](#textio-streams). |
+| `--read-file NAME=PATH` | Load a host TEXT file into the named simulation file. Repeat for additional names. |
+| `--write-file NAME=PATH` | Export a named TEXT file to a new host file. Existing paths are preserved. |
 | `--until TIME` | Include every delta through this physical time unless the simulation terminates earlier. A free-running clock otherwise runs into the scheduler's step limit. |
 | `--strict-bounds` | Reject provable index, slice bound, array length and integer exponent failures during analysis, including in unreachable statements. Off by default. |
 | `--max-statements N` | Limit the instructions executed per process activation. The default is 10,000. Large self-checking loops may need more. |
@@ -313,6 +355,19 @@ or type marks. A separate configuration that changes the entity of a
 specialized generic component is unsupported. The
 [standards ledger](VHDL2008StandardVsGHDL.md) records the cases in which
 the reference compiler could not produce a result.
+
+### Force and release in simulation
+
+The [temporary fault example](LeanVHDLTest/Examples/LeanFiles/Scheduling/ForcedSignal.lean)
+holds a wire low while its input rises. Select `#trace_vhdl source` to see
+the wire recover at 4 ns. The testbench checks the value both before and
+after the delta that applies the release.
+
+The [pipeline](CompilationPipeline.md#force-and-release) explains which
+side of a port changes and when the change is visible. The
+[comparison results](tests/GHDL/Force.md) cover the default modes,
+explicit modes, conditional and selected forces, unconstrained formals
+and independent release of subelements.
 
 ### Guarded signals in simulation
 
@@ -945,6 +1000,7 @@ event's `object` to the corresponding signal, even if its array position differs
 | `instants` | Every observed `timeFs` and `delta`, including silent wake-ups and the final bound |
 | `events` | Effective changes in simulation order with object, instant and value |
 | `outputLines` | Ordered STD.TEXTIO.OUTPUT records, without line endings |
+| `files` | External names mapped to ordered arrays of VHDL values. TEXT records use CHARACTER positions. |
 | `messages` | Report or assertion, severity, text, instant, caller ID and path, source origin |
 | `completion` | `kind` and an optional `request` with STD.ENV call site, caller, instant and status. An omitted status is `null`, distinct from `0`. |
 | `hasErrors` | Whether any message reached error or failure, independent of the stop policy |
@@ -1170,6 +1226,7 @@ use the corresponding function.
 | [Real and complex math](LeanVHDLTest/Standard/Math.lean) | `LeanVHDLTest.MathTests.run` | Elementary functions, independent seed recurrence, complex records, domain errors and quadrature |
 | [Floating point](LeanVHDLTest/Standard/Floating.lean) | `LeanVHDLTest.FloatingTests.run` | All finite seven-bit pairs for addition, subtraction and multiplication, plus ten VHDL benches |
 | [IEEE logic](LeanVHDLTest/Standard/Logic.lean) | `LeanVHDLTest.StandardLogic.run` | All 81 ordered pairs, operators, edge detection, resolution, vector conversions and IEEE streams |
+| [Object storage](LeanVHDLTest/Simulation/Storage.lean) | `LeanVHDLTest.StorageTests.run` | Access identity, file operations and protected object lifetimes |
 | [TEXTIO](LeanVHDLTest/Standard/TextIO.lean) | `LeanVHDLTest.StandardTextIO.run` | Stream isolation, aliases, field conversion, failures and output order |
 | [Export](LeanVHDLTest/Simulation/Export.lean) | `LeanVHDLTest.ExportTests.run` | Settled VCD histories, exact JSON, vector ranges and Infoview file creation |
 | [Comparison](LeanVHDLTest/Simulation/Comparison.lean) | `LeanVHDLTest.ComparisonTests.run` | Delta-only pulses, synthetic VCD data and timed comparison rules |

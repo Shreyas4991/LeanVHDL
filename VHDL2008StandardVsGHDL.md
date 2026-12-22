@@ -327,6 +327,39 @@ first and recognizes only the recorded LLVM diagnostic for each case.
 | `mixed-guard` and Billowitch `tc1746` | §11.6 prohibits mixing guarded and unguarded signals in a concurrent target. | Rejects the mixture. | ✓ Check every destination. The initial implementation looked only for a single root and missed this case. |
 | `initial-shape`, `returned-shape` | §§5.3.2 and 10.6 require matching lengths for each dimension when copying an array into a constrained object. | Reports a bounds failure during initialization or after the function returns, respectively. | ✓ Check every dimension before folding an initializer or storing a function result. The initial elaborator incorrectly accepted a 2×3 value for a 3×2 constant. |
 
+## Force and release
+
+The [force tests](LeanVHDLTest/Simulation/Force.lean) check 32 designs.
+The [generated results](tests/GHDL/Force.md) separate parser failures
+from wrong simulation results. Clause references follow
+[IEEE Std 1076-2008][lrm]. The observations below apply to GHDL 6.0.0 LLVM.
+
+| Case | VHDL-2008 | GHDL observation and cause | LeanVHDL decision |
+| --- | --- | --- | --- |
+| `force-delta`, `force-pulse`, `force-priority` | §§14.7.3 and 14.7.5 apply changes at signal update, checking release before force. | Both tools agree on delta timing and the priority of force over release. | ✓ Preserve the current snapshot until the next update. |
+| `force-same` | §14.7.3.1 counts a force or release as activity. | Both tools toggle TRANSACTION without a value event. The initial bit is unspecified. | ✓ Test the toggle and avoid assuming its starting polarity. |
+| `force-both`, `force-output`, `force-inout`, `force-release-out` | [§10.5.2.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=165) permits explicit IN and OUT on these signals. | [Parse_Force_Mode_Opt][force-parser] sets a flag but never advances past the keyword. Expression parsing sees IN or OUT. Release expects a semicolon at OUT. | ✓ Keep independent overrides for the driving and effective values. |
+| `force-input-out` | §10.5.2.1 prohibits OUT on an input port. | The same parser error masks this semantic error. | ✓ Parse the mode, then reject the port and mode combination. |
+| `force-conditional`, `force-selected` | §§10.5.3 and 10.5.4 allow conditional and selected expressions. | [Simple force parsing][force-parser] stops after one expression. [Selected assignment parsing](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-parse.adb#L7725-L7802) expects a waveform. | ✓ Execute only the chosen expression. A missing final alternative can leave an earlier force in place. |
+| `force-driver` | [§14.7.3](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=229) keeps driver scheduling independent of the forced effective value. | [Mark_Force_Active](https://github.com/ghdl/ghdl/blob/v6.0.0/src/grt/grt-signals.adb#L3810-L3826) activates the net. The [one-driver path](https://github.com/ghdl/ghdl/blob/v6.0.0/src/grt/grt-signals.adb#L3725-L3754) consumes the next transaction without checking its timestamp. The 1 ns value is visible at 500 ps. | ✓ Retain the queue. At 1 ns the driver changes to one while the visible signal stays zero. |
+| `force-input` | §14.7.3.3 takes the port's forced effective value before considering its actual. | [Can_Collapse_Signals](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-sem.adb#L286-L325) shares a directly connected input with its actual. The child force changes the parent in the VCD. | ✓ Apply the override at the child. Keep the parent at zero until its own update at 2 ns. |
+| `force-member`, `force-release-member` | §10.5.2.2 prohibits targeting part of a composite governed by one resolver. | Both designs run. The [semantic check](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-sem_stmts.adb#L1227-L1232) is marked TODO. | ✓ Reject both. The `force-whole` and element-resolved `force-slice` controls run in both tools. |
+| `force-empty` | §14.7.3.2 uses the default value when a signal has no sources. | The [resolved propagation path](https://github.com/ghdl/ghdl/blob/v6.0.0/src/grt/grt-signals.adb#L3450-L3472) invokes the function with an empty array after release. Returning `10` for that input distinguishes it from the initial `00`. | ✓ Recover `00`. A bus whose drivers are all disconnected is a different case. |
+
+[force-parser]: https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-parse.adb#L8221-L8282
+
+The [fault example](LeanVHDLTest/Examples/LeanFiles/Scheduling/ForcedSignal.lean)
+produced the same six settled VCD values across two signals. Both tools
+also ran the upstream GHDL cases for issues
+[1416](https://github.com/ghdl/ghdl/tree/v6.0.0/testsuite/gna/issue1416),
+[2471](https://github.com/ghdl/ghdl/tree/v6.0.0/testsuite/gna/issue2471),
+[2481](https://github.com/ghdl/ghdl/tree/v6.0.0/testsuite/gna/issue2481)
+and [2867](https://github.com/ghdl/ghdl/tree/v6.0.0/testsuite/gna/issue2867).
+The last case runs to 10 µs. It exposed a LeanVHDL bug in resolving an
+unconstrained signal parameter's `'range` as an aggregate choice. The
+`force-formal` control checks both ascending and descending actuals.
+These four additional upstream runs are separate from the local table.
+
 ## Guarded signals and disconnection
 
 The [27 local designs](LeanVHDLTest/Simulation/Guards.lean) check block

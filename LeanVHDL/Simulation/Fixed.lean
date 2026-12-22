@@ -121,17 +121,18 @@ def arithmeticProcedure (compile : CompileOperand) (ctx : Context) (id : DeclId)
     let params ← more.mapM (read ctx)
     return .store fun snapshot locals => do
       let write ← target snapshot locals
-      let text ← TextIO.lineText (← source snapshot locals) origin
+      let old ← source snapshot locals
+      let text ← TextIO.readLineValue old origin
       let field ← word snapshot locals
       let [side, width] ← params.mapM (· snapshot locals)
         | errorAt origin .invalidCore "missing WRITE parameters"
-      let limit := (← get).streams.maxLength - text.length
+      let limit := (← get).storage.maxLength - text.length
       let formattedWord := if floating then Floating.formatText name field else Fixed.formatText name signed field
       let raw ← match formattedWord with
         | .ok data => pure data
         | .error e => errorAt origin .invalidLiteral e
       let formatted ← TextIO.justify raw side width limit origin
-      liftM (write (TextIO.characters (text ++ formatted)) (← flushLocals locals))
+      write (← TextIO.replaceLine old (text ++ formatted) origin) (← flushLocals locals)
   unless name.endsWith "read" do errorAt origin .unsupported s!"unknown numeric procedure {name}"
   let dest ← variableTarget read ctx value
   let status ← more.head?.mapM (variableTarget read ctx)
@@ -144,7 +145,8 @@ def arithmeticProcedure (compile : CompileOperand) (ctx : Context) (id : DeclId)
     let setLine ← target snapshot locals
     let setValue ← dest snapshot locals
     let setGood ← status.mapM (· snapshot locals)
-    let text ← TextIO.lineText (← source snapshot locals) origin
+    let old ← source snapshot locals
+    let text ← TextIO.readLineValue old origin
     let f := (← word snapshot locals).format
     let field ← if floating then pure (Floating.readField name f text) else do
       let field := Fixed.readField name signed f text
@@ -158,7 +160,7 @@ def arithmeticProcedure (compile : CompileOperand) (ctx : Context) (id : DeclId)
     let result := field.word
     let bits := (result.map (·.bits)).getD (List.replicate f.width (Fixed.bit .u))
     let updated ← setValue (.array bits) (← flushLocals locals)
-    let updated ← setLine (TextIO.characters field.rest) updated
+    let updated ← setLine (← TextIO.replaceLine old field.rest origin true) updated
     if let some set := setGood then return ← set (boolValue result.isSome) updated
     if result.isNone then
       let message := field.diagnostic.getD s!"{name.toUpper} failed to read a numeric value"

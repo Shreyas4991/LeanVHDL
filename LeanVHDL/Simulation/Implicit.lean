@@ -95,7 +95,7 @@ def State.updateImplicit (state : State) (now : Instant) (initial : Bool) : Resu
   let kernel := state.kernel
   let mut history := state.history
   let mut timers := state.timers
-  let mut streams := state.streams
+  let mut storage := state.storage
   let mut trace := state.trace
   for update in kernel.implicitUpdates do
     match update with
@@ -104,22 +104,23 @@ def State.updateImplicit (state : State) (now : Instant) (initial : Bool) : Resu
     | .input slot parent =>
       let source := history[parent]!
       if initial || source.lastActive == some now then
-        history := commit history slot now initial source.current
+        let value := state.forces.effective.getD slot source.current
+        history := commit history slot now initial value
     | .guard_ slot sources read path =>
       unless initial || sources.any (fun j => history[j]!.lastActive == some now) do continue
       let activation : Activation := {
         remaining := kernel.limits.maxStatements, process := ⟨kernel.design.processes.size⟩
-        path, streams, limits := kernel.limits, implicitSignals := kernel.implicitSignals
+        path, storage, limits := kernel.limits, implicitSignals := kernel.implicitSignals
         stopSeverity := kernel.stopSeverity }
       let snapshot : Snapshot := {now, history, drivers := state.drivers}
       let (result, log) ← (read snapshot []).run.run activation
-      streams := log.streams
-      trace := {trace with messages := trace.messages ++ log.messages, outputLines := streams.written}
+      storage := log.storage
+      trace := {trace with messages := trace.messages ++ log.messages, outputLines := storage.written, files := storage.files}
       match result with
       | .ok value => history := commit history slot now initial value
       | .error completion =>
         trace := {trace with completion}
         break
-  return {state with history, timers, streams, trace}
+  return {state with history, timers, storage, trace}
 
 end LeanVHDL.Simulation

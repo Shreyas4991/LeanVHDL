@@ -30,6 +30,7 @@ open ResolvedCore.Semantic
 a single batch. An interrupted run stays at its last instant. -/
 def State.nextTime? (state : State) : Option Nat := Id.run do
   if state.trace.completion.interrupted then return none
+  if !state.requests.isEmpty then return some state.trace.timeFs
   let mut next : Option Nat := none
   for pending in [state.pending, state.timers] do
     for (_, queue) in pending do
@@ -68,7 +69,9 @@ private def dispatch (process : ProcessState) (snapshot : Snapshot)
   let suspended ← process.resume snapshot
   if postponed && !initial then
     let now := snapshot.now.timeFs
-    if suspended.wakeAt == some now || (← get).pending.any (fun _ q => q.head?.any (·.timeFs == now)) then
+    let log ← get
+    if suspended.wakeAt == some now || !log.requests.isEmpty ||
+        log.pending.any (fun _ q => q.head?.any (·.timeFs == now)) then
       errorAt process.origin .postponedDelta
         s!"postponed process caused a delta cycle at {now} fs, delta {snapshot.now.delta}"
   return {suspended with ready := false}
@@ -79,29 +82,31 @@ private def runPhase (state : State) (snapshot : Snapshot) (initial postponed : 
     Result State := do
   let mut processes := state.processes
   let mut pending := state.pending
+  let mut requests := state.requests
   let mut messages := state.trace.messages
-  let mut streams := state.streams
+  let mut storage := state.storage
   for process in state.processes, i in [:state.processes.size] do
     if process.ready != postponed then continue
     let design := state.kernel.design
     let proc := design.processes[i]!
     let path := proc.statementPath.getD design.instances[proc.owner.index]!.path
     let activation : Activation := {
-      remaining := state.kernel.limits.maxStatements, process := ⟨i⟩, path, streams, pending
+      remaining := state.kernel.limits.maxStatements, process := ⟨i⟩, path, storage, pending, requests
       limits := state.kernel.limits, implicitSignals := state.kernel.implicitSignals
       stopSeverity := state.kernel.stopSeverity }
     let (result, log) ← (dispatch process snapshot initial postponed).run.run activation
     messages := messages ++ log.messages
-    streams := log.streams
+    storage := log.storage
     pending := log.pending
+    requests := log.requests
     match result with
     | .error completion =>
       return {state with
-        processes, pending, streams, trace := {state.trace with messages, completion, outputLines := streams.written}}
+        processes, pending, requests, storage, trace := {state.trace with messages, completion, outputLines := storage.written, files := storage.files}}
     | .ok suspended =>
       processes := processes.set! i suspended
   return {state with
-    processes, pending, streams, trace := {state.trace with messages, outputLines := streams.written}}
+    processes, pending, requests, storage, trace := {state.trace with messages, outputLines := storage.written, files := storage.files}}
 
 /-- Every eligible process reads the same snapshot. An interruption ends
 the current phase immediately, including during initialization. -/
@@ -124,21 +129,35 @@ take effect only in subsequent updates, including those due at time zero. -/
 def start (checked : Concurrent.CheckedDesign) (limits : Limits := {}) : Result State := do
   let design := checked.design
   let (kernel, channels) ← prepareNetwork design limits
-  let (kernel, processes) ← prepareProcesses {kernel with stopSeverity := limits.stopSeverity}
+  let (kernel, processes, setup) ← prepareProcesses {kernel with stopSeverity := limits.stopSeverity}
   let drivers := design.drivers.map fun d => some kernel.routes[kernel.slot d.target]!.initial
   let updates ← kernel.propagate drivers {}
-  let history : Array History := updates.map fun u => {current := u.value, previous := u.value}
-  let streams : TextStreams := {remaining := limits.inputLines, maxLength := limits.maxLineLength}
+  let history : Array History := updates.map fun u =>
+    {current := u.value, previous := u.value, registerValue := u.registerValue}
+  let storage : Storage := {
+    remaining := limits.inputLines, maxLength := limits.maxLineLength
+    next := design.objects.size + 2, files := limits.files
+    handles := (Std.TreeMap.empty.insert FileIO.input {name := "STD_INPUT", readable := true}).insert
+      FileIO.output {name := "STD_OUTPUT", readable := false}}
+  let activation : Activation := {
+    limits, storage, remaining := limits.maxStatements, process := ⟨0⟩, path := design.instances[design.root.index]!.path
+    implicitSignals := kernel.implicitSignals, stopSeverity := kernel.stopSeverity}
+  let (result, log) ← (setup {now := {}, history, drivers} processes).run.run activation
+  let processes := result.toOption.getD processes
+  let storage := log.storage
+  let completion := match result with | .error reason => reason | .ok _ => Completion.active
   let state ← State.updateImplicit {
-    kernel, drivers, processes, pending := {}, values := #[], history, streams
-    trace := {signals := channels} } {} true
+    kernel, drivers, processes, pending := {}, values := #[], history, storage
+    trace := {signals := channels, messages := log.messages, completion, files := storage.files, outputLines := storage.written} } {} true
   let mut signals := #[]
   let mut values := design.objects.map (·.initial)
   for signal in channels do
     let initial ← kernel.effective state.history signal
     signals := signals.push {signal with initial}
     values := values.set! signal.object.index (some initial)
-  activate {state with values, trace := {state.trace with signals}} true
+  let initial := {state with values, trace := {state.trace with signals}}
+  if completion.interrupted then return initial
+  activate initial true
 
 /-- Commit one batch and run every process awakened by changes or timeouts.
 A new physical time starts at delta zero. A quiescent state stays unchanged. -/
@@ -157,15 +176,19 @@ def step (state : State) : Result State := do
     pending := if later.isEmpty then pending.erase index else pending.insert index later
     active := active.insert index
     drivers := drivers.set! index tx.value
+  let forces := state.forces.commit state.requests
+  let changed := !active.isEmpty || !state.requests.isEmpty
   let mut history := state.history
-  if !active.isEmpty then
-    let updates ← state.kernel.propagate drivers active history
+  if changed then
+    let updates ← state.kernel.propagate drivers active history forces state.requests
     for update in updates, i in [:updates.size] do
       if !update.active then continue
-      history := history.modify i (·.record now update.value)
+      history := history.modify i fun h =>
+        {h.record now update.value with registerValue := update.registerValue}
   let trace := {state.trace with instants := state.trace.instants.push now}
-  let updated ← State.updateImplicit {state with drivers, history, pending, trace} now false
-  if !active.isEmpty || !state.kernel.implicitUpdates.isEmpty then
+  let updated ← State.updateImplicit
+    {state with drivers, history, pending, trace, forces, requests := {}} now false
+  if changed || !state.kernel.implicitUpdates.isEmpty then
     for signal in state.trace.signals do
       let value ← state.kernel.effective updated.history signal
       let i := signal.object.index

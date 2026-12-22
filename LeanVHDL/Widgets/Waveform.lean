@@ -318,11 +318,11 @@ def showDesign (source : VHDLFrontEnd.CST.Tree) (ref : Option SourceReference)
     (unit : Option TimeUnit)
     (imports : List (VHDLFrontEnd.CST.Tree × Option SourceReference) := [])
     (stopSeverity : Option Severity := some .failure) (inputLines : List String := [])
-    (genericMap : Option String := none) :
+    (genericMap : Option String := none) (files : Simulation.Files := []) :
     Lean.CoreM Unit := do
   let doc ← SourceDocument.resolve source ref
   let docs ← imports.mapM fun (tree, loc) => SourceDocument.resolve tree loc
-  let result := LeanVHDL.trace source top {untilFs := stop, stopSeverity, inputLines}
+  let result := LeanVHDL.trace source top {untilFs := stop, stopSeverity, inputLines, files}
     (imports.map Prod.fst) genericMap
   showTrace result name deltas unit doc docs.toArray
 
@@ -340,6 +340,7 @@ syntax "(" &"until" " := " num ppSpace ident ")" : vhdlTraceOption
 syntax "(" &"until" " := " scientific ppSpace ident ")" : vhdlTraceOption
 syntax "(" &"unit" " := " ident ")" : vhdlTraceOption
 syntax "(" &"inputLines" " := " term ")" : vhdlTraceOption
+syntax "(" &"files" " := " term ")" : vhdlTraceOption
 syntax "(" &"stopSeverity" " := " term ")" : vhdlTraceOption
 syntax "(" &"deltas" " := " term ")" : vhdlTraceOption
 
@@ -377,6 +378,7 @@ Both export all signals to a new file beside the Lean document. Viewing a
 waveform alone never writes a file.
 
 Use `(inputLines := ["12", "34"])` to supply two records to STD.TEXTIO.INPUT.
+Use `(files := Simulation.Files.ofText [("data.txt", ["12", "34"])])` for named input.
 Each WRITELINE on OUTPUT adds one record to the display and JSON export.
 
 Reports and failed assertions appear below the signals. Simulation stops at
@@ -413,6 +415,7 @@ macro_rules
     let mut genericMap ← `(none)
     let mut stop ← `(none)
     let mut inputLines ← `([])
+    let mut files ← `([])
     let mut severity ← `(some LeanVHDL.Simulation.Severity.failure)
     let mut expand ← `(none)
     let mut display ← `(none)
@@ -428,6 +431,7 @@ macro_rules
       | `(vhdlTraceOption| (top := $top:str)) => selected ← `(some $top)
       | `(vhdlTraceOption| (genericMap := $map:str)) => genericMap ← `(some $map)
       | `(vhdlTraceOption| (inputLines := $lines:term)) => inputLines := lines
+      | `(vhdlTraceOption| (files := $data:term)) => files := data
       | `(vhdlTraceOption| (stopSeverity := $level:term)) => severity := level
       | `(vhdlTraceOption| (deltas := $flag:term)) => expand ← `(some $flag)
       | `(vhdlTraceOption| (unit := $id:ident)) =>
@@ -444,6 +448,6 @@ macro_rules
       | some path => `(some $path)
       | none => `(none)
     `(#eval LeanVHDL.Widgets.showDesign $source (vhdlLocation% $source)
-        $selected $name $stop $expand $display $imports $severity $inputLines $genericMap)
+        $selected $name $stop $expand $display $imports $severity $inputLines $genericMap $files)
 
 end LeanVHDL

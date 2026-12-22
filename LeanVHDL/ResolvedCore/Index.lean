@@ -252,6 +252,18 @@ private def addHeader (library : Units.Library) (context body : CST.Tree) (sourc
   modify fun state => {state with headers := state.headers.push {
       kind, library := library.declaration, declaration, primary, tree := body, context, origin}}
 
+/-- Register both open profiles. The three-argument READ is enabled later
+only for files of unconstrained arrays. -/
+private def indexFileOperations (scope : ScopeId) (owner : DeclId) : Build Unit := do
+  let origin := (← (← names).getDeclaration owner).origin
+  for (operator, arity) in [("file_open", 3), ("file_open", 4), ("file_close", 1),
+      ("read", 2), ("read", 3), ("write", 2), ("flush", 1), ("endfile", 1)] do
+    let function := operator == "endfile"
+    let id ← declare scope (.identifier (.basic operator)) (if function then .function_ else .procedure) origin
+    let layout := if function then Units.ImplicitLayout.endfile else .fileProcedure
+    modify fun state => {state with index := {state.index with
+      implicitOperators := state.index.implicitOperators.push {declaration := id, owner, operator, arity, layout}}}
+
 private def addImplicitOperators (scope : ScopeId) (owner : DeclId) (tree : CST.Tree) : Build Unit := do
   if (View.child? .accessType tree).isSome then
     let origin := (← (← names).getDeclaration owner).origin
@@ -259,12 +271,7 @@ private def addImplicitOperators (scope : ScopeId) (owner : DeclId) (tree : CST.
     modify fun state => {state with index := {state.index with
       implicitOperators := state.index.implicitOperators.push {
         declaration := id, owner, operator := "deallocate", arity := 1, layout := .deallocate}}}
-  if View.hasToken "file" tree then
-    let origin := (← (← names).getDeclaration owner).origin
-    let id ← declare scope (.identifier (.basic "endfile")) .function_ origin
-    modify fun state => {state with index := {state.index with
-      implicitOperators := state.index.implicitOperators.push {
-        declaration := id, owner, operator := "endfile", arity := 1, layout := .endfile}}}
+  if View.hasToken "file" tree then indexFileOperations scope owner
   -- The IEEE aliases TO_BSTRING and TO_BINARY_STRING refer to the
   -- implicit TO_STRING declared alongside the two logic types.
   let index := (← get).index
@@ -914,9 +921,37 @@ private partial def indexNamedDeclaration (scope : ScopeId) (library : DeclId) (
   if kind == .type_ then indexTypeMembers scope source tree declared
   return dependencies
 
+/-- Index the public interface once. A body can appear in the associated
+package body, whose private declarations remain visible to the methods. -/
+private partial def indexProtected (scope : ScopeId) (library : DeclId) (source : Nat)
+    (tree region : CST.Tree) (stack : List DeclId) : Build (List DeclId) := do
+  let name ← declaredName source tree
+  let origin := View.origin source tree
+  if !View.hasToken "body" region then
+    let id ← declare scope name .type_ origin (some tree)
+    let members ← openRegion .protected_ scope
+    setMembers id members
+    return ← indexRegion members library source region stack
+  let env ← names
+  let id ← env.lookupOne (env.point scope) name
+  let d ← env.getDeclaration id
+  let some members := d.memberScope | raise origin .invalidBinding "missing protected type declaration"
+  unless d.kind == .type_ && env.scopes[members.index]!.kind == .protected_ &&
+      (d.scope == scope || env.scopes[scope.index]!.kind == .packageBody) do
+    raise origin .invalidBinding "protected body must complete a type in its declarative region"
+  if ((← get).index.protectedBodies.lookup id).isSome then
+    raise origin .duplicate "duplicate protected type body"
+  let implementation ← openRegion .protected_ scope
+  for method in env.scopes[members.index]!.declarations do
+    setNames (← (← names).bindDirect implementation env.declarations[method.index]!.name method)
+  modify fun state => {state with index.protectedBodies := (id, implementation) :: state.index.protectedBodies}
+  indexRegion implementation library source region stack
+
 /-- Record specifications at their point of appearance and delegate declarations by kind. -/
 private partial def indexDeclaration (scope : ScopeId) (library : DeclId) (source : Nat)
     (tree : CST.Tree) (stack : List DeclId) : Build (List DeclId) := do
+  if let some region := View.child? .protectedType tree then
+    return ← indexProtected scope library source tree region stack
   if [some .disconnectionSpec, some .configurationSpec].contains tree.kind? then
     let site : Units.SpecificationSite := {scope, tree, visibleAt := (← names).point scope, source}
     modify fun state =>

@@ -313,6 +313,8 @@ def textIOName? (library : Library) (id : DeclId) : Option String := do
 Their runtime implementation still checks supported services and arguments. -/
 def nativeProcedure (library : Library) (id : DeclId) : Bool :=
   environmentProcedure library id ||
+    library.index.implicitOperators.any (fun op => op.declaration == id &&
+      [.fileProcedure, .endfile, .deallocate].contains op.layout) ||
     library.names.declarations[id.index]?.any (fun d =>
       d.kind == .procedure && (library.fixedScopes.contains d.scope || library.floatScopes.contains d.scope)) ||
     (library.names.declarations[id.index]?.any (·.kind == .procedure) &&

@@ -58,6 +58,17 @@ private def guardRejection (dir : System.FilePath) (label : String) : IO String 
   | _ => pure ()
   throw (IO.userError (describe run))
 
+/-- The LLVM 6.0.0 parser leaves the mode token unconsumed and does
+not parse conditional or selected force statements. -/
+private def forceParseFailure (label log : String) : Bool :=
+  match label with
+  | "force-both" | "force-input-out" => log.contains "unexpected token 'out' in a primary"
+  | "force-output" | "force-inout" => log.contains "unexpected token 'in' in a primary"
+  | "force-conditional" => log.contains "missing \";\" at end of statement" && log.contains "when true"
+  | "force-release-out" => log.contains "missing \";\" at end of statement" && log.contains "release out;"
+  | "force-selected" => log.contains "unexpected token 'force' in a primary"
+  | _ => false
+
 /-- Known syntax or semantic rejections of valid VHDL-2008 inputs. -/
 private def rejectedByGhdl (label log : String) : Bool :=
   !log.contains "GHDL Bug occurred" && match label with
@@ -74,6 +85,8 @@ analysis-only invocation. An unrelated failure propagates to the caller. -/
 private def analysisIssue (version label : String) (dir : FilePath)
     (out : IO.Process.Output) : IO (Option String) := do
   unless version.startsWith "GHDL 6.0.0 " && out.exitCode == 1 do return none
+  if !(out.stderr.contains "GHDL Bug occurred") && forceParseFailure label out.stderr then
+    return some "Parser rejection"
   if rejectedByGhdl label out.stderr then return some "Rejected"
   if targetFailure version label out then
     discard <| checkedGhdl dir #["-s", "--std=08", "fixture.vhdl"]
@@ -98,7 +111,7 @@ private def rejection (version suite label : String) (dir : FilePath)
   unless ← accepted analysis do return "Rejected"
   if version.startsWith "GHDL 6.0.0 " then
     if suite == "Guards" then return ← guardRejection dir label
-    if label == "alias-overlap" then
+    if ["alias-overlap", "force-member", "force-release-member"].contains label then
       let run ← checkedGhdl dir #["--elab-run", "--std=08", "bench", "--assert-level=error"]
       if run.stdout.trimAscii.toString.endsWith "(report note): completed" then return "Accepted"
   throw (IO.userError "GHDL accepted an invalid design")
@@ -108,6 +121,15 @@ private def executionIssue (version suite label : String) (run : IO.Process.Outp
     Option String := do
   guard (version.startsWith "GHDL 6.0.0 " && run.exitCode == 1)
   guard (!(run.stdout ++ run.stderr).contains "GHDL Bug occurred")
+  if suite == "Force" && run.stdout.contains "simulation failed" then
+    let (diagnostic, result) ← match label with
+      | "force-driver" => some ("@500ps:(assertion error): premature driver update", "Early driver update")
+      | "force-input" => some ("@1ns:(assertion error): input force escaped to parent", "Parent changed")
+      | "force-empty" => some ("@2ns:(assertion error): released value replaced by empty resolution",
+          "Empty resolution")
+      | _ => none
+    guard (run.stdout.contains diagnostic)
+    return result
   if suite == "Guards" && label == "guard-null" &&
       run.stderr.contains "__ghdl_signal_next_assign_null" &&
       (run.stderr.contains "Undefined symbols" || run.stderr.contains "undefined reference") then

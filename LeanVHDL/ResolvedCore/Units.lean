@@ -80,6 +80,8 @@ inductive ImplicitLayout where
   | condition
   /-- The impure ENDFILE function declared implicitly for a file type. -/
   | endfile
+  /-- An operation on the file type named by the owner. -/
+  | fileProcedure
   /-- Access types declare a procedure taking their variable in mode INOUT. -/
   | deallocate
   /-- The implicit character conversion for IEEE scalar and vector logic. -/
@@ -203,6 +205,8 @@ structure Index where
   units : Array IndexedUnit := #[]
   declarations : Array DeclarationSite := #[]
   regions : Array Region := #[]
+  /-- Each protected type has exactly one private implementation scope. -/
+  protectedBodies : List (DeclId × ScopeId) := []
   implicitOperators : Array ImplicitOperator := #[]
   configurationSites : Array SpecificationSite := #[]
   /-- Guarded signal disconnection specifications in declaration order. -/
@@ -358,7 +362,7 @@ def Index.validate (index : Index) : Result Unit := do
   for implicitOp in index.implicitOperators do
     let declaration ← index.names.getDeclaration implicitOp.declaration
     let owner ← index.names.getDeclaration implicitOp.owner
-    let expected := if implicitOp.layout == .deallocate then Names.DeclKind.procedure else .function_
+    let expected := if [.deallocate, .fileProcedure].contains implicitOp.layout then Names.DeclKind.procedure else .function_
     require (declaration.kind == expected && owner.kind == .type_ && declaration.scope == owner.scope)
       "invalid implicit operator owner"
   for package in index.externalPackages do

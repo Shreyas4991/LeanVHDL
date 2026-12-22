@@ -66,6 +66,25 @@ private def checkName (library : Library) (expected : ObjectClass) (expr : Expr)
     if (declaration.kind == .port || declaration.kind == .parameter) && object.mode == .in_ then
       errorAt expr.origin .typeMismatch "an input interface object is not writable"
 
+/-- The selected signal determines the default mode, including when a
+formal parameter denotes an actual with a different declaration class.
+An input port accepts an effective override even though it has no driver. -/
+def forceMode (library : Library) (target : Expr) (explicit : Option PortMode) : Result PortMode := do
+  let (.signal, some id) ← targetInfo library 1024 target
+    | errorAt target.origin .typeMismatch "force and release require a signal name"
+  let .object obj ← binding library id | errorAt target.origin .invalidCore "missing force target"
+  let decl ← library.names.getDeclaration id
+  let interface := decl.kind == .port || decl.kind == .parameter
+  let mode := explicit.getD (if interface && obj.mode != .in_ then .out else .in_)
+  unless mode == .in_ || mode == .out do
+    errorAt target.origin .invalidCore "invalid force mode"
+  if mode == .out && decl.kind == .port && obj.mode == .in_ then
+    errorAt target.origin .typeMismatch "cannot force or release out on an input port"
+  if target.term != .reference id then
+    if let some (.function_ _) := (← subtype library obj.subtype).resolution then
+      errorAt target.origin .typeMismatch "cannot force or release a member of a resolved composite signal"
+  return mode
+
 /-- Translate an alias index through each enclosing view. A slice preserves
 the index labels of its prefix. A constrained alias changes them by position.
 The resulting index is in the root object's coordinate system. -/
@@ -322,6 +341,8 @@ private def validateStatements (library : Library) : Nat → Context → List St
       match statement.node with
       | .null_ => pure ()
       | .assignVariable target value =>
+        if library.types[target.type.index]?.any (·.shape matches .protected_ ..) then
+          errorAt target.origin .typeMismatch "a protected object cannot be assigned"
         validateExpression library 1024 target
         checkTarget library .variable target
         expression library target.type value
@@ -330,13 +351,13 @@ private def validateStatements (library : Library) : Nat → Context → List St
         checkTarget library .signal target
         checkDriverScope library context target
         validateWaveform library target mode waveform
-      | .force target _ value =>
+      | .force target mode value =>
         validateExpression library 1024 target
-        checkTarget library .signal target
+        discard (forceMode library target mode)
         expression library target.type value
-      | .release target _ =>
+      | .release target mode =>
         validateExpression library 1024 target
-        checkTarget library .signal target
+        discard (forceMode library target mode)
       | .branch condition yes no =>
         expression library Builtin.boolean condition
         validateStatements library fuel context yes
@@ -396,6 +417,7 @@ private def validateStatements (library : Library) : Nat → Context → List St
         expression library Builtin.string message
         if let some severity := severity then expression library Builtin.severity severity
       | .call id args =>
+        validateReceiver library statement.receiver id statement.origin
         validateCall library id args
         if let .callable signature ← binding library id then
           for (formal, actual) in signature.parameters.zip args do
@@ -570,7 +592,8 @@ def validateProgram (program : Program) : Result Unit := do
         let declaration ← program.library.names.getDeclaration id
         require (declaration.memberScope == some body.scope && [.function_, .procedure, .subprogramTemplate].contains declaration.kind) "subprogram body owner mismatch" body.origin
         let .callable signature ← binding program.library id | errorAt body.origin .invalidCore "body owner has no signature"
-        pure {scope := body.scope, result := signature.result, subprogram := true, waits := signature.result.isNone}
+        let method := program.library.names.scopes[declaration.scope.index]!.kind == .protected_
+        pure {scope := body.scope, result := signature.result, subprogram := true, waits := signature.result.isNone && !method}
     validateStatements program.library 1024 context body.statements
     if let .subprogram id := body.owner then
       let .callable signature ← binding program.library id | errorAt body.origin .invalidCore "missing subprogram binding"

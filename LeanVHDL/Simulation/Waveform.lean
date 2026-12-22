@@ -54,7 +54,7 @@ private structure Element where
 
 /-- Flatten a checked value in target order, respecting the bounds of
 each individual assignment in an aggregate target. -/
-private def scalarValues (library : Library) (target : Expr) (selected : List Concurrent.Selected)
+def scalarValues (library : Library) (target : Expr) (selected : List Concurrent.Selected)
     (operand : Operand) : Result (Array Value) := do
   if let [single] := selected then
     unless target.term matches .aggregate .. do

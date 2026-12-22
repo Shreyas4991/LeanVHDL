@@ -101,11 +101,29 @@ private def labelId (context : Context) (tree : CST.Tree) : Build DeclId := do
     | fail (origin context tree) .invalidCore "statement label was not indexed"
   return site.declaration
 
+/-- Retain an omitted mode until the target is bound. -/
+private def explicitMode (tree : CST.Tree) : Option PortMode :=
+  if View.hasToken "in" tree then some .in_
+  else if View.hasToken "out" tree then some .out
+  else none
+
+/-- Conditional and selected assignments share the same typed expression
+alternatives. A force schedules an override instead of writing a variable. -/
+private def expressionAssignment (tree : CST.Tree) (target value : Expr) : StatementNode :=
+  if View.hasToken "force" tree then .force target (explicitMode tree) value
+  else .assignVariable target value
+
 /-- Resolve targets independently of their leaves. For an aggregate the
 first source expression supplies the type. Resolve all alternatives in
 that type and validate the destinations before lowering the assignment. -/
 private def assignmentTarget (context : Context) (tree : CST.Tree) (variableTarget : Bool) :
     Build Expr := do
+  if View.hasToken "force" tree || View.hasToken "release" tree then
+    if (View.child? .aggregate tree).isSome then
+      fail (origin context tree) .typeMismatch "force and release require a signal name"
+    let target ← expr context.point (← required context .name tree)
+    discard (forceMode (← get) target (explicitMode tree))
+    return target
   let target ← if let some aggregate := View.child? .aggregate tree then do
       let source := if variableTarget then
           (View.children .expression tree)[if tree.kind? == some .selectedAssignment then 1 else 0]?
@@ -149,7 +167,7 @@ private partial def statementWithLabel (context : Context) (tree : CST.Tree) (la
   | some .procedureCall =>
     let (call, library) ← analyzeProcedureCall (← get) context.point tree
     set library
-    pure (.call call.1 call.2)
+    return {origin := location, label, node := .call call.1 call.2.1, receiver := call.2.2}
   | some .ifStmt =>
     let condition ← analyzeCondition context.point (← required context .expression tree)
     let yes ← statements context (← required context .sequentialStatements tree)
@@ -220,13 +238,7 @@ private partial def assignment (context : Context) (tree : CST.Tree) : Build Sta
   let isVariable := tree.kind? == some .variableAssignment
   let target ← assignmentTarget context tree isVariable
   let expected ← if let some sid := target.subtype then pure sid else first target.type
-  if View.hasToken "force" tree then
-    let value ← expr context.point (← required context .expression tree) (some expected)
-    let mode := if View.hasToken "in" tree then some PortMode.in_ else if View.hasToken "out" tree then some .out else none
-    return .force target mode value
-  if View.hasToken "release" tree then
-    let mode := if View.hasToken "in" tree then some PortMode.in_ else if View.hasToken "out" tree then some .out else none
-    return .release target mode
+  if View.hasToken "release" tree then return .release target (explicitMode tree)
   if View.hasToken "guarded" tree then fail location .unsupported "guarded assignments require block/disconnection analysis"
   let mode ← delay context tree
   let mut branches : List (StatementNode × Option Expr) := []
@@ -237,8 +249,8 @@ private partial def assignment (context : Context) (tree : CST.Tree) : Build Sta
       pending := some (.assignSignal target mode (← waveform context child {target with subtype := some expected}))
       expectingValue := false
     else if child.kind? == some .expression then
-      if isVariable && expectingValue then
-        pending := some (.assignVariable target (← expr context.point child (some expected)))
+      if (isVariable || View.hasToken "force" tree) && expectingValue then
+        pending := some (expressionAssignment tree target (← expr context.point child (some expected)))
         expectingValue := false
       else
         let some value := pending | fail location .invalidCore "conditional assignment lacks a value"
@@ -281,7 +293,8 @@ private partial def selectedAssignment (context : Context) (tree : CST.Tree) : B
           choosing := false
     else if active && child.kind? != some .delayMechanism then
       if choosing then choices := choices ++ [← choice context selector child]
-      else if isVariable then value := some (.assignVariable target (← expr context.point child (some expected)))
+      else if isVariable || View.hasToken "force" tree then
+        value := some (expressionAssignment tree target (← expr context.point child (some expected)))
       else value := some (.assignSignal target mode (← waveform context child {target with subtype := some expected}))
   return .case_ selector alternatives
 

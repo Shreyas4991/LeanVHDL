@@ -21,6 +21,8 @@ import LeanVHDLTest.Simulation.Delay
 import LeanVHDLTest.Simulation.Export
 import LeanVHDLTest.Simulation.Messages
 import LeanVHDLTest.Simulation.Generics
+import LeanVHDLTest.Simulation.Force
+import LeanVHDLTest.Simulation.Storage
 import LeanVHDLTest.Simulation.Guards
 import LeanVHDLTest.Simulation.Subprograms
 import LeanVHDLTest.Simulation.Records
@@ -71,6 +73,8 @@ private def suites : List (String × IO Unit) := [
   ("Simulation.Aggregates", AggregateTests.run),
   ("Simulation.Signals", SignalTests.run),
   ("Simulation.Guards", GuardTests.run),
+  ("Simulation.Force", ForceTests.run),
+  ("Simulation.Storage", StorageTests.run),
   ("Simulation.Generics", GenericTests.run),
   ("Simulation.Subprograms", SubprogramTests.run),
   ("Simulation.Clocked", ClockedTests.run),

@@ -87,6 +87,24 @@ private def emit (snapshot : Snapshot) (locals : Locals)
     | none => pure (if kind == .assertion then Severity.error else Severity.note)
   recordMessage snapshot.now kind severity text origin
 
+/-- Release owned nested file and protected objects with their containing
+frame. Access variables have independent lifetimes and can escape a call. -/
+private def releaseOwned : Nat → Locals → Runtime Unit
+  | 0, _ => errorAt {} .invalidCore "cyclic protected storage"
+  | fuel + 1, locals => do
+    for (_, obj) in locals do
+      unless obj.owned do continue
+      let .pointer key := obj.value | continue
+      if let some fields := (← get).storage.members.get? key then releaseOwned fuel fields
+      modify fun state => {state with
+        storage.handles := state.storage.handles.erase key
+        storage.members := state.storage.members.erase key}
+
+/-- A subprogram's local files close on every return. A borrowed formal
+survives the call, as do allocations whose access values escaped it. -/
+private def releaseFrame (locals : Locals) (size : Nat) : Runtime Unit := do
+  releaseOwned 65 (locals.take (locals.length - size))
+
 /-- Run a process or function until it suspends, returns or exceeds its budget.
 A function has no enclosing process loop, so falling off its end is an error. -/
 private def execute (process : ProcessState) (snapshot : Snapshot)
@@ -170,6 +188,7 @@ private def execute (process : ProcessState) (snapshot : Snapshot)
       rest := body ++ (.endCall locals.length outputs :: rest)
       locals := frame
     | .endCall size outputs =>
+      releaseFrame locals size
       let mut caller := leave locals size
       for output in outputs do
         let some value := locals.lookup output.formal
@@ -204,6 +223,7 @@ def runFunction (enter : EnterFrame) (body : List Instruction) (origin : Origin)
     let (locals, _) ← enter snapshot caller
     let .returned value final ← execute {origin, body, rest := body, locals} snapshot true
       | errorAt origin .invalidCore "function suspended without returning"
+    releaseFrame final caller.length
     let enclosing := leave final caller.length
     let changed := (original.zip enclosing).any fun (old, new) => old.2.value != new.2.value
     modify fun state => {state with depth, effects := if changed then some enclosing else none}

@@ -6,6 +6,7 @@ Authors: LeanVHDL Contributors
 
 import LeanVHDLTest.Examples.LeanFiles.Verification.Finish
 import LeanVHDLTest.Examples.LeanFiles.Verification.Sampling
+import LeanVHDLTest.Examples.LeanFiles.Verification.Scoreboard
 import LeanVHDLTest.Examples.LeanFiles.Verification.Stop
 import LeanVHDLTest.Examples.LeanFiles.Verification.TextIO
 
@@ -122,6 +123,23 @@ private def textInput (dir : FilePath) : IO Unit := do
   let table ← invoke args 0
   ensure (table.stdout.contains "sum =   12\nskipped \nsum =    7") "missing TEXTIO output"
 
+/-- VHDL opens simulation names. Only paths provided on the command line
+are read or created, and an export cannot overwrite its input. -/
+private def namedFiles (dir : FilePath) : IO Unit := do
+  let file := dir / "scoreboard.vhdl"
+  let samples := dir / "data.txt"
+  let totals := dir / "results.txt"
+  IO.FS.writeFile file Examples.Scoreboard.source.source
+  IO.FS.writeFile samples "4\n-1\n5\n"
+  let args := #["simulate", "bench", file.toString, "--read-file", s!"samples.txt={samples}",
+    "--write-file", s!"totals.txt={totals}", "--json", "-"]
+  let result ← invoke args 0
+  let expected ← IO.ofExcept (LeanVHDL.trace Examples.Scoreboard.source
+    (limits := {files := Examples.Scoreboard.samples}))
+  ensure (result.stdout == expected.jsonText) "named file trace differs from Lean"
+  ensure ((← IO.FS.readFile totals) == "4\n3\n8\n") "wrong named TEXT output"
+  discard (invoke args 4)
+
 /-- Continuing after a failure must never allow a later successful FINISH
 to turn the run green. An explicit nonzero status reaches the shell. -/
 private def failures (dir : FilePath) : IO Unit := do
@@ -172,33 +190,35 @@ private def rejection (dir : FilePath) : IO Unit := do
   let text ← invoke #["simulate", "bench", stringsFile.toString] 0
   ensure (text.stdout.contains "bench.text(1)" && text.stdout.contains "bench.text(3)")
     "missing string waveform rows"
-  let unsupported := [vhdl|
+  let invalid := [vhdl|
     entity bench is
     end entity;
 
     architecture sim of bench is
-      signal value : bit;
+      signal value : integer range 0 to 1;
+      signal requested : integer := 2;
     begin
       process
       begin
-        value <= force '0';
+        value <= force requested;
         wait;
       end process;
     end architecture;
   |]
-  let file := dir / "unsupported.vhdl"
+  let file := dir / "invalid-force.vhdl"
   let output := dir / "rejected.json"
-  IO.FS.writeFile file unsupported.source
+  IO.FS.writeFile file invalid.source
   let args := #["simulate", "bench", file.toString, "--json", output.toString]
   let rejected ← invoke args 3
-  ensure (rejected.stdout.isEmpty && rejected.stderr.contains "simulation (unsupported)" &&
-    rejected.stderr.contains "unsupported.vhdl:" && !(← output.pathExists))
-    "unsupported design produced an artifact or lost its diagnostic"
+  ensure (rejected.stdout.isEmpty && rejected.stderr.contains "simulation:" &&
+    rejected.stderr.contains "violates its declared subtype" &&
+    rejected.stderr.contains "invalid-force.vhdl:" && !(← output.pathExists))
+    "invalid force produced an artifact or lost its diagnostic"
   let wrongTop ← invoke #["simulate", "missing", file.toString] 3
   ensure (wrongTop.stderr.contains "elaboration:") "missing top has no elaboration diagnostic"
   IO.FS.writeFile file "entity"
   let malformed ← invoke args 3
-  ensure (malformed.stderr.contains "input:" && malformed.stderr.contains "unsupported.vhdl:")
+  ensure (malformed.stderr.contains "input:" && malformed.stderr.contains "invalid-force.vhdl:")
     "malformed design has no parse diagnostic"
   for flags in #[#["--strict-bounds", "--strict-bounds"], #["--max-statements", "0"], #["--max-statements", "abc"],
       #["--until", "0.1fs"], #["--until", "1ns", "--until", "2ns"],
@@ -270,6 +290,7 @@ def run : IO Unit := IO.FS.withTempDir fun dir => do
   topGenerics dir
   counterRun dir
   textInput dir
+  namedFiles dir
   packageRun dir
   failures dir
   rejection dir

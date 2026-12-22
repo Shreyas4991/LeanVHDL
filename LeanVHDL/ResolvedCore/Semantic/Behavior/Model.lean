@@ -50,6 +50,8 @@ structure Statement where
   label : Option DeclId := none
   origin : Origin := {}
   node : StatementNode
+  /-- Object selected by a protected procedure call. -/
+  receiver : Option DeclId := none
   deriving Repr, BEq
 
 inductive StatementNode where

@@ -73,8 +73,9 @@ for the differences between language requirements and the external tool’s beha
 The declaration/expression/sequential analyzer's limitations still apply.
 Notably, this does not implement generic types/subprograms/packages, matching
 selected assignments, aggregate assignment targets, linkage-mode semantics,
-external names, PSL, protected bodies, analysis of all standard package bodies, or all
-file/access operations. Elaboration-time user-function execution currently
+external names, PSL or analysis of all standard package bodies.
+The simulator manages file handles, access values and protected objects
+when it initializes the elaborated hierarchy. Elaboration-time user-function execution currently
 supports a bounded pure-function subset; impure initialization, arbitrary
 subprogram effects, and all composite function-return bounds are not complete.
 `STD.ENV.FINISH` and `STOP` overloads have explicit trusted termination-effect
@@ -84,4 +85,5 @@ general elaborator, **not complete VHDL-2008 concurrent support**.
 The [simulator](../../../Simulation/Scheduler.lean) consumes the checked
 hierarchy. Block guards update before processes resume. An ordinary
 assignment driver retains its identity when a null transaction disconnects
-it. Force and release still require separate simulation support.
+it. [Force and release](../../../../CompilationPipeline.md#force-and-release)
+operate on the signal's driving and effective values independently.

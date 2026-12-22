@@ -9,6 +9,7 @@ import LeanVHDLTest.Differential.Numeric
 import LeanVHDLTest.Simulation.Aggregates
 import LeanVHDLTest.Simulation.Arrays
 import LeanVHDLTest.Simulation.Generics
+import LeanVHDLTest.Simulation.Force
 import LeanVHDLTest.Simulation.Guards
 import LeanVHDLTest.Simulation.Subprograms
 import LeanVHDLTest.Simulation.Records
@@ -329,6 +330,7 @@ def run (version : String) : IO Unit := do
   CompositeChecks.run version "Aggregates" AggregateTests.cases
   CompositeChecks.run version "Signals" SignalTests.cases
   CompositeChecks.run version "Guards" GuardTests.cases
+  CompositeChecks.run version "Force" ForceTests.cases
   CompositeChecks.run version "Generics" GenericTests.cases
   CompositeChecks.run version "Subprograms" SubprogramTests.cases
   booleanPrefix version

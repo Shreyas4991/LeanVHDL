@@ -36,6 +36,8 @@ inductive Value where
   | enumeration (position : Nat)
   | array (elements : List Value)
   | record (fields : List Value)
+  /-- Identity of a designated variable in the current simulation. -/
+  | pointer (address : Nat)
   | null_
   deriving Repr, BEq, Inhabited
 
@@ -49,6 +51,8 @@ structure Expr where
   type : TypeId
   subtype : Option SubtypeId := none
   term : Term
+  /-- Object selected by a protected function call. -/
+  receiver : Option DeclId := none
   /-- Caller-selected function or type mark on an output formal. The term
   retains the inward expression, including any inverse conversion. -/
   copyOut : Option DeclId := none
@@ -81,6 +85,8 @@ structure DiscreteRange where
   /-- RANGE on an unconstrained formal inherits the actual direction.
   A REVERSE_RANGE reverses that direction. -/
   directionOf : Option DeclId := none
+  /-- Open designated arrays supply their direction through a runtime attribute. -/
+  ascending : Option Expr := none
   /-- Zero-based dimension supplying the direction of a formal's range. -/
   dimension : Nat := 0
   deriving Repr, BEq
@@ -126,6 +132,8 @@ structure Subtype where
   resolution indication. Section 7.4 compares these marks for disconnection. -/
   mark : Option SubtypeId := none
   constraint : Constraint := .none
+  /-- An access subtype constrains the designated object while retaining the access type's identity. -/
+  designated : Option SubtypeId := none
   resolution : Option Resolution := none
   declaration : Option DeclId := none
   deriving Repr, BEq, Inhabited
@@ -142,6 +150,8 @@ inductive TypeShape where
   | array (indices : List SubtypeId) (element : SubtypeId)
   | record (fields : List (DeclId × SubtypeId))
   | access (designated : SubtypeId)
+  /-- Public operations and private state occupy separate lexical regions. -/
+  | protected_ (members implementation : ScopeId)
   | file (element : SubtypeId)
   /-- A formal generic type has nominal identity but no concrete representation. -/
   | interface_
@@ -177,11 +187,21 @@ inductive SignalKind where
 def SignalKind.guarded (kind : SignalKind) : Bool :=
   kind == .bus || kind == .register
 
+/-- Expressions evaluated when a file declaration opens an external file. -/
+structure FileOpening where
+  /-- FILE_OPEN_KIND, defaulting to READ_MODE. -/
+  mode : Expr
+  /-- External name of the file, of type STRING. -/
+  name : Expr
+  deriving Repr, BEq, Inhabited
+
 structure Object where
   subtype : SubtypeId
   class_ : ObjectClass
   mode : PortMode := .in_
   initial : Option Expr := none
+  /-- Absent for a file declared closed and for all non-file objects. -/
+  opening : Option FileOpening := none
   parameterClass : Option ObjectClass := none
   /-- Driving rules for signals, including interface signals and block guards. -/
   signalKind : SignalKind := .ordinary

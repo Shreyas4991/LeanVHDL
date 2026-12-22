@@ -14,6 +14,7 @@
     {"ghdl": "", "lean": "Passed", "notes": "Aggregate construction, distribution and array bounds", "suite": "Native", "test": "Simulation.Aggregates"},
     {"ghdl": "", "lean": "Passed", "notes": "Composite signal and port tests", "suite": "Native", "test": "Simulation.Signals"},
     {"ghdl": "", "lean": "Passed", "notes": "Block guard and disconnection tests", "suite": "Native", "test": "Simulation.Guards"},
+    {"ghdl": "", "lean": "Passed", "notes": "Force and release tests", "suite": "Native", "test": "Simulation.Force"},
     {"ghdl": "", "lean": "Passed", "notes": "Generic declarations and subprogram execution", "suite": "Native", "test": "Simulation.Generics"},
     {"ghdl": "", "lean": "Passed", "notes": "Generic interfaces, parameter associations and process effects", "suite": "Native", "test": "Simulation.Subprograms"},
     {"ghdl": "", "lean": "Passed", "notes": "Clocked and resolved signal tests", "suite": "Native", "test": "Simulation.Clocked"},

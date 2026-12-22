@@ -692,22 +692,28 @@ private partial def delayMechanism : P Unit := node .delayMechanism do
   if ← accept "reject" then expression; expect "inertial"
   else if !(← accept "transport") then discard (accept "inertial")
 
+/-- A force mode applies to every alternative. An omitted mode depends on
+the target declaration and is resolved during semantic analysis. -/
+private partial def forceMode : P Unit := do
+  if (← isAt "in") || (← isAt "out") then take
+
+/-- A conditional force selects expressions. Only ordinary signal assignments
+can contain delays or a comma-separated waveform. Release has no alternatives. -/
 private partial def assignmentTail (concurrent : Bool) (isVariable : Bool := false) : P Unit := do
-  if isVariable then expression
-  else if ← accept "force" then
-    if (← isAt "in") || (← isAt "out") then take
-    expression
-  else if ← accept "release" then
-    if (← isAt "in") || (← isAt "out") then take
-  else
+  if !concurrent && !isVariable && (← accept "release") then
+    forceMode
+    expect ";"
+    return
+  let forcing ← if concurrent || isVariable then pure false else accept "force"
+  if forcing then forceMode
+  if !isVariable && !forcing then
     if concurrent then discard (accept "guarded")
     delayMechanism
-    waveform
-  while ← accept "when" do
+  repeat
+    if isVariable || forcing then expression else waveform
+    if !(← accept "when") then break
     expression
-    if ← accept "else" then
-      if isVariable then expression else waveform
-    else break
+    if !(← accept "else") then break
   expect ";"
 
 private partial def sequentialStatements : P Unit := node .sequentialStatements do
@@ -822,13 +828,18 @@ private partial def selectedAssignment (concurrent : Bool) : P Unit := node .sel
   expect "select"
   discard (accept "?")
   discard assignmentTarget
-  let isVariable ← accept ":="
+  let isVariable ← if concurrent then pure false else accept ":="
+  let mut expressions := isVariable
   if !isVariable then
     expect "<="
-    if concurrent then discard (accept "guarded")
-    delayMechanism
+    if !concurrent && (← accept "force") then
+      forceMode
+      expressions := true
+    else
+      if concurrent then discard (accept "guarded")
+      delayMechanism
   repeat
-    if isVariable then expression else waveform
+    if expressions then expression else waveform
     expect "when"
     discreteOrChoice
     while ← accept "|" do discreteOrChoice

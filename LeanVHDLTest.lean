@@ -46,6 +46,7 @@ import LeanVHDLTest.Examples.LeanFiles.LaneSelector.Selector
 import LeanVHDLTest.Examples.LeanFiles.Records.PacketBuffer
 import LeanVHDLTest.Examples.LeanFiles.Register
 import LeanVHDLTest.Examples.LeanFiles.Scheduling.Attributes
+import LeanVHDLTest.Examples.LeanFiles.Scheduling.ForcedSignal
 import LeanVHDLTest.Examples.LeanFiles.Scheduling.Glitch
 import LeanVHDLTest.Examples.LeanFiles.Scheduling.GuardedBus
 import LeanVHDLTest.Examples.LeanFiles.Scheduling.Postponed
@@ -60,6 +61,7 @@ import LeanVHDLTest.Examples.LeanFiles.SharedBus.Transceiver
 import LeanVHDLTest.Examples.LeanFiles.Verification.AndGate
 import LeanVHDLTest.Examples.LeanFiles.Verification.Finish
 import LeanVHDLTest.Examples.LeanFiles.Verification.Sampling
+import LeanVHDLTest.Examples.LeanFiles.Verification.Scoreboard
 import LeanVHDLTest.Examples.LeanFiles.Verification.Stop
 import LeanVHDLTest.Examples.LeanFiles.Verification.TextIO
 import LeanVHDLTest.Frontend.Include
@@ -79,6 +81,7 @@ import LeanVHDLTest.Simulation.Comparison
 import LeanVHDLTest.Simulation.Composite
 import LeanVHDLTest.Simulation.Delay
 import LeanVHDLTest.Simulation.Export
+import LeanVHDLTest.Simulation.Force
 import LeanVHDLTest.Simulation.Generics
 import LeanVHDLTest.Simulation.Guards
 import LeanVHDLTest.Simulation.Messages
@@ -87,6 +90,7 @@ import LeanVHDLTest.Simulation.Scalar
 import LeanVHDLTest.Simulation.Scheduling
 import LeanVHDLTest.Simulation.Sequential
 import LeanVHDLTest.Simulation.Signals
+import LeanVHDLTest.Simulation.Storage
 import LeanVHDLTest.Simulation.Subprograms
 import LeanVHDLTest.Simulation.Termination
 import LeanVHDLTest.Simulation.Time

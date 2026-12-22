@@ -76,7 +76,8 @@ private def inputs (library : Library) (explicitAll : Bool) : Nat → List Behav
     | .assert_ condition message severity =>
       let extra := if explicitAll then message.toList ++ severity.toList else []
       (condition :: extra).flatMap (expressionSignals library fuel)
-    | .assignVariable target value =>
+    | .release target _ => targetSelectors library fuel target
+    | .assignVariable target value | .force target _ value =>
       targetSelectors library fuel target ++ expressionSignals library fuel value
     | .report message severity => (message :: severity.toList).flatMap (expressionSignals library fuel)
     | .return_ value | .exit_ _ value | .next_ _ value =>

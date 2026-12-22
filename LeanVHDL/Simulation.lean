@@ -22,6 +22,18 @@ namespace LeanVHDL.Simulation
 
 open ResolvedCore ResolvedCore.Semantic
 
+/-- Prepare named TEXT files from records without line endings. Each VHDL
+external name is local to the run, including names containing slashes. -/
+def Files.ofText (files : List (String × List String)) : Files :=
+  files.map fun (name, lines) => (name, lines.toArray.map TextIO.characters)
+
+/-- Decode the final contents of one TEXT file. Report a missing file or
+non-character record separately from an existing empty file. -/
+def Trace.textFile (trace : Trace) (name : String) : Except String (Array String) := do
+  let some values := trace.files.lookup name | throw s!"no external file '{name}'"
+  values.mapM fun value =>
+    (TextIO.lineText value {}).mapError fun _ => s!"'{name}' contains a non-text record"
+
 /-- Identify a driver or timeout responsible for continued execution. -/
 private def exhausted (state : State) (next : Nat) (code : ErrorCode) (message : String) :
     Result Trace := do
