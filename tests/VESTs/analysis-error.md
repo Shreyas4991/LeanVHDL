@@ -29,7 +29,7 @@ Both analyzers use strict bounds checks. Some VHDL-93 negatives are legal in VHD
 | tc19.vhd | analysis | analysis | static expression violates its result subtype | — |
 | tc20.vhd | input | analysis | expected identifier at end of source | — |
 | tc21.vhd | analysis | analysis | subtype range exceeds its parent subtype | — |
-| tc28.vhd | analysis | analysis | resolution indication requires one pure function on an unconstrained one-dimensional array of the base type | — |
+| tc28.vhd | analysis | analysis | access, file and protected types cannot be resolved | — |
 | tc34.vhd | analysis | analysis | static expression violates its result subtype | — |
 | tc42.vhd | analysis | analysis | unknown source declaration | — |
 | tc44.vhd | analysis | analysis | index constraint applied to a non-array type | — |
@@ -103,7 +103,7 @@ Both analyzers use strict bounds checks. Some VHDL-93 negatives are legal in VHD
 | tc178.vhd | analysis | analysis | target must be an object name | — |
 | tc181.vhd | input | analysis | expected 'of'; found 'POSITIVE' | — |
 | tc184.vhd | analysis | analysis | an attribute cannot have an access type or an access subelement | — |
-| tc185.vhd | analysis | analysis | an attribute cannot have file type | — |
+| tc185.vhd | analysis | analysis | an attribute cannot have file type or protected type | — |
 | tc186.vhd | analysis | analysis | no earlier signal named 'S' in this declarative part | — |
 | tc189.vhd | analysis | analysis | an object generic must be a constant of mode in | — |
 | tc190.vhd | analysis | analysis | an object generic must be a constant of mode in | — |
@@ -164,8 +164,8 @@ Both analyzers use strict bounds checks. Some VHDL-93 negatives are legal in VHD
 | tc305.vhd | analysis | analysis | string literal requires an array type context | — |
 | tc306.vhd | analysis | analysis | string literal requires an array type context | — |
 | tc307.vhd | analysis | analysis | numeric literal needs a numeric type | — |
-| tc315.vhd | analysis | analysis | array element type must be complete and non-file | — |
-| tc316.vhd | analysis | analysis | file type element is not allowed in a composite type | — |
+| tc315.vhd | analysis | analysis | array element type must be complete and non-file or protected | — |
+| tc316.vhd | analysis | analysis | a record cannot contain a file or protected object | — |
 | tc321.vhd | input | analysis | expected identifier; found 'range' | — |
 | tc324.vhd | input | analysis | expected ')'; found '=&gt;' | — |
 | tc325.vhd | input | analysis | array indices must be either all constrained or all unconstrained; found ')' | — |
@@ -189,7 +189,7 @@ Both analyzers use strict bounds checks. Some VHDL-93 negatives are legal in VHD
 | tc358.vhd | analysis | analysis | expression has a different nominal type | — |
 | tc360.vhd | analysis | analysis | name does not denote a value of the expected type | — |
 | tc362.vhd | analysis | analysis | expression has a different nominal type | — |
-| tc363.vhd | analysis | analysis | index constraint applied to a non-array type | — |
+| tc363.vhd | analysis | analysis | designated array is already constrained | — |
 | tc367.vhd | analysis | analysis | array constraint exceeds its index subtype | — |
 | tc368.vhd | input | analysis | array indices must be either all constrained or all unconstrained; found ')' | — |
 | tc369.vhd | input | analysis | array indices must be either all constrained or all unconstrained; found ')' | — |
@@ -218,7 +218,7 @@ Both analyzers use strict bounds checks. Some VHDL-93 negatives are legal in VHD
 | tc510.vhd | input | analysis | expected ';'; found '=' | — |
 | tc511.vhd | analysis | analysis | unknown source declaration | — |
 | tc514.vhd | input | analysis | expected identifier; found ';' | — |
-| tc518.vhd | analysis | analysis | an access type cannot designate a file | — |
+| tc518.vhd | analysis | analysis | an access type cannot designate a file or protected object | — |
 | tc532.vhd | analysis | analysis | signals and constants cannot have an access subelement | — |
 | tc533.vhd | analysis | analysis | signals and constants cannot have an access subelement | — |
 | tc540.vhd | input | analysis | expected 'is'; found 'type' | — |
@@ -227,8 +227,8 @@ Both analyzers use strict bounds checks. Some VHDL-93 negatives are legal in VHD
 | tc548.vhd | analysis | analysis | invalid file element type | — |
 | tc549.vhd | analysis | analysis | invalid file element type | — |
 | tc550.vhd | analysis | analysis | invalid file element type | — |
-| tc551.vhd | analysis | analysis | file elements may not contain access values | — |
-| tc552.vhd | analysis | analysis | file elements may not contain access values | — |
+| tc551.vhd | analysis | analysis | a record file requires fully constrained fields | — |
+| tc552.vhd | analysis | analysis | a record file requires fully constrained fields | — |
 | tc553.vhd | analysis | analysis | a file element array must be one-dimensional | — |
 | tc714.vhd | input | analysis | expected identifier; found ';' | — |
 | tc718.vhd | input | analysis | expected identifier; found 'IS' | — |
@@ -863,10 +863,10 @@ Both analyzers use strict bounds checks. Some VHDL-93 negatives are legal in VHD
 | tc1977.vhd | analysis | analysis | no compatible subprogram overload | — |
 | tc1979.vhd | analysis | analysis | no compatible subprogram overload | — |
 | tc1980.vhd | analysis | analysis | no compatible subprogram overload | — |
-| tc1989.vhd | analysis-unsupported | analysis | only the standard TEXTIO streams can be opened | — |
-| tc1990.vhd | analysis-unsupported | analysis | only the standard TEXTIO streams can be opened | — |
-| tc2002.vhd | analysis-unsupported | analysis | only the standard TEXTIO streams can be opened | — |
-| tc2003.vhd | analysis-unsupported | analysis | only the standard TEXTIO streams can be opened | — |
+| tc1989.vhd | analysis | analysis | no compatible subprogram overload | — |
+| tc1990.vhd | analysis | analysis | no compatible subprogram overload | — |
+| tc2002.vhd | analysis | analysis | no compatible subprogram overload | — |
+| tc2003.vhd | analysis | analysis | no compatible subprogram overload | — |
 | tc2009.vhd | analysis | analysis | no compatible subprogram overload | — |
 | tc2018.vhd | analysis | analysis | no compatible subprogram overload | — |
 | tc2019.vhd | analysis | analysis | no compatible subprogram overload | — |
@@ -905,8 +905,8 @@ Both analyzers use strict bounds checks. Some VHDL-93 negatives are legal in VHD
 | tc2054.vhd | analysis | analysis | no compatible subprogram overload | — |
 | tc2055.vhd | analysis | analysis | no compatible subprogram overload | — |
 | tc2056.vhd | analysis | analysis | no compatible subprogram overload | — |
-| tc2057.vhd | analysis-unsupported | analysis | only the standard TEXTIO streams can be opened | — |
-| tc2058.vhd | analysis-unsupported | analysis | only the standard TEXTIO streams can be opened | — |
+| tc2057.vhd | analysis | analysis | assignment has the wrong target object class | — |
+| tc2058.vhd | analysis | analysis | assignment has the wrong target object class | — |
 | tc2059.vhd | analysis | analysis | case array elements must have a character type | — |
 | tc2060.vhd | analysis | analysis | no compatible subprogram overload | — |
 | tc2064.vhd | analysis | analysis | no compatible subprogram overload | — |
@@ -981,8 +981,8 @@ Both analyzers use strict bounds checks. Some VHDL-93 negatives are legal in VHD
 | tc2249.vhd | analysis | analysis | no compatible subprogram overload | — |
 | tc2250.vhd | analysis | analysis | no compatible subprogram overload | — |
 | tc2251.vhd | analysis | analysis | no compatible subprogram overload | — |
-| tc2252.vhd | analysis-unsupported | analysis | only the standard TEXTIO streams can be opened | — |
-| tc2253.vhd | analysis-unsupported | analysis | only the standard TEXTIO streams can be opened | — |
+| tc2252.vhd | analysis | analysis | no compatible subprogram overload | — |
+| tc2253.vhd | analysis | analysis | no compatible subprogram overload | — |
 | tc2254.vhd | analysis | analysis | division by zero in a static denominator | — |
 | tc2255.vhd | analysis | analysis | division by zero in a static denominator | — |
 | tc2256.vhd | analysis | analysis | division by zero in a static denominator | — |
@@ -1010,7 +1010,7 @@ Both analyzers use strict bounds checks. Some VHDL-93 negatives are legal in VHD
 | tc2320.vhd | analysis | analysis | no compatible subprogram overload | — |
 | tc2321.vhd | analysis | analysis | no compatible subprogram overload | — |
 | tc2322.vhd | analysis | analysis | no compatible subprogram overload | — |
-| tc2323.vhd | analysis-unsupported | analysis | only the standard TEXTIO streams can be opened | — |
+| tc2323.vhd | analysis | analysis | assignment has the wrong target object class | — |
 | tc2327.vhd | analysis | analysis | no compatible subprogram overload | — |
 | tc2328.vhd | analysis | analysis | no compatible subprogram overload | — |
 | tc2333.vhd | analysis | analysis | no compatible subprogram overload | — |
@@ -1025,7 +1025,7 @@ Both analyzers use strict bounds checks. Some VHDL-93 negatives are legal in VHD
 | tc2342.vhd | analysis | analysis | no compatible subprogram overload | — |
 | tc2343.vhd | analysis | analysis | no compatible subprogram overload | — |
 | tc2344.vhd | analysis | analysis | no compatible subprogram overload | — |
-| tc2345.vhd | analysis-unsupported | analysis | only the standard TEXTIO streams can be opened | — |
+| tc2345.vhd | analysis | analysis | no compatible subprogram overload | — |
 | tc2346.vhd | analysis | analysis | no compatible subprogram overload | — |
 | tc2347.vhd | analysis | analysis | no compatible subprogram overload | — |
 | tc2348.vhd | analysis | analysis | no compatible subprogram overload | — |
@@ -1038,7 +1038,7 @@ Both analyzers use strict bounds checks. Some VHDL-93 negatives are legal in VHD
 | tc2355.vhd | analysis | analysis | no compatible subprogram overload | — |
 | tc2356.vhd | analysis | analysis | no compatible subprogram overload | — |
 | tc2357.vhd | analysis | analysis | no compatible subprogram overload | — |
-| tc2358.vhd | analysis-unsupported | analysis | only the standard TEXTIO streams can be opened | — |
+| tc2358.vhd | analysis | analysis | no compatible subprogram overload | — |
 | tc2361.vhd | analysis | analysis | no compatible subprogram overload | — |
 | tc2362.vhd | analysis | analysis | integer exponent must be nonnegative | — |
 | tc2375.vhd | input | analysis | expected ')'; found '0' | — |

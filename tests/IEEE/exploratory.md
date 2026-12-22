@@ -26,5 +26,5 @@ The adapter replaces VUnit dispatch. Each row describes a full bench or a labele
 | test_bminmax | Completed 10 | Completed 10 | All 11 messages matched. | — |
 | test_minmax | Completed 46 | Completed 46 | All 59 messages matched. | — |
 | test_fixed | Completed 167 | Completed 167 | All 332 messages matched. | — |
-| test_fixed3 | Blocked | Completed 68 | test_fixed3:3386:7: unknown source declaration — file_open (status&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;=&gt; file_status, | — |
+| test_fixed3 | Completed 68 | Completed 68 | All 121 messages matched. | — |
 | test_fixed3 (groups 1–23 without fileio) | Completed 23 | Completed 23 | All 32 messages matched. | — |

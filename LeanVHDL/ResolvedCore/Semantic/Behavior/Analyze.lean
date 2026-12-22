@@ -359,9 +359,17 @@ end LeanVHDL.ResolvedCore.Semantic.Behavior
 namespace LeanVHDL.ResolvedCore.Semantic.Behavior
 open VHDLFrontEnd
 
-/-- Shared statement resolver for equivalent concurrent processes. -/
-def analyzeConcurrentStatement (library : Library) (point : Names.Point) (source : Nat)
+/-- Resolve an equivalent process inside the validated concurrent pass. -/
+def Batch.analyzeConcurrentStatement (library : Library) (point : Names.Point) (source : Nat)
     (tree : CST.Tree) : Result (Statement × Library) :=
   (statement {point, source, owner := .process_ false .absent} tree).run library
+
+/-- Check the library at both boundaries when resolving one standalone statement. -/
+def analyzeConcurrentStatement (library : Library) (point : Names.Point) (source : Nat)
+    (tree : CST.Tree) : Result (Statement × Library) := do
+  validateLibrary library
+  let (result, updated) ← Batch.analyzeConcurrentStatement library point source tree
+  validateLibrary updated
+  return (result, updated)
 
 end LeanVHDL.ResolvedCore.Semantic.Behavior

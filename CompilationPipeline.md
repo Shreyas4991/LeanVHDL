@@ -18,7 +18,7 @@ procedure can temporarily have a different value for a formal associated
 with that variable. The [worked example](#two-workers-one-process-body)
 lets you inspect all four values while two calls are suspended.
 
-This document describes the code through checkpoint 12. For installation
+For installation
 and examples see the [README](README.md). For commands, resource limits
 and test procedures see [Implementation notes](ImplementationNotes.md).
 For decisions where a simulator disagrees with a language rule see
@@ -853,6 +853,13 @@ source. A type called `BIT` in `WORK.STANDARD` receives a fresh ID. The
 indexer adds the scalar logic operators only for `BIT` and `BOOLEAN` in
 the predefined package.
 
+The statement passes work with a library whose declarations have already
+been resolved. They validate each new expression and check the whole
+library at pass boundaries. An isolated expression or statement query
+still validates the input and output library. During declaration analysis,
+a reserved identifier may describe an incomplete type. The fast path for
+completed bindings is disabled there so that cycle detection still applies.
+
 The [indexer](LeanVHDL/ResolvedCore/Index.lean) reserves candidate
 operators before it knows the element subtype of a user array.
 `resolveImplicit` enables predefined shifts and unary logical reductions
@@ -969,6 +976,21 @@ An ambiguous Boolean interpretation remains an error. This rule applies
 to conditions such as `wait until enable`. Assigning `enable` to a
 Boolean variable still requires an explicit conversion when `enable`
 has type `BIT`.
+
+### Resolving a one-dimensional array association
+
+Consider an array whose elements are two-character strings. In the
+positional aggregate `("ab", "c" & "d")`, concatenation could construct
+the single string `"cd"` or a sequence of two strings. The second choice
+would violate the element bounds. Bounds cannot select the operator.
+
+The analyzer tries both nominal types from the same immutable state.
+Each candidate keeps its own subtype table and any pending bounds error.
+If both resolve, it reports ambiguity. If just one resolves, it restores
+that candidate's bindings and applies its pending check. Nested aggregates
+carry the check to the outer candidate. An explicit `string'("c" & "d")`
+selects the element type directly. The [paired tests](LeanVHDLTest/Simulation/Aggregates.lean)
+also exercise this distinction in process variables.
 
 ### Declaration regions and array aggregates
 
@@ -1338,6 +1360,16 @@ closes owned local files, including on an early return. A wait retains
 the frame and its handles. [File instructions](LeanVHDL/Simulation/Files.lean)
 implement the transfer rules in
 [§5.5.2](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=69).
+
+For `READ(l, bits(2 to n+1), good)`, the process evaluates the two
+endpoints at the call site. [Variable capture](LeanVHDL/Simulation/Bindings.lean)
+saves the path for both the selected length and copy-back. The
+[TEXTIO reader](LeanVHDL/Simulation/TextIO/Compile.lean) builds an OUT
+formal using the default element and the selected length. Neither the
+enclosing variable's width nor a previous call's width determines how many
+characters to consume. A failed conversion with `GOOD` preserves the unread
+line and the elements outside the target. The target's own contents are
+undefined on failure.
 
 #### Protected objects
 

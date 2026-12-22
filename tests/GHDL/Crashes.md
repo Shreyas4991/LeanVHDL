@@ -159,4 +159,4 @@ This run recorded 129 rows with compiler crashes, generated executable aborts or
 
 | Test set | Test | LeanVHDL | GHDL | GHDL bug |
 | --- | --- | --- | --- | --- |
-| [Independent compliant designs](../VESTs/compliant.md) | tc45.vhd | witness | crash | After reporting ambiguity, eval_scalar_compare encounters an array type and crashes. |
+| [Independent compliant designs](../VESTs/compliant.md) | tc45.vhd | analysis | crash | After reporting ambiguity, eval_scalar_compare encounters an array type and crashes. |

@@ -77,6 +77,14 @@ end architecture;" }
 
 /-- Shared positive cases, analysis rejections and runtime failures. -/
 def cases : List Case := [
+  {bench "ambiguous-concatenation"
+    "type rows is array (1 to 2) of string(1 to 2);
+    variable table_value : rows := (\"ab\", \"c\" & \"d\");"
+    "" (.reject "either an element or a sequence") with expectedCode := some .ambiguous},
+  bench "qualified-concatenation"
+    "type rows is array (1 to 2) of string(1 to 2);
+    variable table_value : rows := (\"ab\", string'(\"c\" & \"d\"));"
+    "assert table_value(2) = \"cd\";",
   bench "matrix-order" grid
     "assert m(3, 5) = 2 and m(2, 4) = 4;
     m := (2 => (6 => n, others => 3), 3 => (n, others => 0));

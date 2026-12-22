@@ -66,18 +66,24 @@ private def appendField (read : CompileRead) (ctx : Context) (name : String)
     let formatted ← justify raw side width limit origin
     write (← replaceLine old (text ++ formatted) origin) (← flushLocals locals)
 
-/-- READ takes VALUE in mode OUT. As for an ordinary procedure, initialize
-the formal from its own subtype. Only array bounds come from the actual. -/
-private def outputDefault (ctx : Context) (value : Expr) : Result Value := do
+/-- READ initializes its OUT formal from the formal subtype. The actual
+supplies only the length, which can change on each call to a slice. -/
+private def outputDefault (ctx : Context) (value : Expr) :
+    Result (CapturedVariable → Runtime Value) := do
   let design := ctx.kernel.design
   let library := design.program.behavior.library
-  let sid := library.types[value.type.index]!.firstSubtype
-  let inferred := (denotedObject value).bind (ctx.objects.lookup ·)
-  let subtype ← Concurrent.specialize design ctx.owner sid
-    (inferred.orElse fun _ => (Concurrent.inferExpressionSubtype design ctx.owner value).toOption)
+  let type := library.types[value.type.index]!
+  let element := match type.shape with
+    | .array [_] sid => some sid
+    | _ => none
+  let subtype ← Concurrent.specialize design ctx.owner (element.getD type.firstSubtype)
   let some initial ← Concurrent.initialDefault design ctx.owner subtype
     | errorAt value.origin .unsupported "READ requires a definite destination"
-  return initial
+  if element.isNone then return fun _ => pure initial
+  return fun destination => do
+    let .array items ← destination.load
+      | errorAt value.origin .invalidCore "READ expected an array destination"
+    return .array (List.replicate items.length initial)
 
 /-- Capture all targets before modifying any variables. STD.TEXTIO preserves
 a failed field. IEEE logic procedures consume through the invalid character
@@ -85,13 +91,15 @@ and report an error when the caller omits GOOD. -/
 private def consumeField (read : CompileRead) (ctx : Context) (name : String)
     (line value : Expr) (status : Option Expr) (origin : Origin) : Compile Instruction := do
   let lineTarget ← variableTarget read ctx line
-  let valueTarget ← variableTarget read ctx value
+  let valueTarget ← captureVariable read ctx value
   let statusTarget ← status.mapM (variableTarget read ctx)
   let load ← read ctx line
-  let initial ← outputDefault ctx value
+  let defaultFor ← outputDefault ctx value
   return .store fun snapshot locals => do
     let setLine ← lineTarget snapshot locals
-    let setValue ← valueTarget snapshot locals
+    let destination ← valueTarget snapshot locals
+    let setValue := destination.write
+    let initial ← defaultFor destination
     let setStatus ← statusTarget.mapM (· snapshot locals)
     let old ← load snapshot locals
     let text ← readLineValue old origin

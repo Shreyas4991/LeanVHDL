@@ -64,7 +64,8 @@ def inventory (paths : List α) (report : FilePath) (header : List String)
     for task in tasks do
       let record ← IO.ofExcept (← IO.wait task)
       out.putStrLn record
-      total := total + 1
+      -- A producer and its dependent reader share a task but have separate result rows.
+      total := total + (record.splitOn "\n").length
     out.flush
   IO.println s!"Wrote {total} records to {report}."
 

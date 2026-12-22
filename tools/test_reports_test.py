@@ -14,6 +14,33 @@ import test_reports as reports
 class TestReports(unittest.TestCase):
     """Check publication boundaries independently of either simulator."""
 
+    def test_outcome_counts_distinguish_rejection_from_success(self):
+        rows = [dict(lean=a, ghdl=b) for a, b in [
+            ("analysis", "analysis"), ("witness", "witness"),
+            ("analysis-unsupported", "witness"), ("witness", "crash")]]
+        self.assertEqual(reports.counts(rows), dict(rows=4, same=2, different=2,
+                         unsupported=1, shared_witness=1, ghdl_crash=1))
+
+    def test_digest_covers_notes_and_test_names(self):
+        row = dict(suite="Native", test="A", lean="Passed", ghdl="", notes="")
+        snapshot = {"native": dict(compiler="", rows=[row])}
+        start = reports.statistics(snapshot)["native"]
+        row["notes"] = "revised"
+        revised = reports.statistics(snapshot)["native"]
+        self.assertNotEqual(start["sha256"], revised["sha256"])
+        self.assertEqual(start["suites"], revised["suites"])
+
+    def test_input_hash_is_portable_and_checks_file_contents(self):
+        from audit_inputs import fingerprint
+        with TemporaryDirectory() as folder:
+            roots = [Path(folder) / name for name in ("left", "right")]
+            for root in roots:
+                root.mkdir()
+                (root / "unit.VHD").write_text("-- one")
+            self.assertEqual(fingerprint(roots[0]), fingerprint(roots[1]))
+            (roots[1] / "unit.VHD").write_text("-- two")
+            self.assertNotEqual(fingerprint(roots[0]), fingerprint(roots[1]))
+
     def test_missing_ieee_bench(self):
         snapshots = {name: reports.read(reports.DATA / f"{name}.json")
                      for name in ("ieee-syntax", "ieee", "ieee-bit", *reports.WORKERS)}
@@ -29,7 +56,7 @@ class TestReports(unittest.TestCase):
         by_test = {row["test"]: row for row in rows}
         expected = {"test_shift": (1, 2), "test_breduce_pack": (6, 7),
                     "test_logical": (15, 20), "test_new1164": (10, 11),
-                    "test_fixed": (167, 332)}
+                    "test_fixed": (167, 332), "test_fixed3": (68, 121)}
         for name, (groups, messages) in expected.items():
             with self.subTest(bench=name):
                 row = by_test[name]
@@ -64,11 +91,24 @@ class TestReports(unittest.TestCase):
         self.assertNotIn("guard-null", text)
 
     def test_vests_crash_requires_internal_diagnostic(self):
-        args = ("vests", "tc45.vhd", "compliant", "witness", "crash", "")
+        args = ("vests", "tc45.vhd", "compliant", "analysis", "crash", "ambiguous association")
         reason = "analysis eval_scalar_compare: cannot handle IIR_KIND_ARRAY_TYPE_DEFINITION"
         self.assertEqual(reports.execution_row(*args, reason)[3], "array-comparison")
         with self.assertRaisesRegex(ValueError, "Unclassified"):
             reports.execution_row(*args, "type of element is ambiguous")
+
+    def test_file_pairs_cover_the_manifest(self):
+        """Every enabled file test has one execution row and readers name a writer."""
+        manifest = reports.read(reports.DATA / "vests.json")["rows"]
+        files = reports.read(reports.DATA / "vests-files.json")["rows"]
+        names = [row["test"].split(" / ") for row in files]
+        self.assertCountEqual([name for name, _ in names],
+                              [row["test"] for row in manifest if row["suite"] == "file-io"])
+        writers = {name for name, role in names if role == "write"}
+        readers = [role.removeprefix("read from ") for _, role in names if role != "write"]
+        self.assertEqual((len(writers), len(readers)), (93, 89))
+        self.assertTrue(set(readers) <= writers)
+        self.assertEqual(len(set(readers)), len(readers))
 
     def test_vests_configuration_probes_are_separate(self):
         manifest = reports.read(reports.DATA / "vests.json")["rows"]

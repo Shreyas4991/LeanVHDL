@@ -403,7 +403,7 @@ private def analyzeEquivalent (point : Names.Point) (source : Nat) (tree : CST.T
         | .token token => token.canonical != "guarded"
         | _ => true)
     else tree
-  let (statement,library) ← Behavior.analyzeConcurrentStatement (← get) point source tree
+  let (statement,library) ← Behavior.Batch.analyzeConcurrentStatement (← get) point source tree
   set library
   Behavior.validateConcurrentStatement library point.scope statement
   let disconnect ← checkTargets library guarded 1024 [statement]

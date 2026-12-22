@@ -22,7 +22,7 @@ These designs should stop with an error. The stage shows how far each tool got. 
 | tc260.vhd | simulation | assertion | value violates its declared subtype | — |
 | tc261.vhd | simulation | assertion | value violates its declared subtype | — |
 | tc264.vhd | simulation | run-error | value violates its declared subtype | — |
-| tc536.vhd | analysis | run-error | indexed object is not an array | — |
+| tc536.vhd | simulation | run-error | array index outside its bounds | — |
 | tc1074.vhd | simulation | run-error | array index outside its bounds | — |
 | tc1336.vhd | simulation | run-error | expected a nonnegative whole number of femtoseconds | — |
 | tc1399.vhd | simulation | run-error | value violates its declared subtype | — |

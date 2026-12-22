@@ -1,0 +1,634 @@
+{
+  "exploratory": {
+    "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
+    "different": 0,
+    "ghdl_crash": 0,
+    "rows": 13,
+    "same": 13,
+    "sha256": "1a9b4db14bcd498f26de92561d13d2451f64fdc633e9d9cebe9dfc416d8aa28d",
+    "shared_witness": 0,
+    "suites": {
+      "exploratory": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 13,
+        "same": 13,
+        "shared_witness": 0,
+        "unsupported": 0
+      }
+    },
+    "unsupported": 0
+  },
+  "ieee": {
+    "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
+    "different": 100,
+    "ghdl_crash": 0,
+    "rows": 271,
+    "same": 171,
+    "sha256": "585c145fdc32f8797d55c2422ede52bd776facdd19119d77ec9339ef2c8724f3",
+    "shared_witness": 111,
+    "suites": {
+      "ieee": {
+        "different": 100,
+        "ghdl_crash": 0,
+        "rows": 271,
+        "same": 171,
+        "shared_witness": 111,
+        "unsupported": 100
+      }
+    },
+    "unsupported": 100
+  },
+  "ieee-bit": {
+    "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
+    "different": 84,
+    "ghdl_crash": 0,
+    "rows": 187,
+    "same": 103,
+    "sha256": "5c67b4978294848f3fecdbdb0e6b9130803d8bfb3e2e83774cacbf523e5547af",
+    "shared_witness": 77,
+    "suites": {
+      "ieee-bit": {
+        "different": 84,
+        "ghdl_crash": 0,
+        "rows": 187,
+        "same": 103,
+        "shared_witness": 77,
+        "unsupported": 84
+      }
+    },
+    "unsupported": 84
+  },
+  "ieee-bit-length": {
+    "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
+    "different": 0,
+    "ghdl_crash": 0,
+    "rows": 84,
+    "same": 84,
+    "sha256": "1ec27400994f099f87e1dbda4712d93eaf01a8e49f229d952d9e73d9cd9dd7fe",
+    "shared_witness": 53,
+    "suites": {
+      "ieee-bit-length": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 84,
+        "same": 84,
+        "shared_witness": 53,
+        "unsupported": 0
+      }
+    },
+    "unsupported": 0
+  },
+  "ieee-fixed": {
+    "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
+    "different": 0,
+    "ghdl_crash": 0,
+    "rows": 98,
+    "same": 98,
+    "sha256": "b027fcd09d3410e931c2ef503e1fe46ac7a1de43ca059ee10a1076b79be20126",
+    "shared_witness": 0,
+    "suites": {
+      "test_fixed2": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 95,
+        "same": 95,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "test_fixed_nr": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 3,
+        "same": 3,
+        "shared_witness": 0,
+        "unsupported": 0
+      }
+    },
+    "unsupported": 0
+  },
+  "ieee-float": {
+    "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
+    "different": 0,
+    "ghdl_crash": 0,
+    "rows": 169,
+    "same": 169,
+    "sha256": "390cd39d7f4cd13e81264f704c5bbc9ae10bd51ea43f66e5464d8509b05e7d46",
+    "shared_witness": 0,
+    "suites": {
+      "test_fp32": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 39,
+        "same": 39,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "test_fpfixed": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 4,
+        "same": 4,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "test_fphdl": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 14,
+        "same": 14,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "test_fphdl128": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 1,
+        "same": 1,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "test_fphdl16": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 5,
+        "same": 5,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "test_fphdl64": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 20,
+        "same": 20,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "test_fphdlbase": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 86,
+        "same": 86,
+        "shared_witness": 0,
+        "unsupported": 0
+      }
+    },
+    "unsupported": 0
+  },
+  "ieee-length": {
+    "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
+    "different": 0,
+    "ghdl_crash": 0,
+    "rows": 100,
+    "same": 100,
+    "sha256": "64174c3aa80bc6c56388566d092e15dc93e8365b538c2dfb41e9a3944dedaba6",
+    "shared_witness": 61,
+    "suites": {
+      "ieee-length": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 100,
+        "same": 100,
+        "shared_witness": 61,
+        "unsupported": 0
+      }
+    },
+    "unsupported": 0
+  },
+  "ieee-math": {
+    "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
+    "different": 0,
+    "ghdl_crash": 0,
+    "rows": 89,
+    "same": 89,
+    "sha256": "98dbed8d6e73c61592339c3ba703d64b33fb02cbeb57341c558833b45e6cf89a",
+    "shared_witness": 0,
+    "suites": {
+      "COMPLEX_TESTS": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 58,
+        "same": 58,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "REAL_TESTS": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 31,
+        "same": 31,
+        "shared_witness": 0,
+        "unsupported": 0
+      }
+    },
+    "unsupported": 0
+  },
+  "ieee-syntax": {
+    "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
+    "different": 0,
+    "ghdl_crash": 0,
+    "rows": 39,
+    "same": 39,
+    "sha256": "db259290c6655aac7f8db680c2477b3b48bccaa24052154b90388d277996e5ef",
+    "shared_witness": 0,
+    "suites": {
+      "ieee-syntax": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 39,
+        "same": 39,
+        "shared_witness": 0,
+        "unsupported": 0
+      }
+    },
+    "unsupported": 0
+  },
+  "ieee-unsigned": {
+    "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
+    "different": 0,
+    "ghdl_crash": 0,
+    "rows": 104,
+    "same": 104,
+    "sha256": "d87994401d0e251366a61721bef68cf67be4167096dd0e8b4c65255c5e31555c",
+    "shared_witness": 0,
+    "suites": {
+      "test_nbuns": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 18,
+        "same": 18,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "test_nuns": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 43,
+        "same": 43,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "test_nuns_su": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 43,
+        "same": 43,
+        "shared_witness": 0,
+        "unsupported": 0
+      }
+    },
+    "unsupported": 0
+  },
+  "local": {
+    "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
+    "different": 92,
+    "ghdl_crash": 21,
+    "rows": 784,
+    "same": 692,
+    "sha256": "37145ed77a924180a288073154d0fd200131ad196bc36cb108df11d0d69447e8",
+    "shared_witness": 0,
+    "suites": {
+      "Aggregates": {
+        "different": 4,
+        "ghdl_crash": 3,
+        "rows": 36,
+        "same": 32,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "Analysis": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 34,
+        "same": 34,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "Arrays": {
+        "different": 2,
+        "ghdl_crash": 1,
+        "rows": 22,
+        "same": 20,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "Audit": {
+        "different": 1,
+        "ghdl_crash": 0,
+        "rows": 56,
+        "same": 55,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "Behavior": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 33,
+        "same": 33,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "Conformance": {
+        "different": 29,
+        "ghdl_crash": 0,
+        "rows": 55,
+        "same": 26,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "Declarations": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 23,
+        "same": 23,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "Force": {
+        "different": 12,
+        "ghdl_crash": 0,
+        "rows": 32,
+        "same": 20,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "Generics": {
+        "different": 6,
+        "ghdl_crash": 4,
+        "rows": 28,
+        "same": 22,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "Guards": {
+        "different": 9,
+        "ghdl_crash": 5,
+        "rows": 27,
+        "same": 18,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "Hierarchy": {
+        "different": 7,
+        "ghdl_crash": 0,
+        "rows": 101,
+        "same": 94,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "Netlist": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 38,
+        "same": 38,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "Numeric": {
+        "different": 2,
+        "ghdl_crash": 1,
+        "rows": 23,
+        "same": 21,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "Records": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 24,
+        "same": 24,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "Scalar": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 100,
+        "same": 100,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "Signals": {
+        "different": 1,
+        "ghdl_crash": 0,
+        "rows": 20,
+        "same": 19,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "Storage": {
+        "different": 3,
+        "ghdl_crash": 0,
+        "rows": 16,
+        "same": 13,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "Subprograms": {
+        "different": 12,
+        "ghdl_crash": 7,
+        "rows": 40,
+        "same": 28,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "Timed": {
+        "different": 2,
+        "ghdl_crash": 0,
+        "rows": 19,
+        "same": 17,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "fixed-point": {
+        "different": 1,
+        "ghdl_crash": 0,
+        "rows": 34,
+        "same": 33,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "floating-point": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 17,
+        "same": 17,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "math": {
+        "different": 1,
+        "ghdl_crash": 0,
+        "rows": 6,
+        "same": 5,
+        "shared_witness": 0,
+        "unsupported": 0
+      }
+    },
+    "unsupported": 0
+  },
+  "native": {
+    "compiler": "",
+    "passed": 42,
+    "rows": 42,
+    "sha256": "1060e6069746c041b6a8812626b26dfcc9b72c4df32daa054dda5282af8b213a",
+    "suites": {
+      "Native": {
+        "passed": 42,
+        "rows": 42
+      }
+    }
+  },
+  "syntax": {
+    "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
+    "different": 345,
+    "ghdl_crash": 107,
+    "rows": 9668,
+    "same": 9323,
+    "sha256": "092dd5f6b14769e6e80de37f8d5d370c4dcda93b4b5db6d99e18fbb6637633a8",
+    "shared_witness": 0,
+    "suites": {
+      "gna": {
+        "different": 121,
+        "ghdl_crash": 30,
+        "rows": 3096,
+        "same": 2975,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "pyunit": {
+        "different": 1,
+        "ghdl_crash": 0,
+        "rows": 82,
+        "same": 81,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "sanity": {
+        "different": 1,
+        "ghdl_crash": 0,
+        "rows": 10,
+        "same": 9,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "synth": {
+        "different": 61,
+        "ghdl_crash": 1,
+        "rows": 2142,
+        "same": 2081,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "vests": {
+        "different": 161,
+        "ghdl_crash": 76,
+        "rows": 4317,
+        "same": 4156,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "vhpi": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 5,
+        "same": 5,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "vpi": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 16,
+        "same": 16,
+        "shared_witness": 0,
+        "unsupported": 0
+      }
+    },
+    "unsupported": 0
+  },
+  "vests": {
+    "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
+    "different": 705,
+    "ghdl_crash": 1,
+    "rows": 3096,
+    "same": 2391,
+    "sha256": "6a9dcd7f297dfced96137c1d014455e955efe4a007e9fdc65cd1a2ba4c408d3f",
+    "shared_witness": 1304,
+    "suites": {
+      "analysis-error": {
+        "different": 590,
+        "ghdl_crash": 0,
+        "rows": 1472,
+        "same": 882,
+        "shared_witness": 0,
+        "unsupported": 59
+      },
+      "compliant": {
+        "different": 100,
+        "ghdl_crash": 1,
+        "rows": 1427,
+        "same": 1327,
+        "shared_witness": 1304,
+        "unsupported": 56
+      },
+      "file-io": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 182,
+        "same": 182,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "simulation-error": {
+        "different": 15,
+        "ghdl_crash": 0,
+        "rows": 15,
+        "same": 0,
+        "shared_witness": 0,
+        "unsupported": 0
+      }
+    },
+    "unsupported": 115
+  },
+  "vests-config": {
+    "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
+    "different": 0,
+    "ghdl_crash": 0,
+    "rows": 10,
+    "same": 10,
+    "sha256": "20866dac644d138fc3c5b83f75d715bdeec09ab5500bb3ca2039b082d7fba012",
+    "shared_witness": 10,
+    "suites": {
+      "configurations": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 10,
+        "same": 10,
+        "shared_witness": 10,
+        "unsupported": 0
+      }
+    },
+    "unsupported": 0
+  },
+  "vests-files": {
+    "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
+    "different": 0,
+    "ghdl_crash": 0,
+    "rows": 182,
+    "same": 182,
+    "sha256": "88fad3205377e6fc85f55f0b7d3dcf7e21b5834888ae2814e9fdec9e583894da",
+    "shared_witness": 177,
+    "suites": {
+      "file-execution": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 182,
+        "same": 182,
+        "shared_witness": 177,
+        "unsupported": 0
+      }
+    },
+    "unsupported": 0
+  }
+}

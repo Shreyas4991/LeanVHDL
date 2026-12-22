@@ -40,6 +40,7 @@ lake build leanvhdl ghdl_tests
 runner=.lake/build/bin/ghdl_tests
 "$runner" upstream syntax "$ghdl_src/testsuite" "$out/syntax.tsv"
 "$runner" upstream vests "$ghdl_src/testsuite/vests/vhdl-93/billowitch" "$out/vests.tsv"
+"$runner" upstream vests-files "$ghdl_src/testsuite/vests/vhdl-93/billowitch" "$out/vests-files.tsv"
 "$runner" upstream vests-config "$ghdl_src/testsuite/vests/vhdl-93/billowitch" "$out/vests-config.tsv"
 "$runner" upstream syntax "$ieee_src/testbench" "$out/ieee-syntax.tsv"
 "$runner" upstream ieee "$ieee_src/testbench" "$out/ieee.tsv"
@@ -117,9 +118,16 @@ simulation, synthesis, foreign interfaces or other language revisions.
 [VESTs](Vests.lean) reads enabled Billowitch entries from the three
 `.exp` manifests. It honors `ENTITY=` and otherwise uses the last entity.
 These are historical VHDL-93 tests. Both tools use VHDL-2008 in this
-experiment. The 182 file producer/consumer cases need an ordered working
-directory, so the driver limits them to analysis. It also stops after
-analysis for the 1,472 expected analyzer errors. To check acceptance,
+experiment. The main inventory analyzes the 182 file cases independently.
+The [file transfer simulations](../../../tests/VESTs/file-execution.md)
+replay the 93 writers and 89 readers in manifest order. A reader uses
+the latest preceding writer for that file name. Each pair gets an isolated
+directory. GHDL consumes its own binary files. LeanVHDL transfers the
+named records in memory between two fresh simulations. A missing file
+blocks the reader only on the affected side. Each successful execution
+requires a `PASSED TEST` message.
+
+The main inventory also stops after analysis for the 1,472 expected analyzer errors. To check acceptance,
 LeanVHDL requests an absent top and GHDL uses `-s`. The execution driver
 uses `--strict-bounds` in LeanVHDL and `-Werror=runtime-error` in GHDL.
 These settings promote provable runtime failures to analysis errors.

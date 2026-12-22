@@ -12,7 +12,7 @@
     {"ghdl": "Completed 10", "lean": "Completed 10", "notes": "All 11 messages matched.", "suite": "exploratory", "test": "test_bminmax"},
     {"ghdl": "Completed 46", "lean": "Completed 46", "notes": "All 59 messages matched.", "suite": "exploratory", "test": "test_minmax"},
     {"ghdl": "Completed 167", "lean": "Completed 167", "notes": "All 332 messages matched.", "suite": "exploratory", "test": "test_fixed"},
-    {"ghdl": "Completed 68", "lean": "Blocked", "notes": "test_fixed3:3386:7: unknown source declaration — file_open (status        => file_status,", "suite": "exploratory", "test": "test_fixed3"},
+    {"ghdl": "Completed 68", "lean": "Completed 68", "notes": "All 121 messages matched.", "suite": "exploratory", "test": "test_fixed3"},
     {"ghdl": "Completed 23", "lean": "Completed 23", "notes": "All 32 messages matched.", "suite": "exploratory", "test": "test_fixed3 (groups 1–23 without fileio)"}
   ]
 }

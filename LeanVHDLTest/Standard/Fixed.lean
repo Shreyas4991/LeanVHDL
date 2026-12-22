@@ -406,10 +406,52 @@ def cases : List (String × VHDLFrontEnd.CST.Tree × List String) :=
       "001.00", "1111.1111", "[]", "[]", "false", "X"]),
    ("gain", Examples.FixedGain.source, [])]
 
+/-- Distinguish a malformed digit from an incomplete line. The overload
+with GOOD consumes the bad character but suppresses its assertion. -/
+vhdl failedReads where
+  library ieee; use ieee.fixed_pkg.all; use std.textio.all;
+
+  entity bench is
+  end entity;
+
+  architecture sim of bench is
+  begin
+    process
+      variable l : line;
+      variable s : sfixed(3 downto -4);
+      variable good : boolean;
+    begin
+      l := new string'("101");
+      read(l, s);
+      l := new string'("%tail");
+      hread(l, s);
+      assert l.all = "tail" severity failure;
+      l := new string'("8rest");
+      oread(l, s, good);
+      assert not good and l.all = "rest" severity failure;
+      report "completed";
+      wait;
+    end process;
+  end architecture;
+end vhdl
+
+/-- The kinds, severity and suffix are observable by the simulator and TEXTIO caller. -/
+private def checkFailedReads : IO Unit := do
+  let trace ← IO.ofExcept (LeanVHDL.trace failedReads)
+  let [short, digit, done] := trace.messages.toList
+    | throw (IO.userError s!"unexpected fixed-point reads {repr trace.messages}")
+  ensure (short.kind == .report && short.severity == .error &&
+    short.text == ":ieee:fixed_generic_pkg:READ(sfixed) End of string encountered") "missing short read"
+  ensure (digit.kind == .assertion && digit.severity == .error &&
+    digit.text == ":ieee:fixed_generic_pkg:HREAD Error: Read a '%', expected a Hex character (0-F).")
+    "missing invalid hexadecimal digit"
+  ensure (done.text == "completed") "failed to resume after a fixed-point read"
+
 /-- Every expected error is intentional and must leave the later reports intact. -/
 def run : IO Unit := do
   ensure ((← IO.ofExcept Semantic.Fixed.checkBodies) == 394) "fixed-point interface changed"
   checkRounding
+  checkFailedReads
   for (name, source, expected) in cases do
     let trace ← IO.ofExcept (LeanVHDL.trace source)
     let notes := trace.messages.toList.filterMap fun m =>
@@ -436,6 +478,6 @@ def run : IO Unit := do
       let some range := row.vectorRange | throw (IO.userError "missing product bounds")
       ensure (range.left == 3 && range.right == -4 && !row.binary &&
         (← IO.ofExcept trace.toVcd).contains "product[3:-4]") "fixed-point trace lost its range"
-  IO.println "Fixed-point arithmetic passed 6,944 quantization checks and 10 VHDL benches."
+  IO.println "Fixed-point arithmetic passed 6,944 quantization checks and 11 VHDL benches."
 
 end LeanVHDLTest.FixedTests

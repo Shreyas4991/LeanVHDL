@@ -1,0 +1,36 @@
+{
+  "system": "Darwin",
+  "machine": "arm64",
+  "python": "3.9.6",
+  "lean": "Lean (version 4.37.1, arm64-apple-darwin24.6.0, commit 6be762c4573d467cf3159beda61a8e74cc269a36, Release)",
+  "lean_num_threads": 4,
+  "ghdl": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
+  "date": "2026-12-22",
+  "inventory_jobs": 2,
+  "statistics_sha256": "9487cc003b04a32595a318e556195319d31eba5a343ebb01ded658cdf6776c25",
+  "method": "Elapsed seconds for individual commands. Groups overlapped and some ran again after fixes. Do not sum these times.",
+  "reproduce": "LEAN_NUM_THREADS=4 python3 tools/test_reports.py all --verify",
+  "wall_seconds": {
+    "native": 139.913,
+    "local": 326.19,
+    "exploratory": 107.13,
+    "ieee": 113.55,
+    "ieee-bit": 53.251,
+    "ieee-bit-length": 43.033,
+    "ieee-fixed": 55.567,
+    "ieee-float": 405.73,
+    "ieee-length": 125.402,
+    "ieee-math": 18.525,
+    "ieee-syntax": 0.709,
+    "ieee-unsigned": 23.995,
+    "syntax": 48.426,
+    "vests": 734.73,
+    "vests-config": 3.321,
+    "vests-files": 29.742
+  },
+  "notes": [
+    "VESTs time covers the initial 3096 entries. A further 612 entries were replayed after analyzer changes.",
+    "The full IEEE numeric and configuration inventories were repeated after executable lookup errors. Only the complete reruns are represented.",
+    "Local comparisons ran before the final TEXTIO slice fix. The 182 paired file checks and native tests ran again after that fix."
+  ]
+}

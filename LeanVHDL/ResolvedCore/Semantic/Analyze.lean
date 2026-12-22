@@ -31,6 +31,9 @@ private structure State where
   /-- After declaration analysis every existing binding is complete. During
   declaration analysis a type can instead be reserved but still incomplete. -/
   bindingsComplete : Bool := false
+  /-- During aggregate overload resolution, hold the first bounds error
+  until we know which nominal type the association denotes. -/
+  pendingBounds : Option Diagnostics := none
   busy : List DeclId := []
   /-- Only interface defaults may refer to a still-deferred constant (§4.8). -/
   defaultPoint : Option Names.Point := none
@@ -163,6 +166,15 @@ private def sameRanges (library : Library) (a b : List (Option DiscreteRange)) :
           (staticValue library l).any fun v => staticValue library r == some v)
     | _ => false
 
+/-- A subtype constraint cannot decide between two otherwise legal
+interpretations. Check it immediately outside speculative aggregate resolution. -/
+private def boundsFailure (origin : Origin) (message : String) : AnalyzeM Unit := do
+  match (← get).pendingBounds with
+  | none => fail origin .typeMismatch message
+  | some [] =>
+    modify fun state => {state with pendingBounds := some [{code := .typeMismatch, message, origin}]}
+  | some (_ :: _) => pure ()
+
 private def expectType (point : Names.Point) (tree : CST.Tree) (expected : Option SubtypeId) (expression : Expr) : AnalyzeM Expr := do
   let origin ← originAt point tree
   -- Untyped integer operands and intermediate universal results have no
@@ -175,7 +187,7 @@ private def expectType (point : Names.Point) (tree : CST.Tree) (expected : Optio
         fail origin .invalidLiteral "universal integer exceeds the supported range"
   if let some sid := expression.subtype then
     if let some value := staticValue (← lib) expression then
-      if !valueFits (← lib) (← subtype sid) value then fail origin .typeMismatch "static expression violates its result subtype"
+      if !valueFits (← lib) (← subtype sid) value then boundsFailure origin "static expression violates its result subtype"
   if let .call callee args := expression.term then
     let operator ← match callee with
       | .primitive name => pure (some name)
@@ -189,7 +201,7 @@ private def expectType (point : Names.Point) (tree : CST.Tree) (expected : Optio
     let context ← subtype sid
     if context.base != expression.type then fail origin .typeMismatch "expression has a different nominal type"
     if let some value := staticValue (← lib) expression then
-      if !valueFits (← lib) context value then fail origin .typeMismatch "static expression violates its subtype constraint"
+      if !valueFits (← lib) context value then boundsFailure origin "static expression violates its subtype constraint"
     let requiresCheck := context.designated.isSome || match context.constraint with
       | .none => false | .array ranges => ranges.any Option.isSome | .record fields => !fields.isEmpty | .scalar _ => true
     if requiresCheck && expression.subtype != some sid then
@@ -1732,7 +1744,8 @@ private partial def applyCandidates (point : Names.Point) (tree : CST.Tree) (can
         else pure false
         if !adapt && context.any (· != type) then
           fail origin .typeMismatch "call result has a different nominal type"
-        let args ← if signature.primitive == some "&" && baseline.resolved.contains id &&
+        let args ← if signature.primitive == some "&" &&
+            (baseline.bindingsComplete || baseline.resolved.contains id) &&
             actuals.length == 2 && !(actuals.any (View.hasToken "=>")) then do
           let [l, r] := signature.parameters | fail origin .invalidCore "invalid concatenation profile"
           let [a, b] := actuals | fail origin .invalidCore "missing concatenation operand"
@@ -1855,6 +1868,27 @@ private partial def arrayChoice (point : Names.Point) (index : SubtypeId) (choic
     return .range (← resolveRange point choice (some (← subtype index).base))
   return .value (← resolveExpr point choice (some index))
 
+/-- A positional or discrete-range association can denote one element or
+a sequence (§9.3.3.3). Resolve from the same state so speculative subtypes
+cannot leak into the other interpretation. Bounds do not break a tie. -/
+private partial def arrayMember (point : Names.Point) (tree : CST.Tree) (element : SubtypeId)
+    (array : TypeId) (choices : List Choice) : AnalyzeM Expr := do
+  let single := resolveExpr point tree (some element)
+  unless choices.isEmpty || choices matches [.range _] do return ← single
+  let initial ← get
+  let sequence := resolveExpr point tree (some (← baseOf array))
+  let probe := {initial with pendingBounds := some (initial.pendingBounds.getD [])}
+  match single.run probe, sequence.run probe with
+  | .ok (e, _), .ok _ =>
+    fail e.origin .ambiguous "array association can denote either an element or a sequence"
+  | .ok (e, state), .error _ | .error _, .ok (e, state) =>
+    if initial.pendingBounds.isSome then set state
+    else
+      if let some (first :: rest) := state.pendingBounds then throw (first :: rest)
+      set {state with pendingBounds := none}
+    return e
+  | .error errors, .error _ => throw errors
+
 /-- Resolve record fields or one array dimension of an aggregate. A
 target has the source type but its associations must name destinations.
 Nested matrix rows are checked before the outer constraint is applied. -/
@@ -1936,9 +1970,9 @@ private partial def resolveAggregate (point : Names.Point) (tree : CST.Tree) (ex
       if !isNamed && named then fail origin .typeMismatch "positional association follows named association"
       named := named || isNamed
       let some valueTree := expressions.getLast? | fail origin .unsupported "missing aggregate value"
-      -- In one dimension an association may supply a whole sequence
-      -- (§9.3.3.3). Roll back speculative subtypes before the second
-      -- interpretation, keeping the element diagnostic if neither works.
+      let choices ← if isNamed then
+          (View.nodes association).dropLast.mapM (arrayChoice point index)
+        else pure []
       let value ← if (target || individual) && (View.child? .aggregate valueTree).isSome then
           resolveAggregate point (← View.required origin.source .aggregate valueTree)
             (some child) target individual
@@ -1949,11 +1983,7 @@ private partial def resolveAggregate (point : Names.Point) (tree : CST.Tree) (ex
           if let some row := View.child? .aggregate valueTree then
             resolveAggregate point row (some child)
           else resolveExpr point valueTree (some child)
-        else do
-          let saved ← get
-          try resolveExpr point valueTree (some child) catch errors =>
-            set saved
-            try resolveExpr point valueTree (some (← baseOf context.base)) catch _ => throw errors
+        else arrayMember point valueTree child context.base choices
       if value.type == context.base then
         let some part := value.subtype | fail value.origin .typeMismatch "missing array association subtype"
         let .array [some range] := (← subtype part).constraint
@@ -1974,9 +2004,6 @@ private partial def resolveAggregate (point : Names.Point) (tree : CST.Tree) (ex
           unless sameRanges (← lib) previous ranges do
             fail value.origin .typeMismatch "subaggregates have different bounds"
         trailing := some ranges
-      let choices ← if isNamed then
-          (View.nodes association).dropLast.mapM (arrayChoice point index)
-        else pure []
       if choices.contains .others then others := true
       if (target || value.type == context.base) && isNamed then
         match choices with

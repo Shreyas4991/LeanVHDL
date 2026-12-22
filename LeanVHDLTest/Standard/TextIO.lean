@@ -198,8 +198,43 @@ private def reject (source : VHDLFrontEnd.CST.Tree) (limits : Simulation.Limits)
     | throw (IO.userError s!"expected an error containing {part}")
   ensure (message.contains part && message.contains ":") message
 
+/-- Every loop iteration supplies a different OUT length. A failed read
+leaves the line and the surrounding elements intact. The slice itself is undefined. -/
+vhdl sliceReads where
+  use std.textio.all;
+
+  entity bench is
+  end entity;
+
+  architecture sim of bench is
+  begin
+    process
+      variable l : line := new string'("0110X");
+      variable bits : bit_vector(1 to 6) := "111111";
+      variable good : boolean;
+    begin
+      for n in 3 downto 1 loop
+        read(l, bits(2 to n+1), good);
+        if n = 3 then
+          assert good and bits = "101111" and l.all = "0X";
+        elsif n = 2 then
+          assert not good and bits(1) = '1' and bits(4 to 6) = "111" and l.all = "0X";
+          bits := "111111";
+        else
+          assert good and bits = "101111" and l.all = "X";
+        end if;
+      end loop;
+      report "completed";
+      wait;
+    end process;
+  end architecture;
+end vhdl
+
 /-- Run independent simulations to check isolation, termination and output order. -/
 def run : IO Unit := do
+  let slices ← IO.ofExcept (LeanVHDL.trace sliceReads)
+  ensure (!slices.hasErrors && slices.messages.map (·.text) == #["completed"])
+    s!"dynamic TEXTIO slice read failed {repr slices.messages}"
   let source := Examples.TextIO.source
   let run ← IO.ofExcept (LeanVHDL.trace source (limits := {inputLines := ["12", "oops", "-5", "3"]}))
   ensure (run.outputLines == #["sum =   12", "skipped oops", "sum =    7", "sum =   10"] &&

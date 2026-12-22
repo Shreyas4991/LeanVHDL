@@ -474,6 +474,31 @@ or an index. Checking the entire chain preserves the interpretation that
 returns an array for the next selection. The `chained` control checks both
 `make(2)(1)` and `make(2)` with an integer destination.
 
+## Files, access values and protected objects
+
+The [storage comparisons](tests/GHDL/Storage.md) run each design in a fresh
+work directory. The scoreboard reads `4`, `-1` and `5` and writes the same
+running totals to a named file and the standard output stream.
+
+| Case | VHDL-2008 | GHDL 6.0.0 LLVM | LeanVHDL decision |
+| --- | --- | --- | --- |
+| `access-constraint` | [§5.4.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=67) allows null and requires a non-null designated value to satisfy the subtype constraint. | Completes the assignment of a three-bit allocation to a reference constrained to two bits. | ✓ Accept the null initializer and reject the assignment at execution. |
+| `file-array` | [§5.5.2](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=71) distinguishes the stored length from the number of elements that fit. | Reads `abc`, reaches EOF and returns 3 for a record containing `abcdef`. | ✓ Store `abc`, consume the record and return 6. |
+| `protected-wait` | [§10.2][wait] prohibits a wait inside a method declared in a protected type body. | Accepts the declaration and completes the design when the method is never invoked. | ✓ Check the body during analysis, independent of call reachability. |
+
+The VESTs reader `tc3202` exposed a LeanVHDL error in `READ`. It sized
+the field from a 60-bit variable even when the caller supplied a shorter
+slice. The simulator now captures the target and uses the selected length
+at each call. The [slice control](LeanVHDLTest/Standard/TextIO.lean) checks
+successful reads, the unread suffix and the surrounding elements on failure.
+After a bad digit, GHDL retained the old bits and LeanVHDL initialized
+the slice. [§16.4][textio] leaves that output undefined when `GOOD` is false.
+
+The GHDL [array reader](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap7.adb#L6826-L6839)
+returns the smaller of the recorded and destination lengths. The companion
+`file-short` test reads a two-character record into four characters and
+checks the preserved suffix. Both tools agree in that direction.
+
 ## Upstream test suites
 
 The [reproduction guide](LeanVHDLTest/Differential/Upstream/README.md)
@@ -556,10 +581,10 @@ establish waveform equivalence.
 
 | Group | Entries | Observation |
 | --- | ---: | --- |
-| Compliant, independent | 1,427 | 1,273 identical success reports. LeanVHDL alone reached the success report for `tc1735` and `tc45`. |
-| File producers and consumers | 182 | Analysis only. LeanVHDL reported unsupported constructs for all 182. GHDL accepted 177. |
-| Expected analysis error | 1,472 | 1,369 rejected by both, 70 unsupported in LeanVHDL and rejected by GHDL, 33 accepted by both under VHDL-2008. No case accepted only by LeanVHDL. |
-| Expected simulation error | 15 | Both tools stopped in all cases. LeanVHDL stopped at analysis in one and elaboration in two. |
+| Compliant, independent | 1,427 | 1,304 identical success reports. LeanVHDL alone reached the success report for `tc1735`. It rejected `tc45` before simulation. |
+| File producers and consumers | 182 | Both tools accepted 177 and rejected five ambiguous aggregates. The paired execution results are below. |
+| Expected analysis error | 1,472 | 1,380 rejected by both, 59 unsupported in LeanVHDL and rejected by GHDL, 33 accepted by both under VHDL-2008. No case accepted only by LeanVHDL. |
+| Expected simulation error | 15 | Both tools stopped in all cases. LeanVHDL stopped at elaboration in two and during simulation in 13. |
 
 The array and logic fixes added five shared reports in `tc2078`, `tc2079`,
 `tc2095`, `tc2124` and `tc2745`. Skipping elaboration of unbound
@@ -577,14 +602,23 @@ the object's identity. In the analysis-error group, `tc1854` through
 Boolean value of a block condition. These conclusions use VHDL-2008 rules
 even though the source directory names the 1993 revision.
 
-Of the 125 cases that reached the success report only in GHDL, 79
+Of the 94 cases that reached the success report only in GHDL, 56
 stopped at an explicit unsupported diagnostic in LeanVHDL. Both tools stopped before execution in 16 cases. Eleven
 designs ran without the expected success note in either simulator.
 
-Resolving the implicit `DEALLOCATE` procedure moved `tc524` through
-`tc528`, `tc531`, `tc541` and `tc542` past analysis. They still require
-general access types at elaboration. The current executable allocator
-and deallocator handle `STD.TEXTIO.LINE`.
+The object storage changes added 31 shared success reports. These include
+`tc524` through `tc528`, `tc531`, `tc541` and `tc542` with general access types
+and implicit `DEALLOCATE`. In `tc536` both simulators now stop at line 47
+when the process indexes position 12 in a range of 1 through 10.
+
+The [paired file runs](tests/VESTs/file-execution.md) add a second observation
+for the same 182 file entries. Both tools reached 177 matching success
+reports. Three writers failed analysis. Two readers had no input. The
+[individual analysis](tests/VESTs/file-io.md) also checks those reader bodies.
+
+| Historical cases | VHDL-2008 | GHDL 6.0.0 | LeanVHDL decision |
+| --- | --- | --- | --- |
+| `tc708`, `tc709`, `tc712`, `tc713w`, `tc713` | [§9.3.3.3](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=147) permits an array-valued positional association. The concatenation can produce either a string element or an array of strings. | Rejects the ambiguous operator. | ✓ Reject both interpretations together. The original implementation chose the element first. The [qualified control](LeanVHDLTest/Simulation/Aggregates.lean) explicitly selects STRING. |
 
 The first generic and subprogram pass retained all 1,069 previous
 matching reports and added 114 matches.
@@ -629,9 +663,11 @@ In the array pass, LeanVHDL reached 165 additional success reports including `tc
 those, 81 previously stopped at the restriction on array expression
 types, seven at array targets, 75 at a mismatch between universal and
 nominal integer literal bounds, and two at invalid implicit operators
-for matrices. The `tc45` result is recorded separately because GHDL
-aborted during analysis. Its success report in LeanVHDL supplies no
-independent confirmation of the overload choices.
+for matrices. The later ambiguity check corrected the earlier acceptance
+of `tc45`. The concatenation `C1 & C2` at line 53 has both the element
+and sequence interpretations under [§9.3.3.3](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=147).
+LeanVHDL now rejects it. GHDL reports ambiguity and then crashes in
+`eval_scalar_compare`. The crash remains a separate tool failure.
 
 In the record pass, 68 new matches came from record values, field
 expressions and writable subelements. Five more (`tc1033`–`tc1035`,
@@ -906,9 +942,13 @@ unsigned resize processes. Their local `rewrap` procedures declare
 `ex` with the bounds of `actual` and the storage of `expected`.
 The markers at 1 ns and 2 ns and the completion note agreed. The
 automated probe now covers the first 23 groups with all 32 messages
-matching. It removes the `fileio` process. In the complete design
-LeanVHDL stops at `FILE_OPEN` during analysis, while GHDL completes
-all 68 groups. The probe leaves this result visible.
+matching. It removes the `fileio` process. With the file process present,
+both simulators complete all 68 groups with 121 matching messages. This
+exposed a LeanVHDL bug in fixed-point text input. A generic read error
+hid the distinction between incomplete fields and invalid digits.
+The reader now preserves the package's message, severity and distinction
+between a report and an assertion. The overload with `GOOD` consumes the
+offending character without emitting the diagnostic.
 
 The [floating-point adapter](LeanVHDLTest/Differential/Upstream/Unsigned.lean)
 keeps the original assertion bodies. For `test_fphdl128` it substitutes

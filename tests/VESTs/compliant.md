@@ -40,7 +40,7 @@ A witness is the expected success report. Matching reports establish that both t
 | tc40.vhd | witness | witness | — | — |
 | tc41.vhd | witness | witness | — | — |
 | tc43.vhd | witness | witness | — | — |
-| tc45.vhd | witness | crash | — | After reporting ambiguity, eval_scalar_compare encounters an array type and crashes. |
+| tc45.vhd | analysis | crash | array association can denote either an element or a sequence | After reporting ambiguity, eval_scalar_compare encounters an array type and crashes. |
 | tc52.vhd | witness | witness | — | — |
 | tc53.vhd | witness | witness | — | — |
 | tc54.vhd | witness | witness | — | — |
@@ -58,7 +58,7 @@ A witness is the expected success report. Matching reports establish that both t
 | tc83.vhd | witness | witness | — | — |
 | tc84.vhd | witness | witness | — | — |
 | tc86.vhd | witness | witness | — | — |
-| tc87.vhd | simulation-unsupported | witness | expected a scalar, array or record expression | — |
+| tc87.vhd | witness | witness | — | — |
 | tc88.vhd | witness | witness | — | — |
 | tc90.vhd | witness | witness | — | — |
 | tc91.vhd | witness | witness | — | — |
@@ -202,7 +202,7 @@ A witness is the expected success report. Matching reports establish that both t
 | tc398.vhd | witness | witness | — | — |
 | tc399.vhd | witness | witness | — | — |
 | tc400.vhd | analysis-unsupported | witness | attribute 'x' is not implemented | — |
-| tc401.vhd | elaboration-unsupported | witness | expression has no supported elaboration-time evaluation | — |
+| tc401.vhd | witness | witness | — | — |
 | tc402.vhd | witness | witness | — | — |
 | tc403.vhd | witness | witness | — | — |
 | tc404.vhd | witness | witness | — | — |
@@ -305,26 +305,26 @@ A witness is the expected success report. Matching reports establish that both t
 | tc503.vhd | witness | witness | — | — |
 | tc505.vhd | witness | witness | — | — |
 | tc512.vhd | witness | witness | — | — |
-| tc513.vhd | simulation-unsupported | witness | expected a scalar, array or record expression | — |
-| tc515.vhd | simulation-unsupported | witness | expected a scalar, array or record expression | — |
-| tc516.vhd | elaboration-unsupported | witness | expression has no supported elaboration-time evaluation | — |
-| tc519.vhd | simulation-unsupported | witness | expected a scalar, array or record expression | — |
-| tc522.vhd | simulation-unsupported | witness | expected a scalar, array or record expression | — |
-| tc523.vhd | elaboration-unsupported | witness | expression has no supported elaboration-time evaluation | — |
-| tc524.vhd | elaboration-unsupported | witness | expression has no supported elaboration-time evaluation | — |
-| tc525.vhd | elaboration-unsupported | witness | expression has no supported elaboration-time evaluation | — |
-| tc526.vhd | elaboration-unsupported | witness | expression has no supported elaboration-time evaluation | — |
-| tc527.vhd | elaboration-unsupported | witness | expression has no supported elaboration-time evaluation | — |
-| tc528.vhd | elaboration-unsupported | witness | expression has no supported elaboration-time evaluation | — |
-| tc529.vhd | analysis | witness | no compatible subprogram overload | — |
-| tc530.vhd | analysis | witness | no compatible subprogram overload | — |
-| tc531.vhd | elaboration-unsupported | witness | expression has no supported elaboration-time evaluation | — |
-| tc534.vhd | elaboration-unsupported | witness | expression has no supported elaboration-time evaluation | — |
-| tc535.vhd | simulation-unsupported | witness | expected a scalar, array or record expression | — |
-| tc537.vhd | analysis | witness | index constraint applied to a non-array type | — |
-| tc538.vhd | analysis | witness | no compatible subprogram overload | — |
-| tc541.vhd | elaboration-unsupported | witness | driver analysis requires an analyzed procedure body | — |
-| tc542.vhd | elaboration-unsupported | witness | expression has no supported elaboration-time evaluation | — |
+| tc513.vhd | witness | witness | — | — |
+| tc515.vhd | witness | witness | — | — |
+| tc516.vhd | witness | witness | — | — |
+| tc519.vhd | witness | witness | — | — |
+| tc522.vhd | witness | witness | — | — |
+| tc523.vhd | witness | witness | — | — |
+| tc524.vhd | witness | witness | — | — |
+| tc525.vhd | witness | witness | — | — |
+| tc526.vhd | witness | witness | — | — |
+| tc527.vhd | witness | witness | — | — |
+| tc528.vhd | witness | witness | — | — |
+| tc529.vhd | witness | witness | — | — |
+| tc530.vhd | witness | witness | — | — |
+| tc531.vhd | witness | witness | — | — |
+| tc534.vhd | witness | witness | — | — |
+| tc535.vhd | witness | witness | — | — |
+| tc537.vhd | witness | witness | — | — |
+| tc538.vhd | witness | witness | — | — |
+| tc541.vhd | witness | witness | — | — |
+| tc542.vhd | witness | witness | — | — |
 | tc544.vhd | witness | witness | — | — |
 | tc545.vhd | witness | witness | — | — |
 | tc546.vhd | witness | witness | — | — |
@@ -464,8 +464,8 @@ A witness is the expected success report. Matching reports establish that both t
 | tc968.vhd | witness | witness | — | — |
 | tc969.vhd | witness | witness | — | — |
 | tc973.vhd | witness | witness | — | — |
-| tc983.vhd | elaboration-unsupported | witness | expression has no supported elaboration-time evaluation | — |
-| tc986.vhd | elaboration-unsupported | witness | expression has no supported elaboration-time evaluation | — |
+| tc983.vhd | witness | witness | — | — |
+| tc986.vhd | witness | witness | — | — |
 | tc987.vhd | analysis | analysis | type mark is not unique | — |
 | tc988.vhd | analysis | analysis | type mark is not unique | — |
 | tc992.vhd | analysis | witness | use .all requires a package | — |
@@ -830,7 +830,7 @@ A witness is the expected success report. Matching reports establish that both t
 | tc1808.vhd | witness | witness | — | — |
 | tc1809.vhd | witness | witness | — | — |
 | tc1810.vhd | witness | witness | — | — |
-| tc1813.vhd | analysis | witness | indexed object is not an array | — |
+| tc1813.vhd | witness | witness | — | — |
 | tc1906.vhd | witness | witness | — | — |
 | tc1907.vhd | witness | witness | — | — |
 | tc1908.vhd | witness | witness | — | — |
@@ -1191,12 +1191,12 @@ A witness is the expected success report. Matching reports establish that both t
 | tc2546.vhd | witness | witness | — | — |
 | tc2547.vhd | witness | witness | — | — |
 | tc2550.vhd | witness | witness | — | — |
-| tc2551.vhd | elaboration-unsupported | witness | expression has no supported elaboration-time evaluation | — |
-| tc2558.vhd | elaboration-unsupported | witness | expression has no supported elaboration-time evaluation | — |
-| tc2559.vhd | elaboration-unsupported | witness | expression has no supported elaboration-time evaluation | — |
-| tc2562.vhd | analysis | witness | no compatible subprogram overload | — |
-| tc2563.vhd | analysis | witness | no compatible subprogram overload | — |
-| tc2564.vhd | analysis | witness | no compatible subprogram overload | — |
+| tc2551.vhd | witness | witness | — | — |
+| tc2558.vhd | witness | witness | — | — |
+| tc2559.vhd | witness | witness | — | — |
+| tc2562.vhd | witness | witness | — | — |
+| tc2563.vhd | witness | witness | — | — |
+| tc2564.vhd | witness | witness | — | — |
 | tc2565.vhd | analysis-unsupported | witness | attribute 'attr1' is not implemented | — |
 | tc2566.vhd | analysis-unsupported | witness | attribute 'attr1' is not implemented | — |
 | tc2567.vhd | witness | witness | — | — |

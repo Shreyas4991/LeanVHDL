@@ -1067,6 +1067,9 @@ uses only the Python standard library.
 | `python3 tools/test_reports.py ghdl` | File listing across the GHDL testsuite and the enabled Billowitch VESTs |
 | `python3 tools/test_reports.py ieee` | IEEE package file listing, numeric configurations, separate length probes and adapted worker tests |
 | `python3 tools/test_reports.py all` | All four sets above |
+| `python3 tools/test_reports.py all --verify` | Run all four sets and compare them with the checkout without updating tracked files |
+| `python3 tools/test_reports.py inputs` | Check the pinned upstream file names and contents without invoking either simulator |
+| `python3 tools/test_reports.py stats` | Calculate [the counts](tests/Statistics.md) from the JSON snapshots offline |
 | `python3 tools/test_reports.py render` | Rebuild Markdown from the stored snapshots and annotations offline |
 | `python3 tools/test_reports.py check` | Verify that Markdown agrees with the snapshots without writing files |
 
@@ -1075,13 +1078,64 @@ existing setting. For the same limit when calling Lake directly, use
 `LEAN_NUM_THREADS=4 lake test`. External inventories and hierarchy
 checks use two workers by default. The groups run sequentially.
 
-Only the last two commands and the native suite work without GHDL.
+The offline commands and the native suite work without GHDL.
 For the external inventories use GHDL 6.0.0 and the
 [pinned source trees](LeanVHDLTest/Differential/Upstream/README.md#reproducing-the-audit).
 The default roots are `notes/upstream/ghdl-6.0.0` and
 `notes/upstream/IEEE-1076-Packages-master`. Supply other checkout paths
 with `--ghdl-src` and `--ieee-src`. Each root should contain the corresponding
 `testsuite` or `testbench` directory. Only use trusted checkouts.
+
+#### Reproduce the published counts
+
+Use the same LeanVHDL checkout as the reports. The [statistics JSON](tests/data/statistics.json)
+includes each snapshot's SHA-256 digest and the tool version reported for
+that comparison. The following commands need only Python.
+
+```sh
+python3 tools/test_reports.py check
+python3 tools/test_reports.py stats | cmp - tests/data/statistics.json
+python3 -m unittest discover -s tools -p 'test_reports_test.py'
+```
+
+For a fresh comparison, use the toolchain in `lean-toolchain`. Checkpoint 19
+used Lean 4.37.1, Python 3.9.6 and GHDL 6.0.0 LLVM on macOS arm64.
+Other GHDL backends can have different diagnostics and crashes. From the
+repository root, populate the input directories once. Skip the two clones
+and checkout if the pinned inputs are already present.
+
+```sh
+mkdir -p notes/upstream
+git clone --branch v6.0.0 --depth 1 https://github.com/ghdl/ghdl.git notes/upstream/ghdl-6.0.0
+git clone https://github.com/ieee-sa/IEEE-1076-Packages.git notes/upstream/IEEE-1076-Packages-master
+git -C notes/upstream/IEEE-1076-Packages-master checkout 586ebeb9c3fcefd1ac9a07ce749d0e01e678503e
+python3 tools/test_reports.py inputs
+LEAN_NUM_THREADS=4 python3 tools/test_reports.py all --verify
+```
+
+Each upstream run verifies [the input fingerprints](tests/inputs.json)
+before starting. The digest covers sorted relative paths and file contents
+for every VHDL source and the three Billowitch dispatch manifests. Local
+checkout paths and modification times are excluded. Preserve line endings.
+A new input revision requires reviewing the source selection and counts.
+
+Use `--verify` with any one of `native`, `local`, `ghdl` or `ieee` for a
+smaller rerun. Raw measurements go to `.lake/test-results/<group>-run.json`.
+They include command arguments, tool versions, thread limit, exit codes and
+elapsed seconds. These files can contain local paths. Timing includes
+the build work requested by each command and varies with the Lake cache
+and machine load. The driver copies the comparison executable and simulator
+to the same temporary directory before running an external suite so an
+editor rebuild cannot replace them during a run.
+
+The [checkpoint 19 run record](tests/runs/checkpoint19.json) preserves
+the measured seconds per command, environment and digest of the statistics
+file. The audit overlapped independent groups. A rebuild interrupted
+two numeric configurations and two configuration probes. We repeated
+the entire 271-row NUMERIC_STD set and all ten configuration probes.
+We also repeated the full IEEE coverage group after fixing fixed-point
+reads and the paired file tests after fixing dynamic destinations. No
+timeout or runner error counts as a VHDL result.
 
 `lake test` and `lake exe ghdl_tests` save complete runs as
 `.lake/test-results/native.json` and `.lake/test-results/local.json`.
@@ -1102,6 +1156,19 @@ before publishing. Both `ieee` and `all` refresh the
 checks the 39 source files against the three support packages and the
 primary comparison for each bench. The additional `test_fixed3` probe
 excludes the file process. Its result cannot replace the full run.
+
+The Billowitch [file analysis](tests/VESTs/file-io.md) and
+[paired execution](tests/VESTs/file-execution.md) reports cover the same
+182 manifest entries. Each of the 89 consumers receives its most recent
+producer's file. The other four writers have no enabled reader. Each simulator
+uses its own representation. These checks cover VHDL record transfer within
+each simulator and make no claim of binary interoperability.
+
+The [local storage comparisons](tests/GHDL/Storage.md) also check the
+scoreboard's named TEXT output and standard output against the same three
+records. The native suite separately dereferences a dangling alias to check
+the simulator's lifetime diagnostic. A deallocated object has no portable
+value to compare with a second implementation.
 
 To investigate a single coverage result, run
 `lake exe ghdl_tests upstream exploratory "$ieee_src/testbench" --filter test_fixed`

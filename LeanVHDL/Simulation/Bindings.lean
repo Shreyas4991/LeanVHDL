@@ -345,23 +345,36 @@ private partial def accessBase (e : Expr) : Option (Expr × Expr) :=
   | .arrayView _ base | .field base _ | .index base _ | .slice base _ => accessBase base
   | _ => none
 
+/-- A variable selected once at call entry. Its input value is read lazily,
+and copy-back uses the latest enclosing value to preserve adjacent writes. -/
+structure CapturedVariable where
+  /-- Read the selected object without evaluating its selectors again. -/
+  load : Runtime Value
+  /-- Assign through the captured path or heap address. -/
+  write : WriteValue
+
+/-- Select the subobject reached by a previously evaluated target path. -/
+private def selectedValue (path : List SelectionStep) (origin : Origin) (value : Value) : Runtime Value :=
+  liftM (path.foldlM (fun v step => step.select v origin) value)
+
 /-- Capture the destination address before a call. At copy-back, read the
 latest contents so writes through other aliases to adjacent fields survive. -/
-private def heapTarget (read : CompileRead) (ctx : Context) (e base root : Expr) : Compile Target := do
+private def heapTarget (read : CompileRead) (ctx : Context) (e base root : Expr) :
+    Compile (Snapshot → Locals → Runtime CapturedVariable) := do
   let load ← read ctx base
   let some sid := root.subtype | errorAt root.origin .invalidCore "missing designated subtype"
   let (subtype, _) ← compileSubtype read ctx sid
   let capture ← targetPath read ctx 1024 e
   return fun snapshot locals => do
     let pointer ← load snapshot locals
-    let (address, _) ← designated pointer e.origin
+    let (address, obj) ← designated pointer e.origin
     let path ← capture snapshot locals
-    return fun replacement current => do
+    return ⟨selectedValue path e.origin obj.value, fun replacement current => do
       let (_, old) ← designated pointer e.origin
       let value ← SelectionStep.update e.origin replacement path old.value
       checkValue ctx {subtype with indices := old.indices} e.origin value
       modify fun state => {state with storage.heap := state.storage.heap.insert address {old with value}}
-      return current
+      return current⟩
 
 /-- Update just the nearest frame containing a declaration. Recursive calls
 can have the same declaration ID in several frames. -/
@@ -369,7 +382,8 @@ private def replaceLocal (locals : Locals) (id : DeclId) (value : Value) : Local
   locals.modify (locals.findIdx (·.1 == id)) fun (key, previous) => (key, {previous with value})
 
 /-- Compile a writable name, preserving receiver identity and selector order. -/
-def variableTarget (read : CompileRead) (ctx : Context) (e : Expr) : Compile Target := do
+def captureVariable (read : CompileRead) (ctx : Context) (e : Expr) :
+    Compile (Snapshot → Locals → Runtime CapturedVariable) := do
   let e := actualName e
   if let some (base, root) := accessBase e then return ← heapTarget read ctx e base root
   let some id := denotedObject e | errorAt e.origin .unsupported "expected a variable name"
@@ -379,7 +393,9 @@ def variableTarget (read : CompileRead) (ctx : Context) (e : Expr) : Compile Tar
   return fun snapshot locals => do
     let path ← capture snapshot locals
     let receiver ← (ctx.receivers.lookup id).mapM (· locals)
-    return fun replacement current => do
+    let load : Runtime Value := do
+      selectedValue path e.origin (← ctx.local locals id e.origin).value
+    return ⟨load, fun replacement current => do
       let old ← ctx.local current id e.origin
       let value ← SelectionStep.update e.origin replacement path old.value
       checkValue ctx {subtype with indices := old.indices} e.origin value
@@ -388,7 +404,12 @@ def variableTarget (read : CompileRead) (ctx : Context) (e : Expr) : Compile Tar
         let values := replaceLocal (members.getD key []) id value
         modify fun state => {state with storage.members := members.insert key values}
         return current
-      return replaceLocal current id value
+      return replaceLocal current id value⟩
+
+/-- Ordinary assignments need only the writer for the selected variable. -/
+def variableTarget (read : CompileRead) (ctx : Context) (e : Expr) : Compile Target := do
+  let capture ← captureVariable read ctx e
+  return fun snapshot locals => do return (← capture snapshot locals).write
 
 /-- Values of process variables are computed once when their instance is elaborated. -/
 def processLocals (ctx : Context) : Result (Context × Locals) := do

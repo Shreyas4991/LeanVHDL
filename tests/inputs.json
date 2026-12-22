@@ -1,0 +1,16 @@
+{
+  "ghdl": {
+    "revision": "v6.0.0",
+    "inputs": {
+      "files": 9671,
+      "sha256": "e2ef4580fd5e6238885a1a2d9b3f401f0c3534d8ba04c6043bbc1f04b76f8ca7"
+    }
+  },
+  "ieee": {
+    "revision": "586ebeb9c3fcefd1ac9a07ce749d0e01e678503e",
+    "inputs": {
+      "files": 39,
+      "sha256": "d2ecdfa696cfdc68174a57e2a7cbbee49d2552ead50e6a2ad7762cb163726c26"
+    }
+  }
+}
