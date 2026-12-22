@@ -6,10 +6,15 @@ SPDX-License-Identifier: GPL-3.0-only
 
 # Circuit interfaces and Boolean netlists
 
-The [netlist generator](Netlist/README.md) extracts combinational logic from
+The [netlist generator](Netlist/README.md) extracts logic, latches and registers from
 an elaborated VHDL design. A program records which signal each gate drives,
-which nets it reads and the order in which the gates can run. Both
-`#eval_vhdl` and `leanvhdl eval` use this program.
+which nets it reads and the order in which the gates can run. For combinational
+designs, `#eval_vhdl` and `leanvhdl eval` evaluate this program on one input.
+
+[`Netlist.Machine`](Netlist/Machine.lean) adds state to the same program.
+Use `runBits` to apply successive samples. Both `#synth_vhdl` and
+`leanvhdl synth` use this machine to emit flat or hierarchical Verilog.
+The [optimizer](Netlist/Optimize.lean) preserves sampled circuit behavior.
 
 ## Identifying a signal
 

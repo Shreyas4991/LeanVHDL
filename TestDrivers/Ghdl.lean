@@ -5,6 +5,7 @@ Authors: LeanVHDL Contributors
 -/
 
 import LeanVHDLTest.Differential.All
+import LeanVHDLTest.Differential.Synthesis
 import LeanVHDLTest.Differential.Upstream.Unsigned
 import LeanVHDLTest.Differential.Upstream.Vests
 
@@ -22,7 +23,7 @@ open LeanVHDLTest.Differential
 private def usage : String :=
   "usage: lake exe ghdl_tests [scalar|numeric|fixed|float|math|audit|upstream (ieee-unsigned|ieee-fixed|ieee-float|ieee-math) ROOT|upstream exploratory ROOT [--filter BENCH]|" ++
   "upstream (syntax|vests|vests-files|vests-config|ieee|ieee-length|ieee-bit|ieee-bit-length) ROOT REPORT|" ++
-  "semantic|behavior|netlist|timed [--filter TEXT]|" ++
+  "semantic|behavior|netlist|synthesis|timed [--filter TEXT]|" ++
   "concurrent [--filter TEXT] [--jobs N]]"
 
 /-- Parse hierarchy options before starting any external tools. -/
@@ -64,6 +65,7 @@ private def selectSuite : List String → Except String (String → IO Unit)
   | ["semantic"] => .ok (fun _ => Declarations.run)
   | ["behavior"] => .ok (fun _ => Behavior.run)
   | ["netlist"] => .ok (fun _ => Netlist.run)
+  | ["synthesis"] => .ok (fun _ => LeanVHDLTest.Differential.Synthesis.run)
   | ["timed"] => .ok (fun v => Timed.run v)
   | ["timed", "--filter", pattern] => .ok (fun v => Timed.run v pattern)
   | "concurrent" :: options => do

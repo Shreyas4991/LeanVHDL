@@ -234,10 +234,38 @@ preserves existing files and accepts an identical result when the editor
 rechecks `(output := "half_adder.v")`. Relative destinations use the
 working directory of the Lean process.
 
-The [exporter](LeanVHDL/CircuitIR/Netlist/Verilog.lean) emits a flat,
-two-state combinational module. See the [mapping and restrictions](LeanVHDL/CircuitIR/Netlist/README.md#structural-verilog)
-for port names, unsupported timing and initialization. No external
-synthesizer or cell library is required.
+The [exporter](LeanVHDL/CircuitIR/Netlist/Verilog.lean) emits a flat module
+by default. Use `(hierarchical := true)` to retain each elaborated entity
+and `(optimize := true)` to simplify equations. Both options work independently.
+The CLI accepts `--hierarchical` and `--optimize`. To inspect a three-level
+example with two different generic specializations, open a Lean file in this
+checkout and run
+
+```lean
+import LeanVHDLTest.CircuitIR.Synthesis
+
+open LeanVHDLTest.Synthesis
+
+#synth_vhdl nested.source (top := "nested") (hierarchical := true) (optimize := true)
+```
+
+The [example circuits](LeanVHDLTest/CircuitIR/Synthesis.lean) also include
+the `bank` memory and `wide` arithmetic tests. The
+[synthesis contract](LeanVHDL/CircuitIR/Netlist/README.md) describes the
+address restrictions, read-during-write behavior and division by zero.
+No external synthesizer or cell library is required. The
+[D latch example](LeanVHDLTest/Examples/LeanFiles/Latch.lean) places the
+module and a timed testbench in the same file. See the
+[mapping and restrictions](LeanVHDL/CircuitIR/Netlist/README.md#structural-verilog)
+for port names, unsupported timing and initialization.
+
+For a sequence of stable binary vectors, use
+`LeanVHDL.CircuitIR.Netlist.Machine.compile files top`, followed by
+`machine.runBits vectors`. Supply a separate sample to establish the
+initial clock level. To compare the exact same extracted circuit with
+an external simulator, export it with `machine.toVerilog`. The
+[sample order](LeanVHDL/CircuitIR/Netlist/README.md#state-and-sample-order)
+specifies how latch updates, resets and clock edges interact.
 
 ## Timed simulation from the terminal
 
@@ -1287,7 +1315,7 @@ includes the optional differential modules. Only the separate
 | [`lake exe semantic_tests`](TestDrivers/Semantic.lean) | Types, expressions, overloads, bounds and physical units |
 | [`lake exe behavior_tests`](TestDrivers/Behavior.lean) | Analysis of processes, subprograms, waits and assignments |
 | [`lake exe concurrent_tests`](TestDrivers/Concurrent.lean) | Elaboration of instances, generates, ports and drivers |
-| [`lake exe netlist_tests`](TestDrivers/Netlist.lean) | Circuit generation and combinational evaluation |
+| [`lake exe netlist_tests`](TestDrivers/Netlist.lean) | Combinational evaluation, storage inference, circuit execution and Verilog export |
 
 ### Run one simulation suite
 
@@ -1416,6 +1444,7 @@ lake exe ghdl_tests
 | [`lake exe ghdl_tests behavior`](LeanVHDLTest/Differential/Behavior.lean) | Acceptance of processes and subprograms |
 | [`lake exe ghdl_tests concurrent`](LeanVHDLTest/Differential/Hierarchy.lean) | Acceptance and hierarchy counts |
 | [`lake exe ghdl_tests netlist`](LeanVHDLTest/Differential/Netlist.lean) | Settled output vectors from the CLI and a GHDL testbench |
+| [`lake exe ghdl_tests synthesis`](LeanVHDLTest/Differential/Synthesis.lean) | VHDL simulation in Lean and GHDL, CircuitIR execution and Verilog simulation in Verilator. Requires Verilator with timing support and a C++ toolchain. |
 | [`lake exe ghdl_tests timed`](LeanVHDLTest/Differential/Timed.lean) | Settled initial values and physical transitions on every displayed channel in 19 testbenches |
 
 The `audit` command runs 22 [array simulations](LeanVHDLTest/Simulation/Arrays.lean),

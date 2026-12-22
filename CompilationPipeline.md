@@ -2074,12 +2074,107 @@ input lookup and read-only inputs. [Routing](LeanVHDL/CircuitIR/Netlist/Routing.
 assigns each net a slot and maps external inputs and constants to those
 slots. [`Program.eval`](LeanVHDL/CircuitIR/Netlist/Evaluate.lean) visits
 the gates in order, updating only each gate's target. It reads the final
-outputs in flattened port order. `Program.evalBits` checks the input string
-and converts between strings and port values.
+outputs in flattened port order. This total Boolean function assumes defined
+arithmetic. `Program.evalBits` checks the input string and uses partial bit
+values so that a dynamic zero divisor can propagate X to the affected outputs.
 
 A downstream model can use the same checked netlist and source metadata.
 The VHDL simulator handles waits, transaction delays and delta cycles
 directly from the elaborated design.
+
+## Inferring logic and storage
+
+[`generateMachine`](LeanVHDL/CircuitIR/Netlist/Generate.lean) is the common
+extractor. The single-vector API calls it through `generate`, which rejects
+any storage. This prevents a caller from accidentally supplying internal
+state as extra input bits.
+
+1. [Catalog](LeanVHDL/CircuitIR/Netlist/Catalog.lean) groups elaborated
+   scalar signal leaves by their port connections. Each group has one
+   source and can have several names. A clock port on a child therefore
+   resolves to the same net as its actual in the parent.
+2. [Expressions](LeanVHDL/CircuitIR/Netlist/Expressions.lean) uses the
+   enclosing instance and resolved declaration IDs. A vector is a list of
+   scalar equations in source order. The leftmost bit has the highest
+   numeric weight for both ascending and descending ranges. The
+   [arithmetic operations](LeanVHDL/CircuitIR/Netlist/Bits.lean) visit the
+   least significant bit first for carry propagation. Numeric operands
+   extend according to their resolved type. A three-bit unsigned value
+   is always less than the integer 8, even though 8 would wrap to zero
+   in three-bit arithmetic.
+3. [Assignments](LeanVHDL/CircuitIR/Netlist/Assignments.lean) starts a
+   fresh frame for each process activation. A variable assignment replaces
+   the local expression immediately. A signal assignment replaces a pending
+   write on each selected leaf. Reading that signal still refers to its
+   current net. Thus two consecutive assignments `q <= d;` and `r <= q;`
+   capture the old Q in R. A static [FOR loop](LeanVHDL/CircuitIR/Netlist/Unroll.lean)
+   passes the frame from one iteration to the next. Its parameter binding
+   is local to the loop body and keyed by declaration identity.
+4. Both arms of a branch start from the same incoming frame. A variable
+   remains available after the join only when both branches define it.
+   The join computes separate data and write-enable equations for every
+   target bit. A preceding default assignment supplies the missing branch.
+   With no default, a missing write or a direct self-assignment holds Q.
+   Case alternatives use the same join after semantic coverage checking.
+5. [Storage](LeanVHDL/CircuitIR/Netlist/Storage.lean) identifies clock edges
+   and asynchronous reset arms before lowering the body. Under an edge,
+   an incomplete write enables a flip-flop. Outside an edge it enables a
+   transparent latch. A complete level-sensitive write yields a gate.
+   The pass checks explicit sensitivity lists, clock identity, reset coverage
+   and reset constants. Multiple processes driving a single bit fail.
+6. Each storage output becomes a private Q input to the combinational
+   program. The input suffix follows cell order. Validation checks the
+   resulting gate schedule and connections. A second dependency walk
+   treats a flip-flop output as available but requires every latch's data
+   and enable to be available first. A path through transparent latches
+   cannot feed itself, even when a designer expects the enables to be
+   mutually exclusive.
+
+[`Machine.runBits`](LeanVHDL/CircuitIR/Netlist/Machine.lean) drives only
+the public prefix of the inputs. Each sample settles asynchronous resets
+and transparent latches before sampling all active edges together. It then
+settles again. The first sample establishes clock levels. The model assumes
+stable binary inputs and separated clock and data changes. The structural
+proofs on `Checked` apply to the combinational program. Storage inference,
+sampling and printing are tested separately.
+
+### Indexed memory and simultaneous reads
+
+The [address decoder](LeanVHDL/CircuitIR/Netlist/Expressions.lean) recognizes
+an unsigned vector converted to an integer. It checks that every possible
+code is an array index and that the index subtype permits both endpoints.
+For an array declared `3 downto 0`, address 1 selects ordinal 2. A read
+multiplexes the current scalar leaves of the selected word. A write joins
+the new pending data with each row's previous pending write under that
+row's decode signal. This preserves the order of multiple assignments
+without making a signal write visible prematurely.
+
+The [bank regression](LeanVHDLTest/CircuitIR/Synthesis.lean) writes a
+descending four-word array. On the active edge the registered output
+captures the old word. After the clocked update the continuous output
+shows the new word at the same address. This is a register bank with a
+read mux and per-row enables. Dedicated RAM inference and persistent
+process-variable memories need separate lowering.
+
+### Word operations and optimization
+
+[`WordSpec`](LeanVHDL/CircuitIR/Netlist/Word.lean) keeps operand widths
+and literals alongside ordered wire positions. Each result bit refers
+to the entire operation, so dependency checking sees both operands. The
+Verilog emitter extends both operands explicitly and shares one word
+wire per equivalent operation in a module. Signed REM follows Verilog's
+remainder rule. For MOD the emitter adds the divisor to a nonzero
+remainder when their signs differ.
+
+[`Formula.sample_simplify`](LeanVHDL/CircuitIR/Netlist/Optimize.lean)
+proves that constant folding preserves the sampled result on every pin
+assignment. It checks both possible positions of a literal and includes
+unknown inputs. A rewrite such as replacing a wire XOR itself by zero
+would fail for an unknown wire. The clock, reset and latch code takes an
+equation evaluator as an argument. [`Machine.runOptimized_eq`](LeanVHDL/CircuitIR/Netlist/Machine.lean)
+uses function extensionality to substitute the equal evaluator throughout
+the run. It covers every finite input sequence, including malformed inputs.
+It does not prove a correspondence between two arbitrary state encodings.
 
 ## Exporting the checked network
 
@@ -2090,13 +2185,27 @@ including branches with identical data and different delays. Otherwise a
 folded expression could hide a timing annotation. An undriven initial value
 can seed the evaluator but cannot supply a hardware driver.
 
+With hierarchy enabled, [the partitioner](LeanVHDL/CircuitIR/Netlist/Hierarchy.lean)
+assigns each equation to its nearest enclosing entity. A subtree imports
+the nets it reads but does not drive, including clocks, resets and enables.
+It exports the nets it drives that are read outside or observed at the top.
+The root drives constant seeds and preserves the public port list. Child
+interfaces use scalar net identities. Each instance has its own module,
+so different generic values and port aliases cannot accidentally reuse a
+different specialization. The partitioner checks the total numbers of
+assigned gates and storage cells before emitting any text.
+
 The exporter names wires by checked net identity. A child port and its actual
 share a wire even if their identifiers differ. Selecting names by spelling
 would also risk connecting unrelated objects in different instances.
 The [netlist tests](LeanVHDLTest/CircuitIR/Verilog.lean) exercise port order,
 flattened selections, primitive polarity and diagnostics. The evidence on
 `Netlist.Checked` covers the network before printing. Correctness of the
-emitted Verilog requires separate checks.
+emitted Verilog requires separate checks. The
+[synthesis comparison](LeanVHDLTest/Differential/Synthesis.lean) checks that
+the Lean and CLI entry points produce identical Verilog bytes. Verilator
+executes those bytes. The harness compares its settled outputs with GHDL,
+LeanVHDL simulation and the extracted machine on the same samples.
 
 ## What the checks establish
 

@@ -95,6 +95,7 @@ use `#synth_vhdl dut (output := "half_adder.v")`.
 - Build a [four-bit ALU](LeanVHDLTest/Examples/LeanFiles/Sequential/ALU/Bench.lean)
   with a VHDL package defined in [another Lean file](LeanVHDLTest/Examples/LeanFiles/Sequential/ALU/Operations.lean).
 - Watch two devices drive a [shared bus](LeanVHDLTest/Examples/LeanFiles/SharedBus/Export.lean).
+- Compare a [D latch](LeanVHDLTest/Examples/LeanFiles/Latch.lean) with its generated Verilog and waveform.
   Expand the bus at 15 ns to find the two bits they disagree on.
 
 You can find the rest of the [Lean examples](LeanVHDLTest/Examples/LeanFiles)

@@ -1,0 +1,158 @@
+/-
+Copyright (c) 2026 LeanVHDL Contributors.
+Authors: LeanVHDL Contributors
+SPDX-License-Identifier: GPL-3.0-only
+-/
+
+import LeanVHDL.CircuitIR.Netlist.Catalog
+
+/-!
+# Boolean equations for vector operations
+
+Vectors are lists of scalar equations in VHDL left-to-right order. Numeric
+operations treat the first element as the most significant bit. Only carry
+propagation visits the list in reverse. Each result bit can drive a gate,
+a register or a latch through the same expression interface.
+-/
+
+namespace LeanVHDL.CircuitIR.Netlist.Lowering
+
+open ResolvedCore
+
+/-- Scalarize a one-bit operand, rejecting accidental vector truncation. -/
+def single (bits : List (Formula n)) (origin : Origin) : Result (Formula n) :=
+  match bits with
+  | [bit] => pure bit
+  | _ => fail "expected one scalar bit" origin
+
+/-- Test vectors for exact equality. Different lengths cannot match. -/
+def equalBits (xs ys : List (Formula n)) : Formula n :=
+  if xs.length != ys.length then .constant false
+  else match xs.zipWith (Formula.binary .eq) ys with
+    | [] => .constant true
+    | a :: rest => rest.foldl (.binary .and · ·) a
+
+/-- Extend from the sign or with zero. Narrowing a signed RESIZE retains
+the original sign bit, unlike an arithmetic operation that wraps. -/
+def resizeBits (signed : Bool) (width : Nat) (xs : List (Formula n)) : List (Formula n) :=
+  let sign := if signed then xs.headD (.constant false) else .constant false
+  if width ≥ xs.length then List.replicate (width - xs.length) sign ++ xs
+  else if signed && width > 0 then sign :: xs.drop (xs.length - width + 1)
+  else xs.drop (xs.length - width)
+
+/-- Encode a static scalar operand using the other operand's width. -/
+def integerBits (value : Int) (width : Nat) : List (Formula n) :=
+  let raw := (value % (2 ^ width : Int)).toNat
+  (List.range width).reverse.map fun i => .constant (raw.testBit i)
+
+/-- Full adder with a carry mux. Complementing the second operand and
+supplying carry-in one gives subtraction modulo two to the result width. -/
+private def addBits (sub : Bool) (xs ys : List (Formula n)) : List (Formula n) := Id.run do
+  let mut carry := Formula.constant (n := n) sub
+  let mut result := []
+  for x in xs.reverse, y in ys.reverse do
+    let y := if sub then .not y else y
+    let p := Formula.binary .xor x y
+    result := .binary .xor p carry :: result
+    carry := .choose p carry x
+  return result
+
+/-- On a signed comparison, reversing the sign-bit ordering puts all
+negative values before the nonnegative values. -/
+private def lessBits (signed : Bool) (xs ys : List (Formula n)) : Formula n := Id.run do
+  let mut lt := Formula.constant (n := n) false
+  for (x,y) in (xs.zip ys).reverse, i in [:xs.length] do
+    let smaller := if signed && i + 1 == xs.length then x else .not x
+    lt := .choose (.binary .xor x y) smaller lt
+  return lt
+
+/-- Keep wide operations intact. A separate signal supplies any computed
+operand so the word can refer to checked net identities directly. -/
+private def wordBits (op : WordOp) (signed : Bool) (xs ys : List (Formula n))
+    (origin : Origin) : Result (List (Formula n)) := do
+  let mut pins := []
+  let mut layout := []
+  for bit in xs ++ ys do
+    match bit with
+    | .constant b => layout := some b :: layout
+    | .read pin info =>
+      pins := (pin, info) :: pins
+      layout := none :: layout
+    | _ => fail "assign computed word operands to an intermediate signal" origin
+  let spec : WordSpec := {
+    op, signed, left := layout.reverse.take xs.length, right := layout.reverse.drop xs.length }
+  if op != .product && spec.right.all (· == some false) then fail "division by zero" origin
+  let inputs := pins.reverse
+  return (List.range spec.width).reverse.map fun i => .word spec i inputs
+
+/-- Arithmetic, comparison and bitwise operands arrive in ordinal order.
+Use exact widths for logical operations and extend numeric operands only. -/
+def binaryBits (op : String) (numeric signed : Bool) (xs ys : List (Formula n))
+    (origin : Origin) : Result (List (Formula n)) := do
+  if op == "&" then return xs ++ ys
+  if let some gate := binary? op then
+    unless gate == .eq || gate == .ne do
+      if xs.length != ys.length then fail "bitwise operand length mismatch" origin
+      return xs.zipWith (Formula.binary gate) ys
+  if numeric && (xs.isEmpty || ys.isEmpty) then fail "null numeric operand" origin
+  if numeric then
+    match op with
+    | "*" => return ← wordBits .product signed xs ys origin
+    | "/" => return ← wordBits .quotient signed xs ys origin
+    | "rem" => return ← wordBits .remainder signed xs ys origin
+    | "mod" => return ← wordBits .modulus signed xs ys origin
+    | _ => pure ()
+  let width := max xs.length ys.length
+  let a := if numeric then resizeBits signed width xs else xs
+  let b := if numeric then resizeBits signed width ys else ys
+  match op with
+  | "=" => return [equalBits a b]
+  | "/=" =>
+    if let ([x], [y]) := (a, b) then return [.binary .ne x y]
+    return [.not (equalBits a b)]
+  | "+" | "-" =>
+    unless numeric do fail "arithmetic requires a numeric vector" origin
+    return addBits (op == "-") a b
+  | "<" | ">" | "<=" | ">=" =>
+    unless numeric do fail "ordering requires a numeric vector" origin
+    let lt := if op == ">" || op == "<=" then lessBits signed b a else lessBits signed a b
+    return [if op.endsWith "=" then .not lt else lt]
+  | _ => fail s!"unsupported binary operation '{op}'" origin
+
+/-- Reductions complement the final result once for NAND, NOR and XNOR. -/
+def unaryBits (op : String) (numeric : Bool) (xs : List (Formula n)) (origin : Origin) :
+    Result (List (Formula n)) := do
+  match op with
+  | "not" => return xs.map Formula.not
+  | "??" => return [← single xs origin]
+  | "-" =>
+    unless numeric do fail "negation requires a numeric vector" origin
+    return addBits true (List.replicate xs.length (.constant false)) xs
+  | "and" | "nand" | "or" | "nor" | "xor" | "xnor" =>
+    let gate := if op.endsWith "and" then Binary.and
+      else if op == "or" || op == "nor" then .or else .xor
+    let result := xs.foldl (Formula.binary gate) (.constant (gate == .and))
+    return [if ["nand", "nor", "xnor"].contains op then .not result else result]
+  | _ => fail s!"unsupported unary operation '{op}'" origin
+
+/-- Static shifts and rotates are just wiring. Numeric arithmetic right
+shifts extend the sign. Predefined array SLA and SRA repeat an endpoint. -/
+def shiftBits (op : String) (numeric signed : Bool) (xs : List (Formula n)) (count : Int)
+    (origin : Origin) : Result (List (Formula n)) := do
+  if count < 0 && (op.startsWith "shift_" || op.startsWith "rotate_") then
+    fail "shift count must be natural" origin
+  if xs.isEmpty then return []
+  let left := ["shift_left", "rotate_left", "sll", "sla", "rol"].contains op != (count < 0)
+  if ["rotate_left", "rotate_right", "rol", "ror"].contains op then
+    let k := count.natAbs % xs.length
+    let i := if left then k else xs.length - k
+    return xs.drop i ++ xs.take i
+  let k := min count.natAbs xs.length
+  let fill := if !numeric && ["sla", "sra"].contains op then
+      if left then xs.getLast! else xs.head!
+    else if signed && !left && !["sll","srl"].contains op then xs.head!
+    else .constant false
+  let pad := List.replicate k fill
+  return if left then xs.drop k ++ pad else pad ++ xs.take (xs.length - k)
+
+end LeanVHDL.CircuitIR.Netlist.Lowering

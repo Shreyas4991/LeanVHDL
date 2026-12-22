@@ -1,4 +1,5 @@
 import LeanVHDLTest.CircuitIR.Netlist
+import LeanVHDLTest.CircuitIR.Synthesis
 import LeanVHDLTest.CircuitIR.Verilog
 import LeanVHDLTest.Differential.All
 import LeanVHDLTest.Differential.Audit
@@ -16,6 +17,7 @@ import LeanVHDLTest.Differential.Netlist
 import LeanVHDLTest.Differential.Numeric
 import LeanVHDLTest.Differential.NumericMessages
 import LeanVHDLTest.Differential.Scalar
+import LeanVHDLTest.Differential.Synthesis
 import LeanVHDLTest.Differential.Timed
 import LeanVHDLTest.Differential.Upstream.Execution
 import LeanVHDLTest.Differential.Upstream.IEEE
@@ -44,6 +46,7 @@ import LeanVHDLTest.Examples.LeanFiles.Handoff
 import LeanVHDLTest.Examples.LeanFiles.Hierarchy
 import LeanVHDLTest.Examples.LeanFiles.LaneSelector.Bench
 import LeanVHDLTest.Examples.LeanFiles.LaneSelector.Selector
+import LeanVHDLTest.Examples.LeanFiles.Latch
 import LeanVHDLTest.Examples.LeanFiles.Records.PacketBuffer
 import LeanVHDLTest.Examples.LeanFiles.Register
 import LeanVHDLTest.Examples.LeanFiles.Scheduling.Attributes

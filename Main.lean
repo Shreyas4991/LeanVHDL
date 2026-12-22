@@ -24,10 +24,12 @@ open LeanVHDL LeanVHDL.ResolvedCore
 /-- Command syntax and supported output destinations. -/
 private def usage : String := "usage:
   leanvhdl eval TOP BITS FILE [FILE ...]
-  leanvhdl synth TOP [--generic-map LIST] [-o PATH] FILE [FILE ...]
+  leanvhdl synth TOP [--hierarchical] [--optimize] [--generic-map LIST] [-o PATH] FILE [FILE ...]
   leanvhdl simulate TOP [OPTIONS] FILE [FILE ...]
 
 Synthesis options:
+  --hierarchical         Keep a separate module for each elaborated entity
+  --optimize             Fold constants, muxes and double inversions
   -o, --output PATH      Create a new Verilog file (default - for standard output)
   --generic-map LIST     VHDL associations for the top entity
   --                     Treat all remaining arguments as filenames
@@ -177,8 +179,12 @@ private def writeOutput (path text : String) : IO Unit := do
       handle.putStr text
       handle.flush
 
-/-- The synthesis command writes one module after validating the whole design. -/
+/-- The synthesis command writes one Verilog file after validating the whole design. -/
 private structure SynthOptions where
+  /-- Emit a specialized module for each elaborated entity. -/
+  hierarchical : Bool := false
+  /-- Apply constant folding to each emitted equation. -/
+  optimize : Bool := false
   /-- Input units in VHDL analysis order. -/
   inputs : Array System.FilePath := #[]
   /-- Optional top-level VHDL generic associations. -/
@@ -201,6 +207,12 @@ private def parseSynth (args : List String) : Except String SynthOptions := do
     else if positional || !arg.startsWith "-" then
       options := {options with inputs := options.inputs.push arg}
     else if arg == "--" then positional := true
+    else if arg == "--hierarchical" then
+      if options.hierarchical then throw "duplicate hierarchy option"
+      options := {options with hierarchical := true}
+    else if arg == "--optimize" then
+      if options.optimize then throw "duplicate optimization option"
+      options := {options with optimize := true}
     else if arg == "-o" || arg == "--output" then
       if options.output.isSome then throw "duplicate output option"
       pending := some arg
@@ -216,7 +228,8 @@ private def parseSynth (args : List String) : Except String SynthOptions := do
 private def runSynth (top : String) (options : SynthOptions) : IO UInt32 := do
   let text ← try
     let files ← options.inputs.toList.mapM fun path => SourceFile.read path
-    IO.ofExcept (CircuitIR.Netlist.synthesizeFiles files {entity := top} options.genericMap)
+    IO.ofExcept (CircuitIR.Netlist.synthesizeFiles files {entity := top} options.genericMap
+      options.hierarchical options.optimize)
   catch e =>
     IO.eprintln s!"synthesis: {e}"
     return 3

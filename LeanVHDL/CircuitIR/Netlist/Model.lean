@@ -4,7 +4,7 @@ SPDX-License-Identifier: GPL-3.0-only
 Authors: LeanVHDL Contributors
 -/
 
-import LeanVHDL.CircuitIR.Source
+import LeanVHDL.CircuitIR.Netlist.Word
 
 /-!
 # Nets, gates and evaluation order
@@ -46,17 +46,21 @@ def Binary.apply : Binary → Bool → Bool → Bool
   | .eq => (· == ·)
   | .ne => (· != ·)
 
+/-- A Boolean equation with net identity and source metadata on each input. -/
 inductive Formula (n : Nat) where
   | constant (value : Bool)
   | read (net : Fin n) (info : PortInfo)
   | not (value : Formula n)
   | binary (operator : Binary) (left right : Formula n)
   | choose (condition yes no : Formula n)
+  /-- One result bit, numbered from the least significant end. -/
+  | word (spec : WordSpec) (index : Nat) (pins : List (Fin n × PortInfo))
   deriving Repr, BEq, Inhabited
 
 def Formula.Pin : Formula n → Type
   | .constant _ => Empty
   | .read .. => Unit
+  | .word _ _ pins => Fin pins.length
   | .not value => value.Pin
   | .binary _ a b => a.Pin ⊕ b.Pin
   | .choose c a b => c.Pin ⊕ (a.Pin ⊕ b.Pin)
@@ -64,6 +68,7 @@ def Formula.Pin : Formula n → Type
 def Formula.net : (expression : Formula n) → expression.Pin → Fin n
   | .constant _, p => nomatch p
   | .read net _, _ => net
+  | .word _ _ pins, i => (pins.get i).1
   | .not value, p => value.net p
   | .binary _ a _, .inl p => a.net p
   | .binary _ _ b, .inr p => b.net p
@@ -74,6 +79,7 @@ def Formula.net : (expression : Formula n) → expression.Pin → Fin n
 def Formula.info : (expression : Formula n) → expression.Pin → PortInfo
   | .constant _, p => nomatch p
   | .read _ info, _ => info
+  | .word _ _ pins, i => (pins.get i).2
   | .not value, p => value.info p
   | .binary _ a _, .inl p => a.info p
   | .binary _ _ b, .inr p => b.info p
@@ -87,6 +93,7 @@ abbrev Formula.signature (expression : Formula n) : Interface := {
 def Formula.eval : (expression : Formula n) → expression.signature.Bundle → Bool
   | .constant value, _ => value
   | .read .., values => values ()
+  | .word spec i pins, values => (spec.bit i ((List.finRange pins.length).map values)).getD false
   | .not a, values => !(a.eval values)
   | .binary op a b, values => op.apply (a.eval (fun p => values (.inl p)))
       (b.eval (fun p => values (.inr p)))
@@ -96,6 +103,7 @@ def Formula.eval : (expression : Formula n) → expression.signature.Bundle → 
 def Formula.dependencies : Formula n → List (Fin n)
   | .constant _ => []
   | .read net _ => [net]
+  | .word _ _ pins => pins.map Prod.fst
   | .not a => a.dependencies
   | .binary _ a b => a.dependencies ++ b.dependencies
   | .choose c a b => c.dependencies ++ a.dependencies ++ b.dependencies
@@ -105,6 +113,7 @@ theorem Formula.net_mem (expression : Formula n) (pin : expression.Pin) :
   induction expression with
   | constant => exact Empty.elim pin
   | read => exact List.mem_cons_self
+  | word _ _ pins => exact List.mem_map_of_mem (List.get_mem pins pin)
   | not a ih => exact ih pin
   | binary op a b ha hb =>
     cases pin with

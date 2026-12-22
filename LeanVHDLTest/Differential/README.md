@@ -31,6 +31,25 @@ The netlist suite checks all 38 binary input cases across 15 designs. A VHDL
 testbench samples each output ten nanoseconds after applying a vector.
 The test compares settled values only.
 
+Run [`lake exe ghdl_tests synthesis`](Synthesis.lean) separately with GHDL,
+Verilator and a C++ compiler. It verifies byte-identical CLI and Lean exports
+for flat and optimized hierarchical Verilog, then executes each version in
+a fresh directory with two build jobs. It
+compares every output bit and sample count against CircuitIR and VHDL
+simulation in Lean and GHDL. The [fixtures](../CircuitIR/Synthesis.lean)
+exhaust the six input bits of the arithmetic circuit and the four input bits
+of the decoder. Latches, the pipeline and the counter use ordered stimuli
+covering transparency, hold, edge polarity, reset, feedback and wraparound.
+The bank checks an asynchronous read against a registered read on a write
+edge. The nested circuit has two distinct generic specializations. The word
+test covers all 56 pairs of three-bit operands with a nonzero divisor.
+Zero is excluded from that sweep because the IEEE package raises an
+assertion. The native test checks the unknown result separately.
+Each sample follows one nanosecond of settling time. The runner allows 120
+seconds per Verilator invocation and suppresses its intentional latch warning
+only on the latch fixture. This additional suite stays outside the default
+GHDL command and its published totals.
+
 ## Composite and subprogram comparison rules
 
 `lake exe ghdl_tests audit` also checks [arrays](../Simulation/Arrays.lean),

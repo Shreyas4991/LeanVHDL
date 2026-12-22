@@ -12,7 +12,7 @@ import LeanVHDL.CircuitIR.Netlist.Verilog
 # Evaluating, synthesizing and tracing embedded VHDL designs
 
 `evaluate` applies a binary input vector to a combinational design. `synthesize`
-exports a combinational design as structural Verilog. `trace` runs a testbench
+exports binary logic, latches and registers as Verilog. `trace` runs a testbench
 and records physical times and delta cycles. All accept quoted or included VHDL.
 
 Use `#eval_vhdl dut "11"` to print the settled output vector of a quoted or
@@ -42,14 +42,15 @@ private def sourceFiles (entity : String) (source : CST.Tree) (imports : List CS
     {name := s!"import {i + 1}", tree}
   dependencies ++ [{name := entity, tree := source}]
 
-/-- Produce a flat, two-state combinational Verilog module. Infer the top
+/-- Produce Verilog for binary RTL. Infer the top
 from the final source or specify it explicitly. Supply dependencies in analysis
 order and optional top-level generic associations in VHDL syntax. -/
 def synthesize (source : CST.Tree) (top : Option String := none)
-    (imports : List CST.Tree := []) (genericMap : Option String := none) :
-    Except String String := do
+    (imports : List CST.Tree := []) (genericMap : Option String := none)
+    (hierarchical := false) (optimize := false) : Except String String := do
   let entity ← resolveTop source top
   CircuitIR.Netlist.synthesizeFiles (sourceFiles entity source imports) {entity} genericMap
+    hierarchical optimize
 
 /-- Evaluate a binary input vector in flattened port order. An omitted top selects
 the only declared entity. For many vectors, reuse a compiled `Netlist.Program`. -/
@@ -119,14 +120,17 @@ syntax "(" &"top" " := " str ")" : vhdlSynthOption
 syntax "(" &"imports" " := " term ")" : vhdlSynthOption
 syntax "(" &"genericMap" " := " str ")" : vhdlSynthOption
 syntax "(" &"output" " := " str ")" : vhdlSynthOption
+syntax "(" &"hierarchical" " := " term ")" : vhdlSynthOption
+syntax "(" &"optimize" " := " term ")" : vhdlSynthOption
 
-/-- `#synth_vhdl dut` shows structural Verilog for a combinational design in
+/-- `#synth_vhdl dut` shows Verilog for binary logic, latches and registers in
 Infoview. Use `(output := "dut.v")` to create a file instead. Existing files
 with different contents are preserved.
 
 Select an entity with `(top := "adder")`, supply earlier designs with
 `(imports := [cells])`, and set top generics with `(genericMap := "n => 4")`.
-Use `LeanVHDL.synthesize` for direct access to the result in Lean. -/
+Use `(hierarchical := true)` to retain child modules and `(optimize := true)`
+to fold constants. `LeanVHDL.synthesize` returns the text directly. -/
 syntax (name := synthVhdl) "#synth_vhdl " term:max (ppSpace vhdlSynthOption)* : command
 
 macro_rules
@@ -135,6 +139,8 @@ macro_rules
     let mut imports ← `([])
     let mut genericMap ← `(none)
     let mut output ← `(none)
+    let mut hierarchical ← `(false)
+    let mut optimize ← `(false)
     let mut seen := []
     for arg in args do
       let key := arg.raw[1].getAtomVal
@@ -145,7 +151,10 @@ macro_rules
       | `(vhdlSynthOption| (imports := $trees:term)) => imports := trees
       | `(vhdlSynthOption| (genericMap := $map:str)) => genericMap ← `(some $map)
       | `(vhdlSynthOption| (output := $path:str)) => output ← `(some $path)
+      | `(vhdlSynthOption| (hierarchical := $flag:term)) => hierarchical := flag
+      | `(vhdlSynthOption| (optimize := $flag:term)) => optimize := flag
       | _ => Lean.Macro.throwUnsupported
-    `(#eval LeanVHDL.showVerilog (LeanVHDL.synthesize $source $top $imports $genericMap) $output)
+    `(#eval LeanVHDL.showVerilog
+      (LeanVHDL.synthesize $source $top $imports $genericMap $hierarchical $optimize) $output)
 
 end LeanVHDL

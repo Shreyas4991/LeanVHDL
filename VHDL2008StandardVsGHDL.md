@@ -18,6 +18,35 @@ The [test index](tests/README.md) lists both tools’ observations and
 links to the [reproduction commands](ImplementationNotes.md#test-reports).
 The tables below explain the language rules behind those results.
 
+## Uninitialized storage in synthesis comparisons
+
+The [synthesis comparisons](LeanVHDLTest/Differential/Synthesis.lean)
+use initialized storage and require exact output vectors. In a separate
+power-up check, two cascaded transparent latches and two flip-flops had
+uninitialized `std_logic` outputs. The enable, clock and reset all started
+low. Both VHDL simulators reported `UUUU`. CircuitIR reported `XXXX` because
+its binary state model has one unknown value. The generated Verilog left
+those registers uninitialized. Verilator 5.052 in its default two-state
+run reported `0000`. All 49 defined output bits across 15 samples matched.
+
+This difference comes from the state encodings. GHDL and LeanVHDL agree
+on the VHDL result. A zero in this Verilator run gives no guarantee about
+power-up state in hardware. Use reset or load the cells before comparing
+binary outputs when a design depends on an initial state.
+
+## Zero divisors in synthesis comparisons
+
+The [wide arithmetic fixture](LeanVHDLTest/CircuitIR/Synthesis.lean)
+exhausts the 56 pairs of three-bit words with a nonzero divisor. For
+input `111000`, both LeanVHDL simulation and GHDL with
+`--assert-level=error` reported the NUMERIC_STD division-by-zero
+assertion and exited with status 1. CircuitIR's sampled evaluation
+returned `000000000000XXXXXXXXXXXXXXX`. The two six-bit products remain
+defined. The quotient, remainder and modulus results are unknown.
+This input tests the error path separately from the binary comparisons.
+The [word operation contract](LeanVHDL/CircuitIR/Netlist/README.md#word-operations)
+requires defined divisors for hardware comparisons.
+
 ## Timed simulation
 
 | Case | VHDL-2008 | GHDL 6.0.0 | LeanVHDL decision |
