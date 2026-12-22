@@ -2,6 +2,7 @@ import LeanVHDLTest.CircuitIR.Netlist
 import LeanVHDLTest.Differential.All
 import LeanVHDLTest.Differential.Audit
 import LeanVHDLTest.Differential.Behavior
+import LeanVHDLTest.Differential.Composite
 import LeanVHDLTest.Differential.Declarations
 import LeanVHDLTest.Differential.Fixed
 import LeanVHDLTest.Differential.Floating
@@ -46,6 +47,7 @@ import LeanVHDLTest.Examples.LeanFiles.Records.PacketBuffer
 import LeanVHDLTest.Examples.LeanFiles.Register
 import LeanVHDLTest.Examples.LeanFiles.Scheduling.Attributes
 import LeanVHDLTest.Examples.LeanFiles.Scheduling.Glitch
+import LeanVHDLTest.Examples.LeanFiles.Scheduling.GuardedBus
 import LeanVHDLTest.Examples.LeanFiles.Scheduling.Postponed
 import LeanVHDLTest.Examples.LeanFiles.Sequential.ALU.Bench
 import LeanVHDLTest.Examples.LeanFiles.Sequential.ALU.Operations
@@ -78,6 +80,7 @@ import LeanVHDLTest.Simulation.Composite
 import LeanVHDLTest.Simulation.Delay
 import LeanVHDLTest.Simulation.Export
 import LeanVHDLTest.Simulation.Generics
+import LeanVHDLTest.Simulation.Guards
 import LeanVHDLTest.Simulation.Messages
 import LeanVHDLTest.Simulation.Records
 import LeanVHDLTest.Simulation.Scalar

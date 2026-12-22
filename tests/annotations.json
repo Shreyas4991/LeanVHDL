@@ -12,6 +12,14 @@
     "Aggregates/slice-target": "LLVM translation of the slice target fails at trans-chap3.adb:1191.",
     "Aggregates/alias-overlap": "Both indexed names select the same variable through different index ranges. GHDL accepts the duplicate target.",
     "Aggregates/overlap": "GHDL misses overlapping targets and crashes during LLVM translation.",
+    "Guards/guard-null-slice": "Like an indexed name, a slice has no Named_Entity field. GHDL raises an assertion in the disconnection analyzer.",
+    "Guards/guard-scope": "The disconnection names a signal declared in the enclosing architecture. GHDL omits the same-part check in §7.4.",
+    "Guards/guard-late": "GHDL omits the wildcard ordering check in §7.4. The generated executable aborts with signal 6.",
+    "Guards/guard-header": "The condition refers to a later port declaration. GHDL accepts the forward reference and its generated executable aborts with signal 6.",
+    "Guards/guard-output": "GHDL accepts a child output driving the implicit GUARD, then reports a null access during elaboration.",
+    "Guards/guard-elements": "GHDL queries Named_Entity on an indexed disconnection name. Both analysis commands raise ADA.ASSERTIONS.ASSERTION_ERROR.",
+    "Guards/guard-null": "The LLVM backend emits __ghdl_signal_next_assign_null for a later null element. The runtime lacks that symbol. A first-element null runs in guard-driving.",
+    "Guards/guard-mark": "GHDL accepts the parent subtype mark in place of the declared mark level. LeanVHDL checks the declared mark under §7.4.",
     "Signals/parts-port": "The parser rejects explicit inertial on a legal input association.",
     "Generics/constrained": "Checking an explicit interface package map fails at vhdl-sem_assocs.adb:1651.",
     "Generics/defaultmap": "The parser treats default as an expression in an interface package map.",
@@ -64,6 +72,7 @@
     "Conformance/bitRead": "The vector reader rejects a legal underscore separator."
   },
   "notes": {
+    "Guards/guard-negative": "(LeanVHDL rejects it during analysis and GHDL during elaboration.)",
     "Timed/attributes": "The initial TRANSACTION bit is unspecified. All toggle times agree.",
     "Conformance/integerRead 9": "Whitespace-only recovery differs. LeanVHDL preserves the input and GHDL clears it.",
     "math/exp-overflow": "LeanVHDL follows the domain error rule in §16.6(f). GHDL follows the guideline body.",

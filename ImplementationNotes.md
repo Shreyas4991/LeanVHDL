@@ -310,10 +310,24 @@ may never suspend. Signal parameters require static names.
 The quoted catalog still retains unbound templates for inspection.
 Port conversions cover whole-object port connections with pure functions
 or type marks. A separate configuration that changes the entity of a
-specialized generic component is unsupported. Guarded disconnections
-remain open. The
+specialized generic component is unsupported. The
 [standards ledger](VHDL2008StandardVsGHDL.md) records the cases in which
 the reference compiler could not produce a result.
+
+### Guarded signals in simulation
+
+Open [GuardedBus.lean](LeanVHDLTest/Examples/LeanFiles/Scheduling/GuardedBus.lean)
+and select `#trace_vhdl source`. When `enable` falls at 1 ns the block's
+`GUARD` changes in that cycle. The register driver disconnects at 2 ns
+without changing the stored value. The bus driver disconnects at 3 ns
+and the IEEE resolver returns `'Z'`. At 5 ns both drivers reconnect on
+the following delta. These rules apply to the simulator. The executable
+netlist does not implement timed disconnection.
+
+The [pipeline](CompilationPipeline.md#guarded-signals) describes the scope
+rules and execution order. Lean clients inspecting transactions or the
+driver arrays in `State` and `Snapshot` now receive `Option Value`.
+`none` means disconnected. `some value` includes driven high impedance.
 
 ### IEEE logic and custom resolution
 
@@ -1040,8 +1054,11 @@ file stem. A filtered run prints its result and leaves the full JSON
 snapshot unchanged.
 
 The [GHDL crash report](tests/GHDL/Crashes.md) collects rows marked
-`crash` in upstream inventories and `Compiler crash` in the local driver.
-It counts observations, so several inputs can point to the same defect.
+`crash` in upstream inventories. Local comparisons distinguish a
+`Compiler crash`, an `Executable abort` and a reported internal
+`Null access` during elaboration. The report counts observations, so
+several inputs can point to the same defect. Link failures have their
+own result in the suite table.
 The generator uses the recorded result for the current run. An annotation
 alone cannot add a row. A repaired compiler removes the row on the next
 successful refresh. Earlier reports remain in Git.

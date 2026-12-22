@@ -122,6 +122,9 @@ inductive Constraint where
 
 structure Subtype where
   base : TypeId
+  /-- Subtype denoted by the type mark before an anonymous constraint or
+  resolution indication. Section 7.4 compares these marks for disconnection. -/
+  mark : Option SubtypeId := none
   constraint : Constraint := .none
   resolution : Option Resolution := none
   declaration : Option DeclId := none
@@ -157,12 +160,31 @@ inductive ObjectClass where
   | constant | variable | signal | file | generic_ | parameter | field | loopParameter
   deriving Repr, BEq, Inhabited
 
+/-- The declaration determines how a signal may be driven and what happens
+when every source disconnects. Resolution alone does not make a signal guarded. -/
+inductive SignalKind where
+  /-- A signal declared without a kind. -/
+  | ordinary
+  /-- The block condition supplies its value directly, without a driver. -/
+  | implicitGuard
+  /-- Resolve the empty source vector after the final disconnection. -/
+  | bus
+  /-- Keep the last driving value after the final disconnection. -/
+  | register
+  deriving Repr, BEq, Inhabited
+
+/-- Only BUS and REGISTER signals permit null transactions. -/
+def SignalKind.guarded (kind : SignalKind) : Bool :=
+  kind == .bus || kind == .register
+
 structure Object where
   subtype : SubtypeId
   class_ : ObjectClass
   mode : PortMode := .in_
   initial : Option Expr := none
   parameterClass : Option ObjectClass := none
+  /-- Driving rules for signals, including interface signals and block guards. -/
+  signalKind : SignalKind := .ordinary
   deriving Repr, BEq, Inhabited
 
 structure Formal where
@@ -222,5 +244,11 @@ structure Library where
   /-- Subprograms whose bodies are supplied by a FOREIGN attribute. -/
   foreignBodies : List DeclId := []
   deriving Repr, Inhabited
+
+/-- Read the analyzed signal kind without searching the source declaration list. -/
+def Library.signalKind (library : Library) (id : DeclId) : SignalKind :=
+  match library.bindings[id.index]?.join with
+  | some (.object obj) => obj.signalKind
+  | _ => .ordinary
 
 end LeanVHDL.ResolvedCore.Semantic

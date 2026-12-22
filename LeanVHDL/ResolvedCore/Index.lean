@@ -753,18 +753,10 @@ private partial def indexRegion (scope : ScopeId) (library : DeclId) (source : N
   modify fun state => {state with index := {state.index with regions := state.index.regions.push {scope, tree, statementsAt}}}
   return dependencies
 
-private partial def indexDeclaration (scope : ScopeId) (library : DeclId) (source : Nat)
+/-- Open a nested package or attach its body to the existing member scope. -/
+private partial def indexLocalPackage (scope : ScopeId) (library : DeclId) (source : Nat)
     (tree : CST.Tree) (stack : List DeclId) : Build (List DeclId) := do
   let origin := View.origin source tree
-  if tree.kind? == some .configurationSpec then
-    modify fun state => {state with index := {state.index with configurationSites := state.index.configurationSites.push {scope,tree,visibleAt := (state.index.names.point scope),source}}}
-    return []
-  if tree.kind? == some .packageInstantiation && (← get).specialize then
-    let point := (← names).point scope
-    let id ← declare scope (← declaredName source tree) .package_ origin (some tree)
-    let deps ← linkPackage point source id tree stack
-    let (_, imports) ← instantiatePackage id point source tree stack
-    return deps ++ imports
   if tree.kind? == some .packageDecl then
     let id ← declare scope (← declaredName source tree) .package_ origin (some tree)
     if Generics.uninstantiated tree then
@@ -774,84 +766,118 @@ private partial def indexDeclaration (scope : ScopeId) (library : DeclId) (sourc
     let members ← openRegion .package_ scope
     setMembers id members
     return ← indexRegion members library source tree stack
-  if tree.kind? == some .packageBody then
-    let [id] ← (← names).lookup ((← names).point scope) (← declaredName source tree)
-      | raise origin .unresolvedName "missing nested package declaration"
-    let pkg ← (← names).getDeclaration id
-    unless pkg.kind == .package_ && pkg.scope == scope do
-      raise origin .invalidBinding "expected a local package declaration"
-    if (← get).localPackages.any (·.1.declaration == id) then
-      if (← get).localPackages.any (·.1.primary == some id) then
-        raise origin .duplicate "duplicate nested generic package body"
-      let header : Header := {
-        kind := .packageBody, declaration := id, primary := some id, library, tree, origin,
-        context := .node .contextClause []}
-      modify fun s => {s with localPackages := s.localPackages ++ [(header, scope)]}
-    let some parent := pkg.memberScope | raise origin .invalidBinding "missing package scope"
-    return ← indexRegion (← openRegion .packageBody parent) library source tree stack
-  if [some .subprogramDecl, some .subprogramBody].contains tree.kind? then
-    if Generics.uninstantiated tree then
-      let name ← declaredName source tree
-      let env ← names
-      let mut completion := none
-      if tree.kind? == some .subprogramBody then
-        for id in ← env.lookup (env.point scope) name do
-          let previous ← env.getDeclaration id
-          if previous.kind != .subprogramTemplate then continue
-          if previous.scope != scope && env.scopes[scope.index]!.kind != .packageBody then continue
-          let state ← get
-          let some spec := state.index.declarations.find? (·.declaration == id)
-            | raise origin .invalidCore "missing generic subprogram specification"
-          if spec.tree.kind? != some .subprogramDecl then continue
-          let header := spec.tree.tokens.dropLast.map (·.canonical)
-          if (tree.tokens.take header.length).map (·.canonical) != header then continue
-          if state.completions.any (·.1 == id) then
-            raise origin .duplicate "duplicate generic subprogram body"
-          modify fun s => {s with
-            completions := (id, scope, source, tree) :: s.completions
-            index := {s.index with completedTemplates := id :: s.index.completedTemplates}}
-          completion := some id
-          break
-      -- A completion has a private parameter region. Keep only the public
-      -- specification visible to instantiation at the original call sites.
-      let registry ← if completion.isSome then openRegion .secondaryUnits scope else pure scope
-      let id ← declare registry name .subprogramTemplate origin (some tree)
-      let members ← openRegion .subprogram registry
-      setMembers id members
-      return ← indexRegion members library source tree stack
-    if View.hasToken "new" tree then
-      let caller := (← names).point scope
-      let label ← View.required source .name tree
-      let (candidates, deps) ← resolveParts caller (← selectedParts source label) stack origin
-      let index := (← get).index
-      let options := candidates.filter fun id =>
-        index.names.declarations[id.index]!.kind == .subprogramTemplate &&
-        (View.child? .signature tree).all (Generics.matchesSignature index id caller)
-      let [target] := options
-        | if options.isEmpty then raise origin .typeMismatch "no generic subprogram matches the signature"
-          else raise origin .ambiguous "generic subprogram name is not unique"
-      let d ← (← names).getDeclaration target
+  let [id] ← (← names).lookup ((← names).point scope) (← declaredName source tree)
+    | raise origin .unresolvedName "missing nested package declaration"
+  let pkg ← (← names).getDeclaration id
+  unless pkg.kind == .package_ && pkg.scope == scope do
+    raise origin .invalidBinding "expected a local package declaration"
+  if (← get).localPackages.any (·.1.declaration == id) then
+    if (← get).localPackages.any (·.1.primary == some id) then
+      raise origin .duplicate "duplicate nested generic package body"
+    let header : Header := {
+      kind := .packageBody, declaration := id, primary := some id, library, tree, origin,
+      context := .node .contextClause []}
+    modify fun s => {s with localPackages := s.localPackages ++ [(header, scope)]}
+  let some parent := pkg.memberScope | raise origin .invalidBinding "missing package scope"
+  return ← indexRegion (← openRegion .packageBody parent) library source tree stack
+
+/-- Register a generic subprogram and keep completion parameters private. -/
+private partial def indexSubprogramTemplate (scope : ScopeId) (library : DeclId) (source : Nat)
+    (tree : CST.Tree) (stack : List DeclId) : Build (List DeclId) := do
+  let origin := View.origin source tree
+  let name ← declaredName source tree
+  let env ← names
+  let mut completion := none
+  if tree.kind? == some .subprogramBody then
+    for id in ← env.lookup (env.point scope) name do
+      let previous ← env.getDeclaration id
+      if previous.kind != .subprogramTemplate then continue
+      if previous.scope != scope && env.scopes[scope.index]!.kind != .packageBody then continue
       let state ← get
-      let some template := state.index.declarations.find? (·.declaration == target)
-        | raise origin .invalidBinding "missing generic subprogram"
-      let (_, parent, file, definition) := (state.completions.find? (·.1 == target)).getD
-        (target, d.scope, d.origin.source, template.tree)
-      unless d.kind == .subprogramTemplate && definition.kind? == some .subprogramBody &&
-          View.hasToken "function" tree == View.hasToken "function" definition do
-        raise origin .invalidBinding "expected a matching generic subprogram body"
-      if state.expanding.contains target then
-        raise origin .cyclicDependency "recursive subprogram instantiation"
-      modify fun s => {s with expanding := target :: state.expanding}
-      let kind := if View.hasToken "function" tree then DeclKind.function_ else .procedure
-      let body := Generics.contents definition
-      let id ← declare scope (← declaredName source tree) kind (View.origin file body) (some body)
-      let members ← openRegion .subprogram parent
-      setMembers id members
-      setNames (← (← names).bindDirect members d.name id)
-      let bindings ← bindGenerics members file definition caller source tree stack
-      let imports ← indexRegion members library file body stack
-      modify fun s => {s with expanding := state.expanding}
-      return deps ++ bindings ++ imports
+      let some spec := state.index.declarations.find? (·.declaration == id)
+        | raise origin .invalidCore "missing generic subprogram specification"
+      if spec.tree.kind? != some .subprogramDecl then continue
+      let header := spec.tree.tokens.dropLast.map (·.canonical)
+      if (tree.tokens.take header.length).map (·.canonical) != header then continue
+      if state.completions.any (·.1 == id) then
+        raise origin .duplicate "duplicate generic subprogram body"
+      modify fun s => {s with
+        completions := (id, scope, source, tree) :: s.completions
+        index := {s.index with completedTemplates := id :: s.index.completedTemplates}}
+      completion := some id
+      break
+  -- A completion has a private parameter region. Keep only the public
+  -- specification visible to instantiation at the original call sites.
+  let registry ← if completion.isSome then openRegion .secondaryUnits scope else pure scope
+  let id ← declare registry name .subprogramTemplate origin (some tree)
+  let members ← openRegion .subprogram registry
+  setMembers id members
+  return ← indexRegion members library source tree stack
+
+/-- Bind generic actuals in the caller and index the body in its defining region. -/
+private partial def instantiateSubprogram (scope : ScopeId) (library : DeclId) (source : Nat)
+    (tree : CST.Tree) (stack : List DeclId) : Build (List DeclId) := do
+  let origin := View.origin source tree
+  let caller := (← names).point scope
+  let label ← View.required source .name tree
+  let (candidates, deps) ← resolveParts caller (← selectedParts source label) stack origin
+  let index := (← get).index
+  let options := candidates.filter fun id =>
+    index.names.declarations[id.index]!.kind == .subprogramTemplate &&
+    (View.child? .signature tree).all (Generics.matchesSignature index id caller)
+  let [target] := options
+    | if options.isEmpty then raise origin .typeMismatch "no generic subprogram matches the signature"
+      else raise origin .ambiguous "generic subprogram name is not unique"
+  let d ← (← names).getDeclaration target
+  let state ← get
+  let some template := state.index.declarations.find? (·.declaration == target)
+    | raise origin .invalidBinding "missing generic subprogram"
+  let (_, parent, file, definition) := (state.completions.find? (·.1 == target)).getD
+    (target, d.scope, d.origin.source, template.tree)
+  unless d.kind == .subprogramTemplate && definition.kind? == some .subprogramBody &&
+      View.hasToken "function" tree == View.hasToken "function" definition do
+    raise origin .invalidBinding "expected a matching generic subprogram body"
+  if state.expanding.contains target then
+    raise origin .cyclicDependency "recursive subprogram instantiation"
+  modify fun s => {s with expanding := target :: state.expanding}
+  let kind := if View.hasToken "function" tree then DeclKind.function_ else .procedure
+  let body := Generics.contents definition
+  let id ← declare scope (← declaredName source tree) kind (View.origin file body) (some body)
+  let members ← openRegion .subprogram parent
+  setMembers id members
+  setNames (← (← names).bindDirect members d.name id)
+  let bindings ← bindGenerics members file definition caller source tree stack
+  let imports ← indexRegion members library file body stack
+  modify fun s => {s with expanding := state.expanding}
+  return deps ++ bindings ++ imports
+
+/-- Enter implicit operations, literals, record fields and physical units in their owning scopes. -/
+private partial def indexTypeMembers (scope : ScopeId) (source : Nat) (tree : CST.Tree)
+    (declared : List DeclId) : Build Unit := do
+  for owner in declared do addImplicitOperators scope owner tree
+  if let some enumeration := View.child? .enumerationType tree then
+    for token in View.directTokens enumeration do
+      if token.kind == .identifier || token.kind == .extendedIdentifier || token.kind == .character then
+        let _ ← declare scope (Designator.ofToken token) .enumerationLiteral (View.origin source (.token token)) (some tree)
+        pure ()
+  if let some record := View.child? .recordType tree then
+    let fields ← openRegion .record_ scope
+    for id in declared do setMembers id fields
+    for names in View.children .identifierList record do
+      for token in names.tokens.filter (fun token => token.kind == .identifier || token.kind == .extendedIdentifier) do
+        let _ ← declare fields (Designator.ofToken token) .field (View.origin source names) (some record)
+        pure ()
+  for physical in tree.find .physicalType do
+    -- Unit names occur immediately in this node; expressions contain referenced units.
+    for token in (View.directTokens physical).takeWhile (·.canonical != "end") do
+      if token.kind == .identifier || token.kind == .extendedIdentifier then
+        let _ ← declare scope (Designator.ofToken token) .physicalUnit (View.origin source (.token token)) (some physical)
+        pure ()
+
+/-- Index ordinary named declarations at a shared visibility point for all names in a list. -/
+private partial def indexNamedDeclaration (scope : ScopeId) (library : DeclId) (source : Nat)
+    (tree : CST.Tree) (stack : List DeclId) : Build (List DeclId) := do
+  let origin := View.origin source tree
   let kind ← match tree.kind? with
     | some .signalDecl => pure DeclKind.signal
     | some .constantDecl => pure .constant
@@ -885,27 +911,36 @@ private partial def indexDeclaration (scope : ScopeId) (library : DeclId) (sourc
     let childScope ← openRegion (if kind == .component then .component else .subprogram) scope
     for id in declared do setMembers id childScope
     dependencies := dependencies ++ (← indexRegion childScope library source tree stack)
-  if kind == .type_ then
-    for owner in declared do addImplicitOperators scope owner tree
-    if let some enumeration := View.child? .enumerationType tree then
-      for token in View.directTokens enumeration do
-        if token.kind == .identifier || token.kind == .extendedIdentifier || token.kind == .character then
-          let _ ← declare scope (Designator.ofToken token) .enumerationLiteral (View.origin source (.token token)) (some tree)
-          pure ()
-    if let some record := View.child? .recordType tree then
-      let fields ← openRegion .record_ scope
-      for id in declared do setMembers id fields
-      for names in View.children .identifierList record do
-        for token in names.tokens.filter (fun token => token.kind == .identifier || token.kind == .extendedIdentifier) do
-          let _ ← declare fields (Designator.ofToken token) .field (View.origin source names) (some record)
-          pure ()
-    for physical in tree.find .physicalType do
-      -- Unit names occur immediately in this node; expressions contain referenced units.
-      for token in (View.directTokens physical).takeWhile (·.canonical != "end") do
-        if token.kind == .identifier || token.kind == .extendedIdentifier then
-          let _ ← declare scope (Designator.ofToken token) .physicalUnit (View.origin source (.token token)) (some physical)
-          pure ()
+  if kind == .type_ then indexTypeMembers scope source tree declared
   return dependencies
+
+/-- Record specifications at their point of appearance and delegate declarations by kind. -/
+private partial def indexDeclaration (scope : ScopeId) (library : DeclId) (source : Nat)
+    (tree : CST.Tree) (stack : List DeclId) : Build (List DeclId) := do
+  if [some .disconnectionSpec, some .configurationSpec].contains tree.kind? then
+    let site : Units.SpecificationSite := {scope, tree, visibleAt := (← names).point scope, source}
+    modify fun state =>
+      let index := state.index
+      if tree.kind? == some .disconnectionSpec then
+        {state with index := {index with disconnectionSites := index.disconnectionSites.push site}}
+      else
+        {state with index := {index with configurationSites := index.configurationSites.push site}}
+    return []
+  let origin := View.origin source tree
+  if tree.kind? == some .packageInstantiation && (← get).specialize then
+    let point := (← names).point scope
+    let id ← declare scope (← declaredName source tree) .package_ origin (some tree)
+    let deps ← linkPackage point source id tree stack
+    let (_, imports) ← instantiatePackage id point source tree stack
+    return deps ++ imports
+  if [some .packageDecl, some .packageBody].contains tree.kind? then
+    return ← indexLocalPackage scope library source tree stack
+  if [some .subprogramDecl, some .subprogramBody].contains tree.kind? then
+    if Generics.uninstantiated tree then
+      return ← indexSubprogramTemplate scope library source tree stack
+    if View.hasToken "new" tree then
+      return ← instantiateSubprogram scope library source tree stack
+  return ← indexNamedDeclaration scope library source tree stack
 
 /-- Give an entity or component instance its own typed interface and architectures.
 Private headers keep the original spelling for diagnostics without introducing

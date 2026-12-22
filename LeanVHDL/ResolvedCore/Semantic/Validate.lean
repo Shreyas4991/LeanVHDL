@@ -386,6 +386,8 @@ def validateLibrary (library : Library) : Result Unit := do
     | .access sid | .file sid => let _ ← getSubtype library sid; pure ()
   for subtype in library.subtypes do
     let type ← getType library subtype.base
+    if let some mark := subtype.mark then
+      require ((← getSubtype library mark).base == subtype.base) "subtype mark has another base type"
     if let some resolution := subtype.resolution then validateResolution library 1024 subtype.base resolution
     match subtype.constraint with
     | .none => pure ()

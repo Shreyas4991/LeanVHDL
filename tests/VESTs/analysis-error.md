@@ -708,7 +708,7 @@ Both analyzers use strict bounds checks. Some VHDL-93 negatives are legal in VHD
 | tc1692.vhd | input | analysis | expected a supported VHDL declaration; found 'port' | — |
 | tc1693.vhd | input | analysis | expected identifier; found 'architecture' | — |
 | tc1694.vhd | analysis | analysis | absent_upstream_top: unknown selected declaration | — |
-| tc1695.vhd | input | analysis | expected a supported VHDL declaration; found 'disconnect' | — |
+| tc1695.vhd | input | analysis | disconnection specification is not permitted in this declarative part; found 'disconnect' | — |
 | tc1696.vhd | input | analysis | expected identifier; found 'process' | — |
 | tc1697.vhd | input | analysis | expected identifier; found 'block' | — |
 | tc1701.vhd | accepted | accepted | Historical negative accepted under VHDL-2008. §10.5.3 permits a conditional signal assignment inside a process. | — |
@@ -802,9 +802,9 @@ Both analyzers use strict bounds checks. Some VHDL-93 negatives are legal in VHD
 | tc1851.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
 | tc1852.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
 | tc1853.vhd | analysis | analysis | unknown source declaration | — |
-| tc1854.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
-| tc1855.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
-| tc1856.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
+| tc1854.vhd | analysis | analysis | unknown source declaration | — |
+| tc1855.vhd | analysis | analysis | unknown source declaration | — |
+| tc1856.vhd | analysis | analysis | unknown source declaration | — |
 | tc1857.vhd | analysis | analysis | unknown source declaration | — |
 | tc1858.vhd | analysis | analysis | unknown source declaration | — |
 | tc1859.vhd | analysis | analysis | unknown source declaration | — |

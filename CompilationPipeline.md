@@ -1203,14 +1203,10 @@ element in either array direction.
   objects, children or process code. The simulator therefore creates no
   port, driver or implicit input assignment. If binding selects an entity
   whose architecture is missing, elaboration still fails.
-- A guarded assignment to an ordinary signal becomes an `if GUARD then`
-  statement around the entire signal assignment. The normal sensitivity
-  pass sees both GUARD and the original inputs. When GUARD is false,
-  the simulator skips selection, delay evaluation and scheduling.
-  Previously scheduled transactions keep their delivery times. For
-  `bus` and `register` targets the false branch requires disconnection.
-  The analyzer retains that distinction and simulation reports an
-  unsupported operation until disconnection is implemented.
+- A guarded assignment has one equivalent process. An ordinary target
+  needs only a conditional around the assignment. A guarded target also
+  needs a false branch that disconnects the process's own drivers.
+  [Guarded signals](#guarded-signals) describes how those branches work.
 
 [`checkDesign`](LeanVHDL/ResolvedCore/Semantic/Concurrent/Validate.lean)
 checks the assembled hierarchy before either execution path receives it.
@@ -1672,13 +1668,88 @@ all of these steps.
 
 ## Signal updates and scheduling
 
+### Guarded signals
+
+A block condition introduces an implicit Boolean signal named `GUARD`.
+The condition, the assignment controlled by the guard and the guarded
+target have distinct lifetimes. Consider the
+[bus and register example](LeanVHDLTest/Examples/LeanFiles/Scheduling/GuardedBus.lean).
+The condition reads `enable` in the enclosing architecture. The block
+owns the implicit signal. Its two assignments each own a driver on a
+different signal in the architecture.
+
+1. **Bind the names.** The [index](LeanVHDL/ResolvedCore/Index.lean)
+   enters the implicit declaration at the start of the block's declarative
+   part. [Analysis](LeanVHDL/ResolvedCore/Semantic/Concurrent/Analyze.lean)
+   resolves the condition at the enclosing point, before the block's
+   interface declarations. A nested condition can therefore read the
+   parent's guard while assignments inside the nested block see their
+   own guard. An explicit Boolean signal named `GUARD` also works.
+   An implicit guard cannot acquire a source through an assignment
+   or a child output.
+2. **Check disconnection specifications.** The
+   [disconnection analyzer](LeanVHDL/ResolvedCore/Semantic/Concurrent/Disconnection.lean)
+   retains the declared type mark separately from the base type and
+   any anonymous constraint. It checks locally static names, the
+   declarative part and the order of declarations. A slice keeps the
+   prefix's mark. Indexing and field selection use the component's
+   subtype. A matching `bus` port is eligible in its declaration region.
+3. **Specialize per instance.** Elaboration evaluates the static delay
+   with the instance's generic values. It maps each selected scalar to
+   femtoseconds by object index and leaf path. This distinguishes two
+   instances of one declaration and two positions in one vector.
+   `others` skips positions already assigned a delay. A second explicit
+   match is an error. Missing entries mean zero delay. Hierarchy
+   validation recomputes the map and checks each guard against its block.
+4. **Compile the dependency order.**
+   [`compileGuards`](LeanVHDL/Simulation/Process.lean) visits parents
+   before children. It schedules any implicit attributes read by a
+   condition before evaluating that condition. It then propagates the
+   result through directly connected inputs. A descendant can read
+   these values in the same cycle. The condition evaluator uses the
+   block's scope, an empty local environment and a reserved identity
+   outside the process table. It cannot inherit a process's variables
+   or take ownership of its drivers.
+5. **Observe activity.** [`State.updateImplicit`](LeanVHDL/Simulation/Implicit.lean)
+   initializes the guard before the first process activation. Later it
+   reevaluates when a referenced signal is active, even if its value is
+   unchanged. The guard can itself be active without an event. The
+   scheduler completes this work before resuming sensitive processes.
+   An extra assignment process here would introduce a spurious delta.
+6. **Run the equivalent process.** Sensitivity includes the guard and
+   the assignment's inputs. A true guard executes the original statement.
+   A false guard skips the selector, conditions and waveform expressions.
+   An ordinary target keeps its queue. For a `bus` or `register` the
+   process selects its target and projects one inertial null transaction
+   per scalar, even if the enabled assignment uses transport. A zero
+   delay takes effect in the next delta.
+
+A [null transaction](LeanVHDL/Simulation/Waveform.lean) disconnects a
+driver. The driver keeps its identity and its future queue. The next
+value reconnects it. A driven `'Z'` still contributes to resolution.
+In Lean, `Transaction.value` and the driver entries in `State` and
+`Snapshot` use `Option Value`. Two null transactions compare equal
+during inertial rejection.
+
+[Network resolution](LeanVHDL/Simulation/Network.lean) omits disconnected
+sources. When every driver disconnects, a register retains its previous
+driving value and a bus calls its resolution function with an empty
+array. That function determines the result. For a single resolution
+function covering a composite, one source must contribute either all
+its leaves or none. Element resolution instead treats each position
+independently. A process can query its own connection with `S'DRIVING`.
+All selected leaves must be connected, which holds for a null slice.
+Reading `S'DRIVING_VALUE` on a disconnected driver is an error.
+
 ### Build the projected waveform
 
 At a signal assignment the process evaluates the waveform values, delays
 and rejection limit using its current locals and snapshot. It converts
 delays to absolute femtoseconds and separates the assigned value into scalar transactions
 for the selected drivers. A later change to a variable cannot change a
-transaction already evaluated.
+transaction already evaluated. [Waveform compilation](LeanVHDL/Simulation/Waveform.lean)
+collects all the elements before projection. It uses the pending queues
+after evaluating the operands so an impure call's effects survive.
 
 [`Transaction.project`](LeanVHDL/Simulation/Projection.lean) updates one
 driver's future queue at a time. Let `T` be the time of the first new
@@ -1728,7 +1799,8 @@ Each call to `step` then performs the following operations in order.
    order. `'stable` reacts to events and `'quiet` to activity. A fresh trigger
    at an expiry takes precedence over restoration. A zero interval restores
    on a later delta. `'delayed` queues delayed changes and `'transaction`
-   toggles once per active cycle.
+   toggles once per active cycle. The same ordered pass updates block
+   guards and their dependent inputs.
 6. **Resume eligible processes.** Construct one snapshot of the instant,
    histories and current drivers. A due timeout resumes the process.
    Otherwise a sensitivity event is required and the wait condition, if

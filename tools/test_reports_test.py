@@ -51,6 +51,18 @@ class TestReports(unittest.TestCase):
         rows[0]["ghdl"] = "Completed"
         self.assertEqual(reports.crash_report(data, notes)[0], 0)
 
+    def test_guard_executable_failures_are_distinct_from_link_errors(self):
+        notes = reports.read(reports.OUT / "annotations.json")
+        rows = [dict(suite="Guards", test=label, lean="Rejected", ghdl=outcome)
+                for label, outcome in [("guard-late", "Executable abort"),
+                                       ("guard-output", "Null access"),
+                                       ("guard-null", "Link failure")]]
+        count, text = reports.crash_report({"local": dict(compiler="GHDL 6.0.0", rows=rows)}, notes)
+        self.assertEqual(count, 2)
+        self.assertIn("guard-late", text)
+        self.assertIn("guard-output", text)
+        self.assertNotIn("guard-null", text)
+
     def test_vests_crash_requires_internal_diagnostic(self):
         args = ("vests", "tc45.vhd", "compliant", "witness", "crash", "")
         reason = "analysis eval_scalar_compare: cannot handle IIR_KIND_ARRAY_TYPE_DEFINITION"

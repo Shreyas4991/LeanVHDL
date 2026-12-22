@@ -358,9 +358,9 @@ LeanVHDL parsing and source round trip compared with `ghdl -f --std=08`. No elab
 | vests/vhdl-93/ashenden/compliant/ch_16_ch_16_01.vhd | ok | ok | — | — |
 | vests/vhdl-93/ashenden/compliant/ch_16_ch_16_02.vhd | ok | ok | — | — |
 | vests/vhdl-93/ashenden/compliant/ch_16_ch_16_03.vhd | ok | ok | — | — |
-| vests/vhdl-93/ashenden/compliant/ch_16_ch_16_04.vhd | reject | ok | LeanVHDL expected a supported VHDL declaration; found 'disconnect' | — |
-| vests/vhdl-93/ashenden/compliant/ch_16_ch_16_05.vhd | reject | ok | LeanVHDL expected a supported VHDL declaration; found 'disconnect' | — |
-| vests/vhdl-93/ashenden/compliant/ch_16_ch_16_06.vhd | reject | ok | LeanVHDL expected a supported VHDL declaration; found 'disconnect' | — |
+| vests/vhdl-93/ashenden/compliant/ch_16_ch_16_04.vhd | ok | ok | — | — |
+| vests/vhdl-93/ashenden/compliant/ch_16_ch_16_05.vhd | ok | ok | — | — |
+| vests/vhdl-93/ashenden/compliant/ch_16_ch_16_06.vhd | ok | ok | — | — |
 | vests/vhdl-93/ashenden/compliant/ch_16_fg_16_01.vhd | ok | ok | — | — |
 | vests/vhdl-93/ashenden/compliant/ch_16_fg_16_02.vhd | ok | ok | — | — |
 | vests/vhdl-93/ashenden/compliant/ch_16_fg_16_04.vhd | ok | ok | — | — |
@@ -1546,10 +1546,10 @@ LeanVHDL parsing and source round trip compared with `ghdl -f --std=08`. No elab
 | vests/vhdl-93/billowitch/compliant/tc3150.vhd | ok | ok | — | — |
 | vests/vhdl-93/billowitch/compliant/tc3151.vhd | ok | ok | — | — |
 | vests/vhdl-93/billowitch/compliant/tc3152.vhd | ok | ok | — | — |
-| vests/vhdl-93/billowitch/compliant/tc3153.vhd | reject | ok | LeanVHDL expected a supported VHDL declaration; found 'disconnect' | — |
-| vests/vhdl-93/billowitch/compliant/tc3154.vhd | reject | ok | LeanVHDL expected a supported VHDL declaration; found 'disconnect' | — |
-| vests/vhdl-93/billowitch/compliant/tc3155.vhd | reject | ok | LeanVHDL expected a supported VHDL declaration; found 'disconnect' | — |
-| vests/vhdl-93/billowitch/compliant/tc3156.vhd | reject | ok | LeanVHDL expected a supported VHDL declaration; found 'disconnect' | — |
+| vests/vhdl-93/billowitch/compliant/tc3153.vhd | ok | ok | — | — |
+| vests/vhdl-93/billowitch/compliant/tc3154.vhd | ok | ok | — | — |
+| vests/vhdl-93/billowitch/compliant/tc3155.vhd | ok | ok | — | — |
+| vests/vhdl-93/billowitch/compliant/tc3156.vhd | ok | ok | — | — |
 | vests/vhdl-93/billowitch/compliant/tc3157.vhd | ok | ok | — | — |
 | vests/vhdl-93/billowitch/compliant/tc3158.vhd | ok | ok | — | — |
 | vests/vhdl-93/billowitch/compliant/tc3159.vhd | ok | ok | — | — |
@@ -1989,7 +1989,7 @@ LeanVHDL parsing and source round trip compared with `ghdl -f --std=08`. No elab
 | vests/vhdl-93/billowitch/compliant/tc782.vhd | ok | ok | — | — |
 | vests/vhdl-93/billowitch/compliant/tc784.vhd | ok | ok | — | — |
 | vests/vhdl-93/billowitch/compliant/tc791.vhd | ok | ok | — | — |
-| vests/vhdl-93/billowitch/compliant/tc792.vhd | reject | ok | LeanVHDL expected a supported VHDL declaration; found 'DISCONNECT' | — |
+| vests/vhdl-93/billowitch/compliant/tc792.vhd | ok | ok | — | — |
 | vests/vhdl-93/billowitch/compliant/tc80.vhd | ok | ok | — | — |
 | vests/vhdl-93/billowitch/compliant/tc805.vhd | ok | ok | — | — |
 | vests/vhdl-93/billowitch/compliant/tc81.vhd | ok | ok | — | — |
@@ -4182,9 +4182,9 @@ LeanVHDL parsing and source round trip compared with `ghdl -f --std=08`. No elab
 | vests/vhdl-ams/ashenden/compliant/guards-and-blocks/inline_01.vhd | ok | ok | — | — |
 | vests/vhdl-ams/ashenden/compliant/guards-and-blocks/inline_02.vhd | ok | ok | — | — |
 | vests/vhdl-ams/ashenden/compliant/guards-and-blocks/inline_03.vhd | ok | ok | — | — |
-| vests/vhdl-ams/ashenden/compliant/guards-and-blocks/inline_04.vhd | reject | ok | LeanVHDL expected a supported VHDL declaration; found 'disconnect' | — |
-| vests/vhdl-ams/ashenden/compliant/guards-and-blocks/inline_05.vhd | reject | ok | LeanVHDL expected a supported VHDL declaration; found 'disconnect' | — |
-| vests/vhdl-ams/ashenden/compliant/guards-and-blocks/inline_06.vhd | reject | ok | LeanVHDL expected a supported VHDL declaration; found 'disconnect' | — |
+| vests/vhdl-ams/ashenden/compliant/guards-and-blocks/inline_04.vhd | ok | ok | — | — |
+| vests/vhdl-ams/ashenden/compliant/guards-and-blocks/inline_05.vhd | ok | ok | — | — |
+| vests/vhdl-ams/ashenden/compliant/guards-and-blocks/inline_06.vhd | ok | ok | — | — |
 | vests/vhdl-ams/ashenden/compliant/guards-and-blocks/latch.vhd | ok | ok | — | — |
 | vests/vhdl-ams/ashenden/compliant/guards-and-blocks/processor.vhd | ok | ok | — | — |
 | vests/vhdl-ams/ashenden/compliant/guards-and-blocks/processor_node.vhd | ok | ok | — | — |

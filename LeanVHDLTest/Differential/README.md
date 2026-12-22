@@ -36,8 +36,13 @@ The test compares settled values only.
 `lake exe ghdl_tests audit` also checks [arrays](../Simulation/Arrays.lean),
 [records](../Simulation/Records.lean), [aggregates](../Simulation/Aggregates.lean),
 [composite signals](../Simulation/Signals.lean),
+[guarded signals](../Simulation/Guards.lean),
 [generic instances](../Simulation/Generics.lean) and
 [subprogram calls and effects](../Simulation/Subprograms.lean).
+The [comparison checker](Composite.lean) distinguishes ordinary
+diagnostics from [guarded signal failures](../../VHDL2008StandardVsGHDL.md#guarded-signals-and-disconnection).
+It checks the compiler version, the stage and the observed failure.
+For an abort it runs the generated executable directly to verify the signal.
 The [generic package ledger](../../VHDL2008StandardVsGHDL.md#generic-instances-and-package-bodies)
 explains the version-specific failures in sixteen fixtures. Successful compilation always
 requires the ordinary reference checks.

@@ -22,6 +22,7 @@ import LeanVHDL.ResolvedCore.Semantic.Behavior.Model
 import LeanVHDL.ResolvedCore.Semantic.Behavior.Validate
 import LeanVHDL.ResolvedCore.Semantic.Concurrent.API
 import LeanVHDL.ResolvedCore.Semantic.Concurrent.Analyze
+import LeanVHDL.ResolvedCore.Semantic.Concurrent.Disconnection
 import LeanVHDL.ResolvedCore.Semantic.Concurrent.Drivers
 import LeanVHDL.ResolvedCore.Semantic.Concurrent.Elaborate
 import LeanVHDL.ResolvedCore.Semantic.Concurrent.Evaluate
@@ -53,6 +54,7 @@ import LeanVHDL.Simulation.Selections
 import LeanVHDL.Simulation.TextIO.Codec
 import LeanVHDL.Simulation.TextIO.Compile
 import LeanVHDL.Simulation.Vcd
+import LeanVHDL.Simulation.Waveform
 import LeanVHDL.Standard.Binary64
 import LeanVHDL.Standard.Bootstrap
 import LeanVHDL.Standard.Builtins

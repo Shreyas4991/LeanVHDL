@@ -98,14 +98,9 @@ private def connect (kernel : Kernel) : Result Kernel := do
         {route with inward := some connection}
   return {kernel with routes}
 
-/-- Allocate one slot per scalar leaf. An implicit input assignment starts at
-the anonymous signal's default before its first scheduled transaction. -/
-def prepareNetwork (design : Concurrent.Design) (limits : Limits) :
-    Result (Kernel × Array Signal) := do
-  let library := design.program.behavior.library
-  for inst in design.instances do
-    if let some (_, guard) := inst.guard then
-      errorAt guard.origin .unsupported "block guards require implicit guard signal updates"
+/-- Implicit input assignments start at the formal's default before the
+first transaction, including when only part of a port is associated. -/
+private def initialValues (design : Concurrent.Design) : Result Values := do
   let mut values := design.objects.map (·.initial)
   for process in design.processes do
     if let .association target name _ := process.code then
@@ -115,6 +110,45 @@ def prepareNetwork (design : Concurrent.Design) (limits : Limits) :
         | errorAt name.origin .unsupported "input association has no default value"
       let value ← Concurrent.updateSelection design target selected initial values[target.index]!
       values := values.set! target.index value
+  return values
+
+/-- Add one contiguous run of scalar routes. Only the last route in a
+whole-composite resolution group invokes the resolver on the outward pass. -/
+private def appendRoutes (design : Concurrent.Design) (obj : Concurrent.Object)
+    (leaves : List Concurrent.SignalLeaf) (initial : Value) (origin : Origin)
+    (prior : Array Route) : Result (Array Route) := do
+  let library := design.program.behavior.library
+  let mut routes := prior
+  let isRegister := library.signalKind obj.declaration == .register
+  let items ← Concurrent.flattenValue design.limits.maxDepth obj.subtype initial
+  unless leaves.length == items.length do
+    errorAt origin .invalidCore "signal leaf count differs from initial value"
+  let mut groupEnd := routes.size
+  let mut group : Option (Concurrent.SubtypeInstance × Nat) := none
+  let mut resolver := none
+  for leaf in leaves, item in items do
+    if routes.size == groupEnd then
+      group := none
+      resolver := none
+      groupEnd := routes.size + 1
+      if let some (id, target, _) := Concurrent.leafResolution design leaf then
+        resolver := some (← bindResolver design obj.owner id target origin)
+        if !target.components.isEmpty then
+          let width := Concurrent.leafCount design.limits.maxDepth target
+          group := some (target, width)
+          groupEnd := routes.size + width
+    -- Propagation visits the last leaf first and resolves the entire group there.
+    let last := routes.size + 1 == groupEnd
+    routes := routes.push {
+      initial := item, isRegister, origin, resolve := if last then resolver else none
+      group := if last then group else none}
+  return routes
+
+/-- Allocate one slot per scalar leaf and one trace channel per signal. -/
+def prepareNetwork (design : Concurrent.Design) (limits : Limits) :
+    Result (Kernel × Array Signal) := do
+  let library := design.program.behavior.library
+  let values ← initialValues design
   let mut slots : Std.HashMap (Nat × List Nat) Nat := {}
   let mut offsets := #[]
   let mut routes : Array Route := #[]
@@ -128,29 +162,9 @@ def prepareNetwork (design : Concurrent.Design) (limits : Limits) :
     unless Concurrent.valueInSubtype library 1024 obj.subtype initial do
       errorAt decl.origin .typeMismatch "initial value violates its subtype"
     let leaves ← Concurrent.objectLeaves design ⟨i⟩
-    let items ← Concurrent.flattenValue design.limits.maxDepth obj.subtype initial
-    unless leaves.length == items.length do
-      errorAt decl.origin .invalidCore "signal leaf count differs from initial value"
-    let mut groupEnd := routes.size
-    let mut group : Option (Concurrent.SubtypeInstance × Nat) := none
-    let mut resolver := none
-    for leaf in leaves, item in items do
-      slots := slots.insert (i, leaf.path) routes.size
-      if routes.size == groupEnd then
-        group := none
-        resolver := none
-        groupEnd := routes.size + 1
-        if let some (id, target, _) := Concurrent.leafResolution design leaf then
-          resolver := some (← bindResolver design obj.owner id target decl.origin)
-          if !target.components.isEmpty then
-            let width := Concurrent.leafCount design.limits.maxDepth target
-            group := some (target, width)
-            groupEnd := routes.size + width
-      -- Propagation visits the last leaf first and resolves the entire group there.
-      let last := routes.size + 1 == groupEnd
-      routes := routes.push {
-        initial := item, resolve := if last then resolver else none
-        group := if last then group else none}
+    for leaf in leaves, offset in [:leaves.length] do
+      slots := slots.insert (i, leaf.path) (routes.size + offset)
+    routes ← appendRoutes design obj leaves initial decl.origin routes
     let path := design.instances[obj.owner.index]!.objectPath decl
     let parts ← signalParts library decl.origin design.limits.maxDepth obj.subtype
     let single := parts[0]?.filter (·.positions.isEmpty)
@@ -192,10 +206,36 @@ private def convertPort (kernel : Kernel) (updates : Array Update) (owner : Inst
   return (← Concurrent.flattenValue design.limits.maxDepth result output).map fun v =>
     {value := v, active}
 
+/-- Resolution omits a fully disconnected source. A partially disconnected
+source cannot supply a whole composite value (§14.7.3.2). -/
+private def connectedColumns (columns : Array (List (Option Value)))
+    (subtype : Concurrent.SubtypeInstance) (origin : Origin) : Result (List Value) := do
+  let mut inputs := #[]
+  for column in columns do
+    if column.all Option.isNone then continue
+    let some values := column.mapM id
+      | errorAt origin .invalidDriver "partially disconnected source of a composite resolved signal"
+    inputs := inputs.push (← selectionValue (some subtype) values.reverse origin)
+  return inputs.toList
+
+/-- With no physical sources the default applies. With only null drivers
+a register holds its previous value and a bus resolves the empty list. -/
+private def resolveScalar (route : Route) (sources : List Value) (previous : Option History) :
+    Result Value := do
+  if sources.isEmpty then
+    if route.drivers.isEmpty then return route.initial
+    if route.isRegister then
+      let some old := previous | errorAt route.origin .invalidCore "missing register history"
+      return old.current
+  if let some resolve := route.resolve then return ← resolve sources
+  let [single] := sources | errorAt route.origin .invalidDriver "expected one unresolved source"
+  return single
+
 /-- Reverse the scalar distribution for a whole-composite resolver.
 Driver discovery orders each leaf by process and connection binding
 orders outputs by child. Each column therefore denotes one source. -/
-private def resolveGroup (kernel : Kernel) (drivers : Array Value) (active : Std.TreeSet Nat)
+private def resolveGroup (kernel : Kernel) (drivers : Array (Option Value)) (active : Std.TreeSet Nat)
+    (previous : Array History)
     (updates : Array Update) (extra : Array (List Update)) (start width : Nat) (subtype : Concurrent.SubtypeInstance)
     (resolve : List Value → Result Value) : Result (Array Update) := do
   let first := kernel.routes[start]!
@@ -206,14 +246,16 @@ private def resolveGroup (kernel : Kernel) (drivers : Array Value) (active : Std
   for i in [start:start + width] do
     let route := kernel.routes[i]!
     let converted := extra[i]?.getD []
-    let sources := route.drivers.map (drivers[·]!) ++ route.outputs.map (updates[·]!.value) ++
-      converted.map (·.value)
+    let sources := route.drivers.map (drivers[·]!) ++ route.outputs.map (some updates[·]!.value) ++
+      converted.map (some ·.value)
     unless sources.length == count do errorAt {} .invalidDriver "incomplete composite source"
     for source in sources, j in [:count] do
       columns := columns.modify j (source :: ·)
     touched := touched || route.drivers.any active.contains || route.outputs.any (updates[·]!.active) || converted.any (·.active)
-  let inputs ← columns.toList.mapM fun values => selectionValue (some subtype) values.reverse {}
-  let leaves ← Concurrent.flattenValue 1024 subtype (← resolve inputs)
+  let inputs ← connectedColumns columns subtype first.origin
+  let leaves ← if inputs.isEmpty && first.isRegister then
+      pure ((previous.extract start (start + width)).toList.map (·.current))
+    else Concurrent.flattenValue 1024 subtype (← resolve inputs)
   let mut result := updates
   for value in leaves, i in [start:start + width] do
     result := result.set! i {value, active := touched}
@@ -221,7 +263,8 @@ private def resolveGroup (kernel : Kernel) (drivers : Array Value) (active : Std
 
 /-- Resolve all sources of each leaf together. The checked design has already
 excluded multiple sources on unresolved leaves. The IEEE resolver preserves a single '-'. -/
-def Kernel.propagate (kernel : Kernel) (drivers : Array Value) (active : Std.TreeSet Nat) :
+def Kernel.propagate (kernel : Kernel) (drivers : Array (Option Value)) (active : Std.TreeSet Nat)
+    (previous : Array History := #[]) :
     Result (Array Update) := do
   let mut updates : Array Update := kernel.routes.map fun r => {value := r.initial}
   let mut extra : Array (List Update) :=
@@ -238,16 +281,12 @@ def Kernel.propagate (kernel : Kernel) (drivers : Array Value) (active : Std.Tre
     if let some (subtype, width) := route.group then
       let some resolve := route.resolve | errorAt {} .invalidCore "missing composite resolver"
       stop := i + 1 - width
-      updates ← resolveGroup kernel drivers active updates extra stop width subtype resolve
+      updates ← resolveGroup kernel drivers active previous updates extra stop width subtype resolve
       continue
     let converted := extra[i]?.getD []
-    let sources := route.drivers.map (drivers[·]!) ++ route.outputs.map (updates[·]!.value) ++
+    let sources := route.drivers.filterMap (drivers[·]!) ++ route.outputs.map (updates[·]!.value) ++
       converted.map (·.value)
-    let value ← match sources, route.resolve with
-      | [], _ => pure route.initial
-      | _, some resolve => resolve sources
-      | [single], none => pure single
-      | _, none => errorAt {} .invalidDriver "multiple sources on an unresolved signal"
+    let value ← resolveScalar route sources previous[i]?
     let touched := route.drivers.any active.contains || route.outputs.any (updates[·]!.active) || converted.any (·.active)
     updates := updates.set! i {value, active := touched}
   for route in kernel.routes, i in [:kernel.routes.size] do
@@ -261,12 +300,12 @@ def Kernel.propagate (kernel : Kernel) (drivers : Array Value) (active : Std.Tre
   return updates
 
 /-- Reassemble a whole signal after the port and driver updates have settled. -/
-def Kernel.effective (kernel : Kernel) (updates : Array Update) (signal : Signal) :
+def Kernel.effective (kernel : Kernel) (history : Array History) (signal : Signal) :
     Result Value := do
   let i := signal.object.index
   let start := kernel.offsets[i]!
   let stop := kernel.offsets[i+1]?.getD kernel.routes.size
-  let values := (updates.extract start stop).toList.map (·.value)
+  let values := (history.extract start stop).toList.map (·.current)
   let obj := kernel.design.objects[i]!
   let value ← selectionValue (some obj.subtype) values signal.origin
   unless Concurrent.valueInSubtype kernel.design.program.behavior.library 1024 obj.subtype value do

@@ -19,26 +19,6 @@ namespace LeanVHDLTest.SignalTests
 
 open LeanVHDL Composite
 
-/-- Include an explicit completion report after every successful check. -/
-private def design (label declarations concurrent statements : String)
-    (header := "") (expected := Outcome.complete) : Case :=
-  let prelude := if header.isEmpty then "" else header ++ "\n\n"
-  {label, expected, source := prelude ++ s!"entity bench is
-end entity;
-
-architecture sim of bench is
-    {declarations}
-begin
-    {concurrent}
-
-  process
-  begin
-    {statements}
-    report \"completed\";
-    wait;
-  end process;
-end architecture;"}
-
 /-- The output formal changes direction and both index origins. -/
 private def gridPort : String :=
   "package arrays is

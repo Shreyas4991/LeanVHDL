@@ -410,7 +410,7 @@ private partial def resolveDecl (id : DeclId) (allowIncomplete : Bool := false) 
           resolveSubtype actual.point (.node .subtypeIndication [.node .name (actual.tree.tokens.map CST.Tree.token)])
         else resolveSubtype source.visibleAt (← View.required d.origin.source .subtypeIndication source.tree)
       let value ← subtype sid
-      pure (Binding.subtype (← addSubtype {value with declaration := some id}))
+      pure (Binding.subtype (← addSubtype {value with declaration := some id, mark := none}))
     | .enumerationLiteral | .physicalUnit | .field =>
       let source ← site id
       let library ← lib
@@ -502,6 +502,8 @@ private partial def resolveAlias (id : DeclId) (d : Names.Declaration) : Analyze
       fail d.origin .typeMismatch "object alias requires a static name"
     unless target.type == aliasType.base do
       fail d.origin .typeMismatch "alias and object must have the same base type"
+    -- A scalar alias with an identical subtype needs no array index view.
+    if target.subtype == some sid && target.term == .reference root then return .alias_ root
     let .array [_] _ ← shape target.type
       | fail d.origin .unsupported "a constrained alias requires a one-dimensional array"
     let .array [some bounds] := aliasType.constraint | return .arrayAlias target
@@ -758,7 +760,7 @@ private partial def resolveSubtype (point : Names.Point) (tree : CST.Tree) (allo
     let [id] := eligible | fail origin .typeMismatch "resolution indication requires one pure function on an unconstrained one-dimensional array of the base type"
     resolution := some (if elementResolution.isSome then .element (.function_ id) else .function_ id)
   if constraint == parent.constraint && resolution == parent.resolution then return baseId
-  return ← addSubtype {parent with constraint, resolution, declaration := none}
+  return ← addSubtype {parent with constraint, resolution, declaration := none, mark := some baseId}
 
 /-- Resolve an attribute prefix without flattening a selected object name.
 Package members and type marks use declaration lookup. For a record
@@ -909,50 +911,67 @@ private partial def resolveRange (point : Names.Point) (tree : CST.Tree) (expect
   if left.type != right.type then fail origin .typeMismatch "range bounds have different nominal types"
   return {left, right, direction := if View.hasToken "downto" tree then .downto else .to}
 
-private partial def resolveObject (id : DeclId) : AnalyzeM Binding := do
-  let d ← declaration id
-  let source ← site id
-  if d.kind == .signal && source.tree.kind? == some .blockStmt then
-    return .object {subtype := (← first Builtin.boolean), class_ := .signal}
-  if View.hasToken "linkage" source.tree then fail d.origin .unsupported "linkage ports require restricted association-only access semantics"
-  if d.kind == .sharedVariable then fail d.origin .unsupported "shared variables require protected-type analysis"
-  let mut sid ← if d.kind == .loopParameter then
+/-- Loop parameters derive their subtype from the range. Other objects have a subtype indication. -/
+private partial def objectSubtype (d : Names.Declaration) (source : Units.DeclarationSite) :
+    AnalyzeM SubtypeId := do
+  if d.kind == .loopParameter then
     let range ← resolveRange source.visibleAt ((View.child? .range source.tree).getD source.tree) none
     let base := if range.left.type == Builtin.universalInteger then Builtin.integer else range.left.type
     if !discrete (← lib) base then fail d.origin .typeMismatch "loop parameter range must be discrete"
     addSubtype {base, constraint := .scalar range}
   else resolveSubtype source.visibleAt (← View.required d.origin.source .subtypeIndication source.tree)
-  let class_ := match d.kind with
-    | .constant => ObjectClass.constant | .generic_ => .generic_ | .signal | .port => .signal
-    | .file => .file | .parameter => .parameter | .loopParameter => .loopParameter | _ => .variable
-  if [Names.DeclKind.signal, .variable, .sharedVariable].contains d.kind then
-    if let .array _ _ ← shape (← subtype sid).base then
-      let constrained := match (← subtype sid).constraint with | .array ranges => ranges.all Option.isSome | _ => false
-      if !constrained then fail d.origin .typeMismatch "signal/variable declaration requires a constrained array subtype"
-  if class_ == .file && !(View.children .expression source.tree).isEmpty then
-    let library ← lib
-    let service := textIOName? library id
-    unless service == some "input" || service == some "output" do
-      fail d.origin .unsupported "only the standard TEXTIO streams can be opened"
-    let [mode, externalName] := View.children .expression source.tree
-      | fail d.origin .invalidCore "malformed TEXTIO stream declaration"
-    let (_, pkg) ← library.index.standardDeclarations
-    let [kind] ← library.names.selectMember pkg (.identifier (.basic "file_open_kind"))
-      | fail d.origin .invalidCore "missing FILE_OPEN_KIND"
-    let .subtype modeType ← resolveDecl kind | fail d.origin .invalidCore "invalid FILE_OPEN_KIND"
-    discard (resolveExpr source.visibleAt mode (some modeType))
-    discard (resolveExpr source.visibleAt externalName (some (← first Builtin.string)))
-  let mut initial ← if d.kind == .loopParameter || class_ == .file then pure none
-    else if let some actual := (← lib).index.actuals.find? (·.declaration == id) then
-      pure (some (← resolveExpr actual.point actual.tree (some sid)))
-    else (View.child? .expression source.tree).mapM fun tree => do
-      let saved := (← get).defaultPoint
-      if [.generic_, .port, .parameter].contains d.kind then
-        modify fun state => {state with defaultPoint := some source.visibleAt}
-      let value ← resolveExpr source.visibleAt tree (some sid)
-      modify fun state => {state with defaultPoint := saved}
-      return value
-  if class_ == .constant && (← lib).mathRealScope == some d.scope &&
+
+/-- Validate the embedded TEXTIO stream declarations against the standard file modes. -/
+private partial def checkStream (id : DeclId) (d : Names.Declaration) (source : Units.DeclarationSite) :
+    AnalyzeM Unit := do
+  let library ← lib
+  let service := textIOName? library id
+  unless service == some "input" || service == some "output" do
+    fail d.origin .unsupported "only the standard TEXTIO streams can be opened"
+  let [mode, externalName] := View.children .expression source.tree
+    | fail d.origin .invalidCore "malformed TEXTIO stream declaration"
+  let (_, pkg) ← library.index.standardDeclarations
+  let [kind] ← library.names.selectMember pkg (.identifier (.basic "file_open_kind"))
+    | fail d.origin .invalidCore "missing FILE_OPEN_KIND"
+  let .subtype modeType ← resolveDecl kind | fail d.origin .invalidCore "invalid FILE_OPEN_KIND"
+  discard (resolveExpr source.visibleAt mode (some modeType))
+  discard (resolveExpr source.visibleAt externalName (some (← first Builtin.string)))
+
+/-- Look up a deferred constant in its package body so private helpers remain visible there. -/
+private partial def deferredValue (d : Names.Declaration) (source : Units.DeclarationSite) (sid : SubtypeId) :
+    AnalyzeM (Option Expr) := do
+  let mut initial := none
+  let library ← lib
+  let env := library.names
+  if env.scopes[d.scope.index]!.kind != .package_ then
+    fail d.origin .typeMismatch "a deferred constant must be declared in a package"
+  for region in library.index.regions do
+    let body := env.scopes[region.scope.index]!
+    if body.kind != .packageBody then continue
+    let some parent := body.parent | continue
+    let context := env.scopes[parent.index]!
+    if parent != d.scope && !(context.kind == .context_ && context.parent == some d.scope) then
+      continue
+    for candidate in body.declarations do
+      let full ← declaration candidate
+      if full.name.key != d.name.key || full.kind != .constant then continue
+      let declared ← View.required d.origin.source .subtypeIndication source.tree
+      let definition ← View.required full.origin.source .subtypeIndication (← site candidate).tree
+      if declared.tokens.map (·.canonical) != definition.tokens.map (·.canonical) then
+        fail full.origin .typeMismatch "deferred constant subtypes must lexically conform"
+      let .object value ← resolveDecl candidate
+        | fail full.origin .invalidCore "constant completion has no value"
+      if (← subtype value.subtype).base != (← subtype sid).base then
+        fail full.origin .typeMismatch "deferred constant has a different completion type"
+      initial := value.initial
+  return initial
+
+/-- Apply the embedded package initializers and complete deferred constants. -/
+private partial def constantValue (d : Names.Declaration) (source : Units.DeclarationSite) (sid : SubtypeId)
+    (value : Option Expr) :
+    AnalyzeM Expr := do
+  let mut initial := value
+  if (← lib).mathRealScope == some d.scope &&
       (← subtype sid).base == Builtin.real then
     -- The decimal expansions of MATH_2_PI and twice MATH_PI differ
     -- in their final digit. Round at declaration time so principal
@@ -970,37 +989,29 @@ private partial def resolveObject (id : DeclId) : AnalyzeM Binding := do
       | fail d.origin .invalidCore "missing FLOAT_GENERIC_PKG implementation flag"
     let expr ← View.required d.origin.source .expression full
     initial := some (← resolveExpr source.visibleAt expr (some sid))
-  if class_ == .constant && initial.isNone then
-    -- A deferred constant's full declaration is private to the package body.
-    -- Resolve it there so that its initializer can reference private helpers.
-    let library ← lib
-    let env := library.names
-    if env.scopes[d.scope.index]!.kind != .package_ then
-      fail d.origin .typeMismatch "a deferred constant must be declared in a package"
-    for region in library.index.regions do
-      let body := env.scopes[region.scope.index]!
-      if body.kind != .packageBody then continue
-      let some parent := body.parent | continue
-      let context := env.scopes[parent.index]!
-      if parent != d.scope && !(context.kind == .context_ && context.parent == some d.scope) then
-        continue
-      for candidate in body.declarations do
-        let full ← declaration candidate
-        if full.name.key != d.name.key || full.kind != .constant then continue
-        let declared ← View.required d.origin.source .subtypeIndication source.tree
-        let definition ← View.required full.origin.source .subtypeIndication (← site candidate).tree
-        if declared.tokens.map (·.canonical) != definition.tokens.map (·.canonical) then
-          fail full.origin .typeMismatch "deferred constant subtypes must lexically conform"
-        let .object value ← resolveDecl candidate
-          | fail full.origin .invalidCore "constant completion has no value"
-        if (← subtype value.subtype).base != (← subtype sid).base then
-          fail full.origin .typeMismatch "deferred constant has a different completion type"
-        initial := value.initial
-  if class_ == .constant then
-    if let some expr := initial then
-      if let some actual := expr.subtype then
-        if let .array _ _ ← shape expr.type then sid := actual
-  if class_ == .constant && initial.isNone then fail d.origin .unsupported "missing full declaration of deferred constant"
+  if let some expr := initial then return expr
+  let some expr ← deferredValue d source sid
+    | fail d.origin .unsupported "missing full declaration of deferred constant"
+  return expr
+
+/-- Resolve the actual or default expression at its original visibility point. -/
+private partial def objectInitializer (id : DeclId) (d : Names.Declaration) (source : Units.DeclarationSite) (sid : SubtypeId)
+    (class_ : ObjectClass) :
+    AnalyzeM (Option Expr) := do
+  if d.kind == .loopParameter || class_ == .file then return none
+  if let some actual := (← lib).index.actuals.find? (·.declaration == id) then
+    return some (← resolveExpr actual.point actual.tree (some sid))
+  let some tree := View.child? .expression source.tree | return none
+  let saved := (← get).defaultPoint
+  if [.generic_, .port, .parameter].contains d.kind then
+    modify fun state => {state with defaultPoint := some source.visibleAt}
+  let value ← resolveExpr source.visibleAt tree (some sid)
+  modify fun state => {state with defaultPoint := saved}
+  return some value
+
+/-- Check the declared interface class and derive the implicit class of a formal parameter. -/
+private partial def parameterClassOf (d : Names.Declaration) (source : Units.DeclarationSite) :
+    AnalyzeM (Option ObjectClass) := do
   if d.kind == .generic_ then
     if ["signal", "variable", "file", "out", "inout", "buffer", "linkage"].any
         (fun token => View.hasToken token source.tree) then
@@ -1013,18 +1024,64 @@ private partial def resolveObject (id : DeclId) : AnalyzeM Binding := do
       fail d.origin .typeMismatch "constant formal parameters must have mode in"
     if View.hasToken "file" source.tree && ["in", "out", "inout", "buffer", "linkage"].any (fun mode => View.hasToken mode source.tree) then
       fail d.origin .typeMismatch "file formal parameters do not take an explicit mode"
-  let parameterClass := if d.kind == .parameter then some (if View.hasToken "signal" source.tree then ObjectClass.signal else if View.hasToken "file" source.tree then .file else if View.hasToken "variable" source.tree || View.hasToken "out" source.tree || View.hasToken "inout" source.tree then .variable else .constant) else none
+  if d.kind != .parameter then return none
+  if View.hasToken "signal" source.tree then return some .signal
+  if View.hasToken "file" source.tree then return some .file
+  if ["variable", "out", "inout"].any (fun token => View.hasToken token source.tree) then
+    return some .variable
+  return some .constant
+
+/-- Check access and file restrictions before attaching the mode and signal kind. -/
+private partial def checkedObject (d : Names.Declaration) (source : Units.DeclarationSite) (sid : SubtypeId)
+    (class_ : ObjectClass) (initial : Option Expr) :
+    AnalyzeM Binding := do
+  let parameterClass ← parameterClassOf d source
   let effectiveClass := parameterClass.getD class_
   if [.signal, .generic_, .constant].contains effectiveClass && containsAccess (← lib) sid then
     fail d.origin .typeMismatch "signals and constants cannot have an access subelement"
-  if effectiveClass != .file && (← shape (← subtype sid).base).matchesFile then fail d.origin .typeMismatch "file type requires a file object"
-  if effectiveClass == .file && !(← shape (← subtype sid).base).matchesFile then fail d.origin .typeMismatch "file object requires a file type"
-  let mode := if View.hasToken "out" source.tree then PortMode.out else if View.hasToken "inout" source.tree then .inout
+  let fileType := (← shape (← subtype sid).base).matchesFile
+  if effectiveClass != .file && fileType then fail d.origin .typeMismatch "file type requires a file object"
+  if effectiveClass == .file && !fileType then fail d.origin .typeMismatch "file object requires a file type"
+  let mode := if View.hasToken "out" source.tree then PortMode.out
+    else if View.hasToken "inout" source.tree then .inout
     else if View.hasToken "buffer" source.tree then .buffer else .in_
   if d.kind == .parameter && initial.isSome &&
       (mode != .in_ || ![ObjectClass.constant, .variable].contains effectiveClass) then
     fail d.origin .typeMismatch "only input constants and variables can have parameter defaults"
-  return .object {subtype := sid, class_, mode, initial, parameterClass}
+  let signalKind := if View.hasToken "bus" source.tree then SignalKind.bus
+    else if View.hasToken "register" source.tree then .register
+    else .ordinary
+  if signalKind.guarded && effectiveClass != .signal then
+    fail d.origin .typeMismatch "a signal kind requires a signal declaration"
+  return .object {subtype := sid, class_, mode, initial, parameterClass, signalKind}
+
+/-- Resolve an object declaration, preserving an array constant’s actual bounds. -/
+private partial def resolveObject (id : DeclId) :
+    AnalyzeM Binding := do
+  let d ← declaration id
+  let source ← site id
+  if d.kind == .signal && source.tree.kind? == some .blockStmt then
+    return .object {subtype := (← first Builtin.boolean), class_ := .signal, signalKind := .implicitGuard}
+  if View.hasToken "linkage" source.tree then
+    fail d.origin .unsupported "linkage ports require restricted association-only access semantics"
+  if d.kind == .sharedVariable then fail d.origin .unsupported "shared variables require protected-type analysis"
+  let mut sid ← objectSubtype d source
+  let class_ := match d.kind with
+    | .constant => ObjectClass.constant | .generic_ => .generic_ | .signal | .port => .signal
+    | .file => .file | .parameter => .parameter | .loopParameter => .loopParameter | _ => .variable
+  if [Names.DeclKind.signal, .variable, .sharedVariable].contains d.kind then
+    if let .array _ _ ← shape (← subtype sid).base then
+      let constrained := match (← subtype sid).constraint with | .array ranges => ranges.all Option.isSome | _ => false
+      if !constrained then fail d.origin .typeMismatch "signal/variable declaration requires a constrained array subtype"
+  if class_ == .file && !(View.children .expression source.tree).isEmpty then
+    checkStream id d source
+  let mut initial ← objectInitializer id d source sid class_
+  if class_ == .constant then
+    let expr ← constantValue d source sid initial
+    initial := some expr
+    if let some actual := expr.subtype then
+      if let .array _ _ ← shape expr.type then sid := actual
+  return ← checkedObject d source sid class_ initial
 
 private partial def resolveCallable (id : DeclId) : AnalyzeM Binding := do
   let d ← declaration id
@@ -1871,54 +1928,54 @@ private partial def resolveAggregate (point : Names.Point) (tree : CST.Tree) (ex
     type := context.base, subtype := some actual, term := .aggregate items,
     staticness := items.foldl (fun s i => s.join i.value.staticness) Staticness.local, origin}
 
-private partial def resolveAttribute (point : Names.Point) (tree : CST.Tree) (_expected : Option SubtypeId) : AnalyzeM Expr := do
-  let origin ← originAt point tree
-  let tokens := View.directTokens tree
-  let some token := (tokens.dropWhile (·.text != "'") |>.drop 1).head?
-    | fail origin .unsupported "missing attribute name"
-  let name := token.canonical
-  let trees := (View.child? .associationList tree).map (View.children .association) |>.getD []
-  if let some result := signalAttributeResult? name then
-    let parts := tree.children.takeWhile fun
-      | .token t => t.text != "'"
-      | _ => true
-    let signal ← resolveExpr point (.node .name parts)
-    unless isImplicitSignal signal do
-      let some id := denotedObject signal | fail origin .typeMismatch "attribute requires a signal"
-      let .object obj ← resolveDecl id | fail origin .typeMismatch "attribute requires a signal"
-      if obj.parameterClass == some .signal && implicitSignalName name then
-        fail origin .typeMismatch s!"attribute '{name}' is not allowed on a signal parameter"
-      unless obj.parameterClass.getD obj.class_ == .signal do
-        fail origin .typeMismatch "attribute requires a signal"
-    if trees.length > (if timedSignalAttribute name then 1 else 0) then
-      fail origin .typeMismatch "wrong number of signal attribute arguments"
-    let args ← trees.mapM fun tree => do
-      let arg ← resolveExpr point tree (some (← first Builtin.time))
-      if arg.staticness == .dynamic then
-        fail arg.origin .typeMismatch "signal attribute time must be static"
-      if let some (.number n) := staticValue (← lib) arg then
-        if n < 0 then fail arg.origin .invalidLiteral "signal attribute time must be nonnegative"
-      return arg
-    let type := result signal.type
-    let sid ← if name == "delayed" then pure signal.subtype else pure (some (← first type))
-    return {
-      type, subtype := sid, term := .attribute_ (.value signal) name args,
-      staticness := .dynamic, origin}
-  let before := tree.tokens.takeWhile (·.text != "'")
-  if name == "length" && before.getLast?.any (·.canonical == "all") && trees.isEmpty then
-    let parts := tree.children.takeWhile fun
-      | .token t => t.text != "'"
-      | _ => true
-    let designated ← resolveExpr point (.node .name parts)
-    let .array _ _ ← shape designated.type | fail origin .typeMismatch "LENGTH requires an array"
-    return {
-      type := Builtin.integer, subtype := some (← first Builtin.integer)
-      term := .attribute_ (.value designated) name [], staticness := .dynamic, origin }
-  let (base, sid) ← attributePrefix point tree
-  let context ← subtype sid
+/-- Driver attributes select a static name whose interface permits a driver. -/
+private partial def checkDriverAttribute (signal : Expr) (origin : Origin) :
+    AnalyzeM Unit := do
+  unless staticName 1024 signal do
+    fail origin .typeMismatch "driver attributes require a static signal name"
+  let some id := denotedObject signal | fail origin .typeMismatch "expected a driven signal"
+  let d ← declaration id
+  let .object obj ← resolveDecl id | fail origin .typeMismatch "expected a signal"
+  if (d.kind == .port || d.kind == .parameter) && obj.mode == .in_ then
+    fail origin .typeMismatch "driver attributes require an output or bidirectional interface"
+  if obj.signalKind == .implicitGuard then
+    fail origin .typeMismatch "implicit GUARD has no driver"
+
+/-- Check the signal prefix and any static time argument. DELAYED retains the prefix subtype. -/
+private partial def resolveSignalAttribute (point : Names.Point) (signal : Expr) (origin : Origin)
+    (name : String) (trees : List CST.Tree) (result : TypeId → TypeId) :
+    AnalyzeM Expr := do
+  if name == "driving" || name == "driving_value" then
+    checkDriverAttribute signal origin
+  unless isImplicitSignal signal do
+    let some id := denotedObject signal | fail origin .typeMismatch "attribute requires a signal"
+    let .object obj ← resolveDecl id | fail origin .typeMismatch "attribute requires a signal"
+    if obj.parameterClass == some .signal && implicitSignalName name then
+      fail origin .typeMismatch s!"attribute '{name}' is not allowed on a signal parameter"
+    unless obj.parameterClass.getD obj.class_ == .signal do
+      fail origin .typeMismatch "attribute requires a signal"
+  if trees.length > (if timedSignalAttribute name then 1 else 0) then
+    fail origin .typeMismatch "wrong number of signal attribute arguments"
+  let args ← trees.mapM fun tree => do
+    let arg ← resolveExpr point tree (some (← first Builtin.time))
+    if arg.staticness == .dynamic then
+      fail arg.origin .typeMismatch "signal attribute time must be static"
+    if let some (.number n) := staticValue (← lib) arg then
+      if n < 0 then fail arg.origin .invalidLiteral "signal attribute time must be nonnegative"
+    return arg
+  let type := result signal.type
+  let sid ← if name == "delayed" then pure signal.subtype else pure (some (← first type))
+  return {
+    type, subtype := sid, term := .attribute_ (.value signal) name args,
+    staticness := .dynamic, origin}
+
+/-- Resolve the dimension and staticness of an array or scalar bound attribute. -/
+private partial def boundAttribute (point : Names.Point) (origin : Origin) (base : AttributePrefix)
+    (context : Subtype) (name : String) (trees : List CST.Tree) :
+    AnalyzeM Expr := do
   let mut args := []
   let mut staticness := Staticness.local
-  let type ← if ["left", "right", "high", "low", "length", "ascending"].contains name then do
+  let type ← do
     match ← shape context.base with
     | .array dimensions _ =>
       if trees.length > 1 then fail origin .typeMismatch "array attribute takes at most one dimension"
@@ -1942,17 +1999,46 @@ private partial def resolveAttribute (point : Names.Point) (tree : CST.Tree) (_e
       if !scalar (← lib) context.base || name == "length" || !trees.isEmpty then fail origin .typeMismatch "invalid scalar bound attribute"
       staticness := match context.constraint with | .scalar r => r.left.staticness.join r.right.staticness | _ => .local
       pure (if name == "ascending" then Builtin.boolean else context.base)
-  else if ["pos", "val", "succ", "pred", "leftof", "rightof", "image", "value"].contains name then do
-    let .subtype _ := base | fail origin .typeMismatch "function attribute requires a subtype prefix"
-    if !scalar (← lib) context.base || (!["image", "value"].contains name && !discrete (← lib) context.base) then
-      fail origin .typeMismatch "function attribute has an invalid prefix type"
-    let [tree] := trees | fail origin .typeMismatch "function attribute requires one argument"
-    let argType := if name == "val" then Builtin.integer else if name == "value" then Builtin.string else context.base
-    args := [← resolveExpr point tree (some (← first argType))]
-    staticness := args[0]!.staticness
-    pure (if name == "pos" then Builtin.integer else if name == "image" then Builtin.string else context.base)
-  else fail origin .unsupported s!"attribute '{name}' is not implemented"
   return {type, term := .attribute_ base name args, staticness, origin}
+
+/-- Dispatch attributes after separating the prefix from the optional arguments. -/
+private partial def resolveAttribute (point : Names.Point) (tree : CST.Tree) (_expected : Option SubtypeId) : AnalyzeM Expr := do
+  let origin ← originAt point tree
+  let tokens := View.directTokens tree
+  let some token := (tokens.dropWhile (·.text != "'") |>.drop 1).head?
+    | fail origin .unsupported "missing attribute name"
+  let name := token.canonical
+  let trees := (View.child? .associationList tree).map (View.children .association) |>.getD []
+  if let some result := signalAttributeResult? name then
+    let parts := tree.children.takeWhile fun
+      | .token t => t.text != "'"
+      | _ => true
+    let signal ← resolveExpr point (.node .name parts)
+    return ← resolveSignalAttribute point signal origin name trees result
+  let before := tree.tokens.takeWhile (·.text != "'")
+  if name == "length" && before.getLast?.any (·.canonical == "all") && trees.isEmpty then
+    let parts := tree.children.takeWhile fun
+      | .token t => t.text != "'"
+      | _ => true
+    let designated ← resolveExpr point (.node .name parts)
+    let .array _ _ ← shape designated.type | fail origin .typeMismatch "LENGTH requires an array"
+    return {
+      type := Builtin.integer, subtype := some (← first Builtin.integer)
+      term := .attribute_ (.value designated) name [], staticness := .dynamic, origin }
+  let (base, sid) ← attributePrefix point tree
+  let context ← subtype sid
+  if ["left", "right", "high", "low", "length", "ascending"].contains name then
+    return ← boundAttribute point origin base context name trees
+  unless ["pos", "val", "succ", "pred", "leftof", "rightof", "image", "value"].contains name do
+    fail origin .unsupported s!"attribute '{name}' is not implemented"
+  let .subtype _ := base | fail origin .typeMismatch "function attribute requires a subtype prefix"
+  if !scalar (← lib) context.base || (!["image", "value"].contains name && !discrete (← lib) context.base) then
+    fail origin .typeMismatch "function attribute has an invalid prefix type"
+  let [tree] := trees | fail origin .typeMismatch "function attribute requires one argument"
+  let argType := if name == "val" then Builtin.integer else if name == "value" then Builtin.string else context.base
+  let arg ← resolveExpr point tree (some (← first argType))
+  let type := if name == "pos" then Builtin.integer else if name == "image" then Builtin.string else context.base
+  return {type, term := .attribute_ base name [arg], staticness := arg.staticness, origin}
 
 private partial def resolveProcedure (point : Names.Point) (tree : CST.Tree) : AnalyzeM (DeclId × List Expr) := do
   let origin ← originAt point tree

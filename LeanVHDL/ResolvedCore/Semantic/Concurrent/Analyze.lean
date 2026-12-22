@@ -7,6 +7,7 @@ This file is part of LeanVHDL and is licensed under the GNU General Public
 License v3.0. See LICENSE in the project root for the full license text.
 -/
 
+import LeanVHDL.ResolvedCore.Semantic.Concurrent.Disconnection
 import LeanVHDL.ResolvedCore.Semantic.Concurrent.Sensitivity
 
 /-!
@@ -302,8 +303,7 @@ private def checkTargets (library : Library) (guarded : Bool) :
       match statement.node with
       | .assignSignal target _ waveform =>
         let guards := (Behavior.destinations target).map fun part =>
-          (denotedObject part).any fun id => library.index.declarations.any fun site =>
-            site.declaration == id && (View.hasToken "bus" site.tree || View.hasToken "register" site.tree)
+          (denotedObject part).any fun id => (library.signalKind id).guarded
         if guards.contains true && guards.contains false then
           errorAt target.origin .typeMismatch "aggregate target mixes guarded and unguarded signals"
         if guards.contains true then
@@ -325,6 +325,115 @@ def validateConcurrentWaveforms (library : Library) (guarded : Bool) (fuel : Nat
     (statements : List Behavior.Statement) : Result Unit :=
   discard (checkTargets library guarded fuel statements)
 
+/-- Bind the block header and resolve its guard in the enclosing scope. -/
+private def analyzeBlock (point : Names.Point) (source : Nat) (tree : CST.Tree) : Build Node := do
+  let region ← childRegion (← get) point.scope tree
+  let origin := View.origin source tree
+  let mapping ← if Generics.requiresBinding tree then do
+      pure (some (← Generics.objectMap source tree tree))
+    else pure (View.child? .genericMap tree)
+  let generics ← associations point region.scope .generic_ mapping origin
+  let ports ← associations point region.scope .port (View.child? .portMap tree) origin
+  let guard ← (View.child? .expression tree).mapM fun tree => do
+    let library ← get
+    let id ← library.names.lookupOne (library.names.point region.scope) (.identifier (.basic "guard"))
+    -- The implicit declaration starts in the block declarative part.
+    -- A GUARD in the condition therefore denotes an enclosing signal.
+    let value ← analyzeCondition point tree
+    pure (id,value)
+  pure (.block_ region.scope generics ports guard)
+
+/-- Recover the indexed parameter and check its static iteration bounds. -/
+private def analyzeForGenerate (point : Names.Point) (tree : CST.Tree) (origin : Origin) : Build Node := do
+  let region ← childRegion (← get) point.scope tree
+  let library ← get
+  let some parameter := (library.names.scopes[region.scope.index]!).declarations.find? (fun id => (library.names.declarations[id.index]?).any (·.kind == .loopParameter))
+    | fail origin .invalidCore "generate parameter is missing"
+  let object ← object parameter
+  let .scalar range := (← Behavior.subtype (← get) object.subtype).constraint | fail origin .invalidCore "generate range is missing"
+  requireStatic range.left
+  requireStatic range.right
+  pure (.forGenerate region.scope parameter range)
+
+/-- Resolve each branch using its own indexed declarative region. -/
+private def analyzeIfGenerate (point : Names.Point) (source : Nat) (tree : CST.Tree) : Build Node := do
+  checkAlternativeLabels source (tree :: (View.nodes tree |>.filter (fun t => [.elsifBranch,.elseBranch].any (fun k => t.kind? == some k))))
+  let region ← childRegion (← get) point.scope tree
+  let condition ← analyzeCondition point (← View.required source .expression tree)
+  requireStatic condition
+  let mut alternatives := [GenerateAlternative.mk region.scope (some condition) []]
+  for alternative in View.nodes tree |>.filter (fun child => [.elsifBranch,.elseBranch].any (fun k => child.kind? == some k)) do
+    let region ← childRegion (← get) point.scope alternative
+    let condition ← (View.child? .expression alternative).mapM (analyzeCondition point)
+    if let some condition := condition then requireStatic condition
+    alternatives := alternatives ++ [{scope := region.scope, condition}]
+  pure (.ifGenerate alternatives)
+
+/-- Check the static selector and all choices before selecting a branch. -/
+private def analyzeCaseGenerate (point : Names.Point) (source : Nat) (tree : CST.Tree) : Build Node := do
+  checkAlternativeLabels source (View.children .caseAlternative tree)
+  let selector ← expr point (← View.required source .expression tree)
+  requireStatic selector
+  let mut alternatives := []
+  for alternative in View.children .caseAlternative tree do
+    let region ← childRegion (← get) point.scope alternative
+    let choices ← (View.nodes alternative |>.filter (fun c => [.expression,.range,.choice].any (fun k => c.kind? == some k))).mapM (choice point source selector)
+    alternatives := alternatives ++ [{scope := region.scope, choices}]
+  pure (.caseGenerate selector alternatives)
+
+/-- Resolve the visible Boolean signal that controls a guarded assignment. -/
+private def guardSignal (point : Names.Point) (origin : Origin) : Build DeclId := do
+  let id ← (← get).names.lookupOne point (.identifier (.basic "guard"))
+  let obj ← object id
+  if obj.class_ != .signal || (← Behavior.subtype (← get) obj.subtype).base != Builtin.boolean then
+    fail origin .typeMismatch "guarded assignment requires a visible boolean GUARD signal"
+  return id
+
+/-- Lower concurrent behavior to an equivalent process. Ordinary guarded
+assignments skip the entire waveform when false. Guarded signals retain
+their control declaration so the compiler can schedule disconnections. -/
+private def analyzeEquivalent (point : Names.Point) (source : Nat) (tree : CST.Tree)
+    (origin : Origin) : Build Node := do
+  if View.hasToken "force" tree || View.hasToken "release" tree then
+    fail origin .typeMismatch "force/release are sequential statements"
+  let guarded := View.hasToken "guarded" tree
+  let guard ← if guarded then pure (some (← guardSignal point origin)) else pure none
+  let tree := if guarded then
+      CST.Tree.node (tree.kind?.getD .signalAssignment) (tree.children.filter fun
+        | .token token => token.canonical != "guarded"
+        | _ => true)
+    else tree
+  let (statement,library) ← Behavior.analyzeConcurrentStatement (← get) point source tree
+  set library
+  Behavior.validateConcurrentStatement library point.scope statement
+  let disconnect ← checkTargets library guarded 1024 [statement]
+  let postponed := View.hasToken "postponed" tree
+  if let some id := guard.filter (fun _ => !disconnect) then
+    let obj ← object id
+    let condition : Expr := {
+      origin, type := Builtin.boolean, subtype := some obj.subtype, term := .reference id }
+    let gated : Behavior.Statement := {origin, node := .branch condition [statement] []}
+    pure (.equivalent gated postponed none)
+  else
+    pure (.equivalent statement postponed guard)
+
+/-- Disambiguate a bare component instantiation from a concurrent procedure call. -/
+private def analyzeCallOrAssignment (point : Names.Point) (source : Nat) (tree : CST.Tree)
+    (origin : Origin) (label : Option DeclId) : Build Node := do
+  let component ← if tree.kind? == some .procedureCall then do
+    let name ← View.required source .name tree
+    let saved ← get
+    let id ← try pure (some (← resolveName point name)) catch _ => set saved; pure none
+    let library ← get
+    pure (id.any (fun id => (library.names.declarations[id.index]?).any (·.kind == .component)))
+    else pure false
+  if component then
+    if label.isNone then fail origin .invalidBinding "component instantiation requires a label"
+    pure (.instance (← instanceTemplate point source tree))
+  else
+    analyzeEquivalent point source tree origin
+
+/-- Check the optional label and dispatch by concurrent statement kind. -/
 private def analyzeStatement (point : Names.Point) (source : Nat) (raw : CST.Tree) : Build Statement := do
   let origin := View.origin source raw
   let (label,tree) ← if raw.kind? == some .labelledStmt then do
@@ -346,88 +455,12 @@ private def analyzeStatement (point : Names.Point) (source : Nat) (raw : CST.Tre
     let region ← childRegion (← get) point.scope tree
     pure (Node.process_ region.scope)
   | some .instantiation => pure (.instance (← instanceTemplate point source tree))
-  | some .blockStmt =>
-    let region ← childRegion (← get) point.scope tree
-    let origin := View.origin source tree
-    let mapping ← if Generics.requiresBinding tree then do
-        pure (some (← Generics.objectMap source tree tree))
-      else pure (View.child? .genericMap tree)
-    let generics ← associations point region.scope .generic_ mapping origin
-    let ports ← associations point region.scope .port (View.child? .portMap tree) origin
-    let guard ← (View.child? .expression tree).mapM fun tree => do
-      let library ← get
-      let id ← library.names.lookupOne (library.names.point region.scope) (.identifier (.basic "guard"))
-      let value ← analyzeCondition (library.names.point region.scope) tree
-      pure (id,value)
-    pure (.block_ region.scope generics ports guard)
-  | some .forGenerate =>
-    let region ← childRegion (← get) point.scope tree
-    let library ← get
-    let some parameter := (library.names.scopes[region.scope.index]!).declarations.find? (fun id => (library.names.declarations[id.index]?).any (·.kind == .loopParameter))
-      | fail origin .invalidCore "generate parameter is missing"
-    let object ← object parameter
-    let .scalar range := (← Behavior.subtype (← get) object.subtype).constraint | fail origin .invalidCore "generate range is missing"
-    requireStatic range.left
-    requireStatic range.right
-    pure (.forGenerate region.scope parameter range)
-  | some .ifGenerate =>
-    checkAlternativeLabels source (tree :: (View.nodes tree |>.filter (fun t => [.elsifBranch,.elseBranch].any (fun k => t.kind? == some k))))
-    let region ← childRegion (← get) point.scope tree
-    let condition ← analyzeCondition point (← View.required source .expression tree)
-    requireStatic condition
-    let mut alternatives := [GenerateAlternative.mk region.scope (some condition) []]
-    for alternative in View.nodes tree |>.filter (fun child => [.elsifBranch,.elseBranch].any (fun k => child.kind? == some k)) do
-      let region ← childRegion (← get) point.scope alternative
-      let condition ← (View.child? .expression alternative).mapM (analyzeCondition point)
-      if let some condition := condition then requireStatic condition
-      alternatives := alternatives ++ [{scope := region.scope, condition}]
-    pure (.ifGenerate alternatives)
-  | some .caseGenerate =>
-    checkAlternativeLabels source (View.children .caseAlternative tree)
-    let selector ← expr point (← View.required source .expression tree)
-    requireStatic selector
-    let mut alternatives := []
-    for alternative in View.children .caseAlternative tree do
-      let region ← childRegion (← get) point.scope alternative
-      let choices ← (View.nodes alternative |>.filter (fun c => [.expression,.range,.choice].any (fun k => c.kind? == some k))).mapM (choice point source selector)
-      alternatives := alternatives ++ [{scope := region.scope, choices}]
-    pure (.caseGenerate selector alternatives)
+  | some .blockStmt => analyzeBlock point source tree
+  | some .forGenerate => analyzeForGenerate point tree origin
+  | some .ifGenerate => analyzeIfGenerate point source tree
+  | some .caseGenerate => analyzeCaseGenerate point source tree
   | some .signalAssignment | some .selectedAssignment | some .assertionStmt | some .procedureCall =>
-    let component ← if tree.kind? == some .procedureCall then do
-      let name ← View.required source .name tree
-      let saved ← get
-      let id ← try pure (some (← resolveName point name)) catch _ => set saved; pure none
-      let library ← get
-      pure (id.any (fun id => (library.names.declarations[id.index]?).any (·.kind == .component)))
-      else pure false
-    if component then
-      if label.isNone then fail origin .invalidBinding "component instantiation requires a label"
-      pure (.instance (← instanceTemplate point source tree))
-    else
-      if View.hasToken "force" tree || View.hasToken "release" tree then fail origin .typeMismatch "force/release are sequential statements"
-      let guarded := View.hasToken "guarded" tree
-      let guard ← if guarded then do
-        let id ← (← get).names.lookupOne point (.identifier (.basic "guard"))
-        let object ← object id
-        if object.class_ != .signal || (← Behavior.subtype (← get) object.subtype).base != Builtin.boolean then fail origin .typeMismatch "guarded assignment requires a visible boolean GUARD signal"
-        pure (some id)
-        else pure none
-      let tree := if guarded then CST.Tree.node (tree.kind?.getD .signalAssignment) (tree.children.filter (fun c => match c with | .token t => t.canonical != "guarded" | _ => true)) else tree
-      let (statement,library) ← Behavior.analyzeConcurrentStatement (← get) point source tree
-      set library
-      Behavior.validateConcurrentStatement library point.scope statement
-      let disconnect ← checkTargets library guarded 1024 [statement]
-      let postponed := View.hasToken "postponed" tree
-      -- §11.6. For ordinary targets a false GUARD schedules nothing. Wrapping
-      -- the entire transform also guards evaluation of selectors and delays.
-      if let some id := guard.filter (fun _ => !disconnect) then
-        let obj ← object id
-        let condition : Expr := {
-          origin, type := Builtin.boolean, subtype := some obj.subtype, term := .reference id }
-        let gated : Behavior.Statement := {origin, node := .branch condition [statement] []}
-        pure (.equivalent gated postponed none)
-      else
-        pure (.equivalent statement postponed guard)
+    analyzeCallOrAssignment point source tree origin label
   | _ => fail origin .unsupported s!"unsupported concurrent statement {repr tree.kind?}"
   return {label, origin, node}
 
@@ -731,7 +764,8 @@ def analyzeBehavior (behavior : Behavior.Program) : Result Program := do
         configurations := configurations.push {declaration := unit.declaration,entity,architecture,rules := configuredRules,blocks}
     return (rules,configurations)
   let ((bindingRules,configurations),library) ← configure.run library
-  return {behavior := {behavior with library}, regions,bindingRules,configurations}
+  let (disconnections, library) ← analyzeDisconnections library
+  return {behavior := {behavior with library}, regions, bindingRules, configurations, disconnections}
 
 /-- Analyze an entire design, optionally rejecting statically provable
 runtime bounds failures, including those inside unexecuted statements. -/

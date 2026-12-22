@@ -50,9 +50,13 @@ Different assignments by one process share its driver. Disjoint static
 subelements can have different drivers; a dynamic selector uses its longest
 static prefix. Procedure signal-parameter aliases are followed. A resolved output
 port may combine several internal drivers while acting as one source of its
-actual. Unresolved formals and actuals are checked independently. Force/release
-and `unaffected` do not create ordinary assignment drivers; guarded disconnections
-are accounted for separately.
+actual. Unresolved formals and actuals are checked independently. Force,
+release and `unaffected` alone create no ordinary assignment drivers.
+A guarded assignment can disconnect a driver even when its enabled
+waveform is `unaffected`. The [disconnection analyzer](Disconnection.lean)
+expands the applicable specification into one delay per scalar leaf.
+See [guarded signals](../../../../CompilationPipeline.md#guarded-signals)
+for the execution order.
 
 `validateProgram` and `validateDesign` check coverage, scopes, ownership,
 instance-qualified types, bounds, initial values, aliases, hierarchy selection,
@@ -77,7 +81,7 @@ subprogram effects, and all composite function-return bounds are not complete.
 summaries, not invented VHDL bodies. Unsupported constructs produce diagnostics. This is therefore a substantial
 general elaborator, **not complete VHDL-2008 concurrent support**.
 
-The [simulator](../../../Simulation.lean) consumes the checked hierarchy and
-schedules scalar signal updates and process timeouts. Elaboration preserves delays,
-guarded assignments, waits and process bodies even when simulation of a
-particular construct is still pending.
+The [simulator](../../../Simulation/Scheduler.lean) consumes the checked
+hierarchy. Block guards update before processes resume. An ordinary
+assignment driver retains its identity when a null transaction disconnects
+it. Force and release still require separate simulation support.

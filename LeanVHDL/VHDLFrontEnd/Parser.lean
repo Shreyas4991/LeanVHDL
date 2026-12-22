@@ -333,8 +333,13 @@ private partial def mapClause (generic : Bool) : P Unit := node (if generic then
   expect "map"
   associations (!generic)
 
-private partial def declarations : P Unit := do
-  while !(← isAt "begin") && !(← isAt "end") do declaration
+/-- A disconnection specification belongs to a declarative part that can
+declare signals. Process, subprogram and package bodies exclude it. -/
+private partial def declarations (allowDisconnect : Bool) : P Unit := do
+  while !(← isAt "begin") && !(← isAt "end") do
+    if !allowDisconnect && (← isAt "disconnect") then
+      fail "disconnection specification is not permitted in this declarative part"
+    declaration
 
 /-- Parse the parameter and result marks that disambiguate an overloaded alias. -/
 private partial def signature : P Unit := node .signature do
@@ -345,23 +350,58 @@ private partial def signature : P Unit := node .signature do
   if ← accept "return" then name
   expect "]"
 
-/-- Dispatch a declarative item using its opening keyword. -/
+/-- Read the optional generic and port clauses of a component. -/
+private partial def componentDeclaration : P Unit := node .componentDecl do
+  take
+  identifier
+  discard (accept "is")
+  if ← isAt "generic" then interfaceClause true
+  if ← isAt "port" then interfaceClause false
+  expect "end"
+  expect "component"
+  optionalEndName
+  expect ";"
+
+/-- Read an explicit signal list or wildcard, followed by its type mark and delay. -/
+private partial def disconnectionSpecification : P Unit := node .disconnectionSpec do
+  take
+  if (← isAt "all") || (← isAt "others") then take
+  else
+    name
+    while ← accept "," do name
+  expect ":"
+  name
+  expect "after"
+  expression
+  expect ";"
+
+/-- Parse an attribute declaration or a specification with a list of entity designators. -/
+private partial def attributeDeclaration : P Unit := node .attributeDecl do
+  take
+  identifier
+  if ← accept ":" then name
+  else
+    expect "of"
+    if (← isAt "all") || (← isAt "others") then take
+    else
+      repeat
+        name
+        if ← isAt "[" then signature
+        if !(← accept ",") then break
+    expect ":"
+    take
+    expect "is"
+    expression
+  expect ";"
+
+/-- Dispatch a declarative item using its leading keyword. -/
 private partial def declaration : P Unit := do
   match (← current).canonical with
   | "signal" => objectDeclaration .signalDecl
   | "constant" => objectDeclaration .constantDecl
   | "variable" | "shared" => objectDeclaration .variableDecl
   | "file" => objectDeclaration .fileDecl
-  | "component" => node .componentDecl do
-    take
-    identifier
-    discard (accept "is")
-    if ← isAt "generic" then interfaceClause true
-    if ← isAt "port" then interfaceClause false
-    expect "end"
-    expect "component"
-    optionalEndName
-    expect ";"
+  | "component" => componentDeclaration
   | "subtype" => node .subtypeDecl do
     take
     identifier
@@ -373,6 +413,7 @@ private partial def declaration : P Unit := do
   | "package" => packageUnit
   | "use" => contextItem
   | "for" => configurationSpecification
+  | "disconnect" => disconnectionSpecification
   | "alias" => node .aliasDecl do
     take
     if (← current).kind == .string || (← current).kind == .character then take else identifier
@@ -381,23 +422,7 @@ private partial def declaration : P Unit := do
     name
     if ← isAt "[" then signature
     expect ";"
-  | "attribute" => node .attributeDecl do
-    take
-    identifier
-    if ← accept ":" then name
-    else
-      expect "of"
-      if (← isAt "all") || (← isAt "others") then take
-      else
-        repeat
-          name
-          if ← isAt "[" then signature
-          if !(← accept ",") then break
-      expect ":"
-      take
-      expect "is"
-      expression
-    expect ";"
+  | "attribute" => attributeDeclaration
   | _ => fail "expected a supported VHDL declaration"
 
 private partial def objectDeclaration (kind : Kind) : P Unit := node kind do
@@ -468,7 +493,7 @@ private partial def typeDeclaration : P Unit := node .typeDecl do
   | "protected" => node .protectedType do
     take
     let body ← accept "body"
-    if body then declarations
+    if body then declarations false
     else
       while !(← isAt "end") do
         unless ["procedure", "function", "pure", "impure", "attribute", "use"].contains
@@ -513,7 +538,7 @@ private partial def subprogram : P Unit := do
   if function then expect "return"; subtype
   if ← accept ";" then wrap outer .subprogramDecl; return
   expect "is"
-  declarations
+  declarations false
   expect "begin"
   sequentialStatements
   expect "end"
@@ -553,7 +578,7 @@ private partial def packageUnit : P Unit := do
     if ← isAt "generic" then
       mapClause true
       expect ";"
-  declarations
+  declarations (!body)
   expect "end"
   if ← accept "package" then
     if body then discard (accept "body")
@@ -611,7 +636,7 @@ private partial def unit : P Unit := do
     expect "is"
     if ← isAt "generic" then interfaceClause true
     if ← isAt "port" then interfaceClause false
-    declarations
+    declarations true
     if ← accept "begin" then concurrentStatements
     expect "end"
     discard (accept "entity")
@@ -623,7 +648,7 @@ private partial def unit : P Unit := do
     expect "of"
     name
     expect "is"
-    declarations
+    declarations true
     expect "begin"
     concurrentStatements
     expect "end"
@@ -667,7 +692,7 @@ private partial def delayMechanism : P Unit := node .delayMechanism do
   if ← accept "reject" then expression; expect "inertial"
   else if !(← accept "transport") then discard (accept "inertial")
 
-private partial def assignmentTail (isVariable : Bool := false) : P Unit := do
+private partial def assignmentTail (concurrent : Bool) (isVariable : Bool := false) : P Unit := do
   if isVariable then expression
   else if ← accept "force" then
     if (← isAt "in") || (← isAt "out") then take
@@ -675,7 +700,7 @@ private partial def assignmentTail (isVariable : Bool := false) : P Unit := do
   else if ← accept "release" then
     if (← isAt "in") || (← isAt "out") then take
   else
-    discard (accept "guarded")
+    if concurrent then discard (accept "guarded")
     delayMechanism
     waveform
   while ← accept "when" do
@@ -813,10 +838,10 @@ private partial def selectedAssignment (concurrent : Bool) : P Unit := node .sel
 private partial def simpleStatement (concurrent : Bool) : P Unit := do
   let start := (← get).output.size
   let aggregate ← assignmentTarget
-  if ← accept "<=" then assignmentTail; wrap start .signalAssignment
+  if ← accept "<=" then assignmentTail concurrent; wrap start .signalAssignment
   else if ← accept ":=" then
     if concurrent then fail "variable assignments are sequential statements"
-    assignmentTail true
+    assignmentTail false true
     wrap start .variableAssignment
   else if aggregate then fail "expected an assignment after an aggregate target"
   else if concurrent && ((← isAt "port") || (← isAt "generic")) then
@@ -853,7 +878,7 @@ private partial def concurrent : P Unit := do
           while ← accept "," do name
         expect ")"
       discard (accept "is")
-      declarations
+      declarations false
       expect "begin"
       sequentialStatements
       expect "end"
@@ -885,7 +910,7 @@ private partial def concurrent : P Unit := do
       if ← isAt "port" then
         interfaceClause false
         if ← isAt "port" then mapClause false; expect ";"
-      declarations
+      declarations true
       expect "begin"
       concurrentStatements
       expect "end"
@@ -909,8 +934,8 @@ private partial def concurrent : P Unit := do
         wrap concurrentStart (last.kind?.getD .procedureCall)
 
 private partial def generateBody : P Unit := do
-  if ["signal", "constant", "variable", "type", "subtype", "component", "function", "procedure", "use"].contains (← current).canonical then
-    declarations
+  if ["signal", "constant", "variable", "type", "subtype", "component", "function", "procedure", "use", "disconnect"].contains (← current).canonical then
+    declarations true
     expect "begin"
   else discard (accept "begin")
   concurrentStatements

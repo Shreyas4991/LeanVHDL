@@ -61,7 +61,7 @@ private def checkName (library : Library) (expected : ObjectClass) (expr : Expr)
   if let some id := root then
     let .object object ← binding library id | errorAt expr.origin .invalidCore "missing assignment object"
     let declaration ← library.names.getDeclaration id
-    if library.index.declarations.any (fun site => site.declaration == id && site.tree.kind? == some .blockStmt) then
+    if object.signalKind == .implicitGuard then
       errorAt expr.origin .typeMismatch "the implicit GUARD signal cannot have a source"
     if (declaration.kind == .port || declaration.kind == .parameter) && object.mode == .in_ then
       errorAt expr.origin .typeMismatch "an input interface object is not writable"
@@ -177,11 +177,9 @@ private def validateWaveform (library : Library) (target : Expr) (mode : DelayMo
     for element in elements do
       if let some value := element.value then expression library target.type value
       else
-        let (_,root) ← targetInfo library 1024 target
-        let some root := root | errorAt target.origin .invalidCore "disconnection has no declared signal"
-        let guarded := library.index.declarations.any (fun site => site.declaration == root &&
-          (View.hasToken "bus" site.tree || View.hasToken "register" site.tree))
-        require guarded "null transactions require guarded signals" target.origin
+        for part in destinations target do
+          let (_,root) ← targetInfo library 1024 part
+          require (root.any (fun id => (library.signalKind id).guarded)) "null transactions require guarded signals" part.origin
       if let some time := element.after then nonnegativeTime library time
       let time := element.after.map (staticValue library) |>.getD (some (.number 0))
       let current := match time with | some (.number value) => some value | _ => none

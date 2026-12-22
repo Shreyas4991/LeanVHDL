@@ -143,9 +143,24 @@ structure Configuration where
   blocks : List ConfiguredBlock := []
   deriving Repr, BEq, Inhabited
 
+/-- A disconnection specification before generic constants and object bounds
+are available. A wildcard has already been expanded to local declarations. -/
+structure Disconnection where
+  /-- Declarative part that owns the guarded signals. -/
+  scope : ScopeId
+  /-- Whole signals or locally static selections in source order. -/
+  targets : List Expr
+  /-- Static TIME expression evaluated separately in each instance. -/
+  delay : Expr
+  /-- OTHERS leaves previously covered signals alone. -/
+  others : Bool
+  deriving Repr, Inhabited
+
 structure Program where
   behavior : Behavior.Program
   regions : Array Region
+  /-- Disconnection specifications in declaration order. -/
+  disconnections : Array Disconnection := #[]
   bindingRules : List BindingRule := []
   configurations : Array Configuration := #[]
   deriving Repr, Inhabited
@@ -306,6 +321,8 @@ structure Design where
   objects : Array Object := #[]
   processes : Array Process := #[]
   drivers : Array Driver := #[]
+  /-- Explicit delays in femtoseconds by scalar signal. Missing entries mean zero. -/
+  disconnectDelays : Std.HashMap (Nat × List Nat) Nat := {}
   connections : Array Connection := #[]
   /-- Whole-port conversions may change the number of scalar leaves. -/
   converted : Array ConvertedConnection := #[]

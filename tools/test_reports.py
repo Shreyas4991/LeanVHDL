@@ -377,7 +377,7 @@ def crash_report(snapshots, annotations):
     sections = []
     total = 0
     for name, data in snapshots.items():
-        rows = [r for r in data["rows"] if r["ghdl"] in ("crash", "Compiler crash")]
+        rows = [r for r in data["rows"] if r["ghdl"] in ("crash", "Compiler crash", "Executable abort", "Null access")]
         if not rows:
             continue
         total += len(rows)
@@ -396,8 +396,9 @@ def crash_report(snapshots, annotations):
         sections.append("")
     lines = [HEADER, "# GHDL crashes", "",
              "[All reports](../README.md) · [VHDL-2008 decisions](../../VHDL2008StandardVsGHDL.md)", "",
-             f"GHDL crashed on {total:,} test rows in this run. Several inputs can trigger the same defect. "
-             "A crash gives no VHDL verdict. Ordinary rejections, assertion stops, linker errors and timeouts "
+             f"This run recorded {total:,} rows with compiler crashes, generated executable aborts or "
+             "internal null access errors. Several inputs can trigger the same defect. "
+             "These failures give no VHDL verdict. Ordinary rejections, assertion stops, linker errors and timeouts "
              "are excluded. Git history retains the results of earlier runs.", "", *sections]
     return total, "\n".join(lines)
 

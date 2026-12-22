@@ -4,10 +4,12 @@ SPDX-License-Identifier: GPL-3.0-only
 Authors: LeanVHDL Contributors
 -/
 
+import LeanVHDLTest.Differential.Composite
 import LeanVHDLTest.Differential.Numeric
 import LeanVHDLTest.Simulation.Aggregates
 import LeanVHDLTest.Simulation.Arrays
 import LeanVHDLTest.Simulation.Generics
+import LeanVHDLTest.Simulation.Guards
 import LeanVHDLTest.Simulation.Subprograms
 import LeanVHDLTest.Simulation.Records
 import LeanVHDLTest.Simulation.Signals
@@ -276,151 +278,8 @@ private def arrays (version : String) : IO Unit := do
         else throw (IO.userError (describe result))
   IO.println s!"Checked {ArrayTests.cases.length} local array simulations."
 
-/-- Recognize the LLVM translation failures recorded in the ledger.
-A successful compilation must still execute the entire bench. -/
-private def targetFailure (version label : String) (analysis : IO.Process.Output) : Bool :=
-  let log := analysis.stdout ++ analysis.stderr
-  version.startsWith "GHDL 6.0.0 " && analysis.exitCode == 1 &&
-    log.contains "GHDL Bug occurred" && log.contains "ghdl1-llvm" && match label with
-    | "nested" => log.contains "CONSTRAINT_ERROR : trans-chap8.adb:3461 access check failed"
-    | "component" | "binding" => log.contains "CONSTRAINT_ERROR : trans-chap9.adb:1273 access check failed"
-    | "genericentity" | "seeded" => log.contains "CONSTRAINT_ERROR : trans-chap9.adb:2312 access check failed"
-    | "named-target" => log.contains "translate_variable_array_aggr: cannot handle IIR_KIND_CHOICE_BY_EXPRESSION"
-    | "slice-target" | "overlap" => log.contains "CONSTRAINT_ERROR : trans-chap3.adb:1191 access check failed"
-    | _ => false
-
-/-- Compare analysis rejections, runtime bounds errors and completion
-reports separately. The composite fixtures use ordinary warning settings. -/
-private def composites (version suite : String) (cases : List Composite.Case) : IO Unit := do
-  for test in cases do
-    withDesign test.label test.source fun dir => do
-      Composite.check test
-      let (status, note) := match test.expected with
-        | .complete => ("Completed", "")
-        | .reject reason => ("Rejected", reason)
-        | .initialization reason => ("Initialization error", reason)
-        | .bounds reason => ("Bounds error", reason)
-        | .drivers reason _ => ("Driver conflict", reason)
-      let record := fun result => Results.record suite test.label status result note
-      let analysis ← analyze dir
-      if version.startsWith "GHDL 6.0.0 " && analysis.exitCode == 1 then
-        if test.label == "mappedfunc" && !analysis.stderr.contains "GHDL Bug occurred" &&
-            analysis.stderr.contains "'return' expected" &&
-            analysis.stderr.contains "';' is expected instead of 'generic'" then
-          IO.println "GHDL skips the generic map in a function header."
-          record "Rejected"
-          return
-        if ["mappedblock", "compmap"].contains test.label &&
-            !analysis.stderr.contains "GHDL Bug occurred" &&
-            analysis.stderr.contains "expression associated before its type" then
-          IO.println s!"GHDL has no associated type for ports in {test.label}."
-          record "Rejected"
-          return
-        if ["pick", "mark"].contains test.label && analysis.stderr.contains "GHDL Bug occurred" &&
-            analysis.stderr.contains "TYPES.INTERNAL_ERROR : vhdl-sem.adb:2423" then
-          let semantic ← ghdl dir #["-s", "--std=08", "fixture.vhdl"]
-          unless semantic.exitCode == 2 && semantic.stderr.contains "GHDL Bug occurred" &&
-              semantic.stderr.contains "TYPES.INTERNAL_ERROR : vhdl-sem.adb:2423" do
-            throw (IO.userError (describe semantic))
-          IO.println s!"GHDL fails in signature analysis for {test.label}. No simulation comparison."
-          record "Compiler crash"
-          return
-        if ["constrained", "badmap", "funcmap", "wrongfuncmap"].contains test.label &&
-            analysis.stderr.contains "GHDL Bug occurred" &&
-            analysis.stderr.contains "TYPES.INTERNAL_ERROR : vhdl-sem_assocs.adb:1651" then
-          IO.println s!"GHDL cannot check the explicit interface package map in {test.label}."
-          record "Compiler crash"
-          return
-        if test.label == "defaultmap" && !analysis.stderr.contains "GHDL Bug occurred" &&
-            analysis.stderr.contains "unexpected token 'default' in a primary" then
-          IO.println "GHDL parses default as a primary in an interface package map."
-          record "Rejected"
-          return
-      if test.label == "deferred" && version.startsWith "GHDL 6.0.0 " &&
-          analysis.exitCode == 1 && !analysis.stderr.contains "GHDL Bug occurred" &&
-          analysis.stderr.contains "full constant declaration must appear in package body" then
-        IO.println "GHDL rejects the full declaration in a nested package body."
-        record "Rejected"
-        return
-      if test.label == "parts-port" && version.startsWith "GHDL 6.0.0 " &&
-          analysis.exitCode == 1 && analysis.stderr.contains "unexpected token 'inertial'" &&
-          !analysis.stderr.contains "GHDL Bug occurred" then
-        IO.println "GHDL rejects explicit inertial in parts-port. Comparing expr-port separately."
-        record "Rejected"
-        return
-      if targetFailure version test.label analysis then
-        discard <| checkedGhdl dir #["-s", "--std=08", "fixture.vhdl"]
-        IO.println s!"Known GHDL analysis or translation failure in {test.label}. No simulation comparison."
-        record "Compiler crash"
-        return
-      if let .reject _ := test.expected then
-        if ← accepted analysis then
-          unless version.startsWith "GHDL 6.0.0 " && test.label == "alias-overlap" do
-            throw (IO.userError "GHDL accepted an invalid composite assignment")
-          -- The two index labels denote the same variable through a reversed alias.
-          let run ← checkedGhdl dir #["--elab-run", "--std=08", "bench", "--assert-level=error"]
-          unless run.stdout.trimAscii.toString.endsWith "(report note): completed" do
-            throw (IO.userError (describe run))
-          IO.println "GHDL missed overlapping aggregate targets through an array alias."
-          record "Accepted"
-          return
-        record status
-        return
-      unless analysis.exitCode == 0 do throw (IO.userError (describe analysis))
-      let result ← ghdl dir #["--elab-run", "--std=08", "bench", "--assert-level=error"]
-      -- §14.5.4 gives an unbound instance no effect. GHDL 6.0.0 initializes
-      -- the caller's bit from the formal port even when no design is bound.
-      if version.startsWith "GHDL 6.0.0 " && suite == "Subprograms" &&
-          ["explicitOpen", "missingBinding"].contains test.label && result.exitCode == 1 &&
-          result.stdout.contains "@1ns:(assertion failure): unbound output changed q to zero" &&
-          !(result.stdout ++ result.stderr).contains "GHDL Bug occurred" then
-        record "Signal changed to zero"
-        return
-      if let .drivers _ diagnostic := test.expected then
-        let log := result.stdout ++ result.stderr
-        unless result.exitCode == 1 && log.contains diagnostic && !log.contains "GHDL Bug occurred" do
-          throw (IO.userError (describe result))
-        record status
-        return
-      if test.expected matches .bounds _ | .initialization _ then
-        let log := result.stdout ++ result.stderr
-        let initialization := test.expected matches .initialization _
-        unless log.contains "error during elaboration" == initialization do
-          throw (IO.userError (describe result))
-        let bounds := if test.label == "range" then "index (2) out of bounds (0 to 1) at fixture.vhdl:"
-          else "bound check failure at fixture.vhdl:"
-        unless result.exitCode == 1 && log.contains bounds &&
-            !log.contains "GHDL Bug occurred" do
-          throw (IO.userError (describe result))
-      else
-        let lines := (result.stdout.trimAscii.toString.splitOn "\n")
-        unless result.exitCode == 0 && lines.length == 1 &&
-            lines.all (·.endsWith "(report note): completed") do
-          throw (IO.userError (describe result))
-      record status
-  IO.println s!"Checked {cases.length} composite and subprogram cases."
-
-/-- Compare the small regressions, controls on both sides of expiry and the
-full operand sweeps. The native expectations must hold before allowing an exception. -/
-def run (version : String) : IO Unit := do
-  Conformance.run
-  arrays version
-  composites version "Records" RecordTests.cases
-  composites version "Aggregates" AggregateTests.cases
-  composites version "Signals" SignalTests.cases
-  composites version "Generics" GenericTests.cases
-  composites version "Subprograms" SubprogramTests.cases
-  booleanPrefix version
-  Numeric.compareBench (suite := "Audit") version "conditions" LeanVHDLTest.Upstream.Semantics.conditions
-    (rowCount := some 1)
-  Numeric.compareBench (suite := "Audit") version "positional" LeanVHDLTest.Upstream.Semantics.positional (rowCount := some 1)
-  Numeric.compareBench (suite := "Audit") version "mixedOperands" LeanVHDLTest.Upstream.Semantics.mixedOperands
-    (rowCount := some 1)
-  for test in ← cases do compareCase version test
-  for time in [3, 5] do
-    for repeated in [false, true] do
-      Numeric.compareBench (suite := "Audit") version s!"expiry-{time}-{repeated}" (← expiry repeated time)
-        (rowCount := some 7)
+/-- Sweep mixed widths, shifts, null operands and scalar overloads. -/
+private def compareVectors (version : String) : IO Unit := do
   for bit in [true, false] do
     for kind in ["signed", "unsigned"] do
       for (m, n) in [(2,5), (5,2), (3,4), (1,3), (4,1)] do mixedWidths version kind m n bit
@@ -431,6 +290,9 @@ def run (version : String) : IO Unit := do
       scalars version kind 16 17 bit
     scalars version "signed" (-17) (-1) bit
   levels version "std_logic_vector"
+
+/-- Compare all 81 pairs of IEEE logic values. -/
+private def compareLogic (version : String) : IO Unit := do
   sweep version "resolution" 81
     "variable states : std_ulogic_vector(1 to 9) := \"UX01ZWLH-\";
     variable v : std_ulogic_vector(0 to 1);"
@@ -440,6 +302,9 @@ def run (version : String) : IO Unit := do
         v(1) := states(j);"
     ["v", "to_bitvector(v)", "to_bitvector(v, '1')", "to_01(v)", "to_x01(v)", "to_x01z(v)",
      "to_ux01(v)", "std_match(v(0),v(1))", "resolved(v)", "to_hstring(v)", "to_ostring(v)"]
+
+/-- Cover signed division, remainders and physical scaling. -/
+private def compareScalars (version : String) : IO Unit := do
   for (lo, hi) in [(-9, -1), (1, 9)] do
     sweep version s!"integers-{lo}-{hi}" (37 * 9) "variable x, y : integer;"
       s!"for i in -18 to 18 loop
@@ -454,5 +319,31 @@ def run (version : String) : IO Unit := do
       for j in 1 to 5 loop"
     ["t / j", "t / real(j)", "t * 0.5", "-t", "abs t", "t mod (j * 1 fs)", "t rem (j * 1 fs)",
      "t / 2 fs", "integer(real(i) * 0.5)", "integer(real(i) * 1.25)"]
+
+/-- Compare the small regressions, controls on both sides of expiry and the
+full operand sweeps. The native expectations must hold before allowing an exception. -/
+def run (version : String) : IO Unit := do
+  Conformance.run
+  arrays version
+  CompositeChecks.run version "Records" RecordTests.cases
+  CompositeChecks.run version "Aggregates" AggregateTests.cases
+  CompositeChecks.run version "Signals" SignalTests.cases
+  CompositeChecks.run version "Guards" GuardTests.cases
+  CompositeChecks.run version "Generics" GenericTests.cases
+  CompositeChecks.run version "Subprograms" SubprogramTests.cases
+  booleanPrefix version
+  Numeric.compareBench (suite := "Audit") version "conditions" LeanVHDLTest.Upstream.Semantics.conditions
+    (rowCount := some 1)
+  Numeric.compareBench (suite := "Audit") version "positional" LeanVHDLTest.Upstream.Semantics.positional (rowCount := some 1)
+  Numeric.compareBench (suite := "Audit") version "mixedOperands" LeanVHDLTest.Upstream.Semantics.mixedOperands
+    (rowCount := some 1)
+  for test in ← cases do compareCase version test
+  for time in [3, 5] do
+    for repeated in [false, true] do
+      Numeric.compareBench (suite := "Audit") version s!"expiry-{time}-{repeated}" (← expiry repeated time)
+        (rowCount := some 7)
+  compareVectors version
+  compareLogic version
+  compareScalars version
 
 end LeanVHDLTest.Differential.Audit

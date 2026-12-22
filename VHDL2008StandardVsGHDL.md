@@ -323,9 +323,48 @@ first and recognizes only the recorded LLVM diagnostic for each case.
 | `slice-target` | §§9.3.3.3 and 10.6 allow two disjoint slice names of the aggregate type. | Analysis succeeds. The [slice translation](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap8.adb#L951-L966) calls [Slice_Base](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap3.adb#L3260-L3266). Its [element subtype lookup](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap3.adb#L1186-L1201) dereferences missing type information at line 1191. | ✓ Capture both slices before writing. Swapping the halves of `1011` yields `1110`. |
 | `overlap` | §10.6 prohibits identifying one variable twice. Both slices include index 2. | Analysis succeeds incorrectly. [Is_Disjoint](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-sem_stmts.adb#L138-L179) compares indexed names but falls through for slices. Code generation then fails at the same line 1191. | ✓ Reject during analysis. The internal failure is not counted as a rejection. |
 | `alias-overlap` | §10.6 prohibits selecting the same element twice. In `alias v : bit_vector(2 to 3) is a`, `v(2)` denotes the first element of `a(1 downto 0)`. | Accepts and executes `(a(1), v(2)) := a`. Comparing the spellings or index labels misses the shared destination. | ✓ Translate each index to its position in the original array before checking overlap. The `alias-disjoint` control uses equal labels for distinct elements. |
-| [Guarded transport and selection](LeanVHDLTest/Simulation/Signals.lean#L97) | [§11.6](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=189) gates the entire assignment to an ordinary target. | A transport transaction scheduled at 1 ns survives the guard falling at 2 ns. | ✓ Deliver at 4 ns. Re-evaluate the inputs when the guard rises again. |
+| [Guarded transport and selection](LeanVHDLTest/Simulation/Signals.lean#L77) | [§11.6](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=189) gates the entire assignment to an ordinary target. | A transport transaction scheduled at 1 ns survives the guard falling at 2 ns. | ✓ Deliver at 4 ns. Re-evaluate the inputs when the guard rises again. |
 | `mixed-guard` and Billowitch `tc1746` | §11.6 prohibits mixing guarded and unguarded signals in a concurrent target. | Rejects the mixture. | ✓ Check every destination. The initial implementation looked only for a single root and missed this case. |
 | `initial-shape`, `returned-shape` | §§5.3.2 and 10.6 require matching lengths for each dimension when copying an array into a constrained object. | Reports a bounds failure during initialization or after the function returns, respectively. | ✓ Check every dimension before folding an initializer or storing a function result. The initial elaborator incorrectly accepted a 2×3 value for a 3×2 constant. |
+
+## Guarded signals and disconnection
+
+The [27 local designs](LeanVHDLTest/Simulation/Guards.lean) check block
+conditions, guarded assignments and disconnection under
+[IEEE Std 1076-2008][lrm]. The [results](tests/GHDL/Guards.md) distinguish
+language diagnostics from compiler and executable failures. The
+[runner](LeanVHDLTest/Differential/Composite.lean) requires each Lean
+outcome independently. Eighteen cases agreed at the expected stage.
+Both tools rejected one more at different stages.
+
+| Case | VHDL-2008 | GHDL 6.0.0 LLVM | LeanVHDL decision |
+| --- | --- | --- | --- |
+| `guard-cycle`, `guard-timer`, `guard-input` | §§11.2, 14.7.4 and 14.7.5.2 initialize the implicit guard before processes start and update it on activity of a dependency. | Agrees on initialization, repeated values, timer expiry, nested guards and input propagation. | ✓ Record activity without an event for an unchanged result. Update dependent implicit signals before resuming processes. |
+| `guard-kind`, `guard-resolver`, `guard-partial` | §14.7.3.2 distinguishes an empty bus from a disconnected register. A source of a whole-composite resolver must disconnect as a unit. | The empty resolver returns `11` on the bus. The register keeps `01`. Partial disconnection fails at runtime. | ✓ Omit disconnected sources. Resolve an empty bus and retain the register's last driving value. Reject a partial source. |
+| `guard-elements`, `guard-null-slice` | [§7.4](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=118) allows locally static element and slice names. | Both `-s` and `-a` raise an assertion. [Sem_Disconnection_Specification][ghdl-disconnect] reads `Named_Entity` on a node without that field. | ✓ Apply each delay to the selected scalars. Unspecified positions have zero delay. |
+| `guard-mark` | §7.4 requires the same type mark as in the declaration. | Accepts `std_logic` for a signal declared with `subtype level is std_logic`. The [check][ghdl-disconnect] compares the resolved types. | ✓ Require the declared mark `level`. Preserve the mark when applying an anonymous constraint. |
+| `guard-scope` | §7.4 requires a signal from the enclosing declarative part or a subelement of such a signal. | Accepts a signal from the outer architecture in a block specification. The [same-part check][ghdl-disconnect] is marked unfinished. | ✓ Reject the out-of-scope specification even though the name is visible. |
+| `guard-late` | §7.4 disallows a later matching declaration after a wildcard. | The [wildcard branch][ghdl-disconnect] omits the check. The generated program aborts. | ✓ Reject the late declaration. |
+| `guard-header` | §§11.2 and 12.2 put the condition before the block port's declaration. | Accepts a forward reference to that port. The generated program aborts. | ✓ Resolve the condition in its enclosing context. |
+| `guard-output` | §11.2 forbids sources on the implicit guard. | Accepts a child output as its source and reports a null access during elaboration. Both tools reject the direct assignment in `guard-source`. | ✓ Reject both sources before simulation. |
+| `guard-negative` | §7.4 requires a static nonnegative time. | Detects the negative time during elaboration. | ✓ Diagnose a known negative value during analysis. Check generic-dependent values at elaboration. |
+| `guard-null` | §§10.5.2.2 and 11.6 distinguish a sequential null transaction from an implicit guarded disconnection. | [Translation](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap8.adb#L4276) emits `__ghdl_signal_next_assign_null` for a later waveform element. The runtime lacks the symbol and linking fails. | ✓ Drive at 1 ns, disconnect at 2 ns and reconnect at 4 ns. Both tools execute a separate first-element null in `guard-driving`. |
+
+For the [bus and register example](LeanVHDLTest/Examples/LeanFiles/Scheduling/GuardedBus.lean),
+both VCD exports agree on all seven settled records across `enable`,
+`wire` and `held`. LeanVHDL also exports `bench.gate.guard`. GHDL leaves
+the `gate` scope empty. This is a difference in trace visibility. The
+condition itself is checked inside the simulation. The Lean JSON trace
+shows the guard rising at 5 ns Δ0 and the bus reconnecting at 5 ns Δ1.
+
+For `guard-late` and `guard-header`, `--elab-run` returned 255. Running
+the generated executable directly returned 134 (SIGABRT) with no diagnostic.
+The invalid forward references explain why analysis should have stopped.
+The precise cause of each abort remains unconfirmed. The [crash
+report](tests/GHDL/Crashes.md) distinguishes those aborts from the
+reported internal null access and excludes the link failure.
+
+[ghdl-disconnect]: https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-sem_specs.adb#L1232-L1335
 
 ## Composite signals and ports
 
@@ -436,19 +475,21 @@ concurrent assertion fixtures.
 
 | GHDL 6.0.0 testsuite, 9,668 VHDL files | Files |
 | --- | ---: |
-| Both parsers accepted | 8,481 |
+| Both parsers accepted | 8,492 |
 | Both rejected | 831 |
-| GHDL alone accepted | 146 |
+| GHDL alone accepted | 135 |
 | LeanVHDL alone accepted | 103 |
 | GHDL failed internally | 107 |
 
-The GHDL-only group fell from 523 to 146 after frontend changes. Examples
+The GHDL-only group fell from 523 to 135 after frontend changes. Examples
 include external names, protected types, aggregate targets and generic
 interfaces. Parsing generic subprogram headers and instantiations added
 ten agreements across `issue2693`, `issue3020`, `issue3090`, `issue3110`
 and `issue3138`. Inline package maps added six more across `bug057`,
-`bug058` and `bug059`. Remaining differences include PSL syntax and
-disconnection specifications. Some inputs are deliberately
+`bug058` and `bug059`. Disconnection specifications added eleven
+agreements across the Billowitch and Ashenden examples. Both parsers
+reject the specification in the process of `tc1695`. Remaining differences
+include PSL syntax. Some inputs are deliberately
 malformed or target other revisions. The inventory compares the Lean
 parser with `ghdl -f --std=08`, so it cannot establish that either tool
 accepts a complete legal design.
@@ -482,17 +523,29 @@ establish waveform equivalence.
 
 | Group | Entries | Observation |
 | --- | ---: | --- |
-| Compliant, independent | 1,427 | 1,249 identical success reports. LeanVHDL alone reached the success report for `tc1735` and `tc45`. |
+| Compliant, independent | 1,427 | 1,273 identical success reports. LeanVHDL alone reached the success report for `tc1735` and `tc45`. |
 | File producers and consumers | 182 | Analysis only. LeanVHDL reported unsupported constructs for all 182. GHDL accepted 177. |
-| Expected analysis error | 1,472 | 1,366 rejected by both, 73 unsupported in LeanVHDL and rejected by GHDL, 33 accepted by both under VHDL-2008. No case accepted only by LeanVHDL. |
+| Expected analysis error | 1,472 | 1,369 rejected by both, 70 unsupported in LeanVHDL and rejected by GHDL, 33 accepted by both under VHDL-2008. No case accepted only by LeanVHDL. |
 | Expected simulation error | 15 | Both tools stopped in all cases. LeanVHDL stopped at analysis in one and elaboration in two. |
 
 The array and logic fixes added five shared reports in `tc2078`, `tc2079`,
 `tc2095`, `tc2124` and `tc2745`. Skipping elaboration of unbound
 components added 16 more. A guarded transport assignment to an ordinary
-output added `tc1744`. Of the 149 cases that reached the success report
-only in GHDL, 98 stopped at an explicit unsupported diagnostic in
-LeanVHDL. Both tools stopped before execution in 16 cases. Eleven
+output added `tc1744`.
+
+The [guarded signal pass](#guarded-signals-and-disconnection) added 24
+matching reports. Seventeen use block conditions, guarded targets or
+disconnection specifications. They include the `bus` port in `tc792`
+and `tc3153` through `tc3159`. Seven more (`tc166`, `tc168`, `tc172`,
+`tc173`, `tc1658`, `tc1983` and `tc1986`) use an explicit alias with
+the same scalar subtype as the original object. Such an alias can share
+the object's identity. In the analysis-error group, `tc1854` through
+`tc1856` now fail while resolving the condition. A label cannot supply the
+Boolean value of a block condition. These conclusions use VHDL-2008 rules
+even though the source directory names the 1993 revision.
+
+Of the 125 cases that reached the success report only in GHDL, 79
+stopped at an explicit unsupported diagnostic in LeanVHDL. Both tools stopped before execution in 16 cases. Eleven
 designs ran without the expected success note in either simulator.
 
 Resolving the implicit `DEALLOCATE` procedure moved `tc524` through

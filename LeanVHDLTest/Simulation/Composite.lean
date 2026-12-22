@@ -28,6 +28,8 @@ inductive Outcome where
   | initialization (reason : String)
   /-- A driver conflict detected after elaborating all processes. -/
   | drivers (reason reference : String)
+  /-- Driver state makes a read or a resolution operation illegal during simulation. -/
+  | runtimeDriver (reason reference : String)
   /-- An executed assignment violates its bounds or shape constraint. -/
   | bounds (reason : String)
 
@@ -41,6 +43,26 @@ structure Case where
   expected : Outcome
   /-- Require a specific diagnostic code when the distinction matters. -/
   expectedCode : Option ErrorCode := none
+
+/-- Include an explicit completion report after every successful check. -/
+def design (label declarations concurrent statements : String)
+    (header := "") (expected := Outcome.complete) : Case :=
+  let prelude := if header.isEmpty then "" else header ++ "\n\n"
+  {label, expected, source := prelude ++ s!"entity bench is
+end entity;
+
+architecture sim of bench is
+    {declarations}
+begin
+    {concurrent}
+
+  process
+  begin
+    {statements}
+    report \"completed\";
+    wait;
+  end process;
+end architecture;"}
 
 /-- Build a process with a final report to detect premature termination. -/
 def bench (label declarations statements : String) (expected := Outcome.complete) : Case :=
@@ -86,7 +108,7 @@ def check (test : Case) : IO Unit := do
   if test.expected matches .initialization _ | .drivers .. then
     throw (IO.userError s!"{test.label}: expected an initialization error")
   match Simulation.run design, test.expected with
-  | .error errors, .bounds reason => requireError test errors reason
+  | .error errors, .bounds reason | .error errors, .runtimeDriver reason _ => requireError test errors reason
   | .error errors, _ => throw (IO.userError (SourceFile.formatDiagnostics [file] test.label errors))
   | .ok trace, .complete =>
     unless !trace.hasErrors && trace.messages.map (·.text) == #["completed"] do

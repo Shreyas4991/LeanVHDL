@@ -346,6 +346,31 @@ private def rejections : IO Unit := do
 
     architecture a of t is begin u: entity work.t; end;" {entity := "t"}
 
+/-- A guard belongs to its block instance. Every scalar delay must follow
+the specification in that instance, even after generic substitution. -/
+private def guardInvariants : IO Unit := do
+  let design ← elaborate "
+    library ieee; use ieee.std_logic_1164.all;
+
+    entity t is
+    end entity;
+
+    architecture rtl of t is
+    begin
+      gate : block (true)
+        signal q : std_logic_vector(1 downto 0) bus;
+        disconnect q : std_logic_vector after 1 ns;
+      begin
+        q <= guarded \"10\";
+      end block;
+    end architecture;"
+  let delays := design.disconnectDelays
+  ensure (delays.size == 2 && delays.toList.all (·.2 == 1000000)) "missing scalar delays"
+  let instances := design.instances.map fun inst => {inst with guard := none}
+  ensure (!(Semantic.Concurrent.validateDesign {design with instances}).isOk) "accepted missing guard"
+  ensure (!(Semantic.Concurrent.validateDesign {design with disconnectDelays := {}}).isOk)
+    "accepted missing disconnection delays"
+
 /-- Require validation to reject corrupted instance, process and driver tables. -/
 private def mutations (design : Semantic.Concurrent.Design) : IO Unit := do
   for broken in [{design with objects := #[]},{design with drivers := #[]},{design with instances := #[]},{design with processes := #[],drivers := #[]}] do
@@ -365,6 +390,7 @@ def run : IO Unit := do
   sensitivity
   rejections
   mutations design
+  guardInvariants
   IO.println "Concurrent tests passed: generic hierarchy, generic specialization, generates, blocks, default architectures, connections, drivers and invariant checks."
 
 end LeanVHDL.ResolvedCore.ConcurrentTests

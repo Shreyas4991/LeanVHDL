@@ -105,10 +105,15 @@ structure AttributeSite where
   source : Nat
   deriving Repr, Inhabited
 
-structure ConfigurationSite where
+/-- A specification and the visibility point at which its names must be resolved. -/
+structure SpecificationSite where
+  /-- Enclosing declarative region. -/
   scope : ScopeId
+  /-- Syntax of the configuration or disconnection specification. -/
   tree : CST.Tree
+  /-- Visibility before any later declarations in this region. -/
   visibleAt : Names.Point
+  /-- Source file containing the specification. -/
   source : Nat
   deriving Repr, Inhabited
 
@@ -199,7 +204,9 @@ structure Index where
   declarations : Array DeclarationSite := #[]
   regions : Array Region := #[]
   implicitOperators : Array ImplicitOperator := #[]
-  configurationSites : Array ConfigurationSite := #[]
+  configurationSites : Array SpecificationSite := #[]
+  /-- Guarded signal disconnection specifications in declaration order. -/
+  disconnectionSites : Array SpecificationSite := #[]
   /-- User-defined attribute specifications in source order within each scope. -/
   attributeSites : Array AttributeSite := #[]
   /-- Uninstantiated interfaces and instances, in dependency order. -/
@@ -341,6 +348,12 @@ def Index.validate (index : Index) : Result Unit := do
     let _ ← getScope site.scope
     require (site.visibleAt.scope == site.scope && site.visibleAt.before ≤ index.names.nextOrdinal) "invalid configuration visibility point"
     require (site.tree.kind? == some .configurationSpec) "invalid configuration specification source"
+    checkOrigin lengths {source := site.source, span := site.tree.span?}
+  for site in index.disconnectionSites do
+    let _ ← getScope site.scope
+    require (site.visibleAt.scope == site.scope && site.visibleAt.before ≤ index.names.nextOrdinal)
+      "invalid disconnection visibility point"
+    require (site.tree.kind? == some .disconnectionSpec) "invalid disconnection specification source"
     checkOrigin lengths {source := site.source, span := site.tree.span?}
   for implicitOp in index.implicitOperators do
     let declaration ← index.names.getDeclaration implicitOp.declaration

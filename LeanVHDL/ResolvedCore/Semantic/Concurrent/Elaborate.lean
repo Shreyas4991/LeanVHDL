@@ -68,6 +68,11 @@ private def addObject (owner : InstanceId) (id : DeclId) (subtype : SubtypeInsta
   modify fun design => {design with
     objects := design.objects.push {declaration := id,owner,subtype,initial,actual,class_ := source.class_}
     instances := design.instances.modify owner.index (fun node => {node with objects := node.objects ++ [index]})}
+  if source.class_ == .signal && source.signalKind.guarded then
+    let design ← get
+    for leaf in ← objectLeaves design index do
+      unless resolvedLeaf design leaf do
+        fail (← declaration id).origin .typeMismatch "guarded signals require a resolution function"
   return index
 
 /-- Resolve a signal selection in the current instance environment. -/
@@ -284,8 +289,6 @@ private partial def locals (owner : InstanceId) (scope : ScopeId)
       if [.generic_,.parameter,.field,.loopParameter].contains source.class_ || (← declaration id).kind == .port then continue
       let inferred ← source.initial.mapM (fun expression => do return (inferExpressionSubtype (← get) owner expression).toOption)
       let subtype ← specialize (← get) owner source.subtype inferred.join
-      if source.class_ == .signal && lib.index.declarations.any (fun site => site.declaration == id && (View.hasToken "bus" site.tree || View.hasToken "register" site.tree)) && !subtype.resolved then
-        fail (← declaration id).origin .typeMismatch "guarded signals require a resolution function"
       let initial ← if let some expression := source.initial then pure (some (← evaluate (← get) owner expression))
         else initialDefault (← get) owner subtype
       let _ ← addObject owner id subtype initial
@@ -429,6 +432,30 @@ private def componentBinding (owner : InstanceId) (reference : SourceRef) (compo
     else pure (configured.ports.orElse (fun _ => localRule.bind (·.ports)))
   return some {configured with target := some target,generics,ports,explicitOpen := false}
 
+/-- Resolve the selected entity and architecture before entering the component. -/
+private def componentTarget (template : InstanceTemplate) (binding : Target) (origin : Origin) : Build (DeclId × Option DeclId × Option DeclId) := do
+  let (entity,architecture,configuration) ← match binding with
+    | .entity entity architecture => pure (entity,architecture,none)
+    | .configuration id =>
+      let some cfg := (← get).program.configurations.find? (·.declaration == id) | fail origin .invalidBinding "binding configuration does not exist"
+      pure (cfg.entity,some cfg.architecture,some id)
+    | .component _ => fail origin .invalidBinding "binding indication cannot select a component"
+  let (entity, architecture) ← if let some binding := template.specialized then do
+    unless entity == binding.original do
+      fail origin .unsupported
+        "configuration changes the entity of a specialized generic component"
+    let specialized := binding.entity
+    let env ← library
+    let selected ← architecture.mapM fun arch => do
+      let name := env.names.declarations[arch.index]!.name.key
+      let some clone := env.index.units.find? (fun unit => unit.primary == some specialized &&
+          env.names.declarations[unit.declaration.index]!.name.key == name)
+        | fail origin .invalidBinding "missing specialized architecture"
+      pure clone.declaration
+    pure (specialized, selected)
+  else pure (entity, architecture)
+  return (entity, architecture, configuration)
+
 mutual
 
 /-- Start a fresh entity scope and elaborate its selected architecture. -/
@@ -453,6 +480,73 @@ private partial def entityInstance (parent : Option InstanceId) (caller : Option
   expandRegion id entityUnit.scope depth
   expandRegion id architectureUnit.scope depth
   return id
+
+/-- Create the component interface only when a binding supplies an entity. -/
+private partial def expandComponent (owner : InstanceId) (statement : Statement)
+    (reference : SourceRef) (path : String) (depth : Nat)
+    (template : InstanceTemplate) (component : DeclId) : Build Unit := do
+  let concrete := template.specialized.map (·.component) |>.getD component
+  let source ← declaration concrete
+  let some scope := source.memberScope | fail statement.origin .invalidCore "component interface is absent"
+  let rule ← componentBinding owner reference component statement.label
+  let binding ← if rule.any (·.explicitOpen) then pure none
+    else if let some target := rule.bind (·.target) then pure (some target)
+    else pure ((← defaultEntity component).map (fun entity => Target.entity entity none))
+  let kind := if binding.isSome then InstanceKind.component component else .unbound component
+  -- §14.5.4. Keep a source marker for hierarchy checks and netlist diagnostics.
+  -- An unbound statement creates no interface and evaluates no actuals.
+  let scopes := if binding.isSome then [scope] else []
+  let id ← newInstance {
+    kind, parent := some owner, lexicalParent := some owner, scopes, path, source := some reference }
+  let some binding := binding | return
+  newInterface id scope owner .generic_ template.generics
+  newInterface id scope owner .port template.ports
+  let (entity, architecture, configuration) ← componentTarget template binding statement.origin
+  let genericMap := (template.specialized.bind (·.generics)).orElse fun _ => rule.bind (·.generics)
+  let portMap := (template.specialized.bind (·.ports)).orElse fun _ => rule.bind (·.ports)
+  let generics ← if let some map := genericMap then pure map
+    else defaultMap concrete entity .generic_
+  let ports ← if let some map := portMap then pure map
+    else defaultMap concrete entity .port
+  let _ ← entityInstance (some id) (some id) (path ++ ".$entity") entity architecture generics ports none (depth-1) configuration
+  pure ()
+
+/-- Instantiate every iteration or the selected conditional alternative. -/
+private partial def expandGenerate (owner : InstanceId) (statement : Statement)
+    (reference : SourceRef) (path : String) (depth : Nat) : Build Unit := do
+  match statement.node with
+  | .forGenerate scope parameter range =>
+    let bounds ← evaluateBounds (← get) owner range
+    let some length := bounds.length | fail statement.origin .invalidLiteral "generate bounds are not discrete"
+    if length > (← get).limits.maxInstances then fail statement.origin .recursiveHierarchy "generate exceeds instance resource bound"
+    let some first := rank? bounds.left | fail statement.origin .invalidLiteral "generate bounds are not discrete"
+    for offset in [:length] do
+      let index := if bounds.direction == .to then first+(offset : Int) else first-(offset : Int)
+      let value := match bounds.left with | .enumeration _ => Value.enumeration index.toNat | _ => .number (Rat.ofInt index)
+      let id ← newInstance {kind := .generate,parent := some owner,lexicalParent := some owner,scopes := [scope],path := path ++ s!"({index})",source := some reference,generateValue := some value}
+      let source ← getObject parameter
+      let subtype ← specialize (← get) owner source.subtype
+      let _ ← addObject id parameter subtype (some value)
+      locals id scope
+      expandRegion id scope (depth-1)
+  | .ifGenerate alternatives =>
+    for alternative in alternatives do
+      let selected ← if let some condition := alternative.condition then
+        pure ((← evaluate (← get) owner condition) == .enumeration 1) else pure true
+      if selected then
+        generateRegion owner alternative.scope path reference depth
+        break
+  | .caseGenerate selector alternatives =>
+    let value ← evaluate (← get) owner selector
+    let mut chosen := none
+    let mut otherwise := none
+    for alternative in alternatives do
+      for choice in alternative.choices do
+        if choice == .others then otherwise := some alternative.scope
+        else if ← choiceMatches owner value choice then chosen := some alternative.scope
+    let some scope := chosen.orElse (fun _ => otherwise) | fail statement.origin .invalidLiteral "case generate has no matching alternative"
+    generateRegion owner scope path reference depth
+  | _ => fail statement.origin .invalidCore "expected a generate statement"
 
 /-- Instantiate concurrent statements in source order within a bounded hierarchy. -/
 private partial def expandRegion (owner : InstanceId) (scope : ScopeId) (depth : Nat) : Build Unit := do
@@ -483,89 +577,15 @@ private partial def expandRegion (owner : InstanceId) (scope : ScopeId) (depth :
         let _ ← entityInstance (some owner) (some owner) path cfg.entity (some cfg.architecture) template.generics template.ports (some reference) (depth-1) (some configuration)
         pure ()
       | .component component =>
-        let concrete := template.specialized.map (·.component) |>.getD component
-        let source ← declaration concrete
-        let some scope := source.memberScope | fail statement.origin .invalidCore "component interface is absent"
-        let rule ← componentBinding owner reference component statement.label
-        let binding : Option Target ← if let some rule := rule then
-          if rule.explicitOpen then pure none
-          else if rule.target.isSome then pure rule.target
-          else do pure ((← defaultEntity component).map (fun entity => Target.entity entity none))
-        else do pure ((← defaultEntity component).map (fun entity => Target.entity entity none))
-        let kind := if binding.isSome then InstanceKind.component component else .unbound component
-        -- §14.5.4. Keep a source marker for hierarchy checks and netlist diagnostics.
-        -- An unbound statement creates no interface and evaluates no actuals.
-        let scopes := if binding.isSome then [scope] else []
-        let id ← newInstance {
-          kind, parent := some owner, lexicalParent := some owner, scopes, path, source := some reference }
-        if let some binding := binding then
-          newInterface id scope owner .generic_ template.generics
-          newInterface id scope owner .port template.ports
-          let (entity,architecture,configuration) ← match binding with
-            | .entity entity architecture => pure (entity,architecture,none)
-            | .configuration id =>
-              let some cfg := (← get).program.configurations.find? (·.declaration == id) | fail statement.origin .invalidBinding "binding configuration does not exist"
-              pure (cfg.entity,some cfg.architecture,some id)
-            | .component _ => fail statement.origin .invalidBinding "binding indication cannot select a component"
-          let (entity, architecture) ← if let some binding := template.specialized then do
-            unless entity == binding.original do
-              fail statement.origin .unsupported
-                "configuration changes the entity of a specialized generic component"
-            let specialized := binding.entity
-            let env ← library
-            let selected ← architecture.mapM fun arch => do
-              let name := env.names.declarations[arch.index]!.name.key
-              let some clone := env.index.units.find? (fun unit => unit.primary == some specialized &&
-                  env.names.declarations[unit.declaration.index]!.name.key == name)
-                | fail statement.origin .invalidBinding "missing specialized architecture"
-              pure clone.declaration
-            pure (specialized, selected)
-          else pure (entity, architecture)
-          let genericMap := (template.specialized.bind (·.generics)).orElse fun _ => rule.bind (·.generics)
-          let portMap := (template.specialized.bind (·.ports)).orElse fun _ => rule.bind (·.ports)
-          let generics ← if let some map := genericMap then pure map
-            else defaultMap concrete entity .generic_
-          let ports ← if let some map := portMap then pure map
-            else defaultMap concrete entity .port
-          let _ ← entityInstance (some id) (some id) (path ++ ".$entity") entity architecture generics ports none (depth-1) configuration
-          pure ()
+        expandComponent owner statement reference path depth template component
     | .block_ scope generics ports guard =>
       let id ← newInstance {kind := .block_,parent := some owner,lexicalParent := some owner,scopes := [scope],path,source := some reference,guard}
       newInterface id scope owner .generic_ generics
       newInterface id scope owner .port ports
       locals id scope
       expandRegion id scope (depth-1)
-    | .forGenerate scope parameter range =>
-      let bounds ← evaluateBounds (← get) owner range
-      let some length := bounds.length | fail statement.origin .invalidLiteral "generate bounds are not discrete"
-      if length > (← get).limits.maxInstances then fail statement.origin .recursiveHierarchy "generate exceeds instance resource bound"
-      let some first := rank? bounds.left | fail statement.origin .invalidLiteral "generate bounds are not discrete"
-      for offset in [:length] do
-        let index := if bounds.direction == .to then first+(offset : Int) else first-(offset : Int)
-        let value := match bounds.left with | .enumeration _ => Value.enumeration index.toNat | _ => .number (Rat.ofInt index)
-        let id ← newInstance {kind := .generate,parent := some owner,lexicalParent := some owner,scopes := [scope],path := path ++ s!"({index})",source := some reference,generateValue := some value}
-        let source ← getObject parameter
-        let subtype ← specialize (← get) owner source.subtype
-        let _ ← addObject id parameter subtype (some value)
-        locals id scope
-        expandRegion id scope (depth-1)
-    | .ifGenerate alternatives =>
-      for alternative in alternatives do
-        let selected ← if let some condition := alternative.condition then
-          pure ((← evaluate (← get) owner condition) == .enumeration 1) else pure true
-        if selected then
-          generateRegion owner alternative.scope path reference depth
-          break
-    | .caseGenerate selector alternatives =>
-      let value ← evaluate (← get) owner selector
-      let mut chosen := none
-      let mut otherwise := none
-      for alternative in alternatives do
-        for choice in alternative.choices do
-          if choice == .others then otherwise := some alternative.scope
-          else if ← choiceMatches owner value choice then chosen := some alternative.scope
-      let some scope := chosen.orElse (fun _ => otherwise) | fail statement.origin .invalidLiteral "case generate has no matching alternative"
-      generateRegion owner scope path reference depth
+    | .forGenerate .. | .ifGenerate .. | .caseGenerate .. =>
+      expandGenerate owner statement reference path depth
 
 /-- Elaborate the declarations and statements of an active generate alternative. -/
 private partial def generateRegion (owner : InstanceId) (scope : ScopeId) (path : String) (source : SourceRef) (depth : Nat) : Build Unit := do
@@ -613,6 +633,6 @@ def elaborateHierarchy (program : Program) (top : Top) (limits : Limits := {}) :
   if cfg.isSome && top.architecture.isSome then errorAt {} .invalidBinding "a top configuration determines its architecture"
   let explicit := (cfg.map (·.architecture)).orElse (fun _ => explicit)
   let (_,design) ← (entityInstance none none top.entity entity.declaration explicit generics [] none limits.maxDepth (cfg.map (·.declaration))).run {program,top,limits,root := ⟨0⟩}
-  return design
+  return {design with disconnectDelays := ← disconnectionDelays design}
 
 end LeanVHDL.ResolvedCore.Semantic.Concurrent

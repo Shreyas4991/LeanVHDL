@@ -8,7 +8,11 @@ import LeanVHDL.Simulation.History
 import LeanVHDL.Simulation.Projection
 
 /-!
-# Updating signal-valued attributes
+# Updating block guards and signal-valued attributes
+
+The scheduler evaluates implicit signals in dependency order before resuming
+processes. Block guards observe activity even when the value is unchanged,
+and direct input connections propagate a guard within the same cycle.
 
 STABLE, QUIET and TRANSACTION respond in the update phase of their source.
 DELAYED behaves like a transport assignment, including a delta of latency
@@ -32,60 +36,90 @@ private def sample (signal : ImplicitSignal) (history : Array History) : Result 
   selectionValue signal.source.shape
     (signal.source.slots.map fun i => history[i]!.current) signal.origin
 
-/-- Initialize attribute values without generating events. The initial bit of
-TRANSACTION is unspecified by VHDL-2008 §14.7.5.2. LeanVHDL uses zero.
-A DELAYED signal starts at the initial effective value and schedules the
-initial transaction of its equivalent assignment process. -/
-def Kernel.initializeAttributes (kernel : Kernel) (explicit : Array History) :
-    Result (Array History × Pending) := do
-  let mut history := explicit
-  let mut timers : Pending := {}
-  for signal in kernel.implicitSignals, i in [:kernel.implicitSignals.size] do
+/-- Evaluate one attribute. A fresh trigger at the expiry instant replaces
+the timer without a transient TRUE. DELAYED also projects its initial value.
+The initial TRANSACTION bit is unspecified and starts at zero here. -/
+private def attributeUpdate (kernel : Kernel) (i : Nat) (now : Instant) (initial : Bool)
+    (history : Array History) (scheduled : Pending) : Result (Array History × Pending) := do
+  let signal := kernel.implicitSignals[i]!
+  let mut timers := scheduled
+  if initial then
     let value ← match signal.kind with
       | .stable _ | .quiet _ => pure (boolValue true)
       | .transaction => pure (.enumeration 0)
       | .delayed timeFs => do
         let value ← sample signal history
-        timers := timers.insert i [{timeFs, value}]
+        timers := timers.insert i [{timeFs, value := some value}]
         pure value
-    history := history.push {current := value, previous := value}
+    return (history.push {current := value, previous := value}, timers)
+  let slot := kernel.routes.size + i
+  let old := history[slot]!
+  let event := signal.source.slots.any fun j => history[j]!.lastEvent == some now
+  let active := signal.source.slots.any fun j => history[j]!.lastActive == some now
+  let mut queue := timers.getD i []
+  let mut update := none
+  if let tx :: later := queue then
+    if tx.timeFs == now.timeFs then
+      update := tx.value
+      queue := later
+      timers := if later.isEmpty then timers.erase i else timers.insert i later
+  match signal.kind with
+  | .stable interval | .quiet interval =>
+    let trigger := match signal.kind with
+      | .stable _ => event
+      | _ => active
+    if trigger then
+      update := some (boolValue false)
+      timers := timers.insert i [{timeFs := now.timeFs + interval, value := some (boolValue true)}]
+  | .transaction =>
+    if active then update := some (boolValue (old.current == .enumeration 0))
+  | .delayed interval =>
+    if event then
+      let copy : Transaction := {timeFs := now.timeFs + interval, value := some (← sample signal history)}
+      timers := timers.insert i (Transaction.project queue copy [] 0)
+  if let some value := update then
+    return (history.set! slot (old.record now value), timers)
   return (history, timers)
 
-/-- Commit due attribute transactions and schedule the next ones. A fresh
-trigger at the expiry instant replaces the timer without a transient TRUE.
-A zero interval is restored in the next delta, even at the end of a run. -/
-def Kernel.updateAttributes (kernel : Kernel) (now : Instant) (prior : Array History)
-    (scheduled : Pending) : Result (Array History × Pending) := do
-  let mut history := prior
-  let mut timers := scheduled
-  for signal in kernel.implicitSignals, i in [:kernel.implicitSignals.size] do
-    let slot := kernel.routes.size + i
-    let old := history[slot]!
-    let event := signal.source.slots.any fun j => history[j]!.lastEvent == some now
-    let active := signal.source.slots.any fun j => history[j]!.lastActive == some now
-    let mut queue := timers.getD i []
-    let mut update := none
-    if let tx :: later := queue then
-      if tx.timeFs == now.timeFs then
-        update := some tx.value
-        queue := later
-        timers := if later.isEmpty then timers.erase i else timers.insert i later
-    match signal.kind with
-    | .stable interval | .quiet interval =>
-      let trigger := match signal.kind with
-        | .stable _ => event
-        | _ => active
-      if trigger then
-        update := some (boolValue false)
-        timers := timers.insert i [{timeFs := now.timeFs + interval, value := boolValue true}]
-    | .transaction =>
-      if active then update := some (boolValue (old.current == .enumeration 0))
-    | .delayed interval =>
-      if event then
-        let copy : Transaction := {timeFs := now.timeFs + interval, value := ← sample signal history}
-        timers := timers.insert i (Transaction.project queue copy [] 0)
-    if let some value := update then
-      history := history.set! slot (old.record now value)
-  return (history, timers)
+/-- Set the starting value without creating an event, or record activity
+at the current instant during a later update. -/
+private def commit (history : Array History) (slot : Nat) (now : Instant) (initial : Bool)
+    (value : Value) : Array History :=
+  if initial then history.set! slot {current := value, previous := value}
+  else history.modify slot (·.record now value)
+
+/-- Run the frozen dependency order for both initialization and normal
+updates, including cycles due solely to attribute timers. Guard conditions
+use the usual expression evaluator and retain reports and interruptions. -/
+def State.updateImplicit (state : State) (now : Instant) (initial : Bool) : Result State := do
+  let kernel := state.kernel
+  let mut history := state.history
+  let mut timers := state.timers
+  let mut streams := state.streams
+  let mut trace := state.trace
+  for update in kernel.implicitUpdates do
+    match update with
+    | .attribute_ i =>
+      (history, timers) ← attributeUpdate kernel i now initial history timers
+    | .input slot parent =>
+      let source := history[parent]!
+      if initial || source.lastActive == some now then
+        history := commit history slot now initial source.current
+    | .guard_ slot sources read path =>
+      unless initial || sources.any (fun j => history[j]!.lastActive == some now) do continue
+      let activation : Activation := {
+        remaining := kernel.limits.maxStatements, process := ⟨kernel.design.processes.size⟩
+        path, streams, limits := kernel.limits, implicitSignals := kernel.implicitSignals
+        stopSeverity := kernel.stopSeverity }
+      let snapshot : Snapshot := {now, history, drivers := state.drivers}
+      let (result, log) ← (read snapshot []).run.run activation
+      streams := log.streams
+      trace := {trace with messages := trace.messages ++ log.messages, outputLines := streams.written}
+      match result with
+      | .ok value => history := commit history slot now initial value
+      | .error completion =>
+        trace := {trace with completion}
+        break
+  return {state with history, timers, streams, trace}
 
 end LeanVHDL.Simulation

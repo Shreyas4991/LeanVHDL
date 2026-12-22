@@ -51,7 +51,10 @@ private def pulses : IO Unit := do
 /-- An equal-valued suffix is retained only back to the first different
 transaction. Later new transactions survive even inside the rejection window. -/
 private def marking : IO Unit := do
-  let tx (t n : Nat) : Simulation.Transaction := ⟨t, .enumeration n⟩
+  let tx (t n : Nat) : Simulation.Transaction := ⟨t, some (.enumeration n)⟩
+  let off (t : Nat) : Simulation.Transaction := ⟨t, none⟩
+  ensure (Simulation.Transaction.project [off 3, tx 4 0, off 5] (off 7) [] 5 ==
+    [off 5, off 7]) "null transactions must compare equal only to one another"
   let old := [tx 1 0, tx 3 1, tx 4 0, tx 5 1, tx 6 1, tx 8 0, tx 10 1]
   let first := tx 8 1
   let later := [tx 9 0]

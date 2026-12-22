@@ -285,8 +285,8 @@ abbrev Values := Array (Option Value)
 structure Transaction where
   /-- Absolute due time in femtoseconds. A zero delay targets the next delta. -/
   timeFs : Nat
-  /-- Driving value captured at assignment time. -/
-  value : Value
+  /-- A captured driving value, or a null transaction disconnecting this driver. -/
+  value : Option Value
   deriving Repr, BEq, Inhabited
 
 /-- Nonempty projected waveforms by driver index, in increasing due-time order. -/
@@ -358,8 +358,8 @@ structure Snapshot where
   now : Instant
   /-- Explicit scalar histories followed by implicit signals in allocation order. -/
   history : Array History
-  /-- Current values of individual process drivers for the driving_value attribute. -/
-  drivers : Array Value
+  /-- Individual process driving values. A disconnected driver has no value. -/
+  drivers : Array (Option Value)
 
 /-- The input cursor and output records belong to one run. Each process sees
 changes from earlier calls immediately, including calls in the same delta. -/
@@ -498,6 +498,8 @@ structure ProcessState where
 /-- Sources of a scalar signal or one element of a vector. Direct port mappings
 carry driving values out of the instance and effective values into it. -/
 structure Route where
+  /-- Declaration used in driver and resolution diagnostics. -/
+  origin : Origin
   /-- Value used in the absence of sources and to initialize process drivers. -/
   initial : Value
   /-- Resolution function selected by this signal's scalar or element subtype. -/
@@ -505,6 +507,8 @@ structure Route where
   /-- At the last leaf of a whole-composite resolver, the subtype and
   number of consecutive leaves resolved together in the outward pass. -/
   group : Option (Concurrent.SubtypeInstance × Nat) := none
+  /-- A register retains its driving value when its last driver disconnects. -/
+  isRegister : Bool := false
   /-- Local driver indices for this element. -/
   drivers : List Nat := []
   /-- Slots of child ports contributing their driving values. -/
@@ -516,6 +520,17 @@ structure Route where
   /-- Reverse conversion evaluated on the first leaf of an inout port. -/
   inward : Option Concurrent.ConvertedConnection := none
   deriving Inhabited
+
+/-- A same-cycle update in dependency order. A block guard reads its
+condition only on initialization or activity of one of its dependencies.
+Input ports carry the new guard value down the hierarchy in the same pass. -/
+inductive ImplicitUpdate where
+  /-- Index in the attribute registry, also used to look up pending timers. -/
+  | attribute_ (index : Nat)
+  /-- Slot, dependencies, condition and hierarchical diagnostic path. -/
+  | guard_ (slot : Nat) (sources : List Nat) (read : ReadValue) (path : String)
+  /-- A direct input port receiving a guard or a port connected to one. -/
+  | input (slot parent : Nat)
 
 /-- Static connections shared by successive simulation states. -/
 structure Kernel where
@@ -529,6 +544,8 @@ structure Kernel where
   routes : Array Route
   /-- Shared implicit signals allocated while compiling processes. -/
   implicitSignals : Array ImplicitSignal := #[]
+  /-- Same-cycle propagation order for guards, their ports and signal attributes. -/
+  implicitUpdates : Array ImplicitUpdate := #[]
   /-- Per-activation instruction and call limits. -/
   limits : Limits
   /-- Threshold passed to every activation, including postponed processes. -/
@@ -549,8 +566,8 @@ structure State where
   values : Values
   /-- Per-element history after the last complete update phase. -/
   history : Array History
-  /-- Current driving value of every elaborated driver, in driver order. -/
-  drivers : Array Value
+  /-- Current driving value by driver index, absent while disconnected. -/
+  drivers : Array (Option Value)
   /-- Future driver waveforms, including transactions due in the next delta. -/
   pending : Pending
   /-- Future attribute updates indexed by implicit signal number. -/

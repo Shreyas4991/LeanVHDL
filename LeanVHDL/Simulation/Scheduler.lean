@@ -106,6 +106,7 @@ private def runPhase (state : State) (snapshot : Snapshot) (initial postponed : 
 /-- Every eligible process reads the same snapshot. An interruption ends
 the current phase immediately, including during initialization. -/
 private def activate (state : State) (initial := false) : Result State := do
+  if state.trace.completion.interrupted then return state
   let now : Instant := {timeFs := state.trace.timeFs, delta := state.trace.lastDelta}
   let snapshot : Snapshot := {now, history := state.history, drivers := state.drivers}
   let ordinary ← runPhase state snapshot initial false
@@ -124,20 +125,20 @@ def start (checked : Concurrent.CheckedDesign) (limits : Limits := {}) : Result 
   let design := checked.design
   let (kernel, channels) ← prepareNetwork design limits
   let (kernel, processes) ← prepareProcesses {kernel with stopSeverity := limits.stopSeverity}
-  let drivers := design.drivers.map fun d => kernel.routes[kernel.slot d.target]!.initial
+  let drivers := design.drivers.map fun d => some kernel.routes[kernel.slot d.target]!.initial
   let updates ← kernel.propagate drivers {}
   let history : Array History := updates.map fun u => {current := u.value, previous := u.value}
-  let (history, timers) ← kernel.initializeAttributes history
+  let streams : TextStreams := {remaining := limits.inputLines, maxLength := limits.maxLineLength}
+  let state ← State.updateImplicit {
+    kernel, drivers, processes, pending := {}, values := #[], history, streams
+    trace := {signals := channels} } {} true
   let mut signals := #[]
   let mut values := design.objects.map (·.initial)
   for signal in channels do
-    let initial ← kernel.effective updates signal
+    let initial ← kernel.effective state.history signal
     signals := signals.push {signal with initial}
     values := values.set! signal.object.index (some initial)
-  let streams : TextStreams := {remaining := limits.inputLines, maxLength := limits.maxLineLength}
-  activate {
-    kernel, drivers, processes, pending := {}, values, history, timers, streams
-    trace := {signals}} true
+  activate {state with values, trace := {state.trace with signals}} true
 
 /-- Commit one batch and run every process awakened by changes or timeouts.
 A new physical time starts at delta zero. A quiescent state stays unchanged. -/
@@ -158,19 +159,19 @@ def step (state : State) : Result State := do
     drivers := drivers.set! index tx.value
   let mut history := state.history
   if !active.isEmpty then
-    let updates ← state.kernel.propagate drivers active
+    let updates ← state.kernel.propagate drivers active history
     for update in updates, i in [:updates.size] do
       if !update.active then continue
       history := history.modify i (·.record now update.value)
+  let trace := {state.trace with instants := state.trace.instants.push now}
+  let updated ← State.updateImplicit {state with drivers, history, pending, trace} now false
+  if !active.isEmpty || !state.kernel.implicitUpdates.isEmpty then
     for signal in state.trace.signals do
-      let value ← state.kernel.effective updates signal
+      let value ← state.kernel.effective updated.history signal
       let i := signal.object.index
       if values[i]! == some value then continue
       values := values.set! i (some value)
       events := events.push {timeFs, delta, object := signal.object, value}
-  let (updated, timers) ← state.kernel.updateAttributes now history state.timers
-  let instants := state.trace.instants.push now
-  let trace := {state.trace with events, instants}
-  activate {state with values, history := updated, drivers, pending, timers, trace}
+  activate {updated with values, trace := {updated.trace with events}}
 
 end LeanVHDL.Simulation

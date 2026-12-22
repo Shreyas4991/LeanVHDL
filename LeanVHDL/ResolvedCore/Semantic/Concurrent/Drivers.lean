@@ -31,7 +31,29 @@ def procedureBody (program : Program) (id : DeclId) : Result Behavior.Body := do
     | errorAt declaration.origin .unsupported "driver analysis requires an analyzed procedure body"
   return body
 
-private def targets (design : Design) : Nat → InstanceId → List (DeclId × Selected) → List DeclId → Bool → List Behavior.Statement → List Expr → Result (List SignalLeaf)
+/-- Resolve writable signal actuals and collect the complete driver footprint
+of a procedure call before examining assignments in the body. -/
+private def procedureTargets (design : Design) (owner : InstanceId) (aliases : List (DeclId × Selected))
+    (body : Behavior.Body) (args : List Expr) (origin : Origin) : Result (List (DeclId × Selected) × List SignalLeaf) := do
+  let mut result := []
+  let .subprogram bodyId := body.owner | errorAt origin .invalidCore "procedure body owner mismatch"
+  let .callable signature ← Behavior.binding design.program.behavior.library bodyId | errorAt origin .invalidCore "procedure has no signature"
+  let mut nested := aliases
+  for (formal,actual) in signature.parameters.zip args do
+    if formal.class_ != .signal || formal.mode == .in_ then continue
+    if let some key := formal.declaration then
+      let actualView ← selectParameter design owner actual aliases
+      let view ← actualView.parameter design owner formal.subtype actual.origin
+      -- §4.2.2.3 assigns the caller a driver for the entire actual,
+      -- even if the body writes only one subelement of the formal.
+      result := result ++ view.leaves
+      nested := (key, view) :: nested
+  return (nested, result)
+
+/-- Follow every branch and reachable impure call. An unaffected waveform
+contributes a driver only when its guard can disconnect the target. -/
+private def targets (design : Design) : Nat → InstanceId → List (DeclId × Selected) →
+    List DeclId → Bool → List Behavior.Statement → List Expr → Result (List SignalLeaf)
   | 0, _, _, _, _, _, _ => errorAt {} .unsupported "driver analysis exceeds call/statement depth bound"
   | fuel+1, owner, aliases, active, disconnect, statements, initial => do
     let mut result := []
@@ -49,15 +71,11 @@ private def targets (design : Design) : Nat → InstanceId → List (DeclId × S
         (Behavior.initializers program.library body))
     for statement in statements do
       match statement.node with
-      | .assignSignal target _ .unaffected =>
-        if disconnect then
-          for name in Behavior.destinations target do
-            let guarded := (denotedObject name).any fun id =>
-              design.program.behavior.library.index.declarations.any fun site =>
-                site.declaration == id && (View.hasToken "bus" site.tree || View.hasToken "register" site.tree)
-            if guarded then result := result ++ (← selectSignal design owner name (strict := false) (views := aliases)).leaves
-      | .assignSignal target _ _ =>
+      | .assignSignal target _ waveform =>
         for name in Behavior.destinations target do
+          if waveform == .unaffected then
+            unless disconnect && (denotedObject name).any (fun id => (program.library.signalKind id).guarded) do
+              continue
           let selected ← selectSignal design owner name (strict := false) (views := aliases)
           result := result ++ selected.leaves
       | .branch _ yes no => result := result ++ (← targets design fuel owner aliases active disconnect (yes ++ no) [])
@@ -66,18 +84,8 @@ private def targets (design : Design) : Nat → InstanceId → List (DeclId × S
       | .call id args =>
         if !active.contains id && !nativeProcedure design.program.behavior.library id then
           let body ← procedureBody design.program id
-          let .subprogram bodyId := body.owner | errorAt statement.origin .invalidCore "procedure body owner mismatch"
-          let .callable signature ← Behavior.binding design.program.behavior.library bodyId | errorAt statement.origin .invalidCore "procedure has no signature"
-          let mut nested := aliases
-          for (formal,actual) in signature.parameters.zip args do
-            if formal.class_ != .signal || formal.mode == .in_ then continue
-            if let some key := formal.declaration then
-              let actualView ← selectParameter design owner actual aliases
-              let view ← actualView.parameter design owner formal.subtype actual.origin
-              -- §4.2.2.3 assigns the caller a driver for the entire actual,
-              -- even if the body writes only one subelement of the formal.
-              result := result ++ view.leaves
-              nested := (key, view) :: nested
+          let (nested, leaves) ← procedureTargets design owner aliases body args statement.origin
+          result := result ++ leaves
           result := result ++ (← targets design fuel owner nested (id::active) disconnect body.statements
             (Behavior.initializers program.library body))
       | _ => pure ()
@@ -140,6 +148,10 @@ def checkDriverConflicts (design : Design) : Result Unit := do
       initial := (actual, .inr {object := connection.formal}) :: initial
   checkCompositeSources design initial
   for (target,sourceId) in initial do
+    let obj := design.objects[target.object.index]!
+    if let some (id, condition) := design.instances[obj.owner.index]!.guard then
+      if obj.declaration == id then
+        errorAt condition.origin .invalidDriver "the implicit GUARD signal cannot have a source"
     let mut leaf := target
     let mut sourceId := sourceId
     for _ in [:design.connections.size+1] do

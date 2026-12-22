@@ -58,7 +58,7 @@ def timedSignalAttribute (name : String) : Bool :=
 
 /-- Select the result type from the signal prefix's nominal type. -/
 def signalAttributeResult? : String → Option (TypeId → TypeId)
-  | "event" | "active" | "stable" | "quiet" => some fun _ => Builtin.boolean
+  | "event" | "active" | "driving" | "stable" | "quiet" => some fun _ => Builtin.boolean
   | "last_event" | "last_active" => some fun _ => Builtin.time
   | "transaction" => some fun _ => Builtin.bit
   | "last_value" | "driving_value" | "delayed" => some id

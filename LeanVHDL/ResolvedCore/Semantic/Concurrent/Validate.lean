@@ -113,14 +113,26 @@ private def passive (program : Program) : Nat → List DeclId → List Behavior.
           passive program fuel (id :: active) body.statements
       | _ => pure ()
 
-/-- Every concurrent source region is represented. This validates the typed
-source templates, independently of hierarchy construction. -/
-def validateProgram (program : Program) : Result Unit := do
+/-- Check the correspondence between source specifications and typed guarded targets. -/
+private def validateDisconnections (program : Program) : Result Unit := do
   let library := program.behavior.library
-  Behavior.validateProgram program.behavior
-  for body in program.behavior.bodies do
-    if body.owner matches .process_ _ .all then
-      discard (allSensitivity program.behavior body.scope body.statements)
+  require (program.disconnections.size == library.index.disconnectionSites.size)
+    "disconnection specification coverage mismatch"
+  for spec in program.disconnections, site in library.index.disconnectionSites do
+    require (spec.scope == site.scope && spec.others == View.hasToken "others" site.tree)
+      "disconnection scope or wildcard mismatch" spec.delay.origin
+    validateExpression library 1024 spec.delay
+    require (spec.delay.type == Builtin.time && spec.delay.staticness != .dynamic)
+      "invalid disconnection time" spec.delay.origin
+    for target in spec.targets do
+      validateExpression library 1024 target
+      let some id := denotedObject target | errorAt target.origin .invalidCore "missing disconnection object"
+      require ((← library.names.getDeclaration id).scope == spec.scope && (library.signalKind id).guarded)
+        "invalid guarded signal owner" target.origin
+
+/-- Validate the configuration roots, block selections and component bindings. -/
+private def validateConfigurations (program : Program) : Result Unit := do
+  let library := program.behavior.library
   require (program.bindingRules.length == library.index.configurationSites.size) "configuration specification coverage mismatch"
   require (program.configurations.size == (library.index.units.toList.filter (·.kind == .configuration)).length) "configuration declaration coverage mismatch"
   for cfg in program.configurations do
@@ -141,6 +153,113 @@ def validateProgram (program : Program) : Result Unit := do
           | _ => require false "invalid generate configuration choice"
     for rule in cfg.rules do validateRule program rule
   for rule in program.bindingRules do validateRule program rule
+
+/-- Check the selected interface before validating generic and port maps. -/
+private def validateInstantiation (program : Program) (region : Region)
+    (statement : Statement) (template : InstanceTemplate) : Result Unit := do
+  let library := program.behavior.library
+  let (id,expectedKind) := match template.target with | .entity id _ => (id,Names.DeclKind.entity) | .component id => (id,.component) | .configuration id => (id,.configuration)
+  let declaration ← library.names.getDeclaration id
+  require (declaration.kind == expectedKind) "instantiated unit has the wrong declaration kind" statement.origin
+  let interfaceDecl ← if let .configuration id := template.target then
+    let some configuration := program.configurations.find? (·.declaration == id) | errorAt statement.origin .invalidCore "instantiated configuration is missing"
+    library.names.getDeclaration configuration.entity
+  else if let some binding := template.specialized then do
+    let ⟨component, original, entity, generics, ports⟩ := binding
+    require ((← library.names.getDeclaration original).kind == .entity)
+      "component binding requires an entity" statement.origin
+    let some interfaceScope := (← library.names.getDeclaration entity).memberScope
+      | errorAt statement.origin .invalidCore "missing specialized entity interface"
+    if let some map := generics then validateAssociations library interfaceScope .generic_ map
+    if let some map := ports then validateAssociations library interfaceScope .port map
+    require (library.index.entityBindings.any fun b =>
+      b.component == some component && b.original == original &&
+      b.entity == entity && b.scope == region.scope)
+      "component specialization is missing" statement.origin
+    library.names.getDeclaration component
+  else pure declaration
+  let some interfaceScope := interfaceDecl.memberScope | errorAt statement.origin .invalidCore "instantiated unit has no interface"
+  validateAssociations library interfaceScope .generic_ template.generics
+  validateAssociations library interfaceScope .port template.ports
+  if let .entity entity (some architecture) := template.target then
+    require (library.index.units.any (fun unit => unit.declaration == architecture && unit.kind == .architecture && unit.primary == some entity)) "direct entity architecture mismatch" statement.origin
+
+/-- Check the scopes and static choices of all generate alternatives. -/
+private def validateGenerate (program : Program) (region : Region) (statement : Statement) : Result Unit := do
+  let library := program.behavior.library
+  match statement.node with
+  | .forGenerate id parameter range =>
+    require ((← scope library id).kind == .generate && (← scope library id).parent == some region.scope) "for generate scope mismatch" statement.origin
+    let parameter ← library.names.getDeclaration parameter
+    require (parameter.kind == .loopParameter && parameter.scope == id) "generate parameter ownership mismatch" statement.origin
+    validateExpression library 1024 range.left
+    validateExpression library 1024 range.right
+    require (range.left.type == range.right.type && discrete library range.left.type && range.left.staticness != .dynamic && range.right.staticness != .dynamic) "generate range is not static and discrete" statement.origin
+  | .ifGenerate alternatives =>
+    require (!alternatives.isEmpty) "if generate has no alternatives" statement.origin
+    for (alternative,position) in alternatives.zipIdx do
+      require ((← scope library alternative.scope).kind == .generate && (← scope library alternative.scope).parent == some region.scope) "generate alternative scope mismatch" statement.origin
+      if let some condition := alternative.condition then
+        validateExpression library 1024 condition
+        require (condition.type == Builtin.boolean && condition.staticness != .dynamic) "if generate condition is not static boolean" condition.origin
+      else require (position+1 == alternatives.length) "else generate alternative is not final" statement.origin
+  | .caseGenerate selector alternatives =>
+    require (selector.staticness != .dynamic) "case generate selector is not static" selector.origin
+    for alternative in alternatives do require ((← scope library alternative.scope).parent == some region.scope) "case generate alternative scope mismatch" statement.origin
+    Behavior.validateConcurrentStatement library region.scope {origin := statement.origin,node := .case_ selector (alternatives.map fun a => {choices := a.choices,statements := []})}
+  | _ => errorAt statement.origin .invalidCore "expected a generate statement"
+
+/-- Check label ownership and the passivity restriction in entity statement parts. -/
+private def validateStatementContext (program : Program) (region : Region) (statement : Statement) : Result Unit := do
+  let library := program.behavior.library
+  if let some label := statement.label then
+    let label ← library.names.getDeclaration label
+    require (label.kind == .label && label.scope == region.scope) "concurrent label scope mismatch" statement.origin
+  if (← scope library region.scope).kind == .entity then
+    match statement.node with
+    | .process_ id =>
+      let some body := program.behavior.bodies.find? (·.scope == id) | errorAt statement.origin .invalidCore "entity process body is missing"
+      passive program 1024 [] body.statements
+    | .equivalent code _ _ => passive program 1024 [] [code]
+    | _ => errorAt statement.origin .invalidBinding "entity statement must be a passive process, assertion, or procedure call"
+
+/-- Validate a statement in the region that owns its source label. -/
+private def validateStatement (program : Program) (region : Region) (statement : Statement) : Result Unit := do
+  let library := program.behavior.library
+  validateStatementContext program region statement
+  match statement.node with
+  | .process_ id =>
+    require ((← scope library id).parent == some region.scope && program.behavior.bodies.any (·.scope == id)) "process reference or owner mismatch" statement.origin
+  | .equivalent code _ guard =>
+    Behavior.validateConcurrentStatement library region.scope code
+    validateConcurrentWaveforms library guard.isSome 1024 [code]
+    if let some guard := guard then
+      let .object object ← Behavior.binding library guard | errorAt statement.origin .invalidCore "guard is not an object"
+      require (object.class_ == .signal && (← Behavior.subtype library object.subtype).base == Builtin.boolean) "guard is not boolean signal" statement.origin
+  | .instance template => validateInstantiation program region statement template
+  | .block_ id generics ports guard =>
+    require ((← scope library id).kind == .block_ && (← scope library id).parent == some region.scope) "block scope mismatch" statement.origin
+    validateAssociations library id .generic_ generics
+    validateAssociations library id .port ports
+    if let some (signal, value) := guard then
+      let declaration ← library.names.getDeclaration signal
+      require (declaration.scope == id && declaration.kind == .signal &&
+        library.signalKind signal == .implicitGuard)
+        "block guard declaration mismatch" statement.origin
+      validateExpression library 1024 value
+      require (value.type == Builtin.boolean) "non-boolean block guard" statement.origin
+  | .forGenerate .. | .ifGenerate .. | .caseGenerate .. => validateGenerate program region statement
+
+/-- Every concurrent source region is represented. This validates the typed
+source templates, independently of hierarchy construction. -/
+def validateProgram (program : Program) : Result Unit := do
+  let library := program.behavior.library
+  Behavior.validateProgram program.behavior
+  for body in program.behavior.bodies do
+    if body.owner matches .process_ _ .all then
+      discard (allSensitivity program.behavior body.scope body.statements)
+  validateDisconnections program
+  validateConfigurations program
   let required := program.behavior.pendingConcurrent
   require (program.regions.size == required.length && (program.regions.toList.map (·.scope)).eraseDups.length == program.regions.size) "concurrent region coverage mismatch"
   for id in required do require (program.regions.any (·.scope == id)) "unresolved concurrent region"
@@ -150,77 +269,7 @@ def validateProgram (program : Program) : Result Unit := do
     let some tree := View.child? .concurrentStatements source.tree | errorAt {} .invalidCore "source has no concurrent statement part"
     require (region.statements.length == (View.nodes tree).length) "concurrent statement coverage mismatch"
     for statement in region.statements do
-      if let some label := statement.label then
-        let label ← library.names.getDeclaration label
-        require (label.kind == .label && label.scope == region.scope) "concurrent label scope mismatch" statement.origin
-      if (← scope library region.scope).kind == .entity then
-        match statement.node with
-        | .process_ id =>
-          let some body := program.behavior.bodies.find? (·.scope == id) | errorAt statement.origin .invalidCore "entity process body is missing"
-          passive program 1024 [] body.statements
-        | .equivalent code _ _ => passive program 1024 [] [code]
-        | _ => errorAt statement.origin .invalidBinding "entity statement must be a passive process, assertion, or procedure call"
-      match statement.node with
-      | .process_ id =>
-        require ((← scope library id).parent == some region.scope && program.behavior.bodies.any (·.scope == id)) "process reference or owner mismatch" statement.origin
-      | .equivalent code _ guard =>
-        Behavior.validateConcurrentStatement library region.scope code
-        validateConcurrentWaveforms library guard.isSome 1024 [code]
-        if let some guard := guard then
-          let .object object ← Behavior.binding library guard | errorAt statement.origin .invalidCore "guard is not an object"
-          require (object.class_ == .signal && (← Behavior.subtype library object.subtype).base == Builtin.boolean) "guard is not boolean signal" statement.origin
-      | .instance template =>
-        let (id,expectedKind) := match template.target with | .entity id _ => (id,Names.DeclKind.entity) | .component id => (id,.component) | .configuration id => (id,.configuration)
-        let declaration ← library.names.getDeclaration id
-        require (declaration.kind == expectedKind) "instantiated unit has the wrong declaration kind" statement.origin
-        let interfaceDecl ← if let .configuration id := template.target then
-          let some configuration := program.configurations.find? (·.declaration == id) | errorAt statement.origin .invalidCore "instantiated configuration is missing"
-          library.names.getDeclaration configuration.entity
-        else if let some binding := template.specialized then do
-          let ⟨component, original, entity, generics, ports⟩ := binding
-          require ((← library.names.getDeclaration original).kind == .entity)
-            "component binding requires an entity" statement.origin
-          let some interfaceScope := (← library.names.getDeclaration entity).memberScope
-            | errorAt statement.origin .invalidCore "missing specialized entity interface"
-          if let some map := generics then validateAssociations library interfaceScope .generic_ map
-          if let some map := ports then validateAssociations library interfaceScope .port map
-          require (library.index.entityBindings.any fun b =>
-            b.component == some component && b.original == original &&
-            b.entity == entity && b.scope == region.scope)
-            "component specialization is missing" statement.origin
-          library.names.getDeclaration component
-        else pure declaration
-        let some interfaceScope := interfaceDecl.memberScope | errorAt statement.origin .invalidCore "instantiated unit has no interface"
-        validateAssociations library interfaceScope .generic_ template.generics
-        validateAssociations library interfaceScope .port template.ports
-        if let .entity entity (some architecture) := template.target then
-          require (library.index.units.any (fun unit => unit.declaration == architecture && unit.kind == .architecture && unit.primary == some entity)) "direct entity architecture mismatch" statement.origin
-      | .block_ id generics ports guard =>
-        require ((← scope library id).kind == .block_ && (← scope library id).parent == some region.scope) "block scope mismatch" statement.origin
-        validateAssociations library id .generic_ generics
-        validateAssociations library id .port ports
-        if let some (_,value) := guard then
-          validateExpression library 1024 value
-          require (value.type == Builtin.boolean) "non-boolean block guard" statement.origin
-      | .forGenerate id parameter range =>
-        require ((← scope library id).kind == .generate && (← scope library id).parent == some region.scope) "for generate scope mismatch" statement.origin
-        let parameter ← library.names.getDeclaration parameter
-        require (parameter.kind == .loopParameter && parameter.scope == id) "generate parameter ownership mismatch" statement.origin
-        validateExpression library 1024 range.left
-        validateExpression library 1024 range.right
-        require (range.left.type == range.right.type && discrete library range.left.type && range.left.staticness != .dynamic && range.right.staticness != .dynamic) "generate range is not static and discrete" statement.origin
-      | .ifGenerate alternatives =>
-        require (!alternatives.isEmpty) "if generate has no alternatives" statement.origin
-        for (alternative,position) in alternatives.zipIdx do
-          require ((← scope library alternative.scope).kind == .generate && (← scope library alternative.scope).parent == some region.scope) "generate alternative scope mismatch" statement.origin
-          if let some condition := alternative.condition then
-            validateExpression library 1024 condition
-            require (condition.type == Builtin.boolean && condition.staticness != .dynamic) "if generate condition is not static boolean" condition.origin
-          else require (position+1 == alternatives.length) "else generate alternative is not final" statement.origin
-      | .caseGenerate selector alternatives =>
-        require (selector.staticness != .dynamic) "case generate selector is not static" selector.origin
-        for alternative in alternatives do require ((← scope library alternative.scope).parent == some region.scope) "case generate alternative scope mismatch" statement.origin
-        Behavior.validateConcurrentStatement library region.scope {origin := statement.origin,node := .case_ selector (alternatives.map fun a => {choices := a.choices,statements := []})}
+      validateStatement program region statement
 
 private def validSubtype (design : Design) : Nat → SubtypeInstance → Result Unit
   | 0, _ => errorAt {} .invalidCore "elaborated subtype exceeds validation depth"
@@ -251,6 +300,75 @@ private def choiceMatches (design : Design) (owner : InstanceId) (value : Value)
   | .others => return true
   | .field _ => return false
 
+/-- Recompute each generate choice and compare the selected child instances. -/
+private def generateCoverage (design : Design) (owner : InstanceId)
+    (statement : Statement) (children : List Instance) : Result Unit := do
+  match statement.node with
+  | .forGenerate scope parameter range =>
+    let bounds ← evaluateBounds design owner range
+    let some length := bounds.length | errorAt statement.origin .invalidCore "invalid generate bounds"
+    let some first := rank? bounds.left | errorAt statement.origin .invalidCore "invalid generate bounds"
+    require (children.length == length) "for generate instance count mismatch" statement.origin
+    for (child,offset) in children.zipIdx do
+      let index := if bounds.direction == .to then first+(offset : Int) else first-(offset : Int)
+      let value := match bounds.left with | .enumeration _ => Value.enumeration index.toNat | _ => .number (Rat.ofInt index)
+      require (child.kind == .generate && child.scopes == [scope] && child.generateValue == some value &&
+        child.objects.any (fun id => (design.objects[id.index]?).any (fun object => object.declaration == parameter && object.initial == some value))) "for generate parameter or scope mismatch" statement.origin
+  | .ifGenerate alternatives =>
+    let mut expected := none
+    for alternative in alternatives do
+      let selected ← alternative.condition.mapM (evaluate design owner)
+      if selected.getD (.enumeration 1) == .enumeration 1 then expected := some alternative.scope; break
+    require (children.length == expected.toList.length && children.all (fun child => child.kind == .generate && child.scopes == expected.toList)) "if generate branch selection mismatch" statement.origin
+  | .caseGenerate selector alternatives =>
+    let value ← evaluate design owner selector
+    let mut selected := none
+    let mut otherwise := none
+    for alternative in alternatives do
+      for choice in alternative.choices do
+        if choice == .others then otherwise := some alternative.scope
+        else if ← choiceMatches design owner value choice then selected := some alternative.scope
+    let expected := selected.orElse (fun _ => otherwise)
+    require (expected.isSome && children.length == 1 && children.all (fun child => child.kind == .generate && child.scopes == expected.toList)) "case generate branch selection mismatch" statement.origin
+  | _ => errorAt statement.origin .invalidCore "expected a generate statement"
+
+/-- Check one source statement against its structural children or equivalent process. -/
+private def statementCoverage (design : Design) (owner : InstanceId)
+    (statement : Statement) (children : List Instance) (position : Nat) : Result Unit := do
+  let inst := design.instances[owner.index]!
+  match statement.node with
+  | .equivalent code postponed guard =>
+    let segment ← match statement.label with
+      | some id => do
+        let decl ← design.program.behavior.library.names.getDeclaration id
+        pure decl.name.spelling
+      | none => pure s!"$concurrent{position}"
+    let path := inst.path ++ "." ++ segment
+    let matching := design.processes.toList.filter fun p =>
+      p.owner == owner && p.code == .equivalent code guard &&
+        p.postponed == postponed && p.statementPath == some path
+    require (children.isEmpty && matching.length == 1)
+      "concurrent process coverage mismatch" statement.origin
+  | .process_ scope =>
+    require (children.length == 1 && children.all (fun i => i.kind == .process_ && i.scopes == [scope])) "explicit process instance coverage mismatch" statement.origin
+  | .instance target =>
+    require (children.length == 1) "instantiation coverage mismatch" statement.origin
+    match target.target with
+    | .entity entity architecture =>
+      require (children.all (fun i => match i.kind with | .entity e a => e == entity && architecture.all (· == a) | _ => false)) "direct entity binding mismatch" statement.origin
+    | .configuration id =>
+      let some cfg := design.program.configurations.find? (·.declaration == id) | errorAt statement.origin .invalidCore "missing instantiated configuration"
+      require (children.all (fun child => child.kind == .entity cfg.entity cfg.architecture && child.configuration == some id)) "configuration instantiation mismatch" statement.origin
+    | .component declaration =>
+      require (children.all (fun i => i.kind == .component declaration || i.kind == .unbound declaration)) "component binding mismatch" statement.origin
+  | .block_ scope _ _ guard =>
+    require (children.length == 1 && children.all (fun i =>
+      i.kind == .block_ && i.scopes == [scope] && i.guard == guard))
+      "block or guard coverage mismatch" statement.origin
+  | .forGenerate .. | .ifGenerate .. | .caseGenerate .. =>
+    generateCoverage design owner statement children
+
+/-- Check one-to-one coverage of active concurrent statements in each instance. -/
 private def hierarchyCoverage (design : Design) : Result Unit := do
   for (inst,ownerIndex) in design.instances.toList.zipIdx do
     let owner : InstanceId := ⟨ownerIndex⟩
@@ -260,58 +378,7 @@ private def hierarchyCoverage (design : Design) : Result Unit := do
           let reference : SourceRef := {scope := scopeId,position}
           let children := inst.children.filterMap (fun child =>
             (design.instances[child.index]?).filter (·.source == some reference))
-          match statement.node with
-          | .equivalent code postponed guard =>
-            let segment ← match statement.label with
-              | some id => do
-                let decl ← design.program.behavior.library.names.getDeclaration id
-                pure decl.name.spelling
-              | none => pure s!"$concurrent{position}"
-            let path := inst.path ++ "." ++ segment
-            let matching := design.processes.toList.filter fun p =>
-              p.owner == owner && p.code == .equivalent code guard &&
-                p.postponed == postponed && p.statementPath == some path
-            require (children.isEmpty && matching.length == 1)
-              "concurrent process coverage mismatch" statement.origin
-          | .process_ scope =>
-            require (children.length == 1 && children.all (fun i => i.kind == .process_ && i.scopes == [scope])) "explicit process instance coverage mismatch" statement.origin
-          | .instance target =>
-            require (children.length == 1) "instantiation coverage mismatch" statement.origin
-            match target.target with
-            | .entity entity architecture =>
-              require (children.all (fun i => match i.kind with | .entity e a => e == entity && architecture.all (· == a) | _ => false)) "direct entity binding mismatch" statement.origin
-            | .configuration id =>
-              let some cfg := design.program.configurations.find? (·.declaration == id) | errorAt statement.origin .invalidCore "missing instantiated configuration"
-              require (children.all (fun child => child.kind == .entity cfg.entity cfg.architecture && child.configuration == some id)) "configuration instantiation mismatch" statement.origin
-            | .component declaration =>
-              require (children.all (fun i => i.kind == .component declaration || i.kind == .unbound declaration)) "component binding mismatch" statement.origin
-          | .block_ scope _ _ _ => require (children.length == 1 && children.all (fun i => i.kind == .block_ && i.scopes == [scope])) "block coverage mismatch" statement.origin
-          | .forGenerate scope parameter range =>
-            let bounds ← evaluateBounds design owner range
-            let some length := bounds.length | errorAt statement.origin .invalidCore "invalid generate bounds"
-            let some first := rank? bounds.left | errorAt statement.origin .invalidCore "invalid generate bounds"
-            require (children.length == length) "for generate instance count mismatch" statement.origin
-            for (child,offset) in children.zipIdx do
-              let index := if bounds.direction == .to then first+(offset : Int) else first-(offset : Int)
-              let value := match bounds.left with | .enumeration _ => Value.enumeration index.toNat | _ => .number (Rat.ofInt index)
-              require (child.kind == .generate && child.scopes == [scope] && child.generateValue == some value &&
-                child.objects.any (fun id => (design.objects[id.index]?).any (fun object => object.declaration == parameter && object.initial == some value))) "for generate parameter or scope mismatch" statement.origin
-          | .ifGenerate alternatives =>
-            let mut expected := none
-            for alternative in alternatives do
-              let selected ← alternative.condition.mapM (evaluate design owner)
-              if selected.getD (.enumeration 1) == .enumeration 1 then expected := some alternative.scope; break
-            require (children.length == expected.toList.length && children.all (fun child => child.kind == .generate && child.scopes == expected.toList)) "if generate branch selection mismatch" statement.origin
-          | .caseGenerate selector alternatives =>
-            let value ← evaluate design owner selector
-            let mut selected := none
-            let mut otherwise := none
-            for alternative in alternatives do
-              for choice in alternative.choices do
-                if choice == .others then otherwise := some alternative.scope
-                else if ← choiceMatches design owner value choice then selected := some alternative.scope
-            let expected := selected.orElse (fun _ => otherwise)
-            require (expected.isSome && children.length == 1 && children.all (fun child => child.kind == .generate && child.scopes == expected.toList)) "case generate branch selection mismatch" statement.origin
+          statementCoverage design owner statement children position
     match inst.kind with
     | .component _ =>
       require (inst.children.length == 1) "bound component has no design entity"
@@ -352,10 +419,8 @@ private def validateConfigurationBlocks (design : Design) : Result Unit := do
             for value in requested do require (← configurationChoiceMatches design owner value (.range range)) "configured generate selection is outside the parameter range" last.origin
     require (count ≤ 1) "multiple block configurations apply to the same elaborated block"
 
-/-- Structural, nominal-type, connection, and driver invariants of the elaborated
-hierarchy. Acceptance is a stage invariant, not a simulation/timing theorem. -/
-def validateDesign (design : Design) : Result Unit := do
-  validateProgram design.program
+/-- Verify hierarchy order and entity ownership before following child references. -/
+private def validateInstances (design : Design) : Result Unit := do
   let library := design.program.behavior.library
   require (design.root.index == 0 && !design.instances.isEmpty) "invalid hierarchy root"
   for (inst,position) in design.instances.toList.zipIdx do
@@ -375,6 +440,10 @@ def validateDesign (design : Design) : Result Unit := do
       let some e := library.index.units.find? (·.declaration == entity) | errorAt {} .invalidCore "instance entity does not exist"
       let some a := library.index.units.find? (·.declaration == architecture) | errorAt {} .invalidCore "instance architecture does not exist"
       require (e.kind == .entity && a.kind == .architecture && a.primary == some entity && inst.scopes == [e.scope,a.scope] && inst.lexicalParent.isNone) "entity/architecture instance mismatch"
+
+/-- Validate object owners, instance-qualified subtypes and initial values. -/
+private def validateObjects (design : Design) : Result Unit := do
+  let library := design.program.behavior.library
   for (object,position) in design.objects.toList.zipIdx do
     let declaration ← library.names.getDeclaration object.declaration
     let .object source ← Behavior.binding library object.declaration | errorAt {} .invalidCore "elaborated object has no source binding"
@@ -388,6 +457,10 @@ def validateDesign (design : Design) : Result Unit := do
     if let some actual := object.actual then
       require (actual.owner.index < design.instances.size) "invalid association expression owner"
       validateExpression library 1024 actual.expression
+
+/-- Check port endpoints, conversion expressions and direct connection cycles. -/
+private def validateConnections (design : Design) : Result Unit := do
+  let library := design.program.behavior.library
   for connection in design.converted do
     let some formal := design.objects[connection.formal.index]?
       | errorAt {} .invalidCore "missing converted formal"
@@ -413,6 +486,10 @@ def validateDesign (design : Design) : Result Unit := do
       visited := current :: visited
       let some next := design.connections.find? (·.formal == current) | break
       current := next.actual
+
+/-- Verify that process code and sensitivity agree with the original statement. -/
+private def validateProcesses (design : Design) : Result Unit := do
+  let library := design.program.behavior.library
   for process in design.processes do
     require (process.owner.index < design.instances.size) "invalid process owner"
     unless process.code matches .equivalent .. do
@@ -429,8 +506,21 @@ def validateDesign (design : Design) : Result Unit := do
       validateExpression library 1024 actual.expression
       validateExpression library 1024 selection
       require (process.sensitivity == associationSensitivity library actual.expression && !process.postponed) "implicit association process sensitivity mismatch"
+
+/-- Structural, nominal-type, connection, and driver invariants of the elaborated
+hierarchy. Acceptance is a stage invariant, not a simulation/timing theorem. -/
+def validateDesign (design : Design) : Result Unit := do
+  validateProgram design.program
+  validateInstances design
+  validateObjects design
+  validateConnections design
+  validateProcesses design
   hierarchyCoverage design
   validateConfigurationBlocks design
+  let expected ← disconnectionDelays design
+  require (expected.size == design.disconnectDelays.size &&
+    expected.toList.all (fun (key, time) => design.disconnectDelays[key]? == some time))
+    "disconnection delays differ from the elaborated specifications"
   require (design.drivers == (← discoverDrivers design)) "driver set differs from process targets"
   for driver in design.drivers do validLeaf design driver.target
   checkDriverConflicts design

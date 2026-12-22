@@ -6,7 +6,7 @@ Authors: LeanVHDL Contributors
 
 import LeanVHDL.Simulation.Bindings
 import LeanVHDL.Simulation.Execute
-import LeanVHDL.Simulation.Projection
+import LeanVHDL.Simulation.Waveform
 import LeanVHDL.Simulation.Fixed
 
 /-!
@@ -32,15 +32,6 @@ open Compiler
 private def sensitivity (ctx : Context) (signals : List Expr) : Compile (List Nat) := do
   let selected ← signals.mapM (observe ctx 1024)
   return selected.flatMap (·.slots)
-
-/-- Find the driver's identity for each target leaf within this process. -/
-private def driverIndices (ctx : Context) (selected : Concurrent.Selected) (origin : Origin) :
-    Result (List Nat) :=
-  selected.leaves.mapM fun leaf => do
-    let route := ctx.kernel.routes[ctx.kernel.slot leaf]!
-    let some index := route.drivers.find? (fun i => ctx.kernel.design.drivers[i]!.process == ctx.pid)
-      | errorAt origin .invalidDriver "process has no driver for the selected signal"
-    return index
 
 /-- Read exactly the selected elements from the activation snapshot. -/
 private def readSignal (ctx : Context) (expr : Expr) : Compile ReadValue := do
@@ -89,74 +80,6 @@ private def operation (library : Library) (op : String) (domain result : TypeId)
     | errorAt origin .invalidLiteral s!"cannot evaluate operation '{op}'"
   return value
 
-/-- A delay must be an exact, nonnegative number of femtoseconds. -/
-private def delay (read : CompileRead) (ctx : Context) (e : Expr) :
-    Compile (Snapshot → Locals → Runtime Nat) := do
-  let duration ← read ctx e
-  return fun values locals => do
-    let .number n ← duration values locals
-      | errorAt e.origin .typeMismatch "expected a physical delay"
-    let some duration := Duration.ofRat? n .fs
-      | errorAt e.origin .invalidLiteral "expected a nonnegative whole number of femtoseconds"
-    return duration.timeFs
-
-/-- Capture each waveform once, then project its transactions onto the driver
-of each scalar element. Array positions follow the target’s declared direction. -/
-private def assignment (compile : CompileOperand) (ctx : Context) (target : Expr) (mode : Behavior.DelayMode)
-    (elements : List Behavior.Transaction) (rhsOwner : InstanceId) : Compile Instruction := do
-  let design := ctx.kernel.design
-  let read := contents compile
-  let destinations ← (Behavior.destinations target).mapM (signalTarget read ctx 1024)
-  let inputs ← elements.mapM fun tx => do
-    let some value := tx.value
-      | errorAt target.origin .unsupported "disconnection transactions are pending"
-    return (← compile {ctx with owner := rhsOwner} value, ← tx.after.mapM (delay read ctx))
-  let reject : Option (Snapshot → Locals → Runtime Nat) ← match mode with
-    | .transport => pure (some (fun _ _ => pure 0))
-    | .inertial limit => limit.mapM (delay read ctx)
-  return .assign fun values locals => do
-    let selected ← destinations.mapM (· values locals)
-    let indices := (← selected.mapM (fun part => driverIndices ctx part target.origin)).flatten
-    let now := values.now.timeFs
-    let mut updates : Array Transaction := #[]
-    for (read, duration) in inputs do
-      let operand ← read values locals
-      if let [single] := selected then
-        unless target.term matches .aggregate .. do
-          discard <| withBounds single.subtype operand.indices target.origin
-      let parts ← distribute design.program.behavior.library target operand.value
-      let mut flat := #[]
-      for part in parts, destination in selected do
-        unless Concurrent.valueInSubtype design.program.behavior.library 1024 destination.subtype part do
-          errorAt target.origin .typeMismatch "assigned value violates the signal subtype"
-        flat := flat ++ (← Concurrent.flattenValue 1024 destination.subtype part).toArray
-      unless flat.size == indices.length do
-        errorAt target.origin .invalidCore "driver count differs from the assigned scalar count"
-      let timeFs := now + (← duration.mapM (· values locals)).getD 0
-      if updates.back?.any (·.timeFs ≥ timeFs) then
-        errorAt target.origin .invalidLiteral "waveform times must increase strictly"
-      updates := updates.push {timeFs, value := .array flat.toList}
-    let some first := updates[0]? | errorAt target.origin .invalidCore "empty waveform"
-    let initial := first.timeFs - now
-    let rejection := (← reject.mapM (· values locals)).getD initial
-    if rejection > initial then
-      errorAt target.origin .invalidLiteral "rejection limit exceeds the first delay"
-    let mut queues := Array.replicate indices.length []
-    for tx in updates do
-      let items := match tx.value with
-        | .array elements => elements
-        | value => [value]
-      for value in items, i in [:items.length] do
-        queues := queues.modify i ({tx with value} :: ·)
-    -- An impure operand may already have scheduled transactions.
-    let mut result := (← get).pending
-    for index in indices, queue in queues do
-      let first :: later := queue.reverse
-        | errorAt target.origin .invalidCore "missing element transaction"
-      let waveform := Transaction.project (result.getD index []) first later rejection
-      result := result.insert index waveform
-    modify fun state => {state with pending := result}
-
 /-- Compile locally static choices once. Null ranges match nothing, and a
 validated others choice can only appear in the final alternative. -/
 private def caseChoice (ctx : Context) (choice : Choice) : Result (Value → Bool) := do
@@ -191,6 +114,78 @@ private def prepareCall (ctx : Context) (id : DeclId)
   let call ← build ()
   return fun _ => pure call
 
+/-- Evaluate the right side before storing any parts of an aggregate variable. -/
+private def variableAssignment (read : CompileRead) (ctx : Context) (target value : Expr) : Compile Instruction := do
+  let dest ← (Behavior.destinations target).mapM (variableTarget read ctx)
+  let rhs ← read ctx value
+  return .store fun snapshot locals => do
+    let writes ← dest.mapM (· snapshot locals)
+    let parts ← distribute ctx.kernel.design.program.behavior.library target (← rhs snapshot locals)
+    let mut next ← flushLocals locals
+    for write in writes, part in parts do next ← write part next
+    return next
+
+/-- Compile the implicit sensitivity of a wait until condition and its optional timeout. -/
+private def compileWait (read : CompileRead) (ctx : Context) (signals : List Expr)
+    (condition timeout : Option Expr) : Compile Instruction := do
+  let library := ctx.kernel.design.program.behavior.library
+  let watched := if signals.isEmpty then
+      condition.toList.flatMap (Concurrent.expressionSignals library 1024)
+    else signals
+  let ids ← sensitivity ctx watched
+  let test ← condition.mapM (read ctx)
+  return .suspend ids.eraseDups test (← timeout.mapM (delay read ctx))
+
+/-- Native procedures execute directly. Other calls need a VHDL call frame. -/
+private def nativeCall (compile : CompileOperand) (ctx : Context) (id : DeclId)
+    (args : List Expr) (origin : Origin) : Compile (Option Instruction) := do
+  let read := contents compile
+  let library := ctx.kernel.design.program.behavior.library
+  let decl := library.names.declarations[id.index]!
+  if library.fixedScopes.contains decl.scope || library.floatScopes.contains decl.scope then
+    return some (← arithmeticProcedure compile ctx id decl.name.spelling.toLower args origin)
+  if let some name := textIOName? library id then
+    return some (← TextIO.procedure read ctx name args origin)
+  if let some action := environmentProcedure? library id then
+    let status ← match args with
+      | [] => pure none
+      | [arg] =>
+        -- The built-in has no call frame to check its INTEGER formal.
+        let sid := library.types[Builtin.integer.index]!.firstSubtype
+        some <$> read ctx {arg with term := .checkSubtype sid arg}
+      | _ => errorAt origin .invalidCore "invalid STD.ENV argument count"
+    return some (.terminate action status origin)
+  return none
+
+/-- Enter a loop using the parameter bounds evaluated at the current activation. -/
+private def loopInstruction (read : CompileRead) (ctx : Context) (scope : ScopeId)
+    (scheme : Behavior.LoopScheme) (block : List Instruction) : Compile Instruction := do
+  match scheme with
+  | .forever => return .repeatLoop scope none block
+  | .while_ condition => return .repeatLoop scope (some (← read ctx condition)) block
+  | .for_ id range => return .forLoop scope id (← readRange read ctx range) block
+
+/-- Compile a call against the current frame. The continuation compiles
+the callee with the remaining statement depth and its bound parameters. -/
+private def callInstruction (compile : CompileOperand) (ctx : Context) (id : DeclId)
+    (args : List Expr) (origin : Origin)
+    (nested : Context → List Behavior.Statement → Compile (List Instruction)) : Compile Instruction := do
+  if let some instruction ← nativeCall compile ctx id args origin then return instruction
+  let prepare ← prepareCall ctx id fun _ => do
+    let sub ← subprogram compile ctx id args origin
+    return (sub.enter, ← nested sub.context sub.body.statements)
+  return .call prepare
+
+/-- Compile each alternative with its static tests in declaration order. -/
+private def caseInstruction (ctx : Context) (read : CompileRead) (selector : Expr)
+    (alternatives : List Behavior.Alternative)
+    (nested : List Behavior.Statement → Compile (List Instruction)) : Compile Instruction := do
+  let arms ← alternatives.mapM fun alternative => do
+    let tests ← liftM <| alternative.choices.mapM (caseChoice ctx)
+    let block ← nested alternative.statements
+    return ((fun value => tests.any (· value)), block)
+  return .caseOf (← read ctx selector) arms selector.origin
+
 /-- Compile statement sequences without unrolling loops or evaluating actuals early. -/
 private def statements (compile : CompileOperand) (ctx : Context) :
     Nat → List Behavior.Statement → Compile (List Instruction)
@@ -205,14 +200,7 @@ private def statements (compile : CompileOperand) (ctx : Context) :
       | .assignSignal target mode (.transactions elements) =>
         code := code.push (← assignment compile ctx target mode elements ctx.owner)
       | .assignVariable target value =>
-        let dest ← (Behavior.destinations target).mapM (variableTarget read ctx)
-        let rhs ← read ctx value
-        code := code.push (.store fun snapshot locals => do
-          let writes ← dest.mapM (· snapshot locals)
-          let parts ← distribute ctx.kernel.design.program.behavior.library target (← rhs snapshot locals)
-          let mut next ← flushLocals locals
-          for write in writes, part in parts do next ← write part next
-          return next)
+        code := code.push (← variableAssignment read ctx target value)
       | .assert_ condition message severity =>
         code := code.push (.emit (some (← read ctx condition)) (← message.mapM (read ctx))
           (← severity.mapM (read ctx)) stmt.origin)
@@ -220,33 +208,18 @@ private def statements (compile : CompileOperand) (ctx : Context) :
         code := code.push (.emit none (some (← read ctx message))
           (← severity.mapM (read ctx)) stmt.origin)
       | .case_ selector alternatives =>
-        let arms ← alternatives.mapM fun alternative => do
-          let tests ← liftM <| alternative.choices.mapM (caseChoice ctx)
-          let block ← statements compile ctx fuel alternative.statements
-          return ((fun value => tests.any (· value)), block)
-        code := code.push (.caseOf (← read ctx selector) arms selector.origin)
+        code := code.push (← caseInstruction ctx read selector alternatives (statements compile ctx fuel))
       | .branch condition yes no =>
         code := code.push (.branch (← read ctx condition)
           (← statements compile ctx fuel yes) (← statements compile ctx fuel no))
       | .wait signals condition timeout =>
-        let library := ctx.kernel.design.program.behavior.library
-        let watched := if signals.isEmpty then
-            condition.toList.flatMap (Concurrent.expressionSignals library 1024)
-          else signals
-        let ids ← sensitivity ctx watched
-        let test ← condition.mapM (read ctx)
-        code := code.push (.suspend ids.eraseDups test (← timeout.mapM (delay read ctx)))
+        code := code.push (← compileWait read ctx signals condition timeout)
       | .loop_ scope scheme nested =>
         let inner := match scheme with
           | .for_ id _ => {ctx with loopParameters := id :: ctx.loopParameters}
           | _ => ctx
         let block ← statements compile inner fuel nested
-        match scheme with
-        | .forever => code := code.push (.repeatLoop scope none block)
-        | .while_ condition =>
-          code := code.push (.repeatLoop scope (some (← read ctx condition)) block)
-        | .for_ id range =>
-          code := code.push (.forLoop scope id (← readRange read ctx range) block)
+        code := code.push (← loopInstruction read ctx scope scheme block)
       | .next_ scope condition =>
         code := code.push (.transfer scope true (← condition.mapM (read ctx)))
       | .exit_ scope condition =>
@@ -254,28 +227,8 @@ private def statements (compile : CompileOperand) (ctx : Context) :
       | .return_ value =>
         code := code.push (.return_ (← value.mapM (compile ctx)))
       | .call id args =>
-        let library := ctx.kernel.design.program.behavior.library
-        let decl := library.names.declarations[id.index]!
-        if library.fixedScopes.contains decl.scope || library.floatScopes.contains decl.scope then
-          code := code.push (← arithmeticProcedure compile ctx id decl.name.spelling.toLower args stmt.origin)
-          continue
-        if let some name := textIOName? library id then
-          code := code.push (← TextIO.procedure read ctx name args stmt.origin)
-          continue
-        if let some action := environmentProcedure? library id then
-          let status ← match args with
-            | [] => pure none
-            | [arg] =>
-              -- The built-in has no call frame to check its INTEGER formal.
-              let sid := library.types[Builtin.integer.index]!.firstSubtype
-              some <$> read ctx {arg with term := .checkSubtype sid arg}
-            | _ => errorAt stmt.origin .invalidCore "invalid STD.ENV argument count"
-          code := code.push (.terminate action status stmt.origin)
-          continue
-        let prepare ← prepareCall ctx id fun _ => do
-          let sub ← subprogram compile ctx id args stmt.origin
-          return (sub.enter, ← statements compile sub.context fuel sub.body.statements)
-        code := code.push (.call prepare)
+        code := code.push (← callInstruction compile ctx id args stmt.origin
+          (fun inner => statements compile inner fuel))
       | _ => errorAt stmt.origin .unsupported "unsupported sequential statement during simulation"
     return code.toList
 
@@ -326,6 +279,88 @@ private def matrixEquality (op : String) (a b : ReadOperand) (origin : Origin) :
     let comparable := Concurrent.matchingDimensions x.indices y.indices (compareNull := true)
     return boolValue ((comparable && x.value == y.value) == (op == "="))
 
+/-- Bind scalar subtype operations and static bounds to their nominal subtype. -/
+private def subtypeAttribute (read : CompileRead) (ctx : Context) (e : Expr)
+    (sid : SubtypeId) (name : String) (args : List Expr) : Compile ReadValue := do
+  let library := ctx.kernel.design.program.behavior.library
+  if ["pos", "val", "succ", "pred", "leftof", "rightof"].contains name then
+    let [arg] := args | errorAt e.origin .invalidCore "expected a single attribute argument"
+    let load ← read ctx arg
+    return fun snapshot locals => do
+      let operand := {arg with term := .literal (← load snapshot locals), staticness := .local}
+      let attr := {e with term := .attribute_ (.subtype sid) name [operand], staticness := .local}
+      let some result := staticValue library attr
+        | errorAt e.origin .typeMismatch s!"{name} result outside the base type"
+      return result
+  unless ["left", "right", "high", "low", "ascending", "length"].contains name do
+    errorAt e.origin .unsupported "unsupported simulation subtype attribute"
+  let value ← Concurrent.evaluate ctx.kernel.design ctx.owner e
+  return fun _ _ => pure value
+
+/-- Read bounds, driver state or history for a selected signal or object. -/
+private def objectAttribute (compile : CompileOperand) (ctx : Context) (e : Expr)
+    (base : Expr) (name : String) (args : List Expr) : Compile ReadValue := do
+  let library := ctx.kernel.design.program.behavior.library
+  if ["left", "right", "high", "low", "ascending", "length"].contains name then
+    if let .array .. := library.types[base.type.index]!.shape then
+      let dimension := ((args.head?.bind (staticValue library) >>= rank?).getD 1).toNat - 1
+      let load ← compile ctx base
+      return fun snapshot locals => do
+        let obj ← load snapshot locals
+        if let some range := obj.indices[dimension]? then
+          return ← boundAttribute range name e.origin
+        if name == "length" && dimension == 0 then
+          if let .array items := obj.value then return .number items.length
+        errorAt e.origin .unsupported "object bounds are unavailable"
+    let some range := (valueBounds? ctx base).bind (·.scalarRange)
+      | return fun _ _ => liftM <| Concurrent.evaluate ctx.kernel.design ctx.owner e
+    return fun _ _ => liftM <| boundAttribute range name e.origin
+  if isImplicitSignal e then return ← readSignal ctx e
+  if name == "driving" || name == "driving_value" then
+    let selected ← selection ctx base
+    let indices ← driverIndices ctx selected e.origin
+    return fun snapshot _ => do
+      let values := indices.map (snapshot.drivers[·]!)
+      if name == "driving" then return boolValue (values.all Option.isSome)
+      let some driven := values.mapM id
+        | errorAt e.origin .invalidDriver "DRIVING_VALUE read while driver is disconnected"
+      liftM <| selectionValue (some selected.subtype) driven e.origin
+  let source ← observe ctx 1024 base
+  return ← historyAttribute source.slots source.shape name e.origin
+
+/-- Bind built-in functions and primitive operators to their typed operands. -/
+private def primitiveCall (compile : CompileOperand) (ctx : Context) (e : Expr)
+    (callee : Callee) (arguments : List Expr) : Compile ReadValue := do
+  let library := ctx.kernel.design.program.behavior.library
+  let read := contents compile
+  if let .declaration id := callee then
+    if let some name := textIOName? library id then
+      return ← TextIO.function read ctx name arguments e.origin
+    if isNow library id then
+      unless arguments.isEmpty && e.type == Builtin.time do
+        errorAt e.origin .invalidCore "invalid STD.STANDARD.NOW profile"
+      return fun snapshot _ => pure (.number snapshot.now.timeFs)
+  let primitive ← match callee with
+    | .primitive op => pure (some op)
+    | .declaration id => do
+      let .callable signature ← Behavior.binding library id
+        | errorAt e.origin .invalidCore "missing subprogram binding"
+      if !signature.pure_ && signature.primitive.isNone then
+        errorAt e.origin .unsupported "impure function calls require side-effect handling"
+      pure signature.primitive
+  let some op := primitive | errorAt e.origin .invalidCore "missing function implementation"
+  if ["rising_edge", "falling_edge"].contains op then
+    let [arg] := arguments | errorAt e.origin .invalidCore "expected a clock argument"
+    let [slot] := (← observe ctx 1024 arg).slots
+      | errorAt e.origin .typeMismatch "expected a scalar clock signal"
+    return edgeTest slot arg.type (op == "rising_edge") e.origin
+  let domain := operationDomain arguments e.type
+  if op == "=" || op == "/=" then
+    if let .array (_ :: _ :: _) _ := library.types[domain.index]!.shape then
+      let [left, right] := arguments | errorAt e.origin .invalidCore "expected two operands"
+      return matrixEquality op (← compile ctx left) (← compile ctx right) e.origin
+  return operation library op domain e.type (← arguments.mapM (compile ctx)) e.origin
+
 /-- Compile scalar operations, signal reads and other expressions whose
 result bounds do not depend on executing a user function. -/
 private def plainExpression (compile : CompileOperand) (ctx : Context) (e : Expr) :
@@ -368,69 +403,9 @@ private def plainExpression (compile : CompileOperand) (ctx : Context) (e : Expr
       return fun snapshot locals => do
         liftM <| scalarImage library arg.type (← read snapshot locals) e.origin
     | .attribute_ (.subtype sid) name args =>
-      if ["pos", "val", "succ", "pred", "leftof", "rightof"].contains name then
-        let [arg] := args | errorAt e.origin .invalidCore "expected a single attribute argument"
-        let load ← read ctx arg
-        return fun snapshot locals => do
-          let operand := {arg with term := .literal (← load snapshot locals), staticness := .local}
-          let attr := {e with term := .attribute_ (.subtype sid) name [operand], staticness := .local}
-          let some result := staticValue library attr
-            | errorAt e.origin .typeMismatch s!"{name} result outside the base type"
-          return result
-      unless ["left", "right", "high", "low", "ascending", "length"].contains name do
-        errorAt e.origin .unsupported "unsupported simulation subtype attribute"
-      let value ← Concurrent.evaluate design owner e
-      return fun _ _ => pure value
-    | .attribute_ (.value base) name args =>
-      if ["left", "right", "high", "low", "ascending", "length"].contains name then
-        if let .array .. := library.types[base.type.index]!.shape then
-          let dimension := ((args.head?.bind (staticValue library) >>= rank?).getD 1).toNat - 1
-          let load ← compile ctx base
-          return fun snapshot locals => do
-            let obj ← load snapshot locals
-            if let some range := obj.indices[dimension]? then
-              return ← boundAttribute range name e.origin
-            if name == "length" && dimension == 0 then
-              if let .array items := obj.value then return .number items.length
-            errorAt e.origin .unsupported "object bounds are unavailable"
-        let some range := (valueBounds? ctx base).bind (·.scalarRange)
-          | return fun _ _ => liftM <| Concurrent.evaluate design owner e
-        return fun _ _ => liftM <| boundAttribute range name e.origin
-      if isImplicitSignal e then return ← readSignal ctx e
-      if name == "driving_value" then
-        let selected ← selection ctx base
-        let indices ← driverIndices ctx selected e.origin
-        return fun snapshot _ => liftM <| selectionValue (some selected.subtype) (indices.map (snapshot.drivers[·]!)) e.origin
-      let source ← observe ctx 1024 base
-      return ← historyAttribute source.slots source.shape name e.origin
-    | .call callee arguments =>
-      if let .declaration id := callee then
-        if let some name := textIOName? library id then
-          return ← TextIO.function read ctx name arguments e.origin
-        if isNow library id then
-          unless arguments.isEmpty && e.type == Builtin.time do
-            errorAt e.origin .invalidCore "invalid STD.STANDARD.NOW profile"
-          return fun snapshot _ => pure (.number snapshot.now.timeFs)
-      let primitive ← match callee with
-        | .primitive op => pure (some op)
-        | .declaration id => do
-          let .callable signature ← Behavior.binding library id
-            | errorAt e.origin .invalidCore "missing subprogram binding"
-          if !signature.pure_ && signature.primitive.isNone then
-            errorAt e.origin .unsupported "impure function calls require side-effect handling"
-          pure signature.primitive
-      let some op := primitive | errorAt e.origin .invalidCore "missing function implementation"
-      if ["rising_edge", "falling_edge"].contains op then
-        let [arg] := arguments | errorAt e.origin .invalidCore "expected a clock argument"
-        let [slot] := (← observe ctx 1024 arg).slots
-          | errorAt e.origin .typeMismatch "expected a scalar clock signal"
-        return edgeTest slot arg.type (op == "rising_edge") e.origin
-      let domain := operationDomain arguments e.type
-      if op == "=" || op == "/=" then
-        if let .array (_ :: _ :: _) _ := library.types[domain.index]!.shape then
-          let [left, right] := arguments | errorAt e.origin .invalidCore "expected two operands"
-          return matrixEquality op (← compile ctx left) (← compile ctx right) e.origin
-      return operation library op domain e.type (← arguments.mapM (compile ctx)) e.origin
+      subtypeAttribute read ctx e sid name args
+    | .attribute_ (.value base) name args => objectAttribute compile ctx e base name args
+    | .call callee arguments => primitiveCall compile ctx e callee arguments
     | _ => errorAt e.origin .unsupported "unsupported simulation expression"
 
 /-- An array or record association is evaluated once per covered position.
@@ -453,6 +428,144 @@ private def aggregate (compile : CompileOperand) (ctx : Context) (e : Expr)
     checkValue ctx subtype e.origin value
     return {value, indices := subtype.indices}
 
+/-- Preserve the index subtype and the bounds of a null right operand. -/
+private def concatenationReader (compile : CompileOperand) (ctx : Context) (e : Expr)
+    (arguments : List Expr) : Compile ReadOperand := do
+  let design := ctx.kernel.design
+  let library := ctx.kernel.design.program.behavior.library
+  let .array [index] _ := library.types[e.type.index]!.shape
+    | errorAt e.origin .invalidCore "invalid concatenation result"
+  let some range := (← liftM (Concurrent.specialize design ctx.owner index)).scalarRange
+    | errorAt e.origin .invalidCore "missing concatenation index range"
+  let [left, right] ← arguments.mapM (compile ctx)
+    | errorAt e.origin .invalidCore "concatenation requires two operands"
+  return fun snapshot locals => do
+    let a ← left snapshot locals
+    let b ← right snapshot locals
+    let some (.array xs) := concatenate e.type arguments [a.value, b.value]
+      | errorAt e.origin .invalidCore "invalid concatenation operands"
+    let bounds ← liftM (Concurrent.concatenationBounds range xs.length b.indices e.origin)
+    return {value := .array xs, indices := [bounds]}
+
+/-- A predefined shift retains the bounds of its left operand. -/
+private def shiftReader (compile : CompileOperand) (ctx : Context) (e : Expr)
+    (arguments : List Expr) (op : String) : Compile ReadOperand := do
+  let library := ctx.kernel.design.program.behavior.library
+  let [left, right] ← arguments.mapM (compile ctx)
+    | errorAt e.origin .invalidCore "shift requires two operands"
+  return fun snapshot locals => do
+    let x ← left snapshot locals
+    let distance ← right snapshot locals
+    let some value := evalOperation library op e.type e.type [x.value, distance.value]
+      | errorAt e.origin .invalidLiteral "invalid shift operands"
+    return {x with value}
+
+/-- Evaluate a MATH_REAL operation and record its diagnostics at the call site. -/
+private def mathReader (compile : CompileOperand) (ctx : Context) (e : Expr)
+    (arguments : List Expr) (op : String) : Compile ReadOperand := do
+  let first :: _ := arguments | errorAt e.origin .invalidCore "missing real operand"
+  let reads ← arguments.mapM (compile ctx)
+  return fun snapshot locals => do
+    let values ← reads.mapM fun read => do return (← read snapshot locals).value
+    match MathReal.evaluate op first.type values with
+    | .error message => errorAt e.origin .invalidLiteral message
+    | .ok out =>
+      if let some message := out.message then
+        recordMessage snapshot.now .assertion .error message e.origin
+      return {value := .number out.value}
+
+/-- Specialize package settings once and preserve each operand’s array bounds. -/
+private def arithmeticReader (compile : CompileOperand) (ctx : Context) (e : Expr)
+    (arguments : List Expr) (op : String)
+    (pkg : Concurrent.ArithmeticPackage) (settings : List Expr) : Compile ReadOperand := do
+  let design := ctx.kernel.design
+  let library := ctx.kernel.design.program.behavior.library
+  let generics ← liftM (settings.mapM (Concurrent.evaluate design ctx.owner))
+  let inputs : List (Snapshot → Locals → Runtime Fixed.Input) ← arguments.mapM fun arg => do
+    let load ← compile ctx arg
+    return fun snapshot locals => do
+      let obj ← load snapshot locals
+      liftM (Concurrent.arithmeticInput library arg.type obj.value obj.indices arg.origin)
+  return fun snapshot locals => do
+    let actuals ← inputs.mapM (· snapshot locals)
+    match pkg.evaluate library op e.type actuals generics with
+    | .error message => errorAt e.origin .invalidLiteral s!"{pkg.name.toUpper}.{op}: {message}"
+    | .ok out =>
+      for (kind, message) in out.prior ++ out.message.toList.map (out.kind, ·) do
+        let message := if message.startsWith "NUMERIC_STD." then message
+          else s!":ieee:{pkg.name}:" ++ message
+        recordMessage snapshot.now (if kind == .reportError then .report else .assertion)
+          (if kind == .warning then .warning else .error) message e.origin
+      return {value := out.value, indices := Concurrent.arithmeticIndices e.type out}
+
+/-- Call a user function and check the returned value against its result subtype. -/
+private def functionReader (compile : CompileOperand) (ctx : Context) (e : Expr)
+    (arguments : List Expr) (id : DeclId) (sid : SubtypeId) : Compile ReadOperand := do
+  let design := ctx.kernel.design
+  let prepare ← prepareCall ctx id fun _ => do
+    let sub ← subprogram compile ctx id arguments e.origin
+    return (sub.enter, ← statements compile sub.context 1024 sub.body.statements)
+  let result ← Concurrent.specialize design ctx.owner sid
+  return fun snapshot locals => do
+    let (enter, code) ← prepare (← get).implicitSignals
+    let obj ← runFunction enter code e.origin snapshot locals
+    let concrete ← withBounds result obj.indices e.origin
+    checkValue ctx concrete e.origin obj.value
+    return {obj with indices := concrete.indices}
+
+/-- Evaluate the prefix and selectors when a dynamic selection executes. -/
+private def selectionReader (compile : CompileOperand) (ctx : Context) (e : Expr) (base : Expr)
+    (sid : SubtypeId) : Compile ReadOperand := do
+  let library := ctx.kernel.design.program.behavior.library
+  let read := contents compile
+  let load ← compile ctx base
+  if let .slice _ range := e.term then
+    let endpoints ← readRange read ctx range
+    return fun snapshot locals => do
+      let obj ← load snapshot locals
+      let [source] := obj.indices | errorAt e.origin .unsupported "expected vector bounds"
+      let bounds ← endpoints snapshot locals
+      let step ← SelectionStep.span source bounds e.origin
+      return {value := ← step.select obj.value e.origin, indices := [bounds]}
+  let (_, bounds) ← compileSubtype read ctx sid
+  let step ← match e.term with
+    | .field _ field => do
+      let field ← SelectionStep.recordField library base.type field e.origin
+      pure fun (_ : Snapshot) (_ : Locals) (_ : Operand) => (pure field : Runtime SelectionStep)
+    | .index _ indices => do
+      let readers ← indices.mapM fun index => do return (← read ctx index, index.origin)
+      pure fun snapshot locals obj => do
+        let values ← readers.mapM fun (get, site) => do return (← get snapshot locals, site)
+        liftM <| SelectionStep.index obj.indices values e.origin
+    | _ => errorAt e.origin .invalidCore "expected an indexed or selected name"
+  return fun snapshot locals => do
+    let obj ← load snapshot locals
+    let part ← step snapshot locals obj
+    return {value := ← part.select obj.value e.origin, indices := (← bounds snapshot locals).indices}
+
+/-- Supply bounds for aliases, numeric results and statically constrained expressions. -/
+private def boundedReader (compile : CompileOperand) (ctx : Context) (e : Expr) : Compile ReadOperand := do
+  let design := ctx.kernel.design
+  let library := ctx.kernel.design.program.behavior.library
+  if let .reference id := e.term then
+    if let some view := ctx.aliases.lookup id then
+      let get ← readSignal ctx e
+      return fun snapshot locals => do
+        return {value := ← get snapshot locals, indices := view.subtype.indices}
+  let get ← plainExpression compile ctx e
+  if Builtin.numericVector e.type then
+    if let .call (.declaration id) _ := e.term then
+      if let .callable signature ← Behavior.binding library id then
+        if let some op := signature.primitive.filter (· != "&") then
+          return fun snapshot locals => do
+            let value ← get snapshot locals
+            let .array xs := value | errorAt e.origin .invalidCore "expected a numeric vector"
+            return {value, indices := [Concurrent.numericBounds op xs.length]}
+  let indices := if library.types[e.type.index]!.shape matches .array .. then
+      ((Concurrent.inferExpressionSubtype design ctx.owner e).toOption.map (·.indices)).getD []
+    else []
+  return fun snapshot locals => do return {value := ← get snapshot locals, indices}
+
 /-- Compile a single operation using the typed readers for its children. -/
 private def operationReader (compile : CompileOperand) (ctx : Context) (e : Expr) : Compile ReadOperand := do
     let read := contents compile
@@ -469,70 +582,16 @@ private def operationReader (compile : CompileOperand) (ctx : Context) (e : Expr
     | .call (.declaration id) arguments =>
       if let .callable signature ← Behavior.binding library id then
         if signature.primitive == some "&" then
-          let .array [index] _ := library.types[e.type.index]!.shape
-            | errorAt e.origin .invalidCore "invalid concatenation result"
-          let some range := (← liftM (Concurrent.specialize design ctx.owner index)).scalarRange
-            | errorAt e.origin .invalidCore "missing concatenation index range"
-          let [left, right] ← arguments.mapM (compile ctx)
-            | errorAt e.origin .invalidCore "concatenation requires two operands"
-          return fun snapshot locals => do
-            let a ← left snapshot locals
-            let b ← right snapshot locals
-            let some (.array xs) := concatenate e.type arguments [a.value, b.value]
-              | errorAt e.origin .invalidCore "invalid concatenation operands"
-            let bounds ← liftM (Concurrent.concatenationBounds range xs.length b.indices e.origin)
-            return {value := .array xs, indices := [bounds]}
+          return ← concatenationReader compile ctx e arguments
         if let some op := signature.primitive then
           if isPredefinedShift op && library.names.declarations[id.index]!.predefined then
-            let [left, right] ← arguments.mapM (compile ctx)
-              | errorAt e.origin .invalidCore "shift requires two operands"
-            return fun snapshot locals => do
-              let x ← left snapshot locals
-              let distance ← right snapshot locals
-              let some value := evalOperation library op e.type e.type [x.value, distance.value]
-                | errorAt e.origin .invalidLiteral "invalid shift operands"
-              return {x with value}
-          if MathReal.owns library id then
-            let first :: _ := arguments | errorAt e.origin .invalidCore "missing real operand"
-            let reads ← arguments.mapM (compile ctx)
-            return fun snapshot locals => do
-              let values ← reads.mapM fun read => do return (← read snapshot locals).value
-              match MathReal.evaluate op first.type values with
-              | .error message => errorAt e.origin .invalidLiteral message
-              | .ok out =>
-                if let some message := out.message then
-                  recordMessage snapshot.now .assertion .error message e.origin
-                return {value := .number out.value}
+            return ← shiftReader compile ctx e arguments op
+          if MathReal.owns library id then return ← mathReader compile ctx e arguments op
           if let some (pkg, settings) := Concurrent.arithmeticSettings library id then
-            let generics ← liftM (settings.mapM (Concurrent.evaluate design ctx.owner))
-            let inputs : List (Snapshot → Locals → Runtime Fixed.Input) ← arguments.mapM fun arg => do
-              let load ← compile ctx arg
-              return fun snapshot locals => do
-                let obj ← load snapshot locals
-                liftM (Concurrent.arithmeticInput library arg.type obj.value obj.indices arg.origin)
-            return fun snapshot locals => do
-              let actuals ← inputs.mapM (· snapshot locals)
-              match pkg.evaluate library op e.type actuals generics with
-              | .error message => errorAt e.origin .invalidLiteral s!"{pkg.name.toUpper}.{op}: {message}"
-              | .ok out =>
-                for (kind, message) in out.prior ++ out.message.toList.map (out.kind, ·) do
-                  let message := if message.startsWith "NUMERIC_STD." then message
-                    else s!":ieee:{pkg.name}:" ++ message
-                  recordMessage snapshot.now (if kind == .reportError then .report else .assertion)
-                    (if kind == .warning then .warning else .error) message e.origin
-                return {value := out.value, indices := Concurrent.arithmeticIndices e.type out}
+            return ← arithmeticReader compile ctx e arguments op pkg settings
         if signature.primitive.isNone && !nativeProcedure library id &&
             (textIOName? library id).isNone && !isNow library id then
-          let prepare ← prepareCall ctx id fun _ => do
-            let sub ← subprogram compile ctx id arguments e.origin
-            return (sub.enter, ← statements compile sub.context 1024 sub.body.statements)
-          let result ← Concurrent.specialize design ctx.owner sid
-          return fun snapshot locals => do
-            let (enter, code) ← prepare (← get).implicitSignals
-            let obj ← runFunction enter code e.origin snapshot locals
-            let concrete ← withBounds result obj.indices e.origin
-            checkValue ctx concrete e.origin obj.value
-            return {obj with indices := concrete.indices}
+          return ← functionReader compile ctx e arguments id sid
     | .arrayView _ inner | .convert _ inner | .checkSubtype _ inner | .qualify _ inner =>
       let load ← compile ctx inner
       let (_, bounds) ← compileSubtype read ctx sid
@@ -547,49 +606,9 @@ private def operationReader (compile : CompileOperand) (ctx : Context) (e : Expr
         | some (.object obj) => obj.parameterClass.getD obj.class_ == .signal
         | _ => false
       unless signal && Concurrent.staticName 1024 e do
-        let load ← compile ctx base
-        if let .slice _ range := e.term then
-          let endpoints ← readRange read ctx range
-          return fun snapshot locals => do
-            let obj ← load snapshot locals
-            let [source] := obj.indices | errorAt e.origin .unsupported "expected vector bounds"
-            let bounds ← endpoints snapshot locals
-            let step ← SelectionStep.span source bounds e.origin
-            return {value := ← step.select obj.value e.origin, indices := [bounds]}
-        let (_, bounds) ← compileSubtype read ctx sid
-        let step ← match e.term with
-          | .field _ field => do
-            let field ← SelectionStep.recordField library base.type field e.origin
-            pure fun (_ : Snapshot) (_ : Locals) (_ : Operand) => (pure field : Runtime SelectionStep)
-          | .index _ indices => do
-            let readers ← indices.mapM fun index => do return (← read ctx index, index.origin)
-            pure fun snapshot locals obj => do
-              let values ← readers.mapM fun (get, site) => do return (← get snapshot locals, site)
-              liftM <| SelectionStep.index obj.indices values e.origin
-          | _ => errorAt e.origin .invalidCore "expected an indexed or selected name"
-        return fun snapshot locals => do
-          let obj ← load snapshot locals
-          let part ← step snapshot locals obj
-          return {value := ← part.select obj.value e.origin, indices := (← bounds snapshot locals).indices}
+        return ← selectionReader compile ctx e base sid
     | _ => pure ()
-    if let .reference id := e.term then
-      if let some view := ctx.aliases.lookup id then
-        let get ← readSignal ctx e
-        return fun snapshot locals => do
-          return {value := ← get snapshot locals, indices := view.subtype.indices}
-    let get ← plainExpression compile ctx e
-    if Builtin.numericVector e.type then
-      if let .call (.declaration id) _ := e.term then
-        if let .callable signature ← Behavior.binding library id then
-          if let some op := signature.primitive.filter (· != "&") then
-            return fun snapshot locals => do
-              let value ← get snapshot locals
-              let .array xs := value | errorAt e.origin .invalidCore "expected a numeric vector"
-              return {value, indices := [Concurrent.numericBounds op xs.length]}
-    let indices := if library.types[e.type.index]!.shape matches .array .. then
-        ((Concurrent.inferExpressionSubtype design ctx.owner e).toOption.map (·.indices)).getD []
-      else []
-    return fun snapshot locals => do return {value := ← get snapshot locals, indices}
+    boundedReader compile ctx e
 
 /-- Preserve actual index ranges through calls, selections and casts.
 Each expression runs once, even when both its bounds and contents are used. -/
@@ -606,6 +625,17 @@ private def expression (ctx : Context) : Nat → Expr → Compile ReadOperand
       | .ok value => return {obj with value}
       | .error message => errorAt e.origin .invalidLiteral message
 
+/-- Conditional and selected assignments lower to branches with a common
+target. When GUARD is false even the selector must remain unevaluated. -/
+private def commonTarget : Nat → List Behavior.Statement → Option Expr
+  | 0, _ | _, [] => none
+  | fuel+1, stmt :: rest =>
+    match stmt.node with
+    | .assignSignal target .. => some target
+    | .branch _ yes no => commonTarget fuel (yes ++ no ++ rest)
+    | .case_ _ alts => commonTarget fuel (alts.flatMap (·.statements) ++ rest)
+    | _ => commonTarget fuel rest
+
 /-- A sensitized process ends with an implicit wait. An unsensitized process
 instead suspends at the waits in its own body or in called procedures. -/
 private def compileProcess (kernel : Kernel) (pid : ProcessId) : Compile ProcessState := do
@@ -615,9 +645,13 @@ private def compileProcess (kernel : Kernel) (pid : ProcessId) : Compile Process
   let ctx : Context := {kernel, pid, owner := process.owner}
   let compile : CompileOperand := fun c => expression c 1024
   let compileBody (ctx : Context) (locals : Locals) (origin : Origin)
-      (body : List Behavior.Statement) : Compile ProcessState := do
+      (body : List Behavior.Statement) (guard : Option DeclId := none) : Compile ProcessState := do
     let postponed := process.postponed
-    let code ← statements compile ctx 1024 body
+    let mut code ← statements compile ctx 1024 body
+    if let some id := guard then
+      let some target := commonTarget 1024 body | errorAt origin .invalidCore "missing guarded target"
+      let test ← readSignal ctx {type := Builtin.boolean, term := .reference id, origin}
+      code := [.branch test code [← disconnect (contents compile) ctx target]]
     let ids ← match process.sensitivity with
       | .explicit signals => sensitivity ctx signals
       | .all =>
@@ -632,9 +666,7 @@ private def compileProcess (kernel : Kernel) (pid : ProcessId) : Compile Process
     let (nested, locals) ← processLocals ctx
     compileBody nested locals body.origin body.statements
   | .equivalent stmt guard =>
-    if guard.isSome then
-      errorAt stmt.origin .unsupported "guarded targets require disconnection transactions"
-    compileBody ctx [] stmt.origin [stmt]
+    compileBody ctx [] stmt.origin [stmt] guard
   | .association _ target actual =>
     let .explicit signals := process.sensitivity
       | errorAt target.origin .invalidCore "missing association sensitivity"
@@ -642,11 +674,48 @@ private def compileProcess (kernel : Kernel) (pid : ProcessId) : Compile Process
     let assign ← assignment compile ctx target .transport [{value := actual.expression}] actual.owner
     return {origin := target.origin, body := [assign, .suspend inputs.eraseDups none none]}
 
+/-- Parents precede children in the hierarchy. Compile each guard after
+its dependencies, including any newly registered attributes. Forward the
+result through direct input connections before visiting child guards. -/
+private def compileGuards (kernel : Kernel) : Compile (Array ImplicitUpdate) := do
+  let design := kernel.design
+  let mut plan := #[]
+  let mut ports : Std.HashMap Nat (List Nat) := {}
+  if design.instances.any (·.guard.isSome) then
+    for route in kernel.routes, slot in [:kernel.routes.size] do
+      if let some parent := route.input then
+        ports := ports.insert parent (slot :: ports.getD parent [])
+  for inst in design.instances, i in [:design.instances.size] do
+    let some (id, condition) := inst.guard | continue
+    let owner : InstanceId := ⟨i⟩
+    let some obj := Concurrent.findObject design owner id
+      | errorAt condition.origin .invalidCore "implicit GUARD object missing"
+    let slot := kernel.offsets[obj.index]!
+    let ctx : Context := {kernel, owner, pid := ⟨design.processes.size⟩}
+    let start := (← get).size
+    let read ← contents (fun c => expression c 1024) ctx condition
+    let names := Concurrent.expressionSignals design.program.behavior.library 1024 condition
+    let sources ← sensitivity ctx names
+    for j in [start:(← get).size] do plan := plan.push (ImplicitUpdate.attribute_ j)
+    plan := plan.push (.guard_ slot sources.eraseDups read inst.path)
+    let mut work := [slot]
+    for _ in [:kernel.routes.size] do
+      let parent :: rest := work | break
+      work := rest
+      for child in ports.getD parent [] do
+        plan := plan.push (.input child parent)
+        work := child :: work
+  return plan
+
 /-- Compile every process in elaboration order, then freeze the shared
 attribute registry for initialization and subsequent simulation cycles. -/
 def prepareProcesses (kernel : Kernel) : Result (Kernel × Array ProcessState) := do
+  let (guards, registry) ← (compileGuards kernel).run #[]
   let ids := Array.range kernel.design.processes.size
-  let (processes, implicitSignals) ← (ids.mapM fun i => compileProcess kernel ⟨i⟩).run #[]
-  return ({kernel with implicitSignals}, processes)
+  let (processes, implicitSignals) ← (ids.mapM fun i => compileProcess kernel ⟨i⟩).run registry
+  let mut implicitUpdates := guards
+  for i in [registry.size:implicitSignals.size] do
+    implicitUpdates := implicitUpdates.push (.attribute_ i)
+  return ({kernel with implicitSignals, implicitUpdates}, processes)
 
 end LeanVHDL.Simulation

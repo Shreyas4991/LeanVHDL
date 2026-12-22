@@ -140,6 +140,9 @@ def unitTests : IO Unit := do
   rejected .concurrent "Q <= A after;"
   rejected .concurrent "with S select Q <= transport guarded A when others;"
   rejected .sequential "with S select Q <= guarded A when others;"
+  rejected .sequential "Q <= guarded A;"
+  rejected .concurrent "process disconnect all : bit after 0 ns; begin wait; end process;"
+  discard (accepted .declaration "disconnect q(0), q(2) : level after 4 ns;")
   rejected .concurrent "p: process(all) begin Q <= A;"
   for source in ["\"unterminated", "\\unterminated", "x__y", "x_", "1e+"] do
     check (match lex source with | .error _ => true | .ok _ => false)

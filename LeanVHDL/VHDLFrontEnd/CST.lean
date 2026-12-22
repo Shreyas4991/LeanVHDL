@@ -56,6 +56,7 @@ inductive Kind where
   | designFile | designUnit | declarations | contextClause | libraryClause | useClause
   | contextReference | entityDecl | architectureBody | packageDecl | packageBody
   | packageInstantiation | contextDecl | configurationDecl
+  | disconnectionSpec
   | configurationSpec | blockConfiguration | componentConfiguration | bindingIndication | instantiationList
   | identifierList | name | selectedName | appliedName | attributeName
   | externalName | literal | physicalLiteral | expression | unaryExpr | binaryExpr

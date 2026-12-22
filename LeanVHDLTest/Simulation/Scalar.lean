@@ -112,7 +112,7 @@ private def chain : IO Unit := do
   let checked ← elaborate Examples.DeltaChain.source
   let initial ← must (Simulation.start checked)
   ensure (initial.trace.events.isEmpty && initial.trace.lastDelta == 0 &&
-    initial.drivers == #[.enumeration 0, .enumeration 0, .enumeration 0] &&
+    initial.drivers == #[some (.enumeration 0), some (.enumeration 0), some (.enumeration 0)] &&
     initial.pending.size == 3) "initialization committed a transaction early"
   let first ← must (Simulation.step initial)
   checkBits first.trace "bench.a" [(0, 0), (1, 1)]
