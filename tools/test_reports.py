@@ -502,6 +502,57 @@ def statistics_report(stats):
     return "\n".join(lines)
 
 
+def reproduction_guide(pins):
+    """Keep the README checkout commands in sync with the verified input revisions."""
+    return f"""## Reproducing the results
+
+Run these commands from the LeanVHDL repository root at the revision you want to check.
+
+### Check the published counts offline
+
+With Python 3.9 or later, verify the generated tables and compare the recalculated
+counts with the [published statistics](data/statistics.json). Both commands are
+silent on success. They use the saved observations without running a simulator.
+
+```sh
+python3 tools/test_reports.py check
+python3 tools/test_reports.py stats | cmp - tests/data/statistics.json
+```
+
+### Rerun the tests
+
+Use the [project toolchain](../lean-toolchain) and Lake. The native suite runs without GHDL.
+
+```sh
+LEAN_NUM_THREADS=4 python3 tools/test_reports.py native --verify
+```
+
+For the full comparison, put GHDL 6.0.0 on your PATH. The [checkpoint 19 run](runs/checkpoint19.json)
+used the LLVM backend on macOS arm64. Other builds can produce different diagnostics.
+Fetch the [pinned sources](inputs.json) once, skipping this step if you already have them.
+
+```sh
+mkdir -p notes/upstream
+git clone --branch {pins['ghdl']['revision']} --depth 1 https://github.com/ghdl/ghdl.git notes/upstream/ghdl-6.0.0
+git clone https://github.com/ieee-sa/IEEE-1076-Packages.git notes/upstream/IEEE-1076-Packages-master
+git -C notes/upstream/IEEE-1076-Packages-master checkout {pins['ieee']['revision']}
+```
+
+Check the source hashes, then run all suites, including the native tests.
+
+```sh
+python3 tools/test_reports.py inputs
+LEAN_NUM_THREADS=4 python3 tools/test_reports.py all --verify
+```
+
+`--verify` exits with an error if fresh results differ from the checkout and leaves
+the tracked reports unchanged. See `.lake/test-results/all-run.json` for commands,
+exit codes and timings. To rerun one group, replace `all` with `native`, `local`,
+`ghdl` or `ieee`. See [Implementation notes](../ImplementationNotes.md#test-reports)
+for custom source directories and instructions for updating the reports.
+"""
+
+
 def render(snapshots, annotations):
     """Render each complete set once and derive all index counts from the same rows."""
     if "ieee-syntax" in snapshots:
@@ -542,14 +593,14 @@ def render(snapshots, annotations):
             groups[group].append(
                 f"| [{title}]({file}) | {len(rows):,} | {cell(summary)} | {bugs or '—'} |")
     crash_count, files["GHDL/Crashes.md"] = crash_report(snapshots, annotations)
-    lines = [HEADER, "# Test results", "", "[Reproduce the counts](Statistics.md)", "",
+    lines = [HEADER, "# Test results", "", "[Reproduce these results](#reproducing-the-results) · "
+             "[Statistics](Statistics.md)", "",
              f"[GHDL crashes by test](GHDL/Crashes.md) · {crash_count:,} affected rows. "
              "These rows also appear in their original suites.", "",
              "The tables show what each tool did. A negative test can pass by rejecting the design. "
              "When outcomes differ, LeanVHDL appears first. The last column counts rows with a documented GHDL bug. "
              "Several rows can expose the same bug. An empty bug column makes no claim about which tool is correct.", "",
              "The sets overlap. A syntax check and a simulation of the same file answer different questions.", "",
-             "[Reproduce the reports](../ImplementationNotes.md#test-reports) · "
              "[VHDL-2008 decisions](../VHDL2008StandardVsGHDL.md) · [JSON snapshots](data)", ""]
     for group, title, intro in [
         ("native", "Native tests", "These suites run without GHDL."),
@@ -565,6 +616,7 @@ def render(snapshots, annotations):
     stats = statistics(snapshots)
     files["data/statistics.json"] = json.dumps(stats, indent=2, sort_keys=True) + "\n"
     files["Statistics.md"] = statistics_report(stats)
+    lines.append(reproduction_guide(read(OUT / "inputs.json")))
     files["README.md"] = "\n".join(lines)
     return files
 
