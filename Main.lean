@@ -4,16 +4,16 @@ SPDX-License-Identifier: GPL-3.0-only
 Authors: LeanVHDL Contributors
 -/
 
-import LeanVHDL.CircuitIR.Netlist.Evaluate
+import LeanVHDL.CircuitIR.Netlist.Verilog
 import LeanVHDL.Simulation
 import LeanVHDL.Widgets.Waveform
 
 /-!
 # LeanVHDL command line
 
-`eval` evaluates a combinational design for one input vector. `simulate` runs
-a timed testbench from one or more files, prints the waveform and optionally
-saves VCD and JSON. Both commands analyze files in the order supplied.
+`eval` evaluates a combinational design for one input vector. `synth` exports
+structural Verilog. `simulate` runs a timed testbench, prints the waveform
+and optionally saves VCD and JSON. Files are analyzed in the order supplied.
 
 Only this executable translates testbench outcomes into process exit codes.
 A failed check still produces a trace. A rejected design never produces one.
@@ -24,7 +24,13 @@ open LeanVHDL LeanVHDL.ResolvedCore
 /-- Command syntax and supported output destinations. -/
 private def usage : String := "usage:
   leanvhdl eval TOP BITS FILE [FILE ...]
+  leanvhdl synth TOP [--generic-map LIST] [-o PATH] FILE [FILE ...]
   leanvhdl simulate TOP [OPTIONS] FILE [FILE ...]
+
+Synthesis options:
+  -o, --output PATH      Create a new Verilog file (default - for standard output)
+  --generic-map LIST     VHDL associations for the top entity
+  --                     Treat all remaining arguments as filenames
 
 Simulation options:
   --until TIME           Include all updates through TIME, e.g. 12.5ns
@@ -171,6 +177,56 @@ private def writeOutput (path text : String) : IO Unit := do
       handle.putStr text
       handle.flush
 
+/-- The synthesis command writes one module after validating the whole design. -/
+private structure SynthOptions where
+  /-- Input units in VHDL analysis order. -/
+  inputs : Array System.FilePath := #[]
+  /-- Optional top-level VHDL generic associations. -/
+  genericMap : Option String := none
+  /-- An absent path or a dash directs the module to standard output. -/
+  output : Option String := none
+
+/-- Accept options on either side of the sources, including paths after `--`. -/
+private def parseSynth (args : List String) : Except String SynthOptions := do
+  let mut options : SynthOptions := {}
+  let mut pending := none
+  let mut positional := false
+  for arg in args do
+    if let some flag := pending then
+      if arg.isEmpty || arg.startsWith "--" || arg == "-o" then throw s!"missing value for {flag}"
+      if flag == "--generic-map" then
+        options := {options with genericMap := some arg}
+      else options := {options with output := some arg}
+      pending := none
+    else if positional || !arg.startsWith "-" then
+      options := {options with inputs := options.inputs.push arg}
+    else if arg == "--" then positional := true
+    else if arg == "-o" || arg == "--output" then
+      if options.output.isSome then throw "duplicate output option"
+      pending := some arg
+    else if arg == "--generic-map" then
+      if options.genericMap.isSome then throw "duplicate generic map"
+      pending := some arg
+    else throw s!"unknown synthesis option '{arg}'"
+  if let some flag := pending then throw s!"missing value for {flag}"
+  if options.inputs.isEmpty then throw "expected at least one VHDL file"
+  return options
+
+/-- Separate invalid designs from destination errors and keep stdout clean. -/
+private def runSynth (top : String) (options : SynthOptions) : IO UInt32 := do
+  let text ← try
+    let files ← options.inputs.toList.mapM fun path => SourceFile.read path
+    IO.ofExcept (CircuitIR.Netlist.synthesizeFiles files {entity := top} options.genericMap)
+  catch e =>
+    IO.eprintln s!"synthesis: {e}"
+    return 3
+  try
+    writeOutput (options.output.getD "-") text
+    return 0
+  catch e =>
+    IO.eprintln s!"output: {e}"
+    return 4
+
 /-- Keep machine-readable standard output free of tables and progress text.
 A test failure still exports its trace for inspection in CI. -/
 private def runSimulation (top : String) (options : Options) : IO UInt32 := do
@@ -202,10 +258,10 @@ private def runSimulation (top : String) (options : Options) : IO UInt32 := do
     IO.eprintln s!"output: {e}"
     return 4
 
-/-- Select the combinational or timed path. Usage errors return status two. -/
+/-- Dispatch evaluation, synthesis and simulation. Usage errors return status two. -/
 def main (args : List String) : IO UInt32 := do
   match args with
-  | ["--help"] | ["simulate", "--help"] =>
+  | ["--help"] | ["simulate", "--help"] | ["synth", "--help"] =>
     IO.println usage
     return 0
   | "eval" :: top :: bits :: file :: rest =>
@@ -217,6 +273,15 @@ def main (args : List String) : IO UInt32 := do
     catch error =>
       IO.eprintln error
       return 1
+  | "synth" :: top :: rest =>
+    if top.isEmpty || top.startsWith "-" then
+      IO.eprintln s!"expected a top entity after synth\n{usage}"
+      return 2
+    match parseSynth rest with
+    | .ok options => runSynth top options
+    | .error message =>
+      IO.eprintln s!"{message}\n{usage}"
+      return 2
   | "simulate" :: top :: rest =>
     if top.isEmpty || top.startsWith "-" then
       IO.eprintln s!"expected a top entity after simulate\n{usage}"

@@ -20,7 +20,7 @@ Each row links to one suite invoked by `lake test`. All checks in the suite must
 | [ResolvedCore.Semantic](../LeanVHDLTest/ResolvedCore/Semantic.lean) | Passed | Type and expression analysis tests |
 | [ResolvedCore.Behavior](../LeanVHDLTest/ResolvedCore/Behavior.lean) | Passed | Sequential behavior tests |
 | [ResolvedCore.Concurrent](../LeanVHDLTest/ResolvedCore/Concurrent.lean) | Passed | Hierarchy elaboration tests |
-| [CircuitIR.Netlist](../LeanVHDLTest/CircuitIR/Netlist.lean) | Passed | Netlist extraction tests |
+| [CircuitIR.Netlist](../LeanVHDLTest/CircuitIR/Netlist.lean) | Passed | Netlist extraction and structural Verilog tests |
 | [Simulation.Time](../LeanVHDLTest/Simulation/Time.lean) | Passed | Physical time conversion tests |
 | [Simulation.Scalar](../LeanVHDLTest/Simulation/Scalar.lean) | Passed | Timed and delta-cycle simulation tests |
 | [Simulation.Arrays](../LeanVHDLTest/Simulation/Arrays.lean) | Passed | Local array simulation tests |
@@ -33,7 +33,7 @@ Each row links to one suite invoked by `lake test`. All checks in the suite must
 | [Simulation.Generics](../LeanVHDLTest/Simulation/Generics.lean) | Passed | Generic declarations and subprogram execution |
 | [Simulation.Subprograms](../LeanVHDLTest/Simulation/Subprograms.lean) | Passed | Generic interfaces, parameter associations and process effects |
 | [Simulation.Clocked](../LeanVHDLTest/Simulation/Clocked.lean) | Passed | Clocked and resolved signal tests |
-| [Simulation.CommandLine](../LeanVHDLTest/Simulation/CommandLine.lean) | Passed | Headless simulation regression tests |
+| [Simulation.CommandLine](../LeanVHDLTest/Simulation/CommandLine.lean) | Passed | Headless simulation and synthesis regression tests |
 | [Simulation.Delay](../LeanVHDLTest/Simulation/Delay.lean) | Passed | Delay and waveform regression tests |
 | [Simulation.Export](../LeanVHDLTest/Simulation/Export.lean) | Passed | Regression tests for simulation exports |
 | [Simulation.Messages](../LeanVHDLTest/Simulation/Messages.lean) | Passed | Regression tests for simulation messages |

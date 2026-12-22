@@ -10,9 +10,10 @@ SPDX-License-Identifier: GPL-3.0-only
 
 This inventory maps [IEEE Std 1076-2008](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=8)
 to LeanVHDL source, tests and remaining work. The starting revision is `b24a631`.
-**Start with checkpoint 20**. The lexer already recognizes `8X"F"`, but analysis
-rejects it. The same separation between syntax and semantics applies to `case?`
-and `select?`.
+The checkpoint numbers identify language work. Logic synthesis and netlist
+export take priority, starting from the [checked Boolean netlist](../LeanVHDL/CircuitIR/Netlist/README.md).
+The [checkpoint 20 baseline](#checkpoint-20-baseline) records language gaps
+that can affect RTL, including literals such as `8X"F"` and matching statements.
 
 | Status | Meaning |
 | --- | --- |

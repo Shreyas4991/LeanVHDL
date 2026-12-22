@@ -84,6 +84,10 @@ Here `"11"` sets both inputs to `1`. The result is `01` because the half
 adder lists the sum first (`0`) and the carry second (`1`). Try `"10"` and
 see what changes.
 
+Add `#synth_vhdl dut` on the next line to see the XOR and AND gates in
+Infoview. To save the [Verilog netlist](ImplementationNotes.md#exporting-structural-verilog),
+use `#synth_vhdl dut (output := "half_adder.v")`.
+
 ## More examples
 
 - Check an [AND gate](LeanVHDLTest/Examples/LeanFiles/Verification/AndGate.lean)

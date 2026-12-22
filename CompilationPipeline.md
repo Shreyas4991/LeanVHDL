@@ -74,12 +74,14 @@ distinct from the older scalar API in [ResolvedCore](LeanVHDL/ResolvedCore/READM
 | --- | --- | --- |
 | [`#trace_vhdl`](LeanVHDL/Widgets/Waveform.lean) | `Widgets.showDesign` → `LeanVHDL.trace` → `Simulation.runFiles` | A trace rendered in the Infoview and as a terminal table |
 | [`#eval_vhdl`](LeanVHDL/Evaluate.lean) | `LeanVHDL.evaluate` → `Netlist.compileSources` → `Program.evalBits` | The output bits for one binary input vector |
+| [`#synth_vhdl`](LeanVHDL/Evaluate.lean) | `LeanVHDL.synthesize` → `Netlist.synthesizeFiles` → `Checked.toVerilog` | A structural Verilog module in Infoview or a file |
+| [`leanvhdl synth`](Main.lean) | `SourceFile.read` → `Netlist.synthesizeFiles` → `Checked.toVerilog` | The same module on standard output or in a new file |
 | [`leanvhdl simulate`](Main.lean) | `SourceFile.read` → `Concurrent.analyzeFiles` → `Concurrent.elaborateProgram` → `Simulation.run` | A timed trace, optional JSON and VCD, and a process exit code |
 | [`leanvhdl eval`](Main.lean) | `Netlist.compilePaths` reads files, then uses the same netlist operations | Settled output bits on standard output |
 | [`Concurrent.elaborateFiles`](LeanVHDL/ResolvedCore/Semantic/Concurrent/API.lean) | `analyzeFiles` → `elaborateProgram` | A checked hierarchy for inspection, simulation or extraction |
 
 The public [Lean functions](LeanVHDL/Evaluate.lean) infer the top only when
-the main tree contains exactly one entity. `trace` prepends the trees passed
+the main tree contains exactly one entity. Both `trace` and `synthesize` prepend the trees passed
 in `imports` to the main tree **after** choosing that top. A Lean `import`
 makes a definition available to Lean. Passing its tree in `imports` supplies
 the VHDL design units to the analyzer. A VHDL `use` clause then controls name
@@ -2078,6 +2080,23 @@ and converts between strings and port values.
 A downstream model can use the same checked netlist and source metadata.
 The VHDL simulator handles waits, transaction delays and delta cycles
 directly from the elaborated design.
+
+## Exporting the checked network
+
+The [Verilog exporter](LeanVHDL/CircuitIR/Netlist/Verilog.lean) uses the same
+elaboration and extraction stages. Top-level generic associations enter the
+index before elaboration. The exporter checks every retained source assignment,
+including branches with identical data and different delays. Otherwise a
+folded expression could hide a timing annotation. An undriven initial value
+can seed the evaluator but cannot supply a hardware driver.
+
+The exporter names wires by checked net identity. A child port and its actual
+share a wire even if their identifiers differ. Selecting names by spelling
+would also risk connecting unrelated objects in different instances.
+The [netlist tests](LeanVHDLTest/CircuitIR/Verilog.lean) exercise port order,
+flattened selections, primitive polarity and diagnostics. The evidence on
+`Netlist.Checked` covers the network before printing. Correctness of the
+emitted Verilog requires separate checks.
 
 ## What the checks establish
 

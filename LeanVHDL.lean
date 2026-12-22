@@ -4,6 +4,7 @@ import LeanVHDL.CircuitIR.Netlist.Evaluate
 import LeanVHDL.CircuitIR.Netlist.Generate
 import LeanVHDL.CircuitIR.Netlist.Model
 import LeanVHDL.CircuitIR.Netlist.Routing
+import LeanVHDL.CircuitIR.Netlist.Verilog
 import LeanVHDL.CircuitIR.Source
 import LeanVHDL.Evaluate
 import LeanVHDL.ResolvedCore.API

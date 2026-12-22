@@ -6,14 +6,14 @@ Authors: LeanVHDL Contributors
 
 import LeanVHDL.VHDLFrontEnd.Elab
 import LeanVHDL.Simulation
-import LeanVHDL.CircuitIR.Netlist.Evaluate
+import LeanVHDL.CircuitIR.Netlist.Verilog
 
 /-!
-# Evaluating and tracing embedded VHDL designs
+# Evaluating, synthesizing and tracing embedded VHDL designs
 
-`evaluate` applies a binary input vector to a combinational design. `trace` runs
-a testbench and records physical times and delta cycles. Both accept the same
-quoted or included VHDL source.
+`evaluate` applies a binary input vector to a combinational design. `synthesize`
+exports a combinational design as structural Verilog. `trace` runs a testbench
+and records physical times and delta cycles. All accept quoted or included VHDL.
 
 Use `#eval_vhdl dut "11"` to print the settled output vector of a quoted or
 included design. For multiple entities, select the top with
@@ -34,6 +34,22 @@ private def resolveTop (source : CST.Tree) (top : Option String) : Except String
     let some name := (View.identifiers entity).head? | throw "missing entity name"
     return name.spelling
   | _ => throw "multiple entities in the design, specify (top := \"name\")"
+
+/-- Number imported sources in analysis order and name the last source after its top. -/
+private def sourceFiles (entity : String) (source : CST.Tree) (imports : List CST.Tree) :
+    List SourceFile :=
+  let dependencies : List SourceFile := imports.zipIdx.map fun (tree, i) =>
+    {name := s!"import {i + 1}", tree}
+  dependencies ++ [{name := entity, tree := source}]
+
+/-- Produce a flat, two-state combinational Verilog module. Infer the top
+from the final source or specify it explicitly. Supply dependencies in analysis
+order and optional top-level generic associations in VHDL syntax. -/
+def synthesize (source : CST.Tree) (top : Option String := none)
+    (imports : List CST.Tree := []) (genericMap : Option String := none) :
+    Except String String := do
+  let entity ← resolveTop source top
+  CircuitIR.Netlist.synthesizeFiles (sourceFiles entity source imports) {entity} genericMap
 
 /-- Evaluate a binary input vector in flattened port order. An omitted top selects
 the only declared entity. For many vectors, reuse a compiled `Netlist.Program`. -/
@@ -59,9 +75,7 @@ def trace (source : CST.Tree) (top : Option String := none) (limits : Simulation
     (imports : List CST.Tree := []) (genericMap : Option String := none) :
     Except String Simulation.Trace := do
   let entity ← resolveTop source top
-  let dependencies : List SourceFile := imports.zipIdx.map fun (tree, i) =>
-    {name := s!"import {i + 1}", tree}
-  let files := dependencies ++ [{name := entity, tree := source}]
+  let files := sourceFiles entity source imports
   (Simulation.runFiles files {entity} limits genericMap).mapError (SourceFile.formatDiagnostics files entity)
 
 /--
@@ -87,5 +101,51 @@ macro_rules
       | none => `(none)
     `(#eval show IO Unit from do
         IO.println (← IO.ofExcept (LeanVHDL.evaluate $source $input $selected)))
+
+/-- Display the module in Lean or save it at an explicit destination. Rechecking
+the same Lean document may repeat the command. An identical file is left intact. -/
+def showVerilog (result : Except String String) (output : Option String) : IO Unit := do
+  let text ← IO.ofExcept result
+  let some path := output | IO.print text
+  if ← System.FilePath.pathExists path then
+    if (← IO.FS.readFile path) == text then return
+    throw (IO.userError s!"refusing to overwrite '{path}'")
+  IO.FS.withFile path .writeNew fun handle => do
+    handle.putStr text
+    handle.flush
+
+declare_syntax_cat vhdlSynthOption
+syntax "(" &"top" " := " str ")" : vhdlSynthOption
+syntax "(" &"imports" " := " term ")" : vhdlSynthOption
+syntax "(" &"genericMap" " := " str ")" : vhdlSynthOption
+syntax "(" &"output" " := " str ")" : vhdlSynthOption
+
+/-- `#synth_vhdl dut` shows structural Verilog for a combinational design in
+Infoview. Use `(output := "dut.v")` to create a file instead. Existing files
+with different contents are preserved.
+
+Select an entity with `(top := "adder")`, supply earlier designs with
+`(imports := [cells])`, and set top generics with `(genericMap := "n => 4")`.
+Use `LeanVHDL.synthesize` for direct access to the result in Lean. -/
+syntax (name := synthVhdl) "#synth_vhdl " term:max (ppSpace vhdlSynthOption)* : command
+
+macro_rules
+  | `(#synth_vhdl $source:term $[$args:vhdlSynthOption]*) => do
+    let mut top ← `(none)
+    let mut imports ← `([])
+    let mut genericMap ← `(none)
+    let mut output ← `(none)
+    let mut seen := []
+    for arg in args do
+      let key := arg.raw[1].getAtomVal
+      if seen.contains key then Lean.Macro.throwErrorAt arg s!"duplicate option '{key}'"
+      seen := key :: seen
+      match arg with
+      | `(vhdlSynthOption| (top := $name:str)) => top ← `(some $name)
+      | `(vhdlSynthOption| (imports := $trees:term)) => imports := trees
+      | `(vhdlSynthOption| (genericMap := $map:str)) => genericMap ← `(some $map)
+      | `(vhdlSynthOption| (output := $path:str)) => output ← `(some $path)
+      | _ => Lean.Macro.throwUnsupported
+    `(#eval LeanVHDL.showVerilog (LeanVHDL.synthesize $source $top $imports $genericMap) $output)
 
 end LeanVHDL

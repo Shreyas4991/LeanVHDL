@@ -7,10 +7,11 @@ Authors: LeanVHDL Contributors
 import LeanVHDL
 
 /-!
-# Evaluating an embedded half adder
+# Evaluating and synthesizing an embedded half adder
 
 This example embeds a two-input circuit in Lean and computes its sum and carry.
-The first output bit is the sum. The second is the carry.
+The first output bit is the sum. The second is the carry. The synthesis
+command displays the corresponding two-gate Verilog module in Infoview.
 -/
 
 namespace LeanVHDLTest.Examples.HalfAdder
@@ -32,5 +33,7 @@ vhdl source where
 end vhdl
 
 #eval_vhdl source "11"
+
+#synth_vhdl source
 
 end LeanVHDLTest.Examples.HalfAdder

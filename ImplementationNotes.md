@@ -211,6 +211,34 @@ This command supports the [combinational subset](LeanVHDL/CircuitIR/Netlist/READ
 It does not schedule events, execute clocked testbenches or produce waveforms.
 Errors go to standard error and return a nonzero exit status.
 
+## Exporting structural Verilog
+
+The [half adder](LeanVHDLTest/Examples/LeanFiles/HalfAdder.lean) uses
+`#synth_vhdl source` to show the gates in Infoview. The corresponding
+command for a file writes the same module to standard output. Use `-o`
+or `--output` to create a new file.
+
+```sh
+lake exe leanvhdl synth half_adder LeanVHDLTest/Examples/VHDLfiles/half_adder.vhdl -o half_adder.v
+```
+
+In Lean, `LeanVHDL.synthesize source` returns `Except String String`.
+The command accepts `(top := "name")` for multiple entities,
+`(imports := [cells])` for dependencies, and `(genericMap := "n => 2")`
+for specialization. On the CLI, supply the top first, list files in
+analysis order and use `--generic-map "n => 2"` for the same associations.
+
+The CLI returns 2 for usage errors, 3 for input or synthesis errors and 4
+for output errors. It refuses to overwrite a file. The Lean command also
+preserves existing files and accepts an identical result when the editor
+rechecks `(output := "half_adder.v")`. Relative destinations use the
+working directory of the Lean process.
+
+The [exporter](LeanVHDL/CircuitIR/Netlist/Verilog.lean) emits a flat,
+two-state combinational module. See the [mapping and restrictions](LeanVHDL/CircuitIR/Netlist/README.md#structural-verilog)
+for port names, unsupported timing and initialization. No external
+synthesizer or cell library is required.
+
 ## Timed simulation from the terminal
 
 Run the [three-edge counter](LeanVHDLTest/Examples/VHDLfiles/finish.vhdl)

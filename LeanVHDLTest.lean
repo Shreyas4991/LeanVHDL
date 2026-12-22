@@ -1,4 +1,5 @@
 import LeanVHDLTest.CircuitIR.Netlist
+import LeanVHDLTest.CircuitIR.Verilog
 import LeanVHDLTest.Differential.All
 import LeanVHDLTest.Differential.Audit
 import LeanVHDLTest.Differential.Behavior

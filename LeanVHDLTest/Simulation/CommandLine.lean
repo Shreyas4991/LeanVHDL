@@ -4,6 +4,7 @@ SPDX-License-Identifier: GPL-3.0-only
 Authors: LeanVHDL Contributors
 -/
 
+import LeanVHDLTest.CircuitIR.Verilog
 import LeanVHDLTest.Examples.LeanFiles.Verification.Finish
 import LeanVHDLTest.Examples.LeanFiles.Verification.Sampling
 import LeanVHDLTest.Examples.LeanFiles.Verification.Scoreboard
@@ -11,7 +12,7 @@ import LeanVHDLTest.Examples.LeanFiles.Verification.Stop
 import LeanVHDLTest.Examples.LeanFiles.Verification.TextIO
 
 /-!
-# Headless simulation regression tests
+# Headless simulation and synthesis regression tests
 
 These tests run the compiled LeanVHDL executable and inspect its output and
 process status. The clocked counter runs three ways, as an embedded design,
@@ -284,8 +285,35 @@ private def topGenerics (dir : FilePath) : IO Unit := do
   let bad ← invoke (args.push "bit, '1', 3) garbage") 3
   ensure (bad.stderr.contains "invalid top generic map") "trailing generic map input was ignored"
 
+/-- Compare synthesis through the command line and embedded source. The CLI
+must preserve both existing output files and input files passed by mistake. -/
+private def synthesis (dir : FilePath) : IO Unit := do
+  let leaf := dir / "cell.vhdl"
+  let parent := dir / "parent design.vhdl"
+  let output := dir / "parent netlist.v"
+  IO.FS.writeFile leaf Verilog.leaf.source
+  IO.FS.writeFile parent Verilog.parent.source
+  let actuals := "n => 2"
+  let expected ← IO.ofExcept (synthesize Verilog.parent (imports := [Verilog.leaf])
+    (genericMap := actuals))
+  let args := #["synth", "parent", leaf.toString, parent.toString, "--generic-map", actuals]
+  let streamed ← invoke args 0
+  ensure (streamed.stdout == expected && streamed.stderr.isEmpty) "incorrect synthesis stdout"
+  let exported ← invoke (args ++ #["-o", output.toString]) 0
+  ensure (exported.stdout.isEmpty && (← IO.FS.readFile output) == expected)
+    "CLI and Lean produced different Verilog"
+  discard (invoke (args ++ #["--output", parent.toString]) 4)
+  ensure ((← IO.FS.readFile parent) == Verilog.parent.source) "overwrote a VHDL input"
+  discard (invoke (args ++ #["-o", "-", "--output", output.toString]) 2)
+  IO.FS.writeFile leaf (Verilog.leaf.source.replace "not i;" "not i after 1 ns;")
+  let rejected ← invoke (args ++ #["-o", output.toString]) 3
+  ensure (rejected.stdout.isEmpty && rejected.stderr.contains "cell.vhdl:" &&
+    rejected.stderr.contains "AFTER" && (← IO.FS.readFile output) == expected)
+    "a failed export lost its location or damaged the previous module"
+
 /-- Run the public executable against temporary files and verify its exit contract. -/
 def run : IO Unit := IO.FS.withTempDir fun dir => do
+  synthesis dir
   boundsPolicy dir
   topGenerics dir
   counterRun dir

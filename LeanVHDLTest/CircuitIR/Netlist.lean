@@ -6,13 +6,15 @@ Authors: LeanVHDL Contributors
 
 import LeanVHDL.VHDLFrontEnd.Elab
 import LeanVHDL.CircuitIR.Netlist.Evaluate
+import LeanVHDLTest.CircuitIR.Verilog
 
 /-!
-# Netlist extraction tests
+# Netlist extraction and structural Verilog tests
 
 These tests check how VHDL hierarchy, port maps, generic constants and conditional
 assignments translate into Boolean circuits. They exercise output defaults and signal
-aliases and check the diagnostics for unsupported behavior.
+aliases and check the diagnostics for unsupported behavior. The Verilog
+tests also verify the exported wiring and timing restrictions.
 
 The file tests exercise the same evaluator as the `leanvhdl eval` command.
 -/
@@ -283,6 +285,7 @@ def run : IO Unit := do
   connections
   portDefaults
   unsupported
+  LeanVHDLTest.Verilog.run
   IO.println "Netlist tests passed: gate evaluation, alias routing, hierarchy, arrays, \
     generics, muxes, and explicit rejection cases."
 
