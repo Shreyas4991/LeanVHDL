@@ -1,0 +1,15 @@
+{
+  "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
+  "rows": [
+    {"ghdl": "witness", "lean": "witness", "notes": "", "suite": "configurations", "test": "tc837.vhd / c01s03b01x00p02n01i00837cfg"},
+    {"ghdl": "witness", "lean": "witness", "notes": "", "suite": "configurations", "test": "tc886.vhd / c10s01b00x00p11n01i00886cfg"},
+    {"ghdl": "witness", "lean": "witness", "notes": "", "suite": "configurations", "test": "tc919.vhd / c10s03b00x00p14n01i00919cfg"},
+    {"ghdl": "witness", "lean": "witness", "notes": "", "suite": "configurations", "test": "tc920.vhd / c10s03b00x00p15n01i00920cfg"},
+    {"ghdl": "witness", "lean": "witness", "notes": "", "suite": "configurations", "test": "tc921.vhd / c10s03b00x00p16n01i00921cfg"},
+    {"ghdl": "witness", "lean": "witness", "notes": "", "suite": "configurations", "test": "tc922.vhd / c10s03b00x00p17n01i00922cfg"},
+    {"ghdl": "witness", "lean": "witness", "notes": "", "suite": "configurations", "test": "tc933.vhd / c10s04b00x00p04n01i00933cfg"},
+    {"ghdl": "witness", "lean": "witness", "notes": "", "suite": "configurations", "test": "tc3125.vhd / c05s02b01x02p08n01i03125cfg"},
+    {"ghdl": "witness", "lean": "witness", "notes": "", "suite": "configurations", "test": "tc3127.vhd / c05s02b01x02p12n01i03127_cfg"},
+    {"ghdl": "witness", "lean": "witness", "notes": "", "suite": "configurations", "test": "tc3147.vhd / c05s02b02x00p08n01i03147cfg"}
+  ]
+}
