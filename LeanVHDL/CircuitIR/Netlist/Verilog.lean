@@ -7,6 +7,7 @@ SPDX-License-Identifier: GPL-3.0-only
 import LeanVHDL.CircuitIR.Netlist.Machine
 import LeanVHDL.CircuitIR.Netlist.Modules
 import LeanVHDL.CircuitIR.Netlist.Banks
+import LeanVHDL.CircuitIR.Netlist.Specialize
 
 /-!
 # Verilog for combinational logic, latches and flip-flops
@@ -104,7 +105,11 @@ private structure ModuleBody where
   words : Std.HashMap String String := {}
   /-- Direct reads preserve the particular formal used by the source expression. -/
   formals : Std.HashMap (Nat × List Nat) String := {}
-  /-- Apply the proved local rewrites before printing the equation. -/
+  /-- Nets whose driving stages must remain distinct. -/
+  keep : Std.HashSet Nat := {}
+  /-- Protected driver currently being printed. -/
+  isolated : Option Nat := none
+  /-- Share matching equations across driver targets. -/
   optimize : Bool := false
 
 /-- Append one indented module item. -/
@@ -116,7 +121,7 @@ private def destination (target : Option String) : StateM ModuleBody String := d
   if let some name := target then return name
   let i := (← get).next
   modify fun s => {s with next := i + 1}
-  emit s!"wire _tmp{i};"
+  emit s!"{wireConstraint (← get).isolated.isSome}wire _tmp{i};"
   return s!"_tmp{i}"
 
 /-- Equality and inequality on strong binary inputs are XNOR and XOR. -/
@@ -146,7 +151,7 @@ nonzero remainder and the divisor have different signs. -/
 private def wordDriver (spec : WordSpec) (width : Nat) (lhs rhs out : String) :
     StateM ModuleBody Unit := do
   let sign := if spec.signed then " signed" else ""
-  let decl := s!"wire{sign} [{width - 1}:0]"
+  let decl := s!"{wireConstraint (← get).isolated.isSome}wire{sign} [{width - 1}:0]"
   let some op := (match spec.op with
     | .lookup _ => none
     | .product => some "*"
@@ -166,14 +171,14 @@ of the source array direction and may cover a subrange of the object. -/
 private def romWire (rows : List (List Bool)) (tests : List String) : StateM ModuleBody String := do
   let literals := rows.map fun row =>
     s!"{row.length}'b" ++ String.ofList (row.map fun bit => if bit then '1' else '0')
-  let key := "rom " ++ String.intercalate " " (literals ++ tests)
+  let key := s!"{(← get).isolated} rom " ++ String.intercalate " " (literals ++ tests)
   if let some name := (← get).words[key]? then return name
   let name := s!"_rom{(← get).words.size}"
   let width := (rows.headD []).length
   let mut rhs := literals.getLast?.getD "1'bx"
   for (test,value) in (tests.zip literals).reverse do
     rhs := s!"{test} ? {value} : {rhs}"
-  emit s!"wire [{width-1}:0] {name} = {rhs};"
+  emit s!"{wireConstraint (← get).isolated.isSome}wire [{width-1}:0] {name} = {rhs};"
   modify fun s => {s with words := s.words.insert key name}
   return name
 
@@ -185,23 +190,24 @@ private def wordWire (spec : WordSpec) (inputs : List String) : StateM ModuleBod
   let width := max spec.width (max a.length b.length)
   let lhs := packed spec.signed width a
   let rhs := packed spec.signed width b
-  let key := s!"{repr spec.op} {lhs} {rhs}"
+  let key := s!"{(← get).isolated} {repr spec.op} {lhs} {rhs}"
   if let some name := (← get).words[key]? then return name
   let name := s!"_word{(← get).words.size}"
   wordDriver spec width lhs rhs name
   modify fun s => {s with words := s.words.insert key name}
   return name
 
-/-- Reuse an intermediate gate when several bits consume the same
-calculation. Public targets keep their own explicit driver. -/
+/-- Hash-cons driven and nested gates only within the current module.
+An isolated driver neither supplies nor consumes a shared expression. -/
 private def gateWire (target : Option String) (key : List String) (line : String → String) :
     StateM ModuleBody String := do
-  if target.isNone then
-    if let some previous := (← get).temporaries[key]? then return previous
+  let isolated := (← get).isolated.isSome
+  let share := !isolated && (target.isNone || (← get).optimize)
+  if share then
+    if let some previous := (← get).temporaries[key]? then return ← connect target previous
   let out ← destination target
-  emit (line out)
-  if target.isNone then
-    modify fun s => {s with temporaries := s.temporaries.insert key out}
+  emit (wireConstraint isolated ++ line out)
+  if share then modify fun s => {s with temporaries := s.temporaries.insert key out}
   return out
 
 /-- Lower a formula to primitive gates, using a conditional connection for
@@ -212,7 +218,12 @@ private def lower (names : Std.HashMap Nat String) (target : Option String) :
   | .read i info => do
     let formals := (← get).formals
     let ref := info.source.bind fun obj => formals[(obj.index,info.selection)]?
-    connect target (ref.getD (wire names i))
+    let signal := ref.getD (wire names i)
+    if let some out := target then
+      if (← get).isolated.isSome then
+        emit s!"{wireConstraint true}buf ({out}, {signal});"
+        return out
+    connect target signal
   | .word spec i m args => do
     let inputs ← (List.finRange m).mapM fun j => lower names none (args j)
     let name ← wordWire spec inputs
@@ -223,24 +234,28 @@ private def lower (names : Std.HashMap Nat String) (target : Option String) :
   | .binary op a b => do
     let x ← lower names none a
     let y ← lower names none b
-    gateWire target [primitive op,x,y] fun out => s!"{primitive op} ({out}, {x}, {y});"
+    -- All binary primitives in the Boolean IR are commutative.
+    let key := if (← get).optimize && y < x then [primitive op,y,x] else [primitive op,x,y]
+    gateWire target key fun out => s!"{primitive op} ({out}, {x}, {y});"
   | .choose condition yes no => do
     let c ← lower names none condition
     let x ← lower names none yes
     let y ← lower names none no
     gateWire target ["mux",c,x,y] fun out => s!"assign {out} = {c} ? {x} : {y};"
 
-/-- Lower one complete equation after optional constant folding. -/
-private def equation (names : Std.HashMap Nat String) (target : Option String)
+/-- Select the preservation policy for every equation driving a bit. -/
+private def equation (names : Std.HashMap Nat String) (pin : Fin n) (target : Option String)
     (value : Formula n) : StateM ModuleBody String := do
-  lower names target (if (← get).optimize then value.simplify else value)
+  modify fun s => {s with isolated := if s.keep.contains pin.val then some pin.val else none}
+  lower names target value
 
 /-- Only internal targets require another declaration after the port list. -/
 private def drive (names : Std.HashMap Nat String) (net : Fin n) (value : Formula n) :
     StateM ModuleBody Unit := do
   let out := wire names net
-  unless names.contains net.val do emit s!"wire {out};"
-  discard (equation names (some out) value)
+  let attr := wireConstraint ((← get).keep.contains net.val)
+  unless names.contains net.val do emit s!"{attr}wire {out};"
+  discard (equation names net (some out) value)
 
 /-- Keep the private storage variable separate from the public output wire.
 An unknown VHDL initial value leaves the Verilog register uninitialized. -/
@@ -252,7 +267,7 @@ private def declareCell (names : Std.HashMap Nat String) (cell : Cell n)
     | none => ""
     | some bit => if bit then " = 1'b1" else " = 1'b0"
   unless names.contains pin.val do emit s!"wire {out};"
-  emit s!"reg _state{slot}{init};"
+  emit s!"{wireConstraint ((← get).keep.contains pin.val)}reg _state{slot}{init};"
   emit s!"assign {out} = _state{slot};"
 
 /-- Verilog event control for the asserting transition of a pin. -/
@@ -264,8 +279,8 @@ assignments so cascaded registers sample the same pre-edge state. -/
 private def updateCell (names : Std.HashMap Nat String) (cell : Cell n)
     (slot : Nat) : StateM ModuleBody Unit := do
   let q := s!"_state{slot}"
-  let data ← equation names none cell.gate.expression
-  let en ← equation names none cell.enable
+  let data ← equation names cell.gate.target none cell.gate.expression
+  let en ← equation names cell.gate.target none cell.enable
   match cell.trigger with
   | .latch =>
     emit "always @* begin"
@@ -291,7 +306,9 @@ private def memoryLane (mem : Memory n) (slot row col : Nat) : String :=
 specified bits. All consumers still read the corresponding named Q wires. -/
 private def declareMemory (names : Std.HashMap Nat String) (mem : Memory n) (slot : Nat) :
     StateM ModuleBody Unit := do
-  emit s!"reg [{mem.width-1}:0] _ram{slot} [0:{mem.rows.length-1}];"
+  let keep := (← get).keep
+  let attr := wireConstraint (mem.rows.any fun row => row.any fun c => keep.contains c.gate.target.val)
+  emit s!"{attr}reg [{mem.width-1}:0] _ram{slot} [0:{mem.rows.length-1}];"
   for (row,i) in mem.rows.zipIdx do
     for (cell,j) in row.zipIdx do
       let q := memoryLane mem slot i j
@@ -310,8 +327,8 @@ private def updateMemory (names : Std.HashMap Nat String) (mem : Memory n) (slot
   let mut writes := #[]
   for (row,i) in mem.rows.zipIdx do
     for (cell,j) in row.zipIdx do
-      let data ← equation names none cell.gate.expression
-      let en ← equation names none cell.enable
+      let data ← equation names cell.gate.target none cell.gate.expression
+      let en ← equation names cell.gate.target none cell.enable
       let q := memoryLane mem slot i j
       writes := writes.push s!"  if ({en}) {q} <= {data};"
   emit s!"always @({event names mem.clock}) begin"
@@ -337,39 +354,75 @@ private def body (d : Semantic.Concurrent.Design) (names : Std.HashMap Nat Strin
   for (mem,i) in banks do updateMemory names mem i
   for (cell,i) in states do updateCell names cell i
 
-/-- Flat export retains the existing scalar ABI and global wire numbering. -/
-private def renderFlat (m : Machine) (optimize : Bool) : String := Id.run do
+/-- Scalar ports preserve the flat calling convention even when a protected
+child must keep a separate module. -/
+private def scalarPorts (p : Program) (count : Nat) : List (Port p.nets.size) :=
+  let ports := p.inputs.toList.take count ++ p.outputs.toList
+  let order := fun (b : Binding p.nets.size) => (b.info.source.map (·.index)).getD 0
+  (ports.mergeSort (fun a b => order a ≤ order b)).map fun b =>
+    ⟨portName b.info,b.info.mode == .in_,none,[b.net],[]⟩
+
+/-- Select a flat or hierarchical layout before pruning. Even an implicit
+hierarchy must retain explicitly protected instances. -/
+private def partition (m : Machine) (hierarchical : Bool) (flatten : List String)
+    (keep : Preservation) : Result (List (Hierarchy.Part m.logic.program.nets.size)) := do
   let p := m.logic.program
-  let flat : Hierarchy.Part p.nets.size := {
-    id := p.source.design.root, parent := none, info := p.info, label := p.info.label
-    ports := [], seeds := p.seeds, gates := p.gates, cells := m.cells }
+  if hierarchical || !flatten.isEmpty then return ← Hierarchy.parts m flatten keep.scopes
+  let ports := scalarPorts p m.inputCount
+  if keep.scopes.isEmpty then
+    return [{id := p.source.design.root, parent := none, info := p.info, label := p.info.label
+             ports, seeds := p.seeds, gates := p.gates, cells := m.cells}]
+  let parts ← Hierarchy.parts m [] keep.scopes true
+  return parts.map fun part => if part.parent.isNone then {part with ports} else part
+
+/-- Flat export retains global wire numbering and the original port order. -/
+private def renderFlat (m : Machine) (part : Hierarchy.Part m.logic.program.nets.size)
+    (optimize : Bool) (keep : Std.HashSet Nat) : String := Id.run do
+  let p := m.logic.program
   let names := netNames p m.inputCount
-  let mut lines := ((body p.source.design names flat false).run {optimize}).2.lines
+  let mut lines := ((body p.source.design names part false).run {optimize, keep}).2.lines
   for port in p.outputs do
     let name := portName port.info
     let driver := wire names port.net
     if name != driver then lines := lines.push s!"  assign {name} = {driver};"
   return String.intercalate "\n" (header p m.inputCount :: lines.toList ++ ["endmodule", ""])
 
-/-- Use the checked machine directly for both flat and selective export. -/
-private def render (m : Machine) (hierarchical optimize : Bool) (flatten : List String) :
+/-- Inspect the original design before removing any gates or folding constants. -/
+private def prepare (m : Machine) (optimize : Bool) (paths : List String) : Result Preservation := do
+  check m.logic.program
+  for cell in m.cells do
+    for a in cell.gate.assignments do checkAssignment a
+  Preservation.resolve m paths optimize
+
+/-- Use a single optimized schedule for both export modes. -/
+private def render (m : Machine) (hierarchical optimize : Bool) (flatten paths : List String) :
     Result String := do
-  if !hierarchical && flatten.isEmpty then return renderFlat m optimize
   let p := m.logic.program
-  renderHierarchy (← Hierarchy.parts m flatten) p.info.entity fun names part =>
-    ((body p.source.design names part true).run {optimize, formals := formalNames part.ports}).2.lines
+  let constraints ← prepare m optimize paths
+  let keep := constraints.pins
+  let original ← partition m hierarchical flatten constraints
+  let parts := if optimize then (Optimization.run m keep original).1 else original
+  if !hierarchical && flatten.isEmpty && constraints.scopes.isEmpty then
+    let [flat] := parts | Lowering.fail "missing flat module"
+    return renderFlat m flat optimize keep
+  renderHierarchy parts p.info.entity keep fun names part =>
+    let init := {optimize, keep, formals := formalNames part.ports : ModuleBody}
+    ((body p.source.design names part true).run init).2.lines
 
 end Verilog
 
-/-- Emit generic RTL. Hierarchical export shares equivalent specializations.
-Each path in `flatten` removes one entity boundary and implies hierarchical
-export. Optimization applies only the proved local equation rewrites. -/
+/-- Inspect global equation counts before module-local sharing in the emitter. -/
+def Machine.optimizationStats (machine : Machine) (hierarchical := false)
+    (flatten : List String := []) (dontTouch : List String := []) : Result OptimizationStats := do
+  let keep ← Verilog.prepare machine true dontTouch
+  let parts ← Verilog.partition machine hierarchical flatten keep
+  return (Optimization.run machine keep.pins parts).2
+
+/-- Emit generic RTL. `flatten` inlines selected boundaries. `dontTouch`
+retains complete subtrees and accepts `"*"` for the entire design. -/
 def Machine.toVerilog (machine : Machine) (hierarchical := false) (optimize := false)
-    (flatten : List String := []) : Result String := do
-  Verilog.check machine.logic.program
-  for cell in machine.cells do
-    for a in cell.gate.assignments do Verilog.checkAssignment a
-  Verilog.render machine hierarchical optimize flatten
+    (flatten : List String := []) (dontTouch : List String := []) : Result String :=
+  Verilog.render machine hierarchical optimize flatten dontTouch
 
 /-- Export a stateless checked circuit through the shared Verilog emitter. -/
 def Checked.toVerilog (checked : Checked) : Result String :=
@@ -379,8 +432,9 @@ def Checked.toVerilog (checked : Checked) : Result String :=
 in the top entity's context. All diagnostics use the original source locations. -/
 def synthesizeFiles (files : List SourceFile) (top : Semantic.Concurrent.Top)
     (genericMap : Option String := none) (hierarchical := false) (optimize := false)
-    (encoding := StateEncoding.binary) (flatten : List String := []) : Except String String := do
+    (encoding := StateEncoding.binary) (flatten : List String := [])
+    (dontTouch : List String := []) : Except String String := do
   let machine ← Machine.compile files top genericMap encoding
-  (machine.toVerilog hierarchical optimize flatten).mapError (SourceFile.formatDiagnostics files top.entity)
+  (machine.toVerilog hierarchical optimize flatten dontTouch).mapError (SourceFile.formatDiagnostics files top.entity)
 
 end LeanVHDL.CircuitIR.Netlist

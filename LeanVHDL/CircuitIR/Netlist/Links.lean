@@ -20,7 +20,7 @@ namespace LeanVHDL.CircuitIR.Netlist.Hierarchy
 open ResolvedCore
 
 /-- Include storage controls even if no data equation reads them. -/
-private def cellInputs (cell : Cell n) : List (Fin n) :=
+def cellInputs (cell : Cell n) : List (Fin n) :=
   let data := cell.gate.expression.dependencies ++ cell.enable.dependencies
   match cell.trigger with
   | .latch => data

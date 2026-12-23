@@ -234,8 +234,8 @@ preserves existing files and accepts an identical result when the editor
 rechecks `(output := "half_adder.v")`. Relative destinations use the
 working directory of the Lean process.
 
-The [exporter](LeanVHDL/CircuitIR/Netlist/Verilog.lean) emits a flat module
-by default. Use `(hierarchical := true)` to retain each elaborated entity
+The [exporter](LeanVHDL/CircuitIR/Netlist/Verilog.lean) flattens unprotected
+instances by default. Use `(hierarchical := true)` to retain each elaborated entity
 and `(optimize := true)` to simplify equations. Both options work independently.
 The CLI accepts `--hierarchical` and `--optimize`. To inspect a three-level
 example with two different generic specializations, open a Lean file in this
@@ -265,6 +265,67 @@ including the top. Record fields become named ports such as `payload__data`.
 The default flat output keeps the scalar interface. The
 [register pair and generated tiles](LeanVHDLTest/CircuitIR/Synthesis/Hierarchy.lean)
 show how repeated instances share definitions and retain separate state.
+
+### Preserving a whole module or a delay line
+
+Open [DelayLine.lean](LeanVHDLTest/Examples/LeanFiles/DelayLine.lean).
+The first command shows two instances of the same inverter pair. One
+retains its two stages and the other simplifies to a wire. The second
+command protects the entire design.
+
+To protect every instance of a VHDL entity, put the declaration and
+specification **inside the entity**, after its ports.
+
+```vhdl
+entity delay_line is
+  port (d : in bit; q : out bit);
+  attribute dont_touch : string;
+  attribute dont_touch of delay_line : entity is "true";
+end entity;
+
+architecture rtl of delay_line is
+  signal tap : bit;
+begin
+  tap <= not d;
+  q <= not tap;
+end architecture;
+```
+
+Choose the smallest scope that covers the structure you need. Each row
+assumes `attribute dont_touch : boolean;` is visible in that scope.
+
+| Protect | Where to put the specification | VHDL |
+| --- | --- | --- |
+| Every implementation of an entity | Inside the entity | `attribute dont_touch of delay_line : entity is true;` |
+| One architecture | After `architecture rtl of delay_line is`, before `begin` | `attribute dont_touch of rtl : architecture is true;` |
+| One instance | In its parent's declarations, before `begin` | `attribute dont_touch of u_delay : label is true;` |
+| Individual taps | After declaring the signals, before `begin` | `attribute dont_touch of tap1, tap2 : signal is true;` |
+
+For a signal you can also declare `attribute keep : boolean;` and write
+`attribute keep of tap : signal is true;`. LeanVHDL accepts Boolean values
+and case-insensitive strings `true/false`, `yes/no`, `on/off` and `1/0`.
+Use static values. A false specification adds no protection of its own.
+
+To leave the VHDL unchanged, pass `(dontTouch := ["u_delay"])` to
+`#synth_vhdl` or `--dont-touch u_delay` to the CLI. Protect all modules
+with `(dontTouch := ["*"])` or `--dont-touch '*'`. The quotes prevent
+shell expansion. Repeat the CLI option for more instances. A protected
+child keeps its module even in flat mode, with the original scalar top
+interface. A conflicting `--flatten` selection fails before writing a file.
+
+[IEEE 1076-2008 clause 7.2](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=109)
+defines the attribute mechanism. Synthesis tools interpret the directives.
+LeanVHDL protects the extracted structure and emits preservation attributes
+in Verilog. Check the mapped netlist for the intended stages and use
+post-route timing analysis to measure the delay. A VHDL `after` clause
+belongs to timed simulation and still causes a synthesis error.
+
+### Inspecting optimizations
+
+Call `machine.optimizationStats` on an extracted `Machine` to inspect the
+equation counts, protection and storage bits. Use the same `hierarchical`,
+`flatten` and `dontTouch` options as for `machine.toVerilog`. The counts
+precede Verilog expression sharing and technology mapping.
 
 Compare binary and one-hot encoding in the
 [controller example](LeanVHDLTest/Examples/LeanFiles/Controller.lean).

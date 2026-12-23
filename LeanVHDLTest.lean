@@ -3,6 +3,7 @@ import LeanVHDLTest.CircuitIR.Synthesis
 import LeanVHDLTest.CircuitIR.Synthesis.Fixture
 import LeanVHDLTest.CircuitIR.Synthesis.Hierarchy
 import LeanVHDLTest.CircuitIR.Synthesis.Memory
+import LeanVHDLTest.CircuitIR.Synthesis.Optimization
 import LeanVHDLTest.CircuitIR.Synthesis.Processes
 import LeanVHDLTest.CircuitIR.Verilog
 import LeanVHDLTest.Differential.All
@@ -43,6 +44,7 @@ import LeanVHDLTest.Examples.LeanFiles.Delay.Cancellation
 import LeanVHDLTest.Examples.LeanFiles.Delay.Inertial
 import LeanVHDLTest.Examples.LeanFiles.Delay.Rejection
 import LeanVHDLTest.Examples.LeanFiles.Delay.Transport
+import LeanVHDLTest.Examples.LeanFiles.DelayLine
 import LeanVHDLTest.Examples.LeanFiles.DeltaChain
 import LeanVHDLTest.Examples.LeanFiles.GenericOperator.Bench
 import LeanVHDLTest.Examples.LeanFiles.GenericOperator.Transition

@@ -160,6 +160,8 @@ begin
   {statement}
 end architecture;")
     let checked ← IO.ofExcept (CircuitIR.Netlist.compileSources [file] {entity := "unsafe"})
+    let .error _ := (CircuitIR.Netlist.Machine.mk checked []).toVerilog (optimize := true)
+      | throw (IO.userError s!"optimization hid a timing constraint in '{statement}'")
     let .error errors := checked.toVerilog
       | throw (IO.userError s!"exported an unsafe design with '{statement}'")
     let message := ResolvedCore.SourceFile.formatDiagnostics [file] "unsafe" errors

@@ -49,11 +49,11 @@ order and optional top-level generic associations in VHDL syntax. Use
 def synthesize (source : CST.Tree) (top : Option String := none)
     (imports : List CST.Tree := []) (genericMap : Option String := none)
     (hierarchical := false) (optimize := false)
-    (encoding := CircuitIR.Netlist.StateEncoding.binary) (flatten : List String := []) :
-    Except String String := do
+    (encoding := CircuitIR.Netlist.StateEncoding.binary) (flatten : List String := [])
+    (dontTouch : List String := []) : Except String String := do
   let entity ← resolveTop source top
   CircuitIR.Netlist.synthesizeFiles (sourceFiles entity source imports) {entity} genericMap
-    hierarchical optimize encoding flatten
+    hierarchical optimize encoding flatten dontTouch
 
 /-- Evaluate a binary input vector in flattened port order. An omitted top selects
 the only declared entity. For many vectors, reuse a compiled `Netlist.Program`. -/
@@ -123,6 +123,7 @@ syntax "(" &"top" " := " str ")" : vhdlSynthOption
 syntax "(" &"imports" " := " term ")" : vhdlSynthOption
 syntax "(" &"genericMap" " := " str ")" : vhdlSynthOption
 syntax "(" &"output" " := " str ")" : vhdlSynthOption
+syntax "(" &"dontTouch" " := " term ")" : vhdlSynthOption
 syntax "(" &"flatten" " := " term ")" : vhdlSynthOption
 syntax "(" &"hierarchical" " := " term ")" : vhdlSynthOption
 syntax "(" &"encoding" " := " term ")" : vhdlSynthOption
@@ -135,8 +136,11 @@ with different contents are preserved.
 Select an entity with `(top := "adder")`, supply earlier designs with
 `(imports := [cells])`, and set top generics with `(genericMap := "n => 4")`.
 Use `(hierarchical := true)` to retain child modules and `(optimize := true)`
-to fold constants. `(flatten := ["first.u", "second"])` inlines just those
-boundaries and retains all other child modules. Use `(encoding := .oneHot)` for one bit per state literal.
+to simplify logic and prune unused gates. `(flatten := ["first.u", "second"])` inlines just those
+boundaries and retains all other child modules.
+`(dontTouch := ["u_delay"])` preserves one subtree and `(dontTouch := ["*"])`
+protects the entire design. VHDL KEEP and DONT_TOUCH directives also apply.
+Use `(encoding := .oneHot)` for one bit per state literal.
 The default is `.binary`. `LeanVHDL.synthesize` returns the text directly. -/
 syntax (name := synthVhdl) "#synth_vhdl " term:max (ppSpace vhdlSynthOption)* : command
 
@@ -146,6 +150,7 @@ macro_rules
     let mut imports ← `([])
     let mut genericMap ← `(none)
     let mut output ← `(none)
+    let mut dontTouch ← `([])
     let mut flatten ← `([])
     let mut hierarchical ← `(false)
     let mut encoding ← `(LeanVHDL.CircuitIR.Netlist.StateEncoding.binary)
@@ -160,12 +165,13 @@ macro_rules
       | `(vhdlSynthOption| (imports := $trees:term)) => imports := trees
       | `(vhdlSynthOption| (genericMap := $map:str)) => genericMap ← `(some $map)
       | `(vhdlSynthOption| (output := $path:str)) => output ← `(some $path)
+      | `(vhdlSynthOption| (dontTouch := $paths:term)) => dontTouch := paths
       | `(vhdlSynthOption| (flatten := $paths:term)) => flatten := paths
       | `(vhdlSynthOption| (hierarchical := $flag:term)) => hierarchical := flag
       | `(vhdlSynthOption| (encoding := $mode:term)) => encoding := mode
       | `(vhdlSynthOption| (optimize := $flag:term)) => optimize := flag
       | _ => Lean.Macro.throwUnsupported
     `(#eval LeanVHDL.showVerilog
-      (LeanVHDL.synthesize $source $top $imports $genericMap $hierarchical $optimize $encoding $flatten) $output)
+      (LeanVHDL.synthesize $source $top $imports $genericMap $hierarchical $optimize $encoding $flatten $dontTouch) $output)
 
 end LeanVHDL

@@ -181,7 +181,7 @@ Call [`machine.toVerilog`](Verilog.lean) for a circuit with storage or
 `Netlist.synthesizeFiles` handles analysis and formats those diagnostics for
 the [Lean and CLI entry points](../../../ImplementationNotes.md#exporting-structural-verilog).
 
-The default is one flat module. With `(hierarchical := true)`, the
+The default flattens unprotected instances into one module. With `(hierarchical := true)`, the
 [partitioner](Hierarchy.lean) keeps entity boundaries. Blocks, component
 interfaces and generate scopes belong to the enclosing module. Selective
 flattening with `(flatten := ["first", "second.u"])` inlines just those two
@@ -203,12 +203,39 @@ generic values and local Verilog definitions share a module. A shared
 definition still creates separate registers, latches and memories in each
 instance. Different specializations get separate module names.
 
-Use `(optimize := true)` independently to simplify constants, double
-inversions and constant muxes. [`Formula.sample_simplify`](Optimize.lean)
-proves that each rewritten equation returns the same bit, including X.
-[`Machine.runOptimized_eq`](Machine.lean) lifts that result to every
-finite sequence of samples. The theorem covers these CircuitIR rewrites.
-VHDL extraction, partitioning and Verilog emission have separate tests.
+### Structural preservation and optimization
+
+The [preservation pass](Preserve.lean) runs before optimization and
+flattening. `dont_touch` on an entity, architecture or instance label
+retains the selected subtree. Directive names `keep`, `preserve` and
+`keep_hierarchy` use the same conservative protection policy in LeanVHDL.
+A protected signal retains its driver and upstream combinational logic.
+During optimization, chains of two or more explicit single-stage inverter
+or buffer assignments are also retained. Use explicit constraints for
+other shapes, including nested expressions such as `not (not d)`.
+
+See [attribute placement](../../../ImplementationNotes.md#preserving-a-whole-module-or-a-delay-line)
+and the [example](../../../LeanVHDLTest/Examples/LeanFiles/DelayLine.lean).
+The guarantee applies to extracted RTL. Source expressions may already
+have been lowered to different equations, and downstream tools can interpret
+attributes differently. The backend emits `keep` and `dont_touch` on
+protected stages and `keep_hierarchy` and `dont_touch` on protected modules
+and instances. Verify actual cells and delay in the target flow.
+
+With `(optimize := true)`, the [specialization pass](Specialize.lean)
+propagates constants through the scheduled gates, including aliased ports.
+The [simplifier](Optimize.lean) folds literals, double inversions,
+idempotent gates, muxes and fully determined arithmetic. The reverse
+walk removes unobserved equations. The emitter shares equivalent
+operations within a module, including gates with swapped operands.
+Protected stages bypass all four transformations. All storage bits remain.
+
+[`Formula.sample_simplify`](Optimize.lean) proves local simplification
+preserves the result, including X. [`Machine.runOptimized_eq`](Machine.lean)
+lifts local rewrites to finite histories. [`Formula.sample_specialize`](Specialize.lean)
+requires valid constant facts and [`Optimization.prune_eq`](Liveness.lean)
+requires a dependency-closed live set. The export tests check the combined
+pipeline and resulting Verilog.
 
 The flat module exposes scalar wires in VHDL declaration order, including
 interleaved inputs and outputs. A port named `b : bit_vector(5 downto 4)`

@@ -295,6 +295,14 @@ private def hierarchy (args : Array String) (output : FilePath) : IO Unit := do
   ensure (mixed.stdout.contains "module parent (" && !mixed.stdout.contains "module leaf (")
     "selected child was not inlined"
   discard (invoke (args.push "--flatten") 2)
+  discard (invoke (args.push "--dont-touch") 2)
+  let kept ← invoke (args ++ #["--dont-touch", "u", "--optimize"]) 0
+  ensure (kept.stdout.contains "keep_hierarchy" && kept.stdout.contains "leaf u (")
+    "default flattening lost a protected instance"
+  let conflict ← invoke (args ++ #["--dont-touch", "u", "--flatten", "parent.u", "-o", output.toString]) 3
+  ensure (conflict.stderr.contains "protected" && !(← output.pathExists))
+    "conflicting constraints silently discarded a boundary"
+  discard (invoke (args ++ #["--dont-touch", "absent"]) 3)
   let bad ← invoke (args ++ #["--flatten", "absent", "-o", output.toString]) 3
   ensure (bad.stdout.isEmpty && bad.stderr.contains "absent" && !(← output.pathExists))
     "failed selection wrote a module or lost its diagnostic"

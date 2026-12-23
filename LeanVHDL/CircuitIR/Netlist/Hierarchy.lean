@@ -33,6 +33,8 @@ structure Part (n : Nat) where
   label : String
   /-- Public ports in VHDL declaration order. -/
   ports : List (Verilog.Port n)
+  /-- A retained module with an explicit preservation constraint. -/
+  dontTouch : Bool := false
   /-- Constant input associations evaluated in this scope. -/
   seeds : List (Fin n × Bool)
   /-- Combinational gates owned directly by this entity. -/
@@ -52,11 +54,11 @@ private def pathKey (path : String) : String :=
 
 /-- Resolve all selections before changing any boundaries. A misspelling
 or a duplicate selection is diagnosed at the export call. -/
-private def selections (d : Semantic.Concurrent.Design) (flatten : List String) :
+def selections (d : Semantic.Concurrent.Design) (paths : List String) (protect := false) :
     Result (Std.HashSet Nat) := do
   let root := d.instances[d.root.index]!.path
   let mut selected : Std.HashSet Nat := {}
-  for name in flatten do
+  for name in paths do
     let mut matches_ := []
     for node in d.instances, i in [:d.instances.size] do
       unless node.kind matches .entity .. do continue
@@ -64,8 +66,8 @@ private def selections (d : Semantic.Concurrent.Design) (flatten : List String) 
       if pathKey path == pathKey name || pathKey path == pathKey (root ++ "." ++ name) then
         matches_ := i :: matches_
     let [i] := matches_ | Lowering.fail s!"unknown or ambiguous entity path '{name}'"
-    if i == d.root.index then Lowering.fail "cannot flatten the top entity"
-    if selected.contains i then Lowering.fail s!"duplicate flatten selection '{name}'"
+    if i == d.root.index && !protect then Lowering.fail "cannot flatten the top entity"
+    if selected.contains i then Lowering.fail s!"duplicate instance selection '{name}'"
     selected := selected.insert i
   return selected
 
@@ -111,11 +113,19 @@ private def sourceOrder (g : Gate n) : List Nat :=
 
 /-- Visit children before parents so the emitter can refer to an already
 specialized module at every retained instance. -/
-def parts (m : Machine) (flatten : List String := []) :
+def parts (m : Machine) (flatten : List String := []) (preserve : Std.HashSet Nat := {})
+    (implicitOnly := false) :
     Result (List (Part m.logic.program.nets.size)) := do
   let p := m.logic.program
   let d := p.source.design
-  let table := owners d (← selections d flatten)
+  let mut selected ← selections d flatten
+  for i in selected do
+    if preserve.contains i then
+      Lowering.fail s!"cannot flatten protected instance '{publicPath d.instances[i]!.path}'"
+  if implicitOnly then
+    for i in [:d.instances.size] do
+      if i != d.root.index && !preserve.contains i then selected := selected.insert i
+  let table := owners d selected
   let index := Verilog.laneIndex p
   let gates := buckets table scope p.gates
   let cells := buckets table (fun c => scope c.gate) m.cells
@@ -129,7 +139,7 @@ def parts (m : Machine) (flatten : List String := []) :
     let part : Part p.nets.size := {
       id := ⟨i⟩, parent := node.parent.map (fun parent => table[parent.index]!)
       info := source.info, label := ← label source, ports := ← Verilog.interfacePorts index source
-      seeds := seeds.getD i [], cells := cells.getD i []
+      dontTouch := preserve.contains i, seeds := seeds.getD i [], cells := cells.getD i []
       gates := (gates.getD i []).mergeSort (fun a b => sourceOrder a ≤ sourceOrder b) }
     result := part :: result
   return result

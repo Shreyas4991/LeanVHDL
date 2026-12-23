@@ -236,6 +236,17 @@ inductive Binding where
   | arrayAlias (view : Expr)
   deriving Repr, BEq, Inhabited
 
+/-- A type-checked user attribute on one resolved declaration. Coverage of
+aliases, ALL and OTHERS is resolved before elaborating individual instances. -/
+structure AttributeBinding where
+  /-- Declaration of the attribute designator. -/
+  attributeId : DeclId
+  /-- Declaration selected by the entity specification. -/
+  target : DeclId
+  /-- Expression to evaluate in the enclosing elaborated scope. -/
+  value : Expr
+  deriving Repr, Inhabited
+
 structure Library where
   index : Units.Index
   names : Names.Environment
@@ -261,6 +272,8 @@ structure Library where
   strictBounds : Bool := false
   /-- Package comparisons requiring elaborated generic values or bounds. -/
   pendingMaps : Array Units.GenericCheck := #[]
+  /-- Analyzed attribute specifications in source order. -/
+  attributes : Array AttributeBinding := #[]
   /-- Subprograms whose bodies are supplied by a FOREIGN attribute. -/
   foreignBodies : List DeclId := []
   deriving Repr, Inhabited

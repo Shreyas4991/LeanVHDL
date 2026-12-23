@@ -2361,6 +2361,8 @@ private def checkAttributes : AnalyzeM Unit := do
         if others then continue
         fail origin .duplicate "attribute already specified for this declaration"
       covered := (name.key, target) :: covered
+      modifyLibrary fun library => {library with
+        attributes := library.attributes.push ⟨attr, target, value⟩}
       if foreign && ["function", "procedure"].contains kind then
         modifyLibrary fun library => {library with foreignBodies := target :: library.foreignBodies}
 

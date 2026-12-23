@@ -14,12 +14,15 @@ import LeanVHDL.CircuitIR.Netlist.Generate
 import LeanVHDL.CircuitIR.Netlist.Hierarchy
 import LeanVHDL.CircuitIR.Netlist.Interface
 import LeanVHDL.CircuitIR.Netlist.Links
+import LeanVHDL.CircuitIR.Netlist.Liveness
 import LeanVHDL.CircuitIR.Netlist.Machine
 import LeanVHDL.CircuitIR.Netlist.Model
 import LeanVHDL.CircuitIR.Netlist.Modules
 import LeanVHDL.CircuitIR.Netlist.Optimize
 import LeanVHDL.CircuitIR.Netlist.Persistence
+import LeanVHDL.CircuitIR.Netlist.Preserve
 import LeanVHDL.CircuitIR.Netlist.Routing
+import LeanVHDL.CircuitIR.Netlist.Specialize
 import LeanVHDL.CircuitIR.Netlist.Storage
 import LeanVHDL.CircuitIR.Netlist.Temporaries
 import LeanVHDL.CircuitIR.Netlist.Unroll

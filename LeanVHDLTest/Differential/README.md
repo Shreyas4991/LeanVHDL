@@ -71,6 +71,14 @@ exports. Each row counts its stimuli once.
 | `tiles` | 8 | `lanes(1).u` | Generated component labels, tied inputs and caller-side expressions survive module reuse. |
 | `bridge` | 4 | `send` | A package signal carries both bits between siblings even after the driver moves up. |
 
+The [optimization fixtures](../CircuitIR/Synthesis/Optimization.lean)
+also run with optimized scalar top ports. `simplify_demo` checks a constant
+product, swapped AND operands and an unreachable mux input. `taps` runs
+a fourth time with `--dont-touch '*'`. Its structural assertions count
+inverters and buffers, check the retained probe and reject conflicting
+flatten requests. Identical settled samples alone would let a missing
+inverter pair go undetected.
+
 The [converted array association](../../VHDL2008StandardVsGHDL.md#output-conversion-on-an-inout-array-variable)
 has a separate four-sample control. A known GHDL result must match
 the entire recorded transcript. The control explicitly calls both

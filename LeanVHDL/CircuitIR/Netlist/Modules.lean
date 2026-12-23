@@ -20,8 +20,18 @@ namespace LeanVHDL.CircuitIR.Netlist.Verilog
 
 open ResolvedCore Hierarchy
 
+/-- Mark a physical structure for tools that recognize synthesis attributes. -/
+def wireConstraint (active : Bool) : String :=
+  if active then "(* keep = \"true\", dont_touch = \"true\" *) " else ""
+
+/-- Retain marked module and instance boundaries in downstream tools. -/
+private def boundaryConstraint (active : Bool) : String :=
+  if active then "(* keep_hierarchy = \"yes\", dont_touch = \"true\" *) " else ""
+
 /-- A child that has already been compiled, with this instance's actual nets. -/
 private structure Child (n : Nat) where
+  /-- True for an instance with a structural constraint. -/
+  dontTouch : Bool
   /-- Shared module definition selected for this instance. -/
   definition : String
   /-- Original VHDL instance label. -/
@@ -53,7 +63,7 @@ private def validate (part : Part n) (children : List (Child n)) (targets : List
 
 /-- Allocate local wires in driver order. Global net indices never enter
 the text used to compare definitions. -/
-private def layout (part : Part n) (targets : List (Fin n)) :
+private def layout (keep : Std.HashSet Nat) (part : Part n) (targets : List (Fin n)) :
     Std.HashMap Nat String × Array String := Id.run do
   let mut names : Std.HashMap Nat String := {}
   let mut lines := #[]
@@ -63,7 +73,7 @@ private def layout (part : Part n) (targets : List (Fin n)) :
     unless names.contains pin.val do
       let name := s!"_net{lines.size}"
       names := names.insert pin.val name
-      lines := lines.push s!"  wire {name};"
+      lines := lines.push s!"  {wireConstraint (keep.contains pin.val)}wire {name};"
   return (names,lines)
 
 /-- The first bit of a Verilog concatenation connects to the formal's
@@ -88,18 +98,18 @@ private def instances (names : Std.HashMap Nat String) (ports : List (Port n))
     counts := counts.insert base i
     let label := if i == 1 then base else s!"{base}__{i}"
     let args := String.intercalate ", " (child.ports.map (connection names))
-    lines := lines.push s!"  {child.definition} {label} ({args});"
+    lines := lines.push s!"  {boundaryConstraint child.dontTouch}{child.definition} {label} ({args});"
   return lines
 
 /-- The gate emitter receives a complete map of public and local names. -/
 abbrev EmitLogic (n : Nat) := Std.HashMap Nat String → Part n → Array String
 
 /-- Construct the entire definition except for its eventual module name. -/
-private def definitionBody (emitLogic : EmitLogic n) (part : Part n)
+private def definitionBody (keep : Std.HashSet Nat) (emitLogic : EmitLogic n) (part : Part n)
     (children : List (Child n)) : Result String := do
   let targets := drivers part children
   validate part children targets
-  let (names,decls) := layout part targets
+  let (names,decls) := layout keep part targets
   let ports := part.ports.map Port.declaration
   let header := if ports.isEmpty then " ();" else " (\n" ++ String.intercalate ",\n" ports ++ "\n);"
   let lines := decls ++ emitLogic names part ++ instances names part.ports children
@@ -113,25 +123,27 @@ private def signature (info : ComponentInfo) (body : String) : String × String 
 
 /-- Compile bottom up. Keep the requested top name even in the presence
 of a recursive entity instantiated with decreasing generic values. -/
-def renderHierarchy (parts : List (Part n)) (top : String) (emitLogic : EmitLogic n) :
+def renderHierarchy (parts : List (Part n)) (top : String) (keep : Std.HashSet Nat)
+    (emitLogic : EmitLogic n) :
     Result String := do
   let mut children : Std.HashMap Nat (List (Child n)) := {}
   let mut known : Std.HashMap (String × String × String × String) String := {}
   let mut counts : Std.HashMap String Nat := ({} : Std.HashMap String Nat).insert (identifier top) 1
   let mut modules := #[]
   for part in route parts do
-    let body ← definitionBody emitLogic part (children.getD part.id.index [])
+    let body ← definitionBody keep emitLogic part (children.getD part.id.index [])
     let base := identifier part.info.entity
-    let key := signature part.info body
+    let attr := boundaryConstraint part.dontTouch
+    let key := signature part.info (attr ++ body)
     let name ← if let some previous := known.get? key then pure previous else do
       let i := counts.getD base 0 + 1
       let name := if part.parent.isNone || i == 1 then base else s!"{base}__{i}"
       counts := counts.insert base i
       known := known.insert key name
-      modules := modules.push ("module " ++ name ++ body)
+      modules := modules.push (attr ++ "module " ++ name ++ body)
       pure name
     if let some parent := part.parent then
-      let child : Child n := ⟨name,part.label,part.ports⟩
+      let child : Child n := ⟨part.dontTouch,name,part.label,part.ports⟩
       children := children.insert parent.index (child :: children.getD parent.index [])
   return String.intercalate "\n" modules.toList
 

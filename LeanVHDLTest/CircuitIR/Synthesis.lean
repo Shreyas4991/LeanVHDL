@@ -6,6 +6,7 @@ SPDX-License-Identifier: GPL-3.0-only
 
 import LeanVHDLTest.CircuitIR.Synthesis.Hierarchy
 import LeanVHDLTest.CircuitIR.Synthesis.Memory
+import LeanVHDLTest.CircuitIR.Synthesis.Optimization
 import LeanVHDLTest.CircuitIR.Synthesis.Processes
 
 /-!
@@ -378,7 +379,8 @@ def processes : Fixture := {
 
 /-- Shared designs for native and external comparisons. -/
 def fixtures : List Fixture :=
-  [registerPair, tiles, bridge, formals, sequencer, phases, distances, ratios, priority, history, domains, dual, controller,
+  [taps, simplifications, registerPair, tiles, bridge, formals, sequencer, phases,
+    distances, ratios, priority, history, domains, dual, controller,
     cascade, quantizer, processes,
     bank, wide, nested, latches, pipeline, counter, arithmetic, decoder]
 
@@ -447,6 +449,7 @@ def Fixture.check (f : Fixture) : IO (List String) := do
     throw (IO.userError s!"inconsistent emission for {f.name}")
   checkStructure f files machine text expected
   f.checkHierarchy machine
+  f.checkOptimization machine
   if f.name == "wide" then
     let unknown ← IO.ofExcept (machine.runBits ["111000"])
     unless unknown == ["000000000000XXXXXXXXXXXXXXX"] do
@@ -499,6 +502,7 @@ end architecture;")
 
 /-- Exercise the synthesis API without an external compiler. -/
 def run : IO Unit := do
+  preservation
   unsafeStorage
   unsafeAddress
   for f in fixtures do

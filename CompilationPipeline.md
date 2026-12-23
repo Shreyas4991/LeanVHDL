@@ -76,8 +76,8 @@ distinct from the older scalar API in [ResolvedCore](LeanVHDL/ResolvedCore/READM
 | --- | --- | --- |
 | [`#trace_vhdl`](LeanVHDL/Widgets/Waveform.lean) | `Widgets.showDesign` → `LeanVHDL.trace` → `Simulation.runFiles` | A trace rendered in the Infoview and as a terminal table |
 | [`#eval_vhdl`](LeanVHDL/Evaluate.lean) | `LeanVHDL.evaluate` → `Netlist.compileSources` → `Program.evalBits` | The output bits for one binary input vector |
-| [`#synth_vhdl`](LeanVHDL/Evaluate.lean) | `LeanVHDL.synthesize` → `Netlist.synthesizeFiles` → `Checked.toVerilog` | A structural Verilog module in Infoview or a file |
-| [`leanvhdl synth`](Main.lean) | `SourceFile.read` → `Netlist.synthesizeFiles` → `Checked.toVerilog` | The same module on standard output or in a new file |
+| [`#synth_vhdl`](LeanVHDL/Evaluate.lean) | `LeanVHDL.synthesize` → `Netlist.synthesizeFiles` → `Machine.toVerilog` | A structural Verilog module in Infoview or a file |
+| [`leanvhdl synth`](Main.lean) | `SourceFile.read` → `Netlist.synthesizeFiles` → `Machine.toVerilog` | The same module on standard output or in a new file |
 | [`leanvhdl simulate`](Main.lean) | `SourceFile.read` → `Concurrent.analyzeFiles` → `Concurrent.elaborateProgram` → `Simulation.run` | A timed trace, optional JSON and VCD, and a process exit code |
 | [`leanvhdl eval`](Main.lean) | `Netlist.compilePaths` reads files, then uses the same netlist operations | Settled output bits on standard output |
 | [`Concurrent.elaborateFiles`](LeanVHDL/ResolvedCore/Semantic/Concurrent/API.lean) | `analyzeFiles` → `elaborateProgram` | A checked hierarchy for inspection, simulation or extraction |
@@ -2266,11 +2266,73 @@ nearest-even rounding. High-bit overflow and rounding carry are handled
 separately. The `quantizer` fixture checks both the default saturating
 policy and an explicit wrapping and truncating conversion.
 
+### Structural constraints
+
+The [semantic analyzer](LeanVHDL/ResolvedCore/Semantic/Analyze.lean) checks
+each attribute specification against its declared subtype. It records
+the resolved attribute declaration, target declaration and value expression
+for each covered target. This retains the original resolution of aliases,
+`all` and `others`. The [preservation pass](LeanVHDL/CircuitIR/Netlist/Preserve.lean)
+looks up those declarations and evaluates the expressions in the elaborated
+object or instance scope. Instance labels use the parent's scope. Two
+signals named `tap` in different architectures have different declaration
+IDs. Two instances sharing a signal declaration still have different
+elaborated object IDs.
+
+Entity, architecture, component and instance-label directives protect the
+selected scope and its descendants. Command paths select original instances
+before flattening. A request to inline a protected entity is an error.
+Protection applies to a whole scalar net when any of its aliases is marked.
+A reverse dependency walk protects combinational drivers feeding a marked
+signal. Register outputs form boundaries. Explicitly marked storage also
+retains its data and enable logic.
+
+Adjacent single-stage buffer and inverter assignments receive automatic
+protection during optimization. This conservative rule recognizes a useful
+subset of delay lines. It cannot infer timing intent for arbitrary VHDL
+expressions. Use an explicit directive for every timing-sensitive module.
+The exporter isolates protected driver expressions from the shared gate
+cache and emits a `buf` primitive for a protected signal copy. Preservation
+starts at the extracted equations. It does not impose delays on the
+simulator or guarantee a particular physical implementation.
+
+### Optimization order and proof boundaries
+
+1. Check every source assignment and seed before pruning. This catches an
+   explicit delay even in a branch whose result would be removed.
+2. Resolve protection and select the surviving ports. Use the original
+   global schedule for [constant propagation](LeanVHDL/CircuitIR/Netlist/Specialize.lean).
+   The initial facts contain only unprotected literal connections. Each
+   driver sees only earlier facts. A register initializer never becomes
+   a constant fact. The next-state data and enables can use the completed
+   combinational facts. No pass modifies a trigger or hoists a value
+   across a clock edge.
+3. Simplify the resulting formulas. Idempotent AND and OR are safe on
+   unknown inputs. XOR of an unknown with itself must stay unknown. Word
+   folding uses the evaluator's sign, width and division rules. A missing
+   word result stays an operation. In particular a zero divisor does not
+   become a literal zero.
+4. Start with retained ports, preserved nets and all storage dependencies,
+   including clocks, resets and enables. Visit drivers in reverse order.
+   For a live output add every input of its specialized expression.
+   Prune the remaining combinational drivers and unused seeds without
+   renumbering nets. Each retained module receives its own equations.
+5. The emitter indexes primitive results by operator and local wire names.
+   Commutative binary gates use sorted operand names, while muxes preserve
+   selector and data order. A repeated output driver can connect to an
+   earlier wire. Registers, memories and latches retain separate state.
+
+[`Formula.sample_specialize`](LeanVHDL/CircuitIR/Netlist/Specialize.lean)
+proves that substituting valid constant facts and simplifying preserves
+sampling. [`Optimization.prune_eq`](LeanVHDL/CircuitIR/Netlist/Liveness.lean)
+proves agreement on all live pins after filtering a schedule, assuming the
+live set contains the dependencies of every live driver. The results are
+conditional on these invariants. End-to-end testing covers fact generation,
+live-set construction, sharing and emitted Verilog.
+
 [`Formula.sample_simplify`](LeanVHDL/CircuitIR/Netlist/Optimize.lean)
-proves that constant folding preserves the sampled result on every pin
-assignment. It checks both possible positions of a literal and includes
-unknown inputs. A rewrite such as replacing a wire XOR itself by zero
-would fail for an unknown wire. The clock, reset and latch code takes an
+proves local simplification preserves the sampled result on every pin
+assignment, including unknown inputs. The clock, reset and latch code takes an
 equation evaluator as an argument. [`Machine.runOptimized_eq`](LeanVHDL/CircuitIR/Netlist/Machine.lean)
 uses function extensionality to substitute the equal evaluator throughout
 the run. It covers every finite input sequence, including malformed inputs.
