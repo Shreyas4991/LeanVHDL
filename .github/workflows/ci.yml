@@ -56,6 +56,9 @@ jobs:
       - name: Check the interactive waveforms in Chrome
         run: bash tools/test-site.sh "$RUNNER_TEMP/leanvhdl-site"
 
+      - name: Check the interactive netlist viewer in Chrome
+        run: bash tools/test-netlist.sh "$RUNNER_TEMP/leanvhdl-site"
+
       - name: Upload the tested site
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
