@@ -8,6 +8,7 @@ import LeanVHDL.VHDLFrontEnd.Elab
 import LeanVHDL.CircuitIR.Netlist.Evaluate
 import LeanVHDLTest.CircuitIR.Verilog
 import LeanVHDLTest.CircuitIR.Synthesis
+import LeanVHDLTest.CircuitIR.Schematic
 
 /-!
 # Netlist extraction and structural Verilog tests
@@ -287,6 +288,7 @@ def run : IO Unit := do
   portDefaults
   unsupported
   LeanVHDLTest.Verilog.run
+  LeanVHDLTest.SchematicTests.run
   LeanVHDLTest.Synthesis.run
   IO.println "Netlist tests passed: gate evaluation, alias routing, hierarchy, arrays, \
     generics, muxes, and explicit rejection cases."

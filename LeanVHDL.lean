@@ -22,6 +22,9 @@ import LeanVHDL.CircuitIR.Netlist.Optimize
 import LeanVHDL.CircuitIR.Netlist.Persistence
 import LeanVHDL.CircuitIR.Netlist.Preserve
 import LeanVHDL.CircuitIR.Netlist.Routing
+import LeanVHDL.CircuitIR.Netlist.Schematic.Build
+import LeanVHDL.CircuitIR.Netlist.Schematic.Equations
+import LeanVHDL.CircuitIR.Netlist.Schematic.Model
 import LeanVHDL.CircuitIR.Netlist.Sharing
 import LeanVHDL.CircuitIR.Netlist.Specialize
 import LeanVHDL.CircuitIR.Netlist.Storage
@@ -141,5 +144,10 @@ import LeanVHDL.VHDLFrontEnd.Syntax
 import LeanVHDL.VHDLFrontEnd.Unexpanders
 import LeanVHDL.Widgets.Export
 import LeanVHDL.Widgets.Navigation
+import LeanVHDL.Widgets.Netlist
+import LeanVHDL.Widgets.Netlist.Layout
+import LeanVHDL.Widgets.Netlist.Session
+import LeanVHDL.Widgets.Netlist.Svg
+import LeanVHDL.Widgets.Netlist.Viewer
 import LeanVHDL.Widgets.Viewer
 import LeanVHDL.Widgets.Waveform

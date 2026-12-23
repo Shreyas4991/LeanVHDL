@@ -1,0 +1,105 @@
+<!doctype html>
+<!--
+Copyright (c) 2026 LeanVHDL Contributors.
+Authors: LeanVHDL Contributors
+SPDX-License-Identifier: GPL-3.0-only
+-->
+<meta charset="UTF-8">
+<title>LeanVHDL netlist interaction tests</title>
+<style>body {font: 14px system-ui; margin: 16px}</style>
+<body>
+<div id="ui"></div>
+<script src="react.js"></script>
+<script src="react-dom.js"></script>
+<script src="preview.js"></script>
+<script>
+const root = ReactDOM.createRoot(document.getElementById('ui'))
+const wait = () => new Promise(resolve => setTimeout(resolve, 100))
+const find = name => document.querySelector('[aria-label="' + name + '"]')
+const check = (v, message) => { if (!v) throw Error(message) }
+let locationSeen, saved
+async function render(name) {
+  const data = examples[name]
+  const load = async (id, opt) =>
+    data[opt ? 'optimized' : 'original'][data.entries.findIndex(m => m.id === id)]
+  const save = async (id, opt, stem) => {
+    saved = {id, opt, stem}
+    return stem + '.svg'
+  }
+  const editor = {revealLocation: async loc => {locationSeen = loc}}
+  root.render(React.createElement(NetlistView, {...data, optimized:false, key:name, load, save, editor}))
+  await wait()
+  check(document.querySelector('svg [data-node]'), 'no symbols for ' + name)
+}
+async function click(name) {
+  const el = find(name)
+  check(el && !el.disabled, 'missing or disabled ' + name)
+  el.click()
+  await wait()
+}
+async function choose(name) {
+  const menu = find('Select symbol')
+  const item = [...menu.options].find(x => x.text.includes(name))
+  check(item, 'missing symbol ' + name)
+  menu.value = item.value
+  menu.dispatchEvent(new Event('change', {bubbles:true}))
+  await wait()
+}
+function drag(el, x, y) {
+  for (const [type, dx, dy] of [['pointerdown', 0, 0], ['pointermove', x, y], ['pointerup', x, y]]) {
+    el.dispatchEvent(new PointerEvent(type, {bubbles:true, pointerId:1, button:0, clientX:50+dx, clientY:60+dy}))
+  }
+}
+async function test() {
+  await render('delay')
+  check(document.querySelector('svg').textContent.includes('REMOVED'), 'missing removed gate')
+  await click('Show optimized logic')
+  check(!document.querySelector('svg').textContent.includes('REMOVED'), 'dead gate survived')
+  const pin = [...document.querySelectorAll('svg [data-port]')].find(
+    el => el.querySelector('title').textContent.startsWith('IN u_line.d'))
+  check(pin, 'missing formal input')
+  pin.dispatchEvent(new PointerEvent('pointerover', {bubbles:true}))
+  await wait()
+  const tooltip = document.querySelector('[role=tooltip]')?.textContent
+  check(tooltip?.includes('taps.x[0]') && tooltip.includes('wire'), 'missing actual ' + tooltip)
+  await choose('u_line')
+  await click('Open selected instance')
+  check(document.querySelectorAll('svg [data-node]').length === 5, 'delay stage count')
+  await choose('tap1')
+  await click('Trace fan-out')
+  check([...document.querySelectorAll('[data-wire]')].filter(el => el.style.stroke).length === 3, 'fan-out')
+  await click('Trace fan-in')
+  check([...document.querySelectorAll('[data-wire]')].filter(el => el.style.stroke).length === 1, 'fan-in')
+  await click('Reveal VHDL source')
+  check(locationSeen?.uri === 'file:///source0.lean', 'source navigation')
+  const transform = () => document.querySelector('svg').parentElement.style.transform
+  const initial = transform()
+  await click('Zoom in')
+  check(initial !== transform(), 'zoom')
+  const zoomed = transform()
+  drag(find('Schematic'), 18, 30)
+  await wait()
+  check(zoomed !== transform(), 'pan')
+  await click('Fit diagram')
+  await click('Save complete module beside this Lean file')
+  check(saved.opt && saved.stem === 'taps_u_line' && saved.id === Number(find('Module hierarchy').value), 'export')
+  await click('Parent module')
+  check(find('Module hierarchy').selectedOptions[0].text.includes('taps · taps'), 'parent navigation')
+  await render('full')
+  locationSeen = null
+  await choose('first')
+  await click('Open selected instance')
+  await choose('XOR')
+  await click('Reveal VHDL source')
+  check(locationSeen.uri === 'file:///source0.lean', 'imported source')
+  await render('latch')
+  await choose('Latch')
+  await render('half')
+  drag(document.querySelector('[data-wire] path'), 0, 0)
+  await wait()
+  await click('Select driving gate')
+  check(document.querySelector('[data-node][aria-pressed="true"]'), 'wire selection')
+  document.body.dataset.test = 'passed'
+}
+test().catch(error => document.body.dataset.test = error.message)
+</script>

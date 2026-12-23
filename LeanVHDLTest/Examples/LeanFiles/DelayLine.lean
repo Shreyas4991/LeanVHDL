@@ -4,7 +4,7 @@ Authors: LeanVHDL Contributors
 SPDX-License-Identifier: GPL-3.0-only
 -/
 
-import LeanVHDL.Evaluate
+import LeanVHDL.Widgets.Netlist
 
 /-!
 # Preserving a delay line during synthesis
@@ -69,6 +69,10 @@ vhdl source where
     unused <= x(0) or x(1);
   end architecture;
 end vhdl
+
+-- Open u_line to inspect the two inverters and buffer. Toggle Original
+-- to see the unused OR and the two inversions inside u_plain.
+#netlist_vhdl source (top := "taps") (optimize := true)
 
 -- The marked pair keeps both inversions. The plain pair becomes a wire.
 #synth_vhdl source (top := "taps") (hierarchical := true) (optimize := true)

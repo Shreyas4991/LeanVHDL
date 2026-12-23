@@ -6,7 +6,7 @@ Authors: LeanVHDL Contributors
 
 import LeanVHDL.VHDLFrontEnd.Elab
 import LeanVHDL.Simulation
-import LeanVHDL.CircuitIR.Netlist.Verilog
+import LeanVHDL.CircuitIR.Netlist.Schematic.Build
 
 /-!
 # Evaluating, synthesizing and tracing embedded VHDL designs
@@ -54,6 +54,18 @@ def synthesize (source : CST.Tree) (top : Option String := none)
   let entity ← resolveTop source top
   CircuitIR.Netlist.synthesizeFiles (sourceFiles entity source imports) {entity} genericMap
     hierarchical optimize encoding flatten dontTouch
+
+/-- Build both versions of the logical netlist for schematic inspection.
+The default preserves module boundaries. Set `hierarchical := false` for
+the scalar flat interface. Protected instances always keep their boundary. -/
+def netlist (source : CST.Tree) (top : Option String := none)
+    (imports : List CST.Tree := []) (genericMap : Option String := none)
+    (hierarchical := true) (encoding := CircuitIR.Netlist.StateEncoding.binary)
+    (flatten : List String := []) (dontTouch : List String := []) :
+    Except String CircuitIR.Netlist.Schematic.Diagram := do
+  let entity ← resolveTop source top
+  CircuitIR.Netlist.Schematic.build (sourceFiles entity source imports) {entity} genericMap
+    hierarchical encoding flatten dontTouch
 
 /-- Evaluate a binary input vector in flattened port order. An omitted top selects
 the only declared entity. For many vectors, reuse a compiled `Netlist.Program`. -/

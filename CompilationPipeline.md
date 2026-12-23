@@ -2426,6 +2426,52 @@ the Lean and CLI entry points produce identical Verilog bytes. Verilator
 executes those bytes. The harness compares its settled outputs with GHDL,
 LeanVHDL simulation and the extracted machine on the same samples.
 
+## From checked equations to an interactive netlist
+
+[`LeanVHDL.netlist`](LeanVHDL/Evaluate.lean) resolves the top and the
+source list once. [`Verilog.plan`](LeanVHDL/CircuitIR/Netlist/Verilog.lean)
+validates delays, seeds and port conversions before applying preservation
+constraints and the requested flattening policy. The viewer defaults to
+retained hierarchy. Both versions use the same boundaries and show the
+automatic stage protection that optimization would apply.
+
+The [graph builder](LeanVHDL/CircuitIR/Netlist/Schematic/Build.lean) runs
+the optimization pass once and compares drivers by checked target number.
+It compares data and enables for storage. It then routes package links
+separately because an unused connection may disappear after pruning.
+A separate sheet represents every retained instance, even when Verilog
+reuses a module definition. Each child symbol carries an instance number.
+The parent pointer skips flattened instances.
+
+[Equation expansion](LeanVHDL/CircuitIR/Netlist/Schematic/Equations.lean)
+allocates temporary numbers above the highest checked net for nested
+operators. Those numbers belong to a single sheet and version. The
+root of each equation still drives its original net. A RAM groups the
+same state bits as the backend and exposes their individual data and
+enable pins. Clocks and reset polarities come from the storage trigger.
+A word symbol represents a particular result bit. The emitter can share
+arithmetic and nested expressions further when generating Verilog.
+
+[Connection checking](LeanVHDL/CircuitIR/Netlist/Schematic/Model.lean)
+indexes all drivers before resolving any consumer, so feedback to a
+register is independent of drawing order. If input formals share an
+actual, the source object and its ordinal selection distinguish the
+two terminals. Missing and competing drivers fail construction.
+[Layout](LeanVHDL/Widgets/Netlist/Layout.lean) ranks ready nodes and
+cuts a feedback path at a module or state boundary when necessary.
+Return tracks still connect the original pins. These columns describe
+drawing positions only. They imply no time, clock or delta ordering.
+
+The [Infoview session](LeanVHDL/Widgets/Netlist/Session.lean) retains the
+diagram and source documents in compilation order. A module request uses
+a server reference, instance ID and version. The client receives the SVG
+and inspector metadata for that sheet. Gate targets use assignment spans,
+ports use individual declaration identifiers, and source positions use
+the same UTF-16 conversion as waveforms. The browser follows fan-in and
+fan-out with a visited set to terminate on cycles. Saving renders the
+requested graph again on the server, escapes user text and creates an
+exclusive file under the containing Lean document's directory.
+
 ## What the checks establish
 
 There are three different kinds of evidence in this pipeline.

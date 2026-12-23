@@ -80,14 +80,20 @@ import LeanVHDL
 #eval_vhdl dut "11"
 
 #synth_vhdl dut
+
+#netlist_vhdl dut
 ```
 
 Here `"11"` sets both inputs to `1`. The result is `01` because the half
 adder lists the sum first (`0`) and the carry second (`1`). Try `"10"` and
 see what changes.
 
-Place your cursor on `#synth_vhdl dut` to see the XOR and AND gates in
-Infoview. To save the [Verilog netlist](ImplementationNotes.md#exporting-structural-verilog),
+Place your cursor on `#netlist_vhdl dut` to see the circuit in Infoview.
+Try the [full adder](LeanVHDLTest/Examples/LeanFiles/FullAdder.lean) next.
+Hover over a port to see its connection. Double-click either half adder to
+look inside, then click **↑ Parent** to go back.
+
+`#synth_vhdl dut` shows the Verilog. To save the [Verilog netlist](ImplementationNotes.md#exporting-structural-verilog),
 use `#synth_vhdl dut (output := "half_adder.v")`.
 
 ## More examples

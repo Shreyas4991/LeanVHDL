@@ -211,6 +211,53 @@ This command supports the [combinational subset](LeanVHDL/CircuitIR/Netlist/READ
 It does not schedule events, execute clocked testbenches or produce waveforms.
 Errors go to standard error and return a nonzero exit status.
 
+## Inspecting a netlist in Infoview
+
+Open [FullAdder.lean](LeanVHDLTest/Examples/LeanFiles/FullAdder.lean).
+The first command keeps both half adders. The second shows the same
+circuit with the hierarchy flattened.
+
+```lean
+#netlist_vhdl source (imports := [HalfAdder.source])
+
+#netlist_vhdl source (imports := [HalfAdder.source]) (hierarchical := false)
+```
+
+- Double-click an instance, or select it and click **Open module**.
+  **↑ Parent** moves up one level. The module selector jumps to any
+  retained instance, including the top.
+- Hover over a child pin to see its direction, formal name, actual
+  connection and wire number. Clicking a wire lets you select its driver
+  or load. **Fan-in** and **Fan-out** follow connections within the
+  current sheet, including feedback. Select a child to explore its internals.
+- Drag to pan, scroll to zoom, or use **Fit**. Search by name and press
+  Enter to center the first result. **Source** opens the corresponding
+  declaration or assignment when Lean knows its location. For imported
+  designs, use a literal list of named quotations in `imports` to retain
+  those links. Computed syntax trees can lack location metadata.
+- **Original** shows removed equations and marks rewritten drivers.
+  **Optimized** displays the surviving logic. The equation counts cover
+  all instances. Symbol and wire counts refer to the current sheet.
+  A single equation can contain multiple primitive symbols.
+- **Save SVG** writes the complete selected sheet in its current version
+  beside the Lean document. The filename field accepts a stem. Existing
+  files are protected. Zoom, pan and temporary selections have no effect
+  on the file.
+
+In [DelayLine.lean](LeanVHDLTest/Examples/LeanFiles/DelayLine.lean),
+open `u_line` and follow the two inverters and buffer. The KEEP labels
+show the structural protection applied during optimization. Compare
+`u_pair` with `u_plain`. Both receive the same input. Only the marked
+instance keeps the nested inversions after optimization.
+
+The command accepts `top`, `imports`, `genericMap`, `encoding`, `flatten`
+and `dontTouch` like `#synth_vhdl`. Hierarchy is visible by default.
+`(optimize := true)` selects the initial view. In headless Lean the
+command reports the selected equations. Use `LeanVHDL.netlist` for both
+graphs and `LeanVHDL.Widgets.Netlist.renderSvg` for one sheet.
+The drawing represents CircuitIR equations before Verilog-specific
+temporary sharing or technology mapping.
+
 ## Exporting structural Verilog
 
 The [half adder](LeanVHDLTest/Examples/LeanFiles/HalfAdder.lean) uses
@@ -1478,6 +1525,23 @@ To check the interactive widget as well, open
 cursor on the first `#trace_vhdl`, measure 10 ns between the first two
 rising edges and expand 5 ns. The clock changes in Δ0 and its copy in Δ1.
 The native viewer tests exercise the data behind these interactions.
+
+The [schematic tests](LeanVHDLTest/CircuitIR/Schematic.lean) run inside
+`lake exe netlist_tests` and `lake test`. The browser test uses the same
+pinned React files as the website. Run it from a built checkout with
+Chrome on PATH or set `CHROME` to the browser executable.
+
+```sh
+tmp=$(mktemp -d)
+bash tools/build-site.sh "$tmp/site"
+bash tools/test-netlist.sh "$tmp/site"
+```
+
+The browser host records source and save requests. Native tests exercise
+the corresponding location data, file contents and overwrite checks.
+The [full adder](LeanVHDLTest/Examples/LeanFiles/FullAdder.lean) provides
+an editor check. Open either child and select XOR, then click **Source**.
+Both should reveal the sum assignment in `HalfAdder.lean`.
 
 ### Check a VHDL file
 

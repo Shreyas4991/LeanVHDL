@@ -360,7 +360,8 @@ private def scalarPorts (p : Program) (count : Nat) : List (Port p.nets.size) :=
   let ports := p.inputs.toList.take count ++ p.outputs.toList
   let order := fun (b : Binding p.nets.size) => (b.info.source.map (·.index)).getD 0
   (ports.mergeSort (fun a b => order a ≤ order b)).map fun b =>
-    ⟨portName b.info,b.info.mode == .in_,none,[b.net],[]⟩
+    let keys := b.info.source.toList.map (·.index,b.info.selection)
+    ⟨portName b.info,b.info.mode == .in_,none,[b.net],keys⟩
 
 /-- Select a flat or hierarchical layout before pruning. Even an implicit
 hierarchy must retain explicitly protected instances. -/
@@ -394,13 +395,19 @@ private def prepare (m : Machine) (optimize : Bool) (paths : List String) : Resu
     for a in cell.gate.assignments do checkAssignment a
   Preservation.resolve m paths optimize
 
+/-- Validate the original assignments and resolve constraints before selecting
+boundaries. Export, schematic inspection and statistics use the same partition. -/
+def plan (m : Machine) (hierarchical optimize : Bool) (flatten paths : List String) :
+    Result (Preservation × List (Hierarchy.Part m.logic.program.nets.size)) := do
+  let keep ← prepare m optimize paths
+  return (keep, ← partition m hierarchical flatten keep)
+
 /-- Use a single optimized schedule for both export modes. -/
 private def render (m : Machine) (hierarchical optimize : Bool) (flatten paths : List String) :
     Result String := do
   let p := m.logic.program
-  let constraints ← prepare m optimize paths
+  let (constraints,original) ← plan m hierarchical optimize flatten paths
   let keep := constraints.pins
-  let original ← partition m hierarchical flatten constraints
   let parts := if optimize then (Optimization.run m keep original).1 else original
   if !hierarchical && flatten.isEmpty && constraints.scopes.isEmpty then
     let [flat] := parts | Lowering.fail "missing flat module"
@@ -414,8 +421,7 @@ end Verilog
 /-- Inspect global equation counts before module-local sharing in the emitter. -/
 def Machine.optimizationStats (machine : Machine) (hierarchical := false)
     (flatten : List String := []) (dontTouch : List String := []) : Result OptimizationStats := do
-  let keep ← Verilog.prepare machine true dontTouch
-  let parts ← Verilog.partition machine hierarchical flatten keep
+  let (keep,parts) ← Verilog.plan machine hierarchical true flatten dontTouch
   return (Optimization.run machine keep.pins parts).2
 
 /-- Emit generic RTL. `flatten` inlines selected boundaries. `dontTouch`

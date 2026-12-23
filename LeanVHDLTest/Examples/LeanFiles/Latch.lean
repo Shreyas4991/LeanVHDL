@@ -35,6 +35,8 @@ end vhdl
 
 #synth_vhdl latch
 
+#netlist_vhdl latch (optimize := true)
+
 /-- Change D with the latch both open and closed. -/
 vhdl bench where
   entity bench is

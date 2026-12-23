@@ -4,6 +4,7 @@ Authors: LeanVHDL Contributors
 SPDX-License-Identifier: GPL-3.0-only
 -/
 
+import LeanVHDL.Widgets.Netlist
 import LeanVHDLTest.CircuitIR.Synthesis.Memory
 
 /-!
@@ -23,3 +24,6 @@ open LeanVHDLTest.Synthesis
 #synth_vhdl sequencer.source (encoding := .oneHot) (optimize := true)
 
 #synth_vhdl dual.source (optimize := true)
+
+-- Search for RAM to inspect the memory and follow its write enables.
+#netlist_vhdl sequencer.source (encoding := .oneHot) (optimize := true)

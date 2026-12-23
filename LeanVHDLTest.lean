@@ -1,4 +1,5 @@
 import LeanVHDLTest.CircuitIR.Netlist
+import LeanVHDLTest.CircuitIR.Schematic
 import LeanVHDLTest.CircuitIR.Synthesis
 import LeanVHDLTest.CircuitIR.Synthesis.Fixture
 import LeanVHDLTest.CircuitIR.Synthesis.Hierarchy
@@ -47,6 +48,7 @@ import LeanVHDLTest.Examples.LeanFiles.Delay.Rejection
 import LeanVHDLTest.Examples.LeanFiles.Delay.Transport
 import LeanVHDLTest.Examples.LeanFiles.DelayLine
 import LeanVHDLTest.Examples.LeanFiles.DeltaChain
+import LeanVHDLTest.Examples.LeanFiles.FullAdder
 import LeanVHDLTest.Examples.LeanFiles.GenericOperator.Bench
 import LeanVHDLTest.Examples.LeanFiles.GenericOperator.Transition
 import LeanVHDLTest.Examples.LeanFiles.HalfAdder

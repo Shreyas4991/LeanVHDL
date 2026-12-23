@@ -36,4 +36,6 @@ end vhdl
 
 #synth_vhdl source
 
+#netlist_vhdl source
+
 end LeanVHDLTest.Examples.HalfAdder

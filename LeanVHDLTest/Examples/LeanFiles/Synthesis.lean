@@ -5,6 +5,7 @@ SPDX-License-Identifier: GPL-3.0-only
 -/
 
 
+import LeanVHDL.Widgets.Netlist
 import LeanVHDLTest.CircuitIR.Synthesis
 
 /-!
@@ -22,6 +23,8 @@ open LeanVHDLTest.Synthesis
 #synth_vhdl sharing.source (top := "sharing_demo")
 
 #synth_vhdl sharing.source (top := "sharing_demo") (optimize := true)
+
+#netlist_vhdl sharing.source (top := "sharing_demo")
 
 -- A product and a quotient with computed operands, plus a barrel shifter.
 #synth_vhdl cascade.source (optimize := true)
@@ -42,6 +45,8 @@ open LeanVHDLTest.Synthesis
 
 -- Two instances share one capture definition. Each owns its registers.
 #synth_vhdl registerPair.source (top := "register_pair") (hierarchical := true)
+
+#netlist_vhdl registerPair.source (top := "register_pair") (optimize := true)
 
 -- Keep two generated instances and inline the middle one.
 #synth_vhdl tiles.source (top := "tiles") (flatten := ["lanes(1).u"])
