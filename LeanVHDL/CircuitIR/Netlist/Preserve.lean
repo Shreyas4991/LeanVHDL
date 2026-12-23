@@ -107,6 +107,18 @@ private def signalPins (p : Program) (attrs : Constraints) : Result (Std.HashSet
     if net.views.any (fun v => objects.contains v.leaf.object.index) then pins := pins.insert i
   return pins
 
+/-- A labeled concurrent assignment has no instance of its own. Evaluate
+its attributes once per elaborated statement, including generated copies. -/
+private def markedStatements (d : Semantic.Concurrent.Design) (attrs : Constraints) :
+    Result (Std.HashSet Nat) := do
+  let mut result : Std.HashSet Nat := {}
+  if attrs.isEmpty then return result
+  for process in d.processes, i in [:d.processes.size] do
+    let some label := process.statementLabel | continue
+    if ← (attrs.getD label.index []).anyM (enabled d process.owner) then
+      result := result.insert i
+  return result
+
 /-- Recognize a single explicitly wired buffer or inverter. -/
 private def stage? (g : Gate n) : Option Nat :=
   match g.expression with
@@ -144,9 +156,14 @@ def resolve (m : Machine) (paths : List String) (optimize : Bool) : Result Prese
   let d := p.source.design
   let attrs := constraints d.program.behavior.library
   let scopes ← scopesFor d attrs paths
+  let marked ← markedStatements d attrs
   let mut pins ← signalPins p attrs
+  unless marked.isEmpty do
+    for g in p.gates do
+      if marked.contains g.process.index then pins := pins.insert g.target.val
   for cell in m.cells do
-    if scopes.contains cell.gate.original.owner.index || pins.contains cell.gate.target.val then
+    if scopes.contains cell.gate.original.owner.index || marked.contains cell.gate.process.index ||
+        pins.contains cell.gate.target.val then
       pins := pins.insert cell.gate.target.val
       for pin in cell.gate.expression.dependencies ++ cell.enable.dependencies do
         pins := pins.insert pin.val

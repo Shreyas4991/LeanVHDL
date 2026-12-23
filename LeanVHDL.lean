@@ -22,6 +22,7 @@ import LeanVHDL.CircuitIR.Netlist.Optimize
 import LeanVHDL.CircuitIR.Netlist.Persistence
 import LeanVHDL.CircuitIR.Netlist.Preserve
 import LeanVHDL.CircuitIR.Netlist.Routing
+import LeanVHDL.CircuitIR.Netlist.Sharing
 import LeanVHDL.CircuitIR.Netlist.Specialize
 import LeanVHDL.CircuitIR.Netlist.Storage
 import LeanVHDL.CircuitIR.Netlist.Temporaries

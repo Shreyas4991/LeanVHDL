@@ -45,7 +45,7 @@ structure Net where
 
 inductive Binary where
   | and | nand | or | nor | xor | xnor | eq | ne
-  deriving Repr, BEq, DecidableEq
+  deriving Repr, BEq, DecidableEq, Hashable
 
 def Binary.apply : Binary → Bool → Bool → Bool
   | .and => (· && ·)

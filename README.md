@@ -6,9 +6,9 @@ SPDX-License-Identifier: GPL-3.0-only
 
 # LeanVHDL
 
-LeanVHDL is a VHDL simulator written in Lean. It currently supports a
-subset of VHDL-2008. Our goal is to implement the full standard.
+LeanVHDL is a VHDL simulator written in Lean. It currently supports almost all the relevant parts of VHDL-2008 for writing and synthesizing designs. It also includes a verilog netlist generator, and an intermediate representation of circuits. We have excluded some features that are not commonly used in circuit design for now. We intend to not use PSL for verification since it is very limited compared to what we could actually do within lean. Our goal is to implement the full standard minus this and the foreign function interface..
 
+## How to use it
 You can put VHDL directly in a Lean file or include an existing `.vhdl`
 file. The simulator runs in Lean and displays waveforms in the Infoview.
 You don’t need GHDL to run it.
@@ -165,7 +165,7 @@ or read about [where LeanVHDL and GHDL differ](VHDL2008StandardVsGHDL.md).
 This project extracts the VHDL implementation I embedded in my Circlean and Asynclean projects. These projects began years ago (ca. 2022/23) and used a monadic style way of representing circuits and are still private. Two months ago, when GPT became competent, I got Astra 6.0  to embed the VHDL standard in lean. Mapping it to the limited RTL subset that my (as of then non-slop) verification repo supported was too painful so I abandoned it. But now I have extracted the slop parts of that repo using Astra 6.3 and cleaned it up. This repository does not contain my verification code. It simply embeds VHDL into lean. Unlike the previous attempt we are entirely independent of GHDL now and GHDL is only necessary for some tests to compare our implementation with it. GHDL also differs in some places from the VHDL 2008 standard. In these places we pick the standard over GHDL implementation choices. You can also use this library to extract a representation of circuits for verification purposes. I am still adding that code.
 
 ## AI Acknowledgements
-Yes!
+Yes! Use it with care. I wouldn't even bother with a project of this scale if I could not use AI. 
 
 ## License
 

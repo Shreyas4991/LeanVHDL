@@ -286,6 +286,9 @@ structure Process where
   /-- Full label or generated path for reporting a concurrent statement.
   Explicit processes use their own instance path. -/
   statementPath : Option String := none
+  /-- Declaration of a labeled concurrent statement lowered to an implicit
+  process. Explicit processes carry their labels on the enclosing instance. -/
+  statementLabel : Option DeclId := none
   code : ProcessCode
   postponed : Bool
   sensitivity : Behavior.Sensitivity

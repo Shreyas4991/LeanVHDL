@@ -73,9 +73,9 @@ private def modes (f : LeanVHDLTest.Synthesis.Fixture) : List Mode := Id.run do
     {name := "optimized hierarchy", hierarchy := true, optimize := true}]
   if !f.inlinePaths.isEmpty then
     result := {name := "selective", flatten := f.inlinePaths} :: result
-  if [taps.name, simplifications.name].contains f.name then
+  if [sharing.name, taps.name, simplifications.name].contains f.name then
     result := {name := "optimized scalar ports", optimize := true} :: result
-  if f.name == taps.name then
+  if [sharing.name, taps.name].contains f.name then
     result := {name := "protected design", optimize := true, dontTouch := ["*"]} :: result
   return result
 
@@ -107,18 +107,42 @@ private def compareVerilog (f : LeanVHDLTest.Synthesis.Fixture) (dir exe : FileP
   let log ← runTool dir (dir / "obj_dir" / "Vbench").toString #[]
   f.compare s!"Verilator ({mode.name})" expected (samples log)
 
-/-- Analyze and run a testbench in the directory containing its design. -/
-private def simulate (f : LeanVHDLTest.Synthesis.Fixture) (dir : FilePath) : IO (List String) := do
+/-- Recognize only the internal failure observed when GHDL 6 analyzes
+the attribute on a concurrent assignment label in the sharing fixture. -/
+private def assignmentCrash (f : LeanVHDLTest.Synthesis.Fixture) (out : IO.Process.Output) : Bool :=
+  let log := out.stdout ++ out.stderr
+  f.name == sharing.name && out.exitCode == 1 && log.contains "GHDL Bug occurred" &&
+    log.contains "get_entity_class_kind: cannot handle IIR_KIND_CONCURRENT_SIMPLE_SIGNAL_ASSIGNMENT" &&
+    log.contains "TYPES.INTERNAL_ERROR"
+
+/-- Run the original design first. A known analysis crash has no samples.
+Unexpected compiler failures and all simulation errors still fail the test. -/
+private def simulate (f : LeanVHDLTest.Synthesis.Fixture) (dir : FilePath) :
+    IO (Option (List String)) := do
   IO.FS.writeFile (dir / "bench.vhdl") f.bench
-  discard (checkedGhdl dir #["-a", "--std=08", "fixture.vhdl", "bench.vhdl"])
+  let out ← ghdl dir #["-a", "--std=08", "fixture.vhdl", "bench.vhdl"] 60000
+  if assignmentCrash f out then return none
+  unless out.exitCode == 0 do throw (IO.userError (describe out))
   let g ← checkedGhdl dir #["--elab-run", "--std=08", "bench", "--assert-level=error"]
-  return samples (g.stdout ++ "\n" ++ g.stderr)
+  return some (samples (g.stdout ++ "\n" ++ g.stderr))
+
+/-- The label attribute is never read by the testbench or the design.
+Remove just its specification for a separate behavioral control. -/
+private def assignmentControl (f : LeanVHDLTest.Synthesis.Fixture) (expected : List String) :
+    IO String := do
+  let [before,after] := f.source.source.splitOn "attribute dont_touch of spare : label is true;"
+    | throw (IO.userError "missing unique assignment attribute")
+  withDesign "assignment control" (before ++ after) fun fresh => do
+    let some actual ← simulate f fresh | throw (IO.userError "GHDL crashed on assignment control")
+    f.compare "GHDL assignment control" expected actual
+  return s!"GHDL crashed on assignment label, {expected.length}/{expected.length} control samples matched"
 
 /-- GHDL 6.0.0 LLVM can discard the converted output of an INOUT array.
 Check both full transcripts and require the explicit conversions to agree.
 A fixed reference compiler goes through the normal comparison path. -/
-private def reference (f : LeanVHDLTest.Synthesis.Fixture) (dir : FilePath) (expected : List String) : IO Nat := do
-  let actual ← simulate f dir
+private def reference (f : LeanVHDLTest.Synthesis.Fixture) (dir : FilePath)
+    (expected : List String) : IO String := do
+  let some actual ← simulate f dir | return ← assignmentControl f expected
   if f.name == "formals" && actual != expected then
     f.compare "conversion oracle" ["10","00","01","11"] expected
     f.compare "known GHDL copyback discrepancy" ["00","10","01","11"] actual
@@ -127,11 +151,12 @@ private def reference (f : LeanVHDLTest.Synthesis.Fixture) (dir : FilePath) (exp
       "t := complement(t); edit(t); t := complement(t);"
     if expanded == original then throw (IO.userError "missing converted call in formals")
     withDesign "explicit copyback" expanded fun fresh => do
-      f.compare "GHDL explicit conversion" expected (← simulate f fresh)
+      let some control ← simulate f fresh | throw (IO.userError "missing conversion control")
+      f.compare "GHDL explicit conversion" expected control
     IO.println "formals: 2 GHDL copyback differences, all 4 explicit conversions matched"
-    return 2
+    return "2/4 matched GHDL"
   f.compare "GHDL" expected actual
-  return 0
+  return s!"{expected.length}/{expected.length} matched GHDL"
 
 /-- Run each reference tool in an isolated work directory and fail at the
 first divergent sample. Neither external simulator is a library dependency. -/
@@ -141,11 +166,11 @@ def run : IO Unit := do
   for f in fixtures do
     withDesign f.name f.source.source fun dir => do
       let expected ← f.check
-      let differences ← reference f dir expected
+      let observation ← reference f dir expected
       let configs := modes f
       for mode in configs do
         withDesign f.name f.source.source fun fresh => compareVerilog f fresh exe expected mode
-      IO.println s!"{f.name}: {expected.length} samples matched {configs.length} Verilog modes, CircuitIR and LeanVHDL, {expected.length - differences}/{expected.length} matched GHDL"
+      IO.println s!"{f.name}: {expected.length} samples matched {configs.length} Verilog modes, CircuitIR and LeanVHDL, {observation}"
       (← IO.getStdout).flush
 
 end LeanVHDLTest.Differential.Synthesis

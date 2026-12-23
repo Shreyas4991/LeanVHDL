@@ -346,7 +346,7 @@ private def statementCoverage (design : Design) (owner : InstanceId)
     let path := inst.path ++ "." ++ segment
     let matching := design.processes.toList.filter fun p =>
       p.owner == owner && p.code == .equivalent code guard &&
-        p.postponed == postponed && p.statementPath == some path
+        p.postponed == postponed && p.statementPath == some path && p.statementLabel == statement.label
     require (children.isEmpty && matching.length == 1)
       "concurrent process coverage mismatch" statement.origin
   | .process_ scope =>
@@ -493,7 +493,8 @@ private def validateProcesses (design : Design) : Result Unit := do
   for process in design.processes do
     require (process.owner.index < design.instances.size) "invalid process owner"
     unless process.code matches .equivalent .. do
-      require process.statementPath.isNone "unexpected concurrent statement path"
+      require (process.statementPath.isNone && process.statementLabel.isNone)
+        "unexpected concurrent statement label or path"
     match process.code with
     | .body scopeId =>
       let some body := design.program.behavior.bodies.find? (·.scope == scopeId) | errorAt {} .invalidCore "process body is missing"

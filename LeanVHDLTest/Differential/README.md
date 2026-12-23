@@ -73,11 +73,24 @@ exports. Each row counts its stimuli once.
 
 The [optimization fixtures](../CircuitIR/Synthesis/Optimization.lean)
 also run with optimized scalar top ports. `simplify_demo` checks a constant
-product, swapped AND operands and an unreachable mux input. `taps` runs
-a fourth time with `--dont-touch '*'`. Its structural assertions count
+product, swapped AND operands and an unreachable mux input. `taps` and
+`sharing_demo` run a fourth time with `--dont-touch '*'`. The latter sweeps
+all eight inputs. It checks same-module sharing, separate child instances,
+a protected signal and an unused protected assignment. A [known GHDL
+analysis crash](../../VHDL2008StandardVsGHDL.md#attribute-on-a-concurrent-assignment-label)
+on the assignment label is reported separately from the eight control
+samples. Every Verilog mode still uses the annotated source.
+
+For `taps`, the structural assertions count
 inverters and buffers, check the retained probe and reject conflicting
 flatten requests. Identical settled samples alone would let a missing
 inverter pair go undetected.
+
+The [native schedule check](../CircuitIR/Synthesis/Partial.lean) exercises
+both layouts with unknown inputs and storage outputs. It enumerates all
+ternary assignments up through four bits, then uses 81 deterministic
+patterns per wider design. These checks cover internal wires and storage
+inputs separately from the binary samples counted by the external tools.
 
 The [converted array association](../../VHDL2008StandardVsGHDL.md#output-conversion-on-an-inout-array-variable)
 has a separate four-sample control. A known GHDL result must match

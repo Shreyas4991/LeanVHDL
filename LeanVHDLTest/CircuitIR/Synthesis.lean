@@ -7,6 +7,7 @@ SPDX-License-Identifier: GPL-3.0-only
 import LeanVHDLTest.CircuitIR.Synthesis.Hierarchy
 import LeanVHDLTest.CircuitIR.Synthesis.Memory
 import LeanVHDLTest.CircuitIR.Synthesis.Optimization
+import LeanVHDLTest.CircuitIR.Synthesis.Partial
 import LeanVHDLTest.CircuitIR.Synthesis.Processes
 
 /-!
@@ -379,7 +380,7 @@ def processes : Fixture := {
 
 /-- Shared designs for native and external comparisons. -/
 def fixtures : List Fixture :=
-  [taps, simplifications, registerPair, tiles, bridge, formals, sequencer, phases,
+  [sharing, taps, simplifications, registerPair, tiles, bridge, formals, sequencer, phases,
     distances, ratios, priority, history, domains, dual, controller,
     cascade, quantizer, processes,
     bank, wide, nested, latches, pipeline, counter, arithmetic, decoder]
@@ -450,6 +451,7 @@ def Fixture.check (f : Fixture) : IO (List String) := do
   checkStructure f files machine text expected
   f.checkHierarchy machine
   f.checkOptimization machine
+  checkPartialSamples machine
   if f.name == "wide" then
     let unknown ← IO.ofExcept (machine.runBits ["111000"])
     unless unknown == ["000000000000XXXXXXXXXXXXXXX"] do

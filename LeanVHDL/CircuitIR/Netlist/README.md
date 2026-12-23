@@ -210,6 +210,7 @@ flattening. `dont_touch` on an entity, architecture or instance label
 retains the selected subtree. Directive names `keep`, `preserve` and
 `keep_hierarchy` use the same conservative protection policy in LeanVHDL.
 A protected signal retains its driver and upstream combinational logic.
+A directive on a concurrent assignment label protects all its driven bits.
 During optimization, chains of two or more explicit single-stage inverter
 or buffer assignments are also retained. Use explicit constraints for
 other shapes, including nested expressions such as `not (not d)`.
@@ -225,15 +226,18 @@ and instances. Verify actual cells and delay in the target flow.
 With `(optimize := true)`, the [specialization pass](Specialize.lean)
 propagates constants through the scheduled gates, including aliased ports.
 The [simplifier](Optimize.lean) folds literals, double inversions,
-idempotent gates, muxes and fully determined arithmetic. The reverse
-walk removes unobserved equations. The emitter shares equivalent
-operations within a module, including gates with swapped operands.
-Protected stages bypass all four transformations. All storage bits remain.
+idempotent gates, muxes and fully determined arithmetic. The [sharing
+pass](Sharing.lean) forwards copies and reuses equivalent single gates
+within each retained module. A later equation can then simplify further.
+The reverse walk removes unobserved equations. The emitter can also reuse
+nested expressions. Protected stages bypass these transformations.
+All storage bits remain.
 
 [`Formula.sample_simplify`](Optimize.lean) proves local simplification
 preserves the result, including X. [`Machine.runOptimized_eq`](Machine.lean)
 lifts local rewrites to finite histories. [`Formula.sample_specialize`](Specialize.lean)
-requires valid constant facts and [`Optimization.prune_eq`](Liveness.lean)
+requires valid constant facts, [`Formula.sample_rewriteReads`](Sharing.lean)
+requires equal replacement values and [`Optimization.prune_eq`](Liveness.lean)
 requires a dependency-closed live set. The export tests check the combined
 pipeline and resulting Verilog.
 

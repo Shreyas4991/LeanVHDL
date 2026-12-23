@@ -2279,6 +2279,14 @@ signals named `tap` in different architectures have different declaration
 IDs. Two instances sharing a signal declaration still have different
 elaborated object IDs.
 
+An explicit process has its own instance. A concurrent assignment becomes
+an implicit process inside its enclosing scope. The elaborator copies the
+resolved label ID to `Process.statementLabel`, and validation checks it
+against the original statement alongside the statement path. The pass
+evaluates a label directive in each elaborated copy of that scope and
+protects every target driven by the corresponding process. This also
+covers unused labeled assignments and multi-bit targets.
+
 Entity, architecture, component and instance-label directives protect the
 selected scope and its descendants. Command paths select original instances
 before flattening. A request to inline a protected entity is an error.
@@ -2312,23 +2320,39 @@ simulator or guarantee a particular physical implementation.
    folding uses the evaluator's sign, width and division rules. A missing
    word result stays an operation. In particular a zero divisor does not
    become a literal zero.
-4. Start with retained ports, preserved nets and all storage dependencies,
+4. During the same forward walk, [record reusable results](LeanVHDL/CircuitIR/Netlist/Sharing.lean)
+   by retained module ID and checked input net IDs. Sort the two operands
+   of a binary primitive. Keep all three mux inputs in order. A copy or
+   duplicate gate records the earlier source, including its port metadata.
+   Later reads in that module use this source before simplification, so a
+   mux between two copies can collapse. The original target still gets a
+   driver for retained ports and external readers. Protected drivers never
+   enter the reuse tables or have their own reads rewritten. No storage
+   element can stand in for another.
+5. Start with retained ports, preserved nets and all storage dependencies,
    including clocks, resets and enables. Visit drivers in reverse order.
    For a live output add every input of its specialized expression.
    Prune the remaining combinational drivers and unused seeds without
    renumbering nets. Each retained module receives its own equations.
-5. The emitter indexes primitive results by operator and local wire names.
+6. The emitter indexes primitive results by operator and local wire names.
    Commutative binary gates use sorted operand names, while muxes preserve
    selector and data order. A repeated output driver can connect to an
    earlier wire. Registers, memories and latches retain separate state.
 
 [`Formula.sample_specialize`](LeanVHDL/CircuitIR/Netlist/Specialize.lean)
 proves that substituting valid constant facts and simplifying preserves
-sampling. [`Optimization.prune_eq`](LeanVHDL/CircuitIR/Netlist/Liveness.lean)
+sampling. [`Formula.sample_rewriteReads`](LeanVHDL/CircuitIR/Netlist/Sharing.lean)
+covers substitutions that preserve each pin's value, including unknowns.
+[`Formula.sample_binary_comm`](LeanVHDL/CircuitIR/Netlist/Optimize.lean)
+justifies sorting binary operands on the same three-valued model.
+[`Optimization.prune_eq`](LeanVHDL/CircuitIR/Netlist/Liveness.lean)
 proves agreement on all live pins after filtering a schedule, assuming the
 live set contains the dependencies of every live driver. The results are
 conditional on these invariants. End-to-end testing covers fact generation,
-live-set construction, sharing and emitted Verilog.
+live-set construction, sharing and emitted Verilog. The [partial-input
+test](LeanVHDLTest/CircuitIR/Synthesis/Partial.lean) restores dependency
+order after partitioning and compares retained wires, ports, storage
+data and enables against the original schedule in both layouts.
 
 [`Formula.sample_simplify`](LeanVHDL/CircuitIR/Netlist/Optimize.lean)
 proves local simplification preserves the sampled result on every pin

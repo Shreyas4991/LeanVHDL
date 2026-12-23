@@ -18,6 +18,26 @@ The [test index](tests/README.md) lists both tools’ observations and
 links to the [reproduction commands](ImplementationNotes.md#test-reports).
 The tables below explain the language rules behind those results.
 
+## Attribute on a concurrent assignment label
+
+The [sharing_demo fixture](LeanVHDLTest/CircuitIR/Synthesis/Optimization.lean)
+applies a Boolean `dont_touch` attribute to `spare`, the label of an unused
+concurrent signal assignment. All four Verilog comparisons use the original
+annotated VHDL.
+
+| Test | VHDL-2008 | GHDL 6.0.0 LLVM | LeanVHDL |
+| --- | --- | --- | --- |
+| `attribute dont_touch of spare : label is true;` | [`7.2](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=109) allows user attributes on labels. [`11.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=183) implicitly declares the label at the start of the enclosing declarative part. [`11.6](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=188) permits a label on this assignment. | Internal error during analysis. No simulation samples. | ✓ Accept the specification and carry its declaration ID through elaboration. |
+| Remove only that specification | The design never reads the attribute, so the control has the same simulation behavior. | All eight input vectors agree. | ✓ Keep the protected driver in the original RTL. This synthesis policy belongs to LeanVHDL. |
+
+The failure reproduces on a single labeled `bit` assignment. GHDL's
+`get_entity_class_kind` cannot handle `IIR_KIND_CONCURRENT_SIMPLE_SIGNAL_ASSIGNMENT`.
+Applying the attribute to an explicit process label succeeds. The
+[comparison runner](LeanVHDLTest/Differential/Synthesis.lean) always tries
+the original first. Only the matching internal error on this fixture
+triggers the separate control. Run `lake exe ghdl_tests synthesis` to
+repeat the comparison.
+
 ## Uninitialized storage in synthesis comparisons
 
 The [synthesis comparisons](LeanVHDLTest/Differential/Synthesis.lean)

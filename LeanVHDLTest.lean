@@ -4,6 +4,7 @@ import LeanVHDLTest.CircuitIR.Synthesis.Fixture
 import LeanVHDLTest.CircuitIR.Synthesis.Hierarchy
 import LeanVHDLTest.CircuitIR.Synthesis.Memory
 import LeanVHDLTest.CircuitIR.Synthesis.Optimization
+import LeanVHDLTest.CircuitIR.Synthesis.Partial
 import LeanVHDLTest.CircuitIR.Synthesis.Processes
 import LeanVHDLTest.CircuitIR.Verilog
 import LeanVHDLTest.Differential.All

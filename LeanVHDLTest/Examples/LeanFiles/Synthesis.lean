@@ -17,6 +17,12 @@ of `nested` to see how individual entity boundaries affect the same circuit.
 
 open LeanVHDLTest.Synthesis
 
+-- Compare the original mux with the single shared AND gate. The marked
+-- signal and the unused labeled assignment each retain their own AND.
+#synth_vhdl sharing.source (top := "sharing_demo")
+
+#synth_vhdl sharing.source (top := "sharing_demo") (optimize := true)
+
 -- A product and a quotient with computed operands, plus a barrel shifter.
 #synth_vhdl cascade.source (optimize := true)
 

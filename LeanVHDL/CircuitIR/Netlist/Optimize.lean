@@ -46,6 +46,14 @@ def sample (pins : Array Bit) : Formula n → Bit
       let a := sample pins x
       if a == sample pins y then a else none
 
+/-- Reordering either input of a binary primitive preserves controlling
+values and unknowns. This justifies sorting the inputs for gate sharing. -/
+theorem sample_binary_comm (pins : Array Bit) (op : Binary) (a b : Formula n) :
+    sample pins (.binary op a b) = sample pins (.binary op b a) := by
+  have comm : ∀ x y, binaryValue op x y = binaryValue op y x := by
+    rintro (_ | (_ | _)) (_ | (_ | _)) <;> cases op <;> rfl
+  exact comm _ _
+
 /-- The four Boolean functions of one variable, indexed by their truth table. -/
 private def unary (lo hi : Bool) (x : Formula n) : Formula n :=
   if lo == hi then .constant lo else if lo then .not x else x

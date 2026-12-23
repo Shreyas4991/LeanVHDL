@@ -299,6 +299,7 @@ assumes `attribute dont_touch : boolean;` is visible in that scope.
 | Every implementation of an entity | Inside the entity | `attribute dont_touch of delay_line : entity is true;` |
 | One architecture | After `architecture rtl of delay_line is`, before `begin` | `attribute dont_touch of rtl : architecture is true;` |
 | One instance | In its parent's declarations, before `begin` | `attribute dont_touch of u_delay : label is true;` |
+| One concurrent assignment | In the enclosing declarations, before `begin` | `attribute dont_touch of spare : label is true;` for `spare : probe <= a and b;` |
 | Individual taps | After declaring the signals, before `begin` | `attribute dont_touch of tap1, tap2 : signal is true;` |
 
 For a signal you can also declare `attribute keep : boolean;` and write
@@ -325,7 +326,17 @@ belongs to timed simulation and still causes a synthesis error.
 Call `machine.optimizationStats` on an extracted `Machine` to inspect the
 equation counts, protection and storage bits. Use the same `hierarchical`,
 `flatten` and `dontTouch` options as for `machine.toVerilog`. The counts
-precede Verilog expression sharing and technology mapping.
+precede Verilog expression sharing and technology mapping. The `shared`
+field counts duplicate combinational gates replaced with reads before
+pruning. A replacement can still drive an observable output, so this
+count can differ from `original - retained`.
+
+Open [Synthesis.lean](LeanVHDLTest/Examples/LeanFiles/Synthesis.lean) and
+compare the two `sharing_demo` commands. With optimization, both arms of
+the mux read the same AND result. The mux and redundant wires disappear.
+The marked signal and the unused labeled assignment each retain a separate
+AND gate. See the [GHDL analysis limitation](VHDL2008StandardVsGHDL.md#attribute-on-a-concurrent-assignment-label)
+when comparing the latter form.
 
 Compare binary and one-hot encoding in the
 [controller example](LeanVHDLTest/Examples/LeanFiles/Controller.lean).

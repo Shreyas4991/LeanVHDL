@@ -24,6 +24,49 @@ def taps : Fixture := {
   name := "taps", inputs := 2, outputs := 3
   vectors := sweep 2, source := Examples.DelayLine.source }
 
+/-- A redundant mux fed by two equivalent AND gates and a copy. Two
+other AND gates are protected separately, including an unused assignment.
+The same input pair also feeds two independent child instances. -/
+def sharing : Fixture := {
+  name := "sharing_demo", inputs := 3, outputs := 4
+  vectors := sweep 3
+  source := [vhdl|
+    library ieee; use ieee.std_logic_1164.all;
+
+    entity product_bit is
+      port (a, b : in std_logic; q : out std_logic);
+    end entity;
+
+    architecture rtl of product_bit is
+    begin
+      q <= a and b;
+    end architecture;
+
+    library ieee; use ieee.std_logic_1164.all;
+
+    entity sharing_demo is
+      port (x : in std_logic_vector(2 downto 0); y : out std_logic_vector(3 downto 0));
+    end entity;
+
+    architecture rtl of sharing_demo is
+      signal first_gate, duplicate, passthrough, locked, witness : std_logic;
+      attribute keep : boolean;
+      attribute keep of locked : signal is true;
+      attribute dont_touch : boolean;
+      attribute dont_touch of spare : label is true;
+    begin
+      first_gate <= x(0) and x(1);
+      duplicate <= x(1) and x(0);
+      passthrough <= duplicate;
+      y(0) <= first_gate when x(2) = '1' else passthrough;
+      locked <= x(0) and x(1);
+      spare : witness <= x(1) and x(0);
+      y(1) <= locked xor x(2);
+      left_unit : entity work.product_bit port map (x(0), x(1), y(2));
+      right_unit : entity work.product_bit port map (x(0), x(1), y(3));
+    end architecture;
+  |] }
+
 /-- The child supplies a constant for a product and mux. Swapped inputs
 to an AND gate test commutative sharing across two output targets. -/
 def simplifications : Fixture := {
@@ -98,8 +141,29 @@ private def checkReduction (m : Machine) : IO Unit := do
         ![" or (", " ? ", " * ", "_word"].any (text.contains ·) do
       throw (IO.userError s!"missed simplification\n{text}")
 
+/-- Both protected duplicates survive. Flattening makes the two children
+eligible for reuse, while a retained child must drive its own result. -/
+private def checkSharing (m : Machine) : IO Unit := do
+  for hierarchy in [true,false] do
+    let some stats := (m.optimizationStats hierarchy).toOption
+      | throw (IO.userError "missing sharing report")
+    let expected := if hierarchy then 1 else 3
+    unless stats.shared == expected && stats.protectedGates == 2 &&
+        stats.original == 9 && stats.retained == 7 do
+      throw (IO.userError s!"incorrect sharing across module boundaries\n{repr stats}")
+    let some text := (m.toVerilog hierarchy true).toOption
+      | throw (IO.userError "shared gate export failed")
+    unless (text.splitOn "*) and (").length == 3 && !text.contains " ? " &&
+        (text.splitOn " and (").length == (if hierarchy then 5 else 4) do
+      throw (IO.userError s!"expected two protected gates and no mux\n{text}")
+  let some all := (m.optimizationStats true (dontTouch := ["*"])).toOption
+    | throw (IO.userError "missing whole-design report")
+  unless all.shared == 0 && all.original == all.retained && all.protectedGates == all.original do
+    throw (IO.userError s!"modified a protected design\n{repr all}")
+
 /-- Select structural assertions shared by the Lean and external suites. -/
 def Fixture.checkOptimization (f : Fixture) (m : Machine) : IO Unit := do
+  if f.name == sharing.name then checkSharing m
   if f.name == taps.name then checkTaps m
   if f.name == simplifications.name then checkReduction m
 
