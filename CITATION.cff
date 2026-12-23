@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+message: "If you use LeanVHDL in your research, please cite it as follows."
+type: software
+title: "LeanVHDL : Embedding a nearly complete HDL in Lean"
+authors:
+  - given-names: Shreyas
+    family-names: Srinivas
+repository-code: "https://github.com/Shreyas4991/LeanVHDL"
+license: GPL-3.0-only

@@ -108,12 +108,36 @@ private def imported : IO Unit := do
     | throw (IO.userError "missing output")
   ensure (port.location.any (·.uri == "file:///parent.lean")) "wrong flat output location"
 
+/-- Unconnected crossings bridge in either direction. A shared trunk
+gets a dot at a branch and stays straight at a plain bend. -/
+private def wireCrossings : IO Unit := do
+  let routes : Array Crossings.Route := #[
+    ⟨0,[(20,10),(20,80)]⟩, ⟨0,[(20,10),(20,50),(5,50)]⟩,
+    ⟨1,[(40,80),(40,10)]⟩, ⟨2,[(5,30),(60,30)]⟩,
+    ⟨3,[(60,60),(5,60)]⟩, ⟨4,[(70,40),(80,40),(80,70)]⟩]
+  let (paths,dots) := Crossings.render routes
+  ensure (dots == [(20,50)]) "expected just the shared-net junction"
+  ensure (paths[3]!.contains "H16 A4 4 0 0 1 24 30 H36 A4 4 0 0 1 44 30")
+    "missing or duplicated bridges over shared tracks"
+  ensure (paths[4]!.contains "H44 A4 4 0 0 0 36 60 H24 A4 4 0 0 0 16 60")
+    "incorrect order or sweep of returning bridges"
+  ensure (paths[0]!.contains "V23 M20 29" && paths[2]!.contains "V59 M40 53")
+    "vertical strokes intersect the bridge crests"
+  ensure (!paths[5]!.contains " A") "bend mistaken for a crossing"
+
 /-- Markup in extended names stays text. Saving is explicit and exclusive. -/
 private def exportDrawing : IO Unit := do
   let diagram ← IO.ofExcept (netlist Examples.HalfAdder.source)
   let top ← sheet diagram.original "half_adder"
   let item := {top with path := "<script>&"}
   let svg := renderSvg item
+  let drawing := layout top
+  ensure (svg.contains " A4 4 " && drawing.junctions.length == 2)
+    "half adder must distinguish crossings from its two connected branches"
+  for node in top.nodes, box in drawing.boxes do
+    if node.symbol matches .binary _ then
+      ensure (terminalY box node.outputs.size 0 == box.y + box.height / 2)
+        "binary gate output must align with its symbol"
   ensure (svg.contains "&lt;script&gt;&amp;" && !svg.contains "<script>") "unsafe SVG markup"
   IO.FS.withTempDir fun dir => do
     let path ← saveSvg item dir "half_adder"
@@ -128,6 +152,7 @@ def run : IO Unit := do
   preservation
   circuits
   imported
+  wireCrossings
   exportDrawing
   IO.println "Schematic tests passed for both views, source navigation and SVG export."
 

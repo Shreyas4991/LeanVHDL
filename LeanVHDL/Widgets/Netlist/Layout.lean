@@ -52,11 +52,9 @@ structure Layout where
 /-- Left and right terminals span the same horizontal distance for every symbol. -/
 def boxWidth : Nat := 144
 
-/-- Keep each column's terminals on one grid. A block with unequal input
-and output counts centers the smaller side to the nearest pin row. -/
+/-- Center terminal rows on the symbol, including a binary gate's single output. -/
 def terminalY (box : Box) (count slot : Nat) : Nat :=
-  let rows := (box.height - 58) / 18
-  box.y + 38 + 18 * (slot + (rows - count) / 2)
+  box.y + box.height / 2 + 9 * (2 * slot + 1) - 9 * count
 
 /-- Visit each operand once. If no input is ready, resume at a storage
 element or child module and route its outstanding inputs as feedback. -/
@@ -115,9 +113,9 @@ private def offsets (sheet : Sheet) (ranks : Array Nat) (count : Nat) :
     x := x + boxWidth
   return (left,x + max 40 (30 + pitch * space[count]!))
 
-/-- Shift a column by half a pin row if an incoming segment would
-overlap a different net leaving the preceding column. All pins in a
-column have the same phase, so one shift clears every such overlap. -/
+/-- Stagger adjacent columns by half a pin row when two unrelated
+terminals would otherwise share a horizontal track. Keep direct
+connections aligned when both terminals belong to the same net. -/
 private def stagger (sheet : Sheet) (boxes : Array Box) (count : Nat) : Array Box := Id.run do
   let mut byColumn : Array (Array Nat) := Array.replicate count #[]
   for box in boxes, i in [:boxes.size] do
@@ -133,7 +131,7 @@ private def stagger (sheet : Sheet) (boxes : Array Box) (count : Nat) : Array Bo
         if previous[y]?.any (· != pin.wire) then shift := 9
     previous := {}
     for i in ids do
-      let box := {boxes[i]! with y := boxes[i]!.y + shift}
+      let box := {boxes[i]! with y := boxes[i]!.y - shift}
       result := result.set! i box
       let pins := sheet.nodes[i]!.outputs
       for pin in pins, j in [:pins.size] do
