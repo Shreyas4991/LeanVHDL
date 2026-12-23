@@ -33,6 +33,8 @@ vhdl source where
   end architecture;
 end vhdl
 
+#synth_vhdl source (imports := [HalfAdder.source])
+
 #netlist_vhdl source (imports := [HalfAdder.source])
 
 #netlist_vhdl source (imports := [HalfAdder.source]) (hierarchical := false)

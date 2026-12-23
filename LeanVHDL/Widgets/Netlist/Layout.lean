@@ -5,6 +5,7 @@ SPDX-License-Identifier: GPL-3.0-only
 -/
 
 import LeanVHDL.CircuitIR.Netlist.Schematic.Build
+import LeanVHDL.Widgets.Netlist.Crossings
 
 /-!
 # Automatic layout of logic schematics
@@ -45,13 +46,17 @@ structure Layout where
   boxes : Array Box
   /-- SVG paths between corresponding terminals, in wire order. -/
   routes : Array String
+  /-- Actual branch points on shared nets. -/
+  junctions : List (Nat × Nat)
 
 /-- Left and right terminals span the same horizontal distance for every symbol. -/
 def boxWidth : Nat := 144
 
-/-- Enough room between pins to distinguish adjacent connections. -/
+/-- Keep each column's terminals on one grid. A block with unequal input
+and output counts centers the smaller side to the nearest pin row. -/
 def terminalY (box : Box) (count slot : Nat) : Nat :=
-  box.y + box.height / 2 + 9 * (2 * slot + 1) - 9 * count
+  let rows := (box.height - 58) / 18
+  box.y + 38 + 18 * (slot + (rows - count) / 2)
 
 /-- Visit each operand once. If no input is ready, resume at a storage
 element or child module and route its outstanding inputs as feedback. -/
@@ -91,6 +96,9 @@ private def columns (sheet : Sheet) : Array Nat := Id.run do
     if node.symbol != .output then last := max last (r + 1)
   return ranks.mapIdx fun i r => if sheet.nodes[i]!.symbol == .output then last else r
 
+/-- Leave room for a four-unit bridge on either side of a track. -/
+private def pitch : Nat := 11
+
 /-- Each source terminal gets a distinct vertical track. Reserve a
 separate bank for returning wires on the receiving side of each column. -/
 private def offsets (sheet : Sheet) (ranks : Array Nat) (count : Nat) :
@@ -102,10 +110,35 @@ private def offsets (sheet : Sheet) (ranks : Array Nat) (count : Nat) :
   let mut left := #[]
   let mut x := 0
   for r in [:count] do
-    x := x + max (if r == 0 then 40 else 88) (30 + 6 * space[r]!)
+    x := x + max (if r == 0 then 40 else 88) (30 + pitch * space[r]!)
     left := left.push x
     x := x + boxWidth
-  return (left,x + max 40 (30 + 6 * space[count]!))
+  return (left,x + max 40 (30 + pitch * space[count]!))
+
+/-- Shift a column by half a pin row if an incoming segment would
+overlap a different net leaving the preceding column. All pins in a
+column have the same phase, so one shift clears every such overlap. -/
+private def stagger (sheet : Sheet) (boxes : Array Box) (count : Nat) : Array Box := Id.run do
+  let mut byColumn : Array (Array Nat) := Array.replicate count #[]
+  for box in boxes, i in [:boxes.size] do
+    byColumn := byColumn.modify box.column (·.push i)
+  let mut previous : Std.HashMap Nat Nat := {}
+  let mut result := boxes
+  for ids in byColumn do
+    let mut shift := 0
+    for i in ids do
+      let pins := sheet.nodes[i]!.inputs
+      for pin in pins, j in [:pins.size] do
+        let y := terminalY boxes[i]! pins.size j
+        if previous[y]?.any (· != pin.wire) then shift := 9
+    previous := {}
+    for i in ids do
+      let box := {boxes[i]! with y := boxes[i]!.y + shift}
+      result := result.set! i box
+      let pins := sheet.nodes[i]!.outputs
+      for pin in pins, j in [:pins.size] do
+        previous := previous.insert (terminalY box pins.size j) pin.wire
+  return result
 
 /-- Center each column, reserving rows for the larger side of each block. -/
 private def place (sheet : Sheet) : Array Box × Nat × Nat := Id.run do
@@ -114,7 +147,7 @@ private def place (sheet : Sheet) : Array Box × Nat × Nat := Id.run do
   let heights := sheet.nodes.map fun node =>
     58 + 18 * max 1 (max node.inputs.size node.outputs.size)
   let mut totals := Array.replicate count 0
-  for r in ranks, h in heights do totals := totals.modify r (· + h + 22)
+  for r in ranks, h in heights do totals := totals.modify r (· + h + 14)
   let height := totals.foldl max 0 + 20
   let mut top := totals.map fun total => (height - total) / 2 + 11
   let (left,width) := offsets sheet ranks count
@@ -125,25 +158,25 @@ private def place (sheet : Sheet) : Array Box × Nat × Nat := Id.run do
     boxes := boxes.push (Box.mk left[r]! top[r]! h r inputs[r]! outputs[r]!)
     inputs := inputs.modify r (· + node.inputs.size)
     outputs := outputs.modify r (· + node.outputs.size)
-    top := top.modify r (· + h + 22)
-  return (boxes,width,height)
+    top := top.modify r (· + h + 14)
+  return (stagger sheet boxes count,width,height)
 
 /-- Adjacent stages use a short orthogonal connection. Long connections
 and feedback travel outside the symbol area on dedicated tracks. -/
 private def route (sheet : Sheet) (boxes : Array Box) (e : Wire) (bottom : Nat) :
-    String × Nat :=
+    Crossings.Route × Nat :=
   let a := boxes[e.driver]!
   let b := boxes[e.sink]!
   let x := a.x + boxWidth
   let y := terminalY a sheet.nodes[e.driver]!.outputs.size e.output
   let z := terminalY b sheet.nodes[e.sink]!.inputs.size e.input
-  let start := s!"M{x} {y}"
-  let bend := x + 16 + 6 * (a.outputBase + e.output)
+  let net := sheet.nodes[e.driver]!.outputs[e.output]!.wire
+  let bend := x + 16 + pitch * (a.outputBase + e.output)
   if b.column == a.column + 1 then
-    (s!"{start} H{bend} V{z} H{b.x}",bottom)
+    (⟨net,[(x,y),(bend,y),(bend,z),(b.x,z)]⟩,bottom)
   else
-    let right := b.x - 12 - 6 * (b.inputBase + e.input)
-    (s!"{start} H{bend} V{bottom} H{right} V{z} H{b.x}",bottom + 9)
+    let right := b.x - 12 - pitch * (b.inputBase + e.input)
+    (⟨net,[(x,y),(bend,y),(bend,bottom),(right,bottom),(right,z),(b.x,z)]⟩,bottom + pitch)
 
 /-- Compute a stable layout shared by the Infoview and saved SVG. -/
 def layout (sheet : Sheet) : Layout := Id.run do
@@ -154,6 +187,7 @@ def layout (sheet : Sheet) : Layout := Id.run do
     let (path,next) := route sheet boxes wire bottom
     routes := routes.push path
     bottom := next
-  return {boxes, width, height := bottom + 12, routes}
+  let (paths,junctions) := Crossings.render routes
+  return {boxes, width, height := bottom + 12, routes := paths, junctions}
 
 end LeanVHDL.Widgets.Netlist

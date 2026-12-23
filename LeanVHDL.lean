@@ -145,6 +145,7 @@ import LeanVHDL.VHDLFrontEnd.Unexpanders
 import LeanVHDL.Widgets.Export
 import LeanVHDL.Widgets.Navigation
 import LeanVHDL.Widgets.Netlist
+import LeanVHDL.Widgets.Netlist.Crossings
 import LeanVHDL.Widgets.Netlist.Layout
 import LeanVHDL.Widgets.Netlist.Session
 import LeanVHDL.Widgets.Netlist.Svg

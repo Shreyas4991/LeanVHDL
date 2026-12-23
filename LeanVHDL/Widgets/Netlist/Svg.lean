@@ -151,6 +151,8 @@ def renderSvg (sheet : Sheet) : String := Id.run do
   svg := svg ++ s!"<title>{escape sheet.path}</title><rect width='100%' height='100%'/>"
   for e in sheet.wires, d in drawing.routes, i in [:sheet.wires.size] do
     svg := svg ++ connection sheet e i d
+  for (x,y) in drawing.junctions do
+    svg := svg ++ s!"<circle cx='{x}' cy='{y}' r='3' fill='var(--lv-wire,#657b99)' pointer-events='none'/>"
   for node in sheet.nodes, box in drawing.boxes, i in [:sheet.nodes.size] do
     svg := svg ++ symbol sheet node box i
   return svg ++ "</svg>"
