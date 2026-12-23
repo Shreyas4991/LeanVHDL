@@ -11,6 +11,8 @@ Use `machine.runBits ["00", "01", "11"]` to apply successive input vectors
 and `machine.toVerilog` to export the same gates and storage elements.
 The [D latch](../../../LeanVHDLTest/Examples/LeanFiles/Latch.lean) shows the
 Verilog and the original VHDL simulation in Infoview.
+Open [Synthesis.lean](../../../LeanVHDLTest/Examples/LeanFiles/Synthesis.lean)
+and place the cursor on a `#synth_vhdl` command for more examples.
 
 `Netlist.compileSources` returns a `Checked` value for supported combinational
 designs. Its `program` retains the elaborated hierarchy, signal aliases,
@@ -27,15 +29,21 @@ computes settled values independently of these annotations.
 * Boolean, bit and strong binary std_logic leaves, including vectors,
   records, aggregates, static indices and slices, and concatenation.
 * Bitwise gates, reductions, equality and muxes. Signed and unsigned
-  vectors support addition, subtraction, ordering, resize, constant
-  shifts and rotates. A signed resize preserves the sign when narrowing.
+  vectors support addition, subtraction, ordering, resize, extrema,
+  shifts and rotates. Use `to_integer` on an unsigned vector to drive a
+  barrel shifter. A signed resize preserves the sign when narrowing.
   Arithmetic wraps to its result width. Comparisons retain the full
   integer operand even if it exceeds the range of the other operand.
 * Hierarchy, generic specialization, generated instances, port aliases
   and combinational input expressions.
 * Concurrent assignments, processes, conditional branches, case values
-  and bounded static FOR loops. Whole temporary variables take effect
-  immediately. Signal assignments become visible after the process runs.
+  and bounded static FOR loops. Assignments to local variables, including
+  elements, slices and fields, take effect immediately. Signal assignments
+  become visible after the process runs.
+* Nonrecursive pure functions and combinational procedures. Function
+  branches must agree about returning and return equal widths. Variable
+  formals copy back on return. Whole signal formals drive the actual signal.
+  Protected calls and copy-out conversions are unsupported.
 * Transparent latches and rising or falling edge flip-flops, with enables,
   synchronous resets and constant asynchronous reset values.
 * Indexed signal arrays with unsigned addresses, including registered reads
@@ -63,8 +71,9 @@ integer addresses or multi-driver memories.
 of each operand. A product has the sum of the input widths. A quotient
 has the dividend width. REM and MOD use the divisor width. Division
 truncates toward zero. REM takes the dividend's sign and MOD the divisor's.
-Use a named signal for a computed operand such as a sum. For scalar
-division operands outside the vector range, use explicitly sized vectors.
+Operands can be computed expressions such as `(a + 1) * (b + 1)`.
+For scalar division operands outside the vector range, use explicitly
+sized vectors. Dynamic integer conversions must fit the declared subtype.
 
 A literal zero divisor fails extraction. A dynamic zero divisor makes
 the affected word unknown in `Machine.runBits` and `Program.evalBits`.
@@ -72,6 +81,21 @@ The Boolean function `Program.eval` has no unknown value. Its arithmetic
 contract assumes every evaluated divisor is nonzero. Use VHDL simulation
 for the IEEE package's assertion diagnostics. Guard a divider input before
 relying on a hardware result.
+
+## Fixed-point datapaths
+
+The [fixed-point lowerer](FixedPoint.lean) uses the exponents on descending
+SFIXED and UFIXED operands. It aligns binary points for sums, differences
+and comparisons. Products retain the full width of both inputs. Resizing
+uses the package's overflow and rounding settings, with explicit style
+arguments taking precedence. A logic vector passed to `to_sfixed` or
+`to_ufixed` supplies the exact bit pattern at the requested width.
+The [quantizer test](../../../LeanVHDLTest/CircuitIR/Synthesis.lean)
+checks saturation, wraparound, truncation and ties to even.
+
+Use explicit fixed-point words for mixed arithmetic. Dynamic REAL values,
+ascending fixed-point arrays and general fixed-point math functions
+are outside this synthesis subset.
 
 ## State and sample order
 

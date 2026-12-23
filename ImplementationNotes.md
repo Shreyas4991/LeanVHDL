@@ -253,6 +253,11 @@ The [example circuits](LeanVHDLTest/CircuitIR/Synthesis.lean) also include
 the `bank` memory and `wide` arithmetic tests. The
 [synthesis contract](LeanVHDL/CircuitIR/Netlist/README.md) describes the
 address restrictions, read-during-write behavior and division by zero.
+Open [the Infoview examples](LeanVHDLTest/Examples/LeanFiles/Synthesis.lean)
+to inspect a barrel shifter and nested arithmetic, a signed quantizer,
+and a process using a function and an INOUT procedure. Select the command
+line to display the generated module. Follow the definition of the fixture
+to see its VHDL and the input vectors used by the comparison runner.
 No external synthesizer or cell library is required. The
 [D latch example](LeanVHDLTest/Examples/LeanFiles/Latch.lean) places the
 module and a timed testbench in the same file. See the

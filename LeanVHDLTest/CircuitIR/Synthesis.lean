@@ -292,8 +292,109 @@ def nested : Fixture := {
     end architecture;
   |] }
 
+/-- Exercise nested word operands, variable shifts and signed conversion. -/
+def cascade : Fixture := {
+  name := "cascade", inputs := 5, outputs := 27, vectors := sweep 5
+  source := [vhdl|
+    library ieee; use ieee.std_logic_1164.all; use ieee.numeric_std.all;
+
+    entity cascade is
+      port (x : in std_logic_vector(4 downto 0); y : out std_logic_vector(26 downto 0));
+    end entity;
+
+    architecture rtl of cascade is
+      signal a, b : unsigned(2 downto 0);
+    begin
+      a <= unsigned(x(4 downto 2));
+      b <= unsigned('0' & x(1 downto 0));
+      y(26 downto 21) <= std_logic_vector((a + 1) * (b + 1));
+      y(20 downto 15) <= std_logic_vector((a * b) / (b + 1));
+      y(14 downto 12) <= std_logic_vector(shift_right(signed(a), to_integer(b)));
+      y(11 downto 9) <= std_logic_vector(rotate_left(a, to_integer(b)));
+      y(8 downto 6) <= std_logic_vector(a sll to_integer(b));
+      y(5 downto 3) <= std_logic_vector(abs signed(a));
+      y(2 downto 0) <= std_logic_vector(to_signed(to_integer(signed(a)), 3));
+    end architecture;
+  |] }
+
+/-- Check signed alignment, ties to even, wrapping and saturation. -/
+def quantizer : Fixture := {
+  name := "quantizer", inputs := 5, outputs := 18, vectors := sweep 5
+  source := [vhdl|
+    library ieee; use ieee.std_logic_1164.all; use ieee.fixed_float_types.all; use ieee.fixed_pkg.all;
+
+    entity quantizer is
+      port (x : in std_logic_vector(4 downto 0); y : out std_logic_vector(17 downto 0));
+    end entity;
+
+    architecture rtl of quantizer is
+      signal a : sfixed(1 downto -1);
+      signal b : sfixed(0 downto -1);
+      signal product : sfixed(2 downto -2);
+    begin
+      a <= to_sfixed(x(4 downto 2), 1, -1);
+      b <= to_sfixed(x(1 downto 0), 0, -1);
+      product <= a * b;
+      y(17 downto 13) <= to_slv(product);
+      y(12 downto 9) <= to_slv(a + b);
+      y(8 downto 5) <= to_slv(a - b);
+      y(4 downto 3) <= to_slv(resize(product, 0, -1));
+      y(2 downto 1) <= to_slv(resize(product, 0, -1, fixed_wrap, fixed_truncate));
+      y(0) <= '1' when a < b else '0';
+    end architecture;
+  |] }
+
+/-- Keep caller variables separate from function and procedure locals. -/
+def processes : Fixture := {
+  name := "processes", inputs := 4, outputs := 4, vectors := sweep 4
+  source := [vhdl|
+    library ieee; use ieee.std_logic_1164.all; use ieee.numeric_std.all;
+
+    entity processes is
+      port (x : in std_logic_vector(3 downto 0); y : out std_logic_vector(3 downto 0));
+    end entity;
+
+    architecture rtl of processes is
+      subtype nibble is std_logic_vector(3 downto 0);
+
+      function mix(a : nibble) return nibble is
+        variable t : nibble;
+      begin
+        t := a xor "0110";
+        if a(3) = '1' then
+          t(1 downto 0) := a(3 downto 2);
+        end if;
+        return t;
+      end function;
+
+      procedure swap(variable v : inout nibble) is
+        variable t : std_logic;
+      begin
+        t := v(0);
+        v(0) := v(3);
+        v(3) := t;
+      end procedure;
+    begin
+      process(all)
+        variable t : nibble;
+        variable u : std_logic_vector(4 to 7);
+      begin
+        t := mix(x);
+        swap(t);
+        u(4 to 5) := t(1 downto 0);
+        u(6) := t(3);
+        u(7) := t(2);
+        if x(2) = '0' then
+          u(5) := u(4) xor u(7);
+        end if;
+        y <= u;
+      end process;
+    end architecture;
+  |] }
+
 /-- Shared designs for native and external comparisons. -/
-def fixtures : List Fixture := [bank, wide, nested, latches, pipeline, counter, arithmetic, decoder]
+def fixtures : List Fixture :=
+  [cascade, quantizer, processes, bank, wide, nested, latches, pipeline, counter, arithmetic, decoder]
 
 /-- Supply stable binary inputs and let the event-driven simulator settle. -/
 def Fixture.bench (f : Fixture) : String :=

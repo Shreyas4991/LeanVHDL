@@ -2,9 +2,11 @@ import LeanVHDL.CircuitIR.Basic
 import LeanVHDL.CircuitIR.Connections
 import LeanVHDL.CircuitIR.Netlist.Assignments
 import LeanVHDL.CircuitIR.Netlist.Bits
+import LeanVHDL.CircuitIR.Netlist.Calls
 import LeanVHDL.CircuitIR.Netlist.Catalog
 import LeanVHDL.CircuitIR.Netlist.Evaluate
 import LeanVHDL.CircuitIR.Netlist.Expressions
+import LeanVHDL.CircuitIR.Netlist.FixedPoint
 import LeanVHDL.CircuitIR.Netlist.Generate
 import LeanVHDL.CircuitIR.Netlist.Hierarchy
 import LeanVHDL.CircuitIR.Netlist.Machine
@@ -12,6 +14,7 @@ import LeanVHDL.CircuitIR.Netlist.Model
 import LeanVHDL.CircuitIR.Netlist.Optimize
 import LeanVHDL.CircuitIR.Netlist.Routing
 import LeanVHDL.CircuitIR.Netlist.Storage
+import LeanVHDL.CircuitIR.Netlist.Temporaries
 import LeanVHDL.CircuitIR.Netlist.Unroll
 import LeanVHDL.CircuitIR.Netlist.Verilog
 import LeanVHDL.CircuitIR.Netlist.Word

@@ -4,7 +4,7 @@ Authors: LeanVHDL Contributors
 SPDX-License-Identifier: GPL-3.0-only
 -/
 
-import LeanVHDL.CircuitIR.Netlist.Expressions
+import LeanVHDL.CircuitIR.Netlist.Calls
 
 /-!
 # Data and write enables from VHDL statements
@@ -19,26 +19,6 @@ namespace LeanVHDL.CircuitIR.Netlist.Lowering
 
 open ResolvedCore hiding Expr Value
 open ResolvedCore.Semantic
-
-/-- A pending signal update at the end of one process activation. -/
-structure Write (n : Nat) where
-  /-- Index in the shared net catalogue. -/
-  target : Fin n
-  /-- Selected VHDL leaf on the left of the assignment. -/
-  output : PortInfo
-  /-- Data sampled when the write is enabled. -/
-  data : Formula n
-  /-- True exactly on paths that assign the target. -/
-  enable : Formula n := .constant true
-  /-- Preserve source timing on every possible path. -/
-  assignments : List Assignment := []
-
-/-- The state of symbolic execution at a statement boundary. -/
-structure Frame (n : Nat) where
-  /-- Last pending assignment to each signal leaf. -/
-  writes : List (Write n) := []
-  /-- Local variables definitely assigned on entry to the next statement. -/
-  locals : Locals n := []
 
 /-- Fold identical data arms and the common positive and negative enables. -/
 def mux (c x y : Formula n) : Formula n :=
@@ -77,8 +57,17 @@ private def merge (c : Formula n) (yes no : Frame n) : Frame n := Id.run do
   let mut locals := []
   for (id,xs) in yes.locals do
     if let some ys := no.locals.lookup id then
-      if xs.length == ys.length then locals := (id,xs.zipWith (mux c) ys) :: locals
-  return {writes, locals}
+      if xs.length == ys.length then
+        let bits := xs.zipWith (fun x y => do pure (mux c (← x) (← y))) ys
+        locals := (id,bits) :: locals
+  let result := do
+    let xs ← yes.result
+    let ys ← no.result
+    guard (xs.length == ys.length)
+    pure (xs.zipWith (mux c) ys)
+  let partialReturn := yes.partialReturn || no.partialReturn ||
+    (result.isNone && (yes.result.isSome || no.result.isSome))
+  return {writes, locals, result, partialReturn}
 
 /-- A decoded write updates only the selected word. Other words keep any
 earlier pending writes, including their enables. -/
@@ -101,7 +90,7 @@ private def writeRow (ctx : Context n) (frame : Frame n) (target : Expr)
 def writeBits (ctx : Context n) (frame : Frame n) (target : Expr)
     (bits : List (Formula n)) (sources : List Assignment) : Result (Frame n) := do
   let design := ctx.checked.design
-  let selected := instantiate design ctx.params target
+  let selected := ctx.target (instantiate design ctx.params target)
   if let .index base [i] := selected.term then
     if i.staticness == .dynamic then
       let rows ← decodeRows ctx (fun e => ctx.bits e frame.locals) base i
@@ -125,12 +114,11 @@ private def assign (ctx : Context n) (frame : Frame n) (target : Expr)
       pure delay
   writeBits ctx frame target (← ctx.bits value frame.locals) [{target, mode, transaction, delayFs}]
 
-/-- Variables are immediate whole-object substitutions local to this activation. -/
+/-- Read the old value before replacing the selected slots of a temporary. -/
 private def variableWrite (ctx : Context n) (frame : Frame n) (target value : Expr) :
     Result (Frame n) := do
-  let .reference id := target.term | fail "expected a whole temporary variable" target.origin
   let bits ← ctx.bits value frame.locals
-  return {frame with locals := (id, bits) :: frame.locals.filter (·.1 != id)}
+  return {frame with locals := ← setVariable ctx frame.locals target bits}
 
 /-- Combine the locally static choices of one case alternative. -/
 private def matchesAny (ctx : Context n) (selector : List (Formula n)) (choices : List Choice)
@@ -158,14 +146,21 @@ private def cases (ctx : Context n) (run : List Behavior.Statement → Result (F
 pending signal write to later reads. Both branches start in the same frame. -/
 def statements : Nat → Context n → Frame n → List Behavior.Statement → Result (Frame n)
   | 0, _, _, _ => fail "statement nesting exceeds the design limit"
-  | fuel+1, ctx, initial, code => do
+  | fuel+1, parent, initial, code => do
+    let ctx := {parent with invoke := some (invokeFunction parent (statements fuel))}
     let mut frame := initial
     for s in code do
+      if frame.result.isSome then break
       let run := statements fuel ctx frame
       frame ← match s.node with
         | .null_ | .assignSignal _ _ .unaffected => pure frame
         | .assignSignal target mode (.transactions [t]) => assign ctx frame target mode t
         | .assignVariable target value => variableWrite ctx frame target value
+        | .return_ (some e) => do
+          pure {frame with result := some (← ctx.bits e frame.locals)}
+        | .call id args =>
+          if s.receiver.isSome then fail "protected call in RTL" s.origin
+          else invokeProcedure ctx (statements fuel) frame id args s.origin
         | .branch condition yes no => do
           let c ← ctx.bit condition frame.locals
           pure (merge c (← run yes) (← run no))
@@ -177,6 +172,7 @@ def statements : Nat → Context n → Frame n → List Behavior.Statement → R
             statements fuel {ctx with params := (id,value) :: ctx.params, budget} acc body) frame
         | .wait .. => fail "process must have a combinational sensitivity list or a clock edge" s.origin
         | _ => fail "stateful, effectful or unsupported process body" s.origin
+      if frame.partialReturn then fail "function branches must return matching widths on all paths" s.origin
     return frame
 
 end LeanVHDL.CircuitIR.Netlist.Lowering

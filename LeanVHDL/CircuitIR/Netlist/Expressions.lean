@@ -4,8 +4,8 @@ Authors: LeanVHDL Contributors
 SPDX-License-Identifier: GPL-3.0-only
 -/
 
-import LeanVHDL.CircuitIR.Netlist.Bits
-import LeanVHDL.CircuitIR.Netlist.Unroll
+import LeanVHDL.CircuitIR.Netlist.FixedPoint
+import LeanVHDL.CircuitIR.Netlist.Temporaries
 
 /-!
 # Lowering typed VHDL expressions to scalar equations
@@ -34,6 +34,14 @@ structure Context (n : Nat) where
   params : Parameters := []
   /-- Product bound for the remaining nested iterations. -/
   budget : Nat := checked.design.limits.evaluationFuel
+  /-- Bounds bound at the current call site. -/
+  shapes : Shapes := []
+  /-- Signal formals refer to the caller's actual targets. -/
+  targets : List (DeclId × Expr) := []
+  /-- Active body identities prevent recursion through a completion. -/
+  active : List DeclId := []
+  /-- Statement lowering supplies a bounded runner for pure function bodies. -/
+  invoke : Option (DeclId → List Expr → List (List (Formula n)) → Origin → Result (List (Formula n))) := none
 
 /-- Resolve an elaborated scalar signal to its net identity. -/
 def Context.pin (ctx : Context n) (leaf : Concurrent.SignalLeaf) : Result (Fin n) := do
@@ -72,17 +80,50 @@ private def integer (ctx : Context n) (e : Expr) : Result Int := do
 /-- Conversion between signed and unsigned views preserves the bit positions. -/
 private def signedType (t : TypeId) : Bool := t == Builtin.signed || t == Builtin.bitSigned
 
+/-- Recover the vector supplying a dynamic integer conversion. An integer
+subtype wrapper may only be dropped if it admits the whole source range. -/
+private def integerSource (ctx : Context n) (lower : Expr → Result (List (Formula n)))
+    (e : Expr) : Result (Bool × List (Formula n)) := do
+  let (term, sid) := match e.term with
+    | .checkSubtype id v => (v.term, some id)
+    | other => (other, none)
+  let .call f [arg] := term | fail "expected an integer vector conversion" e.origin
+  unless (← ctx.op f) == "to_integer" && Builtin.numericVector arg.type do
+    fail "expected to_integer on a numeric vector" e.origin
+  let bits ← lower arg
+  let signed := signedType arg.type
+  if bits.isEmpty || bits.length > (if signed then 32 else 31) then
+    fail "conversion may exceed the INTEGER range" e.origin
+  if let some id := sid then
+    let d := ctx.checked.design
+    let subtype ← Concurrent.specialize d ctx.owner id
+    let accepts := Concurrent.valueInSubtype d.program.behavior.library d.limits.maxDepth subtype
+    let (lo, hi) := Fixed.limits signed bits.length
+    unless accepts (.number (Rat.ofInt lo)) && accepts (.number (Rat.ofInt hi)) do
+      fail "integer subtype excludes a possible input" e.origin
+  return (signed, bits)
+
 /-- Arithmetic wraps at the vector width. A comparison must preserve the
 entire integer, even if it lies outside the vector's range. -/
-private def scalarOperand (ctx : Context n) (op : String) (signed : Bool)
+private def scalarOperand (ctx : Context n) (lower : Expr → Result (List (Formula n)))
+    (op : String) (signed : Bool)
     (e : Expr) (width : Nat) : Result (List (Formula n)) := do
+  let compare := ["=", "/=", "<", ">", "<=", ">="].contains op
+  if e.staticness == .dynamic then
+    let (negative, bits) ← integerSource ctx lower e
+    if negative && !signed then fail "signed operand may be negative" e.origin
+    let size := bits.length + if signed && !negative then 1 else 0
+    if ["/", "mod", "rem"].contains op && size > width then
+      fail "division scalar exceeds vector width" e.origin
+    let target := if compare then max width size else width
+    return if target < bits.length then bits.drop (bits.length - target)
+      else resizeBits negative target bits
   let value ← integer ctx e
   if !signed && value < 0 then fail "expected a natural operand" e.origin
   if ["/", "mod", "rem"].contains op then
     let limit : Int := 2 ^ (if signed then width - 1 else width)
     if value < -limit || value >= limit then
       fail "division scalar exceeds vector width, use an explicitly sized vector" e.origin
-  let compare := ["=", "/=", "<", ">", "<=", ">="].contains op
   let size := if compare then max width (value.natAbs.log2 + 2) else width
   return integerBits value size
 
@@ -91,27 +132,37 @@ private def pair (ctx : Context n) (lower : Expr → Result (List (Formula n)))
     (op : String) (signed : Bool) (a b : Expr) : Result (List (Formula n) × List (Formula n)) := do
   if a.type == Builtin.integer || a.type == Builtin.universalInteger then
     let ys ← lower b
-    return (← scalarOperand ctx op signed a ys.length, ys)
+    return (← scalarOperand ctx lower op signed a ys.length, ys)
   if b.type == Builtin.integer || b.type == Builtin.universalInteger then
     let xs ← lower a
-    return (xs, ← scalarOperand ctx op signed b xs.length)
+    return (xs, ← scalarOperand ctx lower op signed b xs.length)
   return (← lower a, ← lower b)
 
 /-- Dispatch by resolved operator. Never infer signedness from a VHDL identifier. -/
 private def operation (ctx : Context n) (lower : Expr → Result (List (Formula n)))
     (e : Expr) (callee : Callee) (args : List Expr) : Result (List (Formula n)) := do
   let op ← ctx.op callee
+  if let .declaration id := callee then
+    let d := ctx.checked.design
+    if let some (.fixed, generics) := Concurrent.arithmeticSettings d.program.behavior.library id then
+      return ← FixedPoint.operation d ctx.owner lower e op generics args
   let numeric := args.any (fun a => Builtin.numericVector a.type)
   let signed := args.any (fun a => signedType a.type)
   match args with
   | [a] => unaryBits op numeric (← lower a) e.origin
   | [a,b] =>
-    if op == "resize" then
+    if ["resize", "to_unsigned", "to_signed"].contains op then
       let width ← integer ctx b
       if width < 0 || width.toNat > ctx.checked.design.limits.maxLeaves then
         fail "invalid resize width" b.origin
+      if op != "resize" then
+        return ← scalarOperand ctx lower op (op == "to_signed") a width.toNat
       return resizeBits signed width.toNat (← lower a)
     if ["shift_left","shift_right","rotate_left","rotate_right","sll","srl","sla","sra","rol","ror"].contains op then
+      if b.staticness == .dynamic then
+        let (negative, count) ← integerSource ctx lower b
+        if negative then fail "expected an unsigned dynamic shift count" b.origin
+        return ← barrel op numeric signed (← lower a) count e.origin
       return ← shiftBits op numeric signed (← lower a) (← integer ctx b) e.origin
     let (xs,ys) ← pair ctx lower op signed a b
     if op == "&" && xs.length + ys.length > ctx.checked.design.limits.maxLeaves then
@@ -121,6 +172,9 @@ private def operation (ctx : Context n) (lower : Expr → Result (List (Formula 
         return ← binaryBits op numeric signed (List.replicate ys.length (← single xs a.origin)) ys e.origin
       if scalarType b.type && !scalarType a.type then
         return ← binaryBits op numeric signed xs (List.replicate xs.length (← single ys b.origin)) e.origin
+    if numeric && ["+", "-"].contains op then
+      if scalarType a.type then return ← binaryBits op true signed (resizeBits false ys.length xs) ys e.origin
+      if scalarType b.type then return ← binaryBits op true signed xs (resizeBits false xs.length ys) e.origin
     binaryBits op numeric signed xs ys e.origin
   | _ => fail s!"unsupported primitive '{op}'" e.origin
 
@@ -148,37 +202,6 @@ private def checkedView (ctx : Context n) (sid : SubtypeId) (bits : List (Formul
   else if !subtype.indices.isEmpty && Concurrent.leafCount 1024 subtype != bits.length then
     fail "array subtype length mismatch" origin
   return bits
-
-/-- Temporaries assigned earlier in the current activation. Signal reads
-always refer to the current net, never a pending assignment. -/
-abbrev Locals (n : Nat) := List (DeclId × List (Formula n))
-
-/-- Select an index or slice of a temporary using its declared bounds,
-including nonzero low bounds and ascending arrays. -/
-private def localPart (ctx : Context n) (base e : Expr) (bits : List (Formula n)) :
-    Result (List (Formula n)) := do
-  let design := ctx.checked.design
-  let [range] := (← Concurrent.inferExpressionSubtype design ctx.owner base).indices
-    | fail "expected a one-dimensional temporary" base.origin
-  unless range.length == some bits.length do fail "expected scalar elements" base.origin
-  let (start, count) ← match e.term with
-    | .index _ [i] => do
-      if i.staticness == .dynamic then fail "dynamic temporary index" i.origin
-      pure (← Concurrent.evaluate design ctx.owner i, 1)
-    | .slice _ r => do
-      if r.left.staticness == .dynamic || r.right.staticness == .dynamic then
-        fail "dynamic temporary slice" e.origin
-      let part ← Concurrent.evaluateBounds design ctx.owner r
-      unless range.direction == part.direction do fail "slice direction mismatch" e.origin
-      let some count := part.length | fail "invalid slice bounds" e.origin
-      pure (part.left, count)
-    | _ => fail "expected one index or slice" e.origin
-  if count == 0 then return []
-  let some first := rank? range.left | fail "invalid vector bounds" base.origin
-  let some pos := rank? start | fail "invalid vector index" e.origin
-  let offset := if range.direction == .to then pos - first else first - pos
-  if offset < 0 || offset.toNat + count > bits.length then fail "selection out of bounds" e.origin
-  return (bits.drop offset.toNat).take count
 
 /-- Decode a dynamic unsigned index into one enable per word. Require the
 address space to match the declared index domain exactly. A missing address
@@ -235,10 +258,12 @@ private def expression (ctx : Context n) (locals : Locals n) :
     | .checkSubtype sid v | .qualify sid v | .arrayView sid v =>
       return ← checkedView ctx sid (← lower v) e.origin
     | .reference id =>
-      if let some value := locals.lookup id then return value
-    | .index base _ | .slice base _ =>
-      if let .reference id := base.term then
-        if let some value := locals.lookup id then return ← localPart ctx base e value
+      if let some value := locals.lookup id then return ← requireBits value e.origin
+    | .index base _ | .slice base _ | .field base _ =>
+      if let some value := (denotedObject base).bind (fun id => locals.lookup id) then
+        let r ← localRegion design ctx.owner ctx.shapes (fuel+1) e
+        unless value.length == r.width do fail "local width mismatch" e.origin
+        return ← requireBits ((value.drop r.start).take r.size) e.origin
       if let .index _ [i] := e.term then
         if i.staticness == .dynamic then return ← readWord ctx lower base i
     | _ => pure ()
@@ -246,7 +271,12 @@ private def expression (ctx : Context n) (locals : Locals n) :
       let value ← Concurrent.evaluate design ctx.owner e
       return ← literal design.program.behavior.library e.origin (fuel+1) e.type value
     match e.term with
-    | .call callee args => operation ctx lower e callee args
+    | .call callee args => do
+      if let .declaration id := callee then
+        if let some (.callable sig) := design.program.behavior.library.bindings[id.index]?.join then
+          if sig.primitive.isNone && sig.pure_ then
+            if let some call := ctx.invoke then return ← call id args (← args.mapM lower) e.origin
+      operation ctx lower e callee args
     | .aggregate items => aggregate ctx lower e items
     | .convert target v =>
       if Builtin.packedVector target && Builtin.packedVector v.type then lower v
@@ -261,7 +291,8 @@ printing traverse shared subexpressions once for each occurrence. -/
 private def spend : Nat → Nat → Formula n → Option Nat
   | 0, _, _ | _, 0, _ => none
   | _+1, k+1, .constant _ | _+1, k+1, .read .. => some k
-  | _+1, k+1, .word _ _ pins => if pins.length ≤ k then some (k - pins.length) else none
+  | d+1, k+1, .word _ _ m args =>
+    (List.finRange m).foldlM (fun left i => spend d left (args i)) k
   | d+1, k+1, .not a => spend d k a
   | d+1, k+1, .binary _ a b => do spend d (← spend d k a) b
   | d+1, k+1, .choose c a b => do spend d (← spend d (← spend d k c) a) b

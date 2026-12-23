@@ -33,8 +33,8 @@ private def binaryValue (op : Binary) (a b : Bit) : Bit := do
 def sample (pins : Array Bit) : Formula n → Bit
   | .read i _ => pins[i.val]?.join
   | .constant x => some x
-  | .word spec i inputs => do
-    spec.bit i (← inputs.mapM fun (pin,_) => pins[pin.val]?.join)
+  | .word spec i m args => do
+    spec.bit i (← (List.finRange m).mapM fun j => sample pins (args j))
   | .not a => (sample pins a).map (!·)
   | .binary op a b => binaryValue op (sample pins a) (sample pins b)
   | .choose c x y =>

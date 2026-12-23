@@ -35,6 +35,8 @@ For decisions where a simulator disagrees with a language rule see
 - [Signal updates and scheduling](#signal-updates-and-scheduling)
 - [Traces and the Infoview](#traces-and-the-infoview)
 - [Combinational evaluation](#combinational-evaluation)
+- [Inferring logic and storage](#inferring-logic-and-storage)
+- [Exporting the checked network](#exporting-the-checked-network)
 - [What the checks establish](#what-the-checks-establish)
 
 ## Entry points and intermediate results
@@ -2138,6 +2140,38 @@ stable binary inputs and separated clock and data changes. The structural
 proofs on `Checked` apply to the combinational program. Storage inference,
 sampling and printing are tested separately.
 
+### Variables and calls in combinational processes
+
+The [local variable pass](LeanVHDL/CircuitIR/Netlist/Temporaries.lean)
+tracks a separate expression for each scalar leaf of a temporary. An empty
+slot means the bit has no definition on at least one path to that statement.
+A missing definition is different from a defined expression whose input
+has an unknown value at power-up. Reading a missing bit requires storage
+from an earlier activation, so the combinational extractor diagnoses it.
+Reading only assigned bits is valid even while another slice is incomplete.
+
+An array subscript is measured from the left bound in the declared
+direction. In a multidimensional array each additional dimension contributes
+its ordinal to the row-major offset. Each record field starts after all
+the preceding fields' scalar leaves. Reading and writing use the same
+selection rules. A slice assignment evaluates the complete right side
+before replacing the selected slots, including when both sides overlap.
+
+The [call pass](LeanVHDL/CircuitIR/Netlist/Calls.lean) looks up the body
+corresponding to a resolved declaration. It binds the body's own formal
+IDs and specializes unconstrained arrays at the call site. A fresh set of
+local slots prevents a procedure's variable from shadowing or changing an
+unrelated variable in the caller. An INOUT variable gets the caller's
+value on entry and copies its result back on return. A whole signal
+formal targets the caller's pending writes. A later read still sees the
+current signal value. A pure function cannot return pending writes.
+
+The active body list rejects recursive expansion. Function branches
+returning different widths or returning on just one arm are rejected.
+The [processes fixture](LeanVHDLTest/CircuitIR/Synthesis.lean) uses three
+declarations named `t`, a procedure that swaps two bits, and a variable
+with ascending bounds 4 to 7. The test visits every four-bit input.
+
 ### Indexed memory and simultaneous reads
 
 The [address decoder](LeanVHDL/CircuitIR/Netlist/Expressions.lean) recognizes
@@ -2159,12 +2193,30 @@ process-variable memories need separate lowering.
 ### Word operations and optimization
 
 [`WordSpec`](LeanVHDL/CircuitIR/Netlist/Word.lean) keeps operand widths
-and literals alongside ordered wire positions. Each result bit refers
-to the entire operation, so dependency checking sees both operands. The
+and literals alongside ordered input positions. Each nonliteral input
+is itself a scalar equation. A word pin identifies the equation and
+one of its pins, so the routing proof follows dependencies through
+expressions such as `(a * b) / (b + 1)`. The
 Verilog emitter extends both operands explicitly and shares one word
-wire per equivalent operation in a module. Signed REM follows Verilog's
+wire per equivalent operation in a module. It also reuses intermediate
+gates with the same operator and ordered wire names. Signed REM follows Verilog's
 remainder rule. For MOD the emitter adds the divisor to a nonzero
 remainder when their signs differ.
+
+The [barrel shifter](LeanVHDL/CircuitIR/Netlist/Bits.lean) tests each
+unsigned count bit and selects a displacement of the corresponding power
+of two. For rotations it reduces each displacement modulo the vector
+length. Large shifts share a final fill stage. Dynamic integer conversions
+are accepted only when the full source range fits the target subtype.
+
+The [fixed-point pass](LeanVHDL/CircuitIR/Netlist/FixedPoint.lean) reuses the
+IEEE package instance's format and policy functions. It aligns the binary
+points for addition and comparison and keeps both operands' low-order
+positions in a product. For a narrowing resize the retained least
+significant bit, first discarded bit and remaining discarded bits determine
+nearest-even rounding. High-bit overflow and rounding carry are handled
+separately. The `quantizer` fixture checks both the default saturating
+policy and an explicit wrapping and truncating conversion.
 
 [`Formula.sample_simplify`](LeanVHDL/CircuitIR/Netlist/Optimize.lean)
 proves that constant folding preserves the sampled result on every pin

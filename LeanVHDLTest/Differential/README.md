@@ -45,6 +45,10 @@ edge. The nested circuit has two distinct generic specializations. The word
 test covers all 56 pairs of three-bit operands with a nonzero divisor.
 Zero is excluded from that sweep because the IEEE package raises an
 assertion. The native test checks the unknown result separately.
+Three more exhaustive sweeps cover the 32 combinations for nested
+arithmetic and variable shifts, 32 for the signed fixed-point quantizer,
+and 16 for the function and procedure example. The last circuit also
+checks nonzero ascending bounds and partially assigned temporaries.
 Each sample follows one nanosecond of settling time. The runner allows 120
 seconds per Verilator invocation and suppresses its intentional latch warning
 only on the latch fixture. This additional suite stays outside the default

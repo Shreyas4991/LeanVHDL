@@ -66,24 +66,26 @@ private def lessBits (signed : Bool) (xs ys : List (Formula n)) : Formula n := I
     lt := .choose (.binary .xor x y) smaller lt
   return lt
 
-/-- Keep wide operations intact. A separate signal supplies any computed
-operand so the word can refer to checked net identities directly. -/
+/-- Select equally sized vectors one bit at a time. -/
+def chooseBits (test : Formula n) (xs ys : List (Formula n)) : List (Formula n) :=
+  xs.zipWith (Formula.choose test) ys
+
+/-- Literal positions stay in the word layout. Other positions carry their
+full input equation, including nested arithmetic and conditional data. -/
 private def wordBits (op : WordOp) (signed : Bool) (xs ys : List (Formula n))
     (origin : Origin) : Result (List (Formula n)) := do
-  let mut pins := []
+  let mut inputs := #[]
   let mut layout := []
   for bit in xs ++ ys do
     match bit with
     | .constant b => layout := some b :: layout
-    | .read pin info =>
-      pins := (pin, info) :: pins
+    | _ =>
+      inputs := inputs.push bit
       layout := none :: layout
-    | _ => fail "assign computed word operands to an intermediate signal" origin
   let spec : WordSpec := {
     op, signed, left := layout.reverse.take xs.length, right := layout.reverse.drop xs.length }
   if op != .product && spec.right.all (· == some false) then fail "division by zero" origin
-  let inputs := pins.reverse
-  return (List.range spec.width).reverse.map fun i => .word spec i inputs
+  return (List.range spec.width).reverse.map fun i => .word spec i inputs.size (fun j => inputs[j])
 
 /-- Arithmetic, comparison and bitwise operands arrive in ordinal order.
 Use exact widths for logical operations and extend numeric operands only. -/
@@ -113,6 +115,10 @@ def binaryBits (op : String) (numeric signed : Bool) (xs ys : List (Formula n))
   | "+" | "-" =>
     unless numeric do fail "arithmetic requires a numeric vector" origin
     return addBits (op == "-") a b
+  | "minimum" | "maximum" =>
+    unless numeric do fail "extrema require numeric vectors" origin
+    let less := lessBits signed a b
+    return if op == "minimum" then chooseBits less a b else chooseBits less b a
   | "<" | ">" | "<=" | ">=" =>
     unless numeric do fail "ordering requires a numeric vector" origin
     let lt := if op == ">" || op == "<=" then lessBits signed b a else lessBits signed a b
@@ -125,9 +131,11 @@ def unaryBits (op : String) (numeric : Bool) (xs : List (Formula n)) (origin : O
   match op with
   | "not" => return xs.map Formula.not
   | "??" => return [← single xs origin]
-  | "-" =>
+  | "-" | "abs" =>
     unless numeric do fail "negation requires a numeric vector" origin
-    return addBits true (List.replicate xs.length (.constant false)) xs
+    let neg := addBits true (List.replicate xs.length (.constant false)) xs
+    if op == "abs" then return chooseBits (xs.headD (.constant false)) neg xs
+    return neg
   | "and" | "nand" | "or" | "nor" | "xor" | "xnor" =>
     let gate := if op.endsWith "and" then Binary.and
       else if op == "or" || op == "nor" then .or else .xor
@@ -154,5 +162,26 @@ def shiftBits (op : String) (numeric signed : Bool) (xs : List (Formula n)) (cou
     else .constant false
   let pad := List.replicate k fill
   return if left then xs.drop k ++ pad else pad ++ xs.take (xs.length - k)
+
+/-- A barrel shifter applies each power-of-two displacement selected by
+the count. A large shift only needs one final fill stage. Large rotations
+retain their residue modulo the vector length. -/
+def barrel (op : String) (numeric signed : Bool) (xs count : List (Formula n))
+    (origin : Origin) : Result (List (Formula n)) := do
+  if xs.isEmpty then return []
+  if count.length > 31 then fail "shift count may exceed the INTEGER range" origin
+  let rotate := ["rol", "ror", "rotate_left", "rotate_right"].contains op
+  let mut result := xs
+  let mut large := Formula.constant (n := n) false
+  for bit in count.reverse, i in [:count.length] do
+    let distance := if rotate then 2 ^ i % xs.length else 2 ^ i
+    if distance == 0 then continue
+    if distance >= xs.length then
+      large := .binary .or large bit
+      continue
+    let moved ← shiftBits op numeric signed result distance origin
+    result := chooseBits bit moved result
+  if large == .constant false then return result
+  return chooseBits large (← shiftBits op numeric signed xs xs.length origin) result
 
 end LeanVHDL.CircuitIR.Netlist.Lowering

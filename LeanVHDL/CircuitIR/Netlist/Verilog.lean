@@ -132,6 +132,8 @@ private structure ModuleBody where
   lines : Array String := #[]
   /-- Next unused intermediate wire number. -/
   next : Nat := 0
+  /-- A single temporary per distinct nested gate within a module. -/
+  temporaries : Std.HashMap (List String) String := {}
   /-- All result bits of a word share one arithmetic expression. -/
   words : Std.HashMap String String := {}
   /-- Apply the proved local rewrites before printing the equation. -/
@@ -204,33 +206,40 @@ private def wordWire (spec : WordSpec) (inputs : List String) : StateM ModuleBod
   modify fun s => {s with words := s.words.insert key name}
   return name
 
+/-- Reuse an intermediate gate when several bits consume the same
+calculation. Public targets keep their own explicit driver. -/
+private def gateWire (target : Option String) (key : List String) (line : String → String) :
+    StateM ModuleBody String := do
+  if target.isNone then
+    if let some previous := (← get).temporaries[key]? then return previous
+  let out ← destination target
+  emit (line out)
+  if target.isNone then
+    modify fun s => {s with temporaries := s.temporaries.insert key out}
+  return out
+
 /-- Lower a formula to primitive gates, using a conditional connection for
 a multiplexer. The returned signal is a single bit or a sized constant. -/
 private def lower (names : Std.HashMap Nat String) (target : Option String) :
     Formula n → StateM ModuleBody String
   | .constant bit => connect target (if bit then "1'b1" else "1'b0")
   | .read i _ => connect target (wire names i)
-  | .word spec i inputs => do
-    let name ← wordWire spec (inputs.map fun (pin,_) => wire names pin)
+  | .word spec i m args => do
+    let inputs ← (List.finRange m).mapM fun j => lower names none (args j)
+    let name ← wordWire spec inputs
     connect target s!"{name}[{i}]"
   | .not a => do
     let x ← lower names none a
-    let out ← destination target
-    emit s!"not ({out}, {x});"
-    return out
+    gateWire target ["not",x] fun out => s!"not ({out}, {x});"
   | .binary op a b => do
     let x ← lower names none a
     let y ← lower names none b
-    let out ← destination target
-    emit s!"{primitive op} ({out}, {x}, {y});"
-    return out
+    gateWire target [primitive op,x,y] fun out => s!"{primitive op} ({out}, {x}, {y});"
   | .choose condition yes no => do
     let c ← lower names none condition
     let x ← lower names none yes
     let y ← lower names none no
-    let out ← destination target
-    emit s!"assign {out} = {c} ? {x} : {y};"
-    return out
+    gateWire target ["mux",c,x,y] fun out => s!"assign {out} = {c} ? {x} : {y};"
 
 /-- Lower one complete equation after optional constant folding. -/
 private def equation (names : Std.HashMap Nat String) (target : Option String)

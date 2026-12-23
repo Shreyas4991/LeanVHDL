@@ -62,6 +62,7 @@ import LeanVHDLTest.Examples.LeanFiles.SharedBus.Bench
 import LeanVHDLTest.Examples.LeanFiles.SharedBus.Export
 import LeanVHDLTest.Examples.LeanFiles.SharedBus.Resolution
 import LeanVHDLTest.Examples.LeanFiles.SharedBus.Transceiver
+import LeanVHDLTest.Examples.LeanFiles.Synthesis
 import LeanVHDLTest.Examples.LeanFiles.Verification.AndGate
 import LeanVHDLTest.Examples.LeanFiles.Verification.Finish
 import LeanVHDLTest.Examples.LeanFiles.Verification.Sampling
