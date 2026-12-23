@@ -181,12 +181,27 @@ Call [`machine.toVerilog`](Verilog.lean) for a circuit with storage or
 `Netlist.synthesizeFiles` handles analysis and formats those diagnostics for
 the [Lean and CLI entry points](../../../ImplementationNotes.md#exporting-structural-verilog).
 
-The default is flat. With `(hierarchical := true)`, each elaborated
-entity gets its own specialized module. Only the top retains its public
-port names. Internal module ports carry the checked nets crossing the
-boundary. Repeated children can therefore have different generic values.
-The [partitioner](Hierarchy.lean) keeps blocks and generate scopes in the
-enclosing entity.
+The default is one flat module. With `(hierarchical := true)`, the
+[partitioner](Hierarchy.lean) keeps entity boundaries. Blocks, component
+interfaces and generate scopes belong to the enclosing module. Selective
+flattening with `(flatten := ["first", "second.u"])` inlines just those two
+boundaries. Retained descendants move to the nearest surviving ancestor.
+Selections use source paths before any boundaries are removed.
+
+[Hierarchical ports](Interface.lean) use their VHDL names. A vector
+`b : bit_vector(5 downto 4)` becomes `[5:4] b`. Ascending and singleton
+ranges retain both endpoints. A record field `payload.data` becomes
+`payload__data`. Nested arrays use ordinal suffixes for outer dimensions.
+A scalar with a multi-bit encoding uses a descending packed range.
+Associations follow left-to-right position, including when range directions
+differ. The [linker](Links.lean) adds private ports for package signals
+crossing entity boundaries.
+
+The [module emitter](Modules.lean) keeps instance labels and adds suffixes
+such as `__2` to disambiguate repeated labels. Matching entity, architecture,
+generic values and local Verilog definitions share a module. A shared
+definition still creates separate registers, latches and memories in each
+instance. Different specializations get separate module names.
 
 Use `(optimize := true)` independently to simplify constants, double
 inversions and constant muxes. [`Formula.sample_simplify`](Optimize.lean)
@@ -195,7 +210,7 @@ proves that each rewritten equation returns the same bit, including X.
 finite sequence of samples. The theorem covers these CircuitIR rewrites.
 VHDL extraction, partitioning and Verilog emission have separate tests.
 
-The module exposes scalar wires in VHDL declaration order, including
+The flat module exposes scalar wires in VHDL declaration order, including
 interleaved inputs and outputs. A port named `b : bit_vector(5 downto 4)`
 becomes `b__0` for index 5 and `b__1` for index 4. Each further selection
 adds its own ordinal. Ordinary ASCII names keep their spelling. A reserved
@@ -238,5 +253,7 @@ Run `lake exe ghdl_tests synthesis` with GHDL and Verilator installed to
 compare the VHDL simulator, extracted machine, GHDL and exported Verilog
 on the [same vectors](../../../LeanVHDLTest/CircuitIR/Synthesis.lean).
 The harness also checks exact agreement between CLI and embedded output.
+The hierarchy fixtures also check separate selective exports. An ascending
+range warning is allowed on the register pair's `[4:5]` field.
 Verilator latch diagnostics are suppressed only on the two explicit
 latch fixtures. The two-phase feedback fixture also permits UNOPTFLAT. These are sample comparisons, without a formal equivalence proof.

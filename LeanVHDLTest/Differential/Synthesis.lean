@@ -28,11 +28,12 @@ private def samples (log : String) : List String :=
     | [_, bits] => some bits.trimAscii.toString
     | _ => none
 
-/-- Drive the flattened interface positionally to check the order of every leaf. -/
-private def testbench (f : LeanVHDLTest.Synthesis.Fixture) : String :=
+/-- Check the flat leaf order positionally and the packed interface by name. -/
+private def testbench (f : LeanVHDLTest.Synthesis.Fixture) (hierarchical : Bool) : String :=
   let pins := fun (name : String) (width : Nat) =>
     (List.range width).reverse.map fun i => s!"{name}[{i}]"
-  let ports := String.intercalate ", " (pins "x" f.inputs ++ pins "y" f.outputs)
+  let ports := if hierarchical then ".x(x), .y(y)" else
+    String.intercalate ", " (pins "x" f.inputs ++ pins "y" f.outputs)
   let steps := f.vectors.map fun x =>
     s!"    x = {f.inputs}'b{x}; #1; $display(\"sample %b\", y);"
   s!"module bench;
@@ -56,25 +57,27 @@ private def runTool (dir : FilePath) (exe : String) (args : Array String) : IO S
 /-- Compile and execute the exact exported bytes. Allow inferred latches only
 on the two explicit latch fixtures. -/
 private def compareVerilog (f : LeanVHDLTest.Synthesis.Fixture) (dir exe : FilePath)
-    (expected : List String) (optimized : Bool) : IO Unit := do
+    (expected : List String) (optimized : Bool) (flatten : List String := []) : IO Unit := do
   let opts := if optimized then #["--hierarchical", "--optimize"] else #[]
+  let opts := opts ++ (flatten.flatMap fun path => ["--flatten", path]).toArray
   let hot := ["controller","sequencer"].contains f.name && optimized
   let opts := if hot then opts.push "--one-hot" else opts
   let emitted ← runTool dir exe.toString (#["synth", f.name, "fixture.vhdl"] ++ opts)
   let embedded := LeanVHDL.synthesize f.source f.name (hierarchical := optimized) (optimize := optimized)
-    (encoding := if hot then .oneHot else .binary)
+    (encoding := if hot then .oneHot else .binary) (flatten := flatten)
   unless emitted == (← IO.ofExcept embedded) do
     throw (IO.userError "the CLI and Lean emitted different modules")
   IO.FS.writeFile (dir / "design.v") emitted
-  IO.FS.writeFile (dir / "bench.sv") (testbench f)
+  IO.FS.writeFile (dir / "bench.sv") (testbench f (optimized || !flatten.isEmpty))
   let flags := match f.name with
+    | "register_pair" => #["-Wno-ASCRANGE"] -- Its payload uses the VHDL range 4 to 5.
     | "latches" => #["-Wno-LATCH"]
     | "phases" => #["-Wno-LATCH", "-Wno-UNOPTFLAT"]
     | _ => #[]
   discard (runTool dir "verilator" (#["--binary", "--timing", "-j", "2", "--top-module",
     "bench", "bench.sv", "design.v"] ++ flags))
   let log ← runTool dir (dir / "obj_dir" / "Vbench").toString #[]
-  let mode := if optimized then "optimized hierarchy" else "flat"
+  let mode := if !flatten.isEmpty then "selective" else if optimized then "optimized hierarchy" else "flat"
   f.compare s!"Verilator ({mode})" expected (samples log)
 
 /-- Analyze and run a testbench in the directory containing its design. -/
@@ -114,6 +117,10 @@ def run : IO Unit := do
       let differences ← reference f dir expected
       compareVerilog f dir exe expected false
       withDesign f.name f.source.source fun fresh => compareVerilog f fresh exe expected true
-      IO.println s!"{f.name}: {expected.length} samples matched both Verilog modes, CircuitIR and LeanVHDL, {expected.length - differences}/{expected.length} matched GHDL"
+      unless f.inlinePaths.isEmpty do
+        withDesign f.name f.source.source fun fresh =>
+          compareVerilog f fresh exe expected false f.inlinePaths
+      let modes := if f.inlinePaths.isEmpty then 2 else 3
+      IO.println s!"{f.name}: {expected.length} samples matched {modes} Verilog modes, CircuitIR and LeanVHDL, {expected.length - differences}/{expected.length} matched GHDL"
 
 end LeanVHDLTest.Differential.Synthesis

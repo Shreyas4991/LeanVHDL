@@ -4,6 +4,7 @@ Authors: LeanVHDL Contributors
 SPDX-License-Identifier: GPL-3.0-only
 -/
 
+import LeanVHDLTest.CircuitIR.Synthesis.Hierarchy
 import LeanVHDLTest.CircuitIR.Synthesis.Memory
 import LeanVHDLTest.CircuitIR.Synthesis.Processes
 
@@ -377,7 +378,7 @@ def processes : Fixture := {
 
 /-- Shared designs for native and external comparisons. -/
 def fixtures : List Fixture :=
-  [formals, sequencer, phases, distances, ratios, priority, history, domains, dual, controller,
+  [registerPair, tiles, bridge, formals, sequencer, phases, distances, ratios, priority, history, domains, dual, controller,
     cascade, quantizer, processes,
     bank, wide, nested, latches, pipeline, counter, arithmetic, decoder]
 
@@ -445,10 +446,7 @@ def Fixture.check (f : Fixture) : IO (List String) := do
   unless machine.toVerilog.toOption == some text do
     throw (IO.userError s!"inconsistent emission for {f.name}")
   checkStructure f files machine text expected
-  if f.name == "nested" then
-    let modules ← IO.ofExcept (synthesize f.source f.name (hierarchical := true) (optimize := true))
-    unless (modules.splitOn "endmodule").length == 6 && !modules.contains " ? " do
-      throw (IO.userError s!"expected five specialized modules and constant folding\n{modules}")
+  f.checkHierarchy machine
   if f.name == "wide" then
     let unknown ← IO.ofExcept (machine.runBits ["111000"])
     unless unknown == ["000000000000XXXXXXXXXXXXXXX"] do

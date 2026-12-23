@@ -247,7 +247,24 @@ import LeanVHDLTest.CircuitIR.Synthesis
 open LeanVHDLTest.Synthesis
 
 #synth_vhdl nested.source (top := "nested") (hierarchical := true) (optimize := true)
+
+#synth_vhdl nested.source (top := "nested") (flatten := ["first", "second.u"])
 ```
+
+The second command moves the first lane's register into `nested` and
+keeps its child `u` as an instance. The other lane stays separate with its
+own `u` inlined. The same selection works from the CLI with
+`--flatten first --flatten second.u`. A nonempty selection enables
+hierarchical export. Use full or top-relative instance paths, including
+generate indices such as `lanes(1).u`. Quote parentheses in the shell.
+Paths refer to the original design, so the order of selections has no effect.
+A missing, ambiguous, repeated or top-level selection is an error.
+
+Hierarchical output uses named ports and packed vectors on **all** modules,
+including the top. Record fields become named ports such as `payload__data`.
+The default flat output keeps the scalar interface. The
+[register pair and generated tiles](LeanVHDLTest/CircuitIR/Synthesis/Hierarchy.lean)
+show how repeated instances share definitions and retain separate state.
 
 Compare binary and one-hot encoding in the
 [controller example](LeanVHDLTest/Examples/LeanFiles/Controller.lean).

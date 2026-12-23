@@ -12,8 +12,11 @@ import LeanVHDL.CircuitIR.Netlist.FixedPoint
 import LeanVHDL.CircuitIR.Netlist.Frame
 import LeanVHDL.CircuitIR.Netlist.Generate
 import LeanVHDL.CircuitIR.Netlist.Hierarchy
+import LeanVHDL.CircuitIR.Netlist.Interface
+import LeanVHDL.CircuitIR.Netlist.Links
 import LeanVHDL.CircuitIR.Netlist.Machine
 import LeanVHDL.CircuitIR.Netlist.Model
+import LeanVHDL.CircuitIR.Netlist.Modules
 import LeanVHDL.CircuitIR.Netlist.Optimize
 import LeanVHDL.CircuitIR.Netlist.Persistence
 import LeanVHDL.CircuitIR.Netlist.Routing

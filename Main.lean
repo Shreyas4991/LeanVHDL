@@ -24,11 +24,12 @@ open LeanVHDL LeanVHDL.ResolvedCore
 /-- Command syntax and supported output destinations. -/
 private def usage : String := "usage:
   leanvhdl eval TOP BITS FILE [FILE ...]
-  leanvhdl synth TOP [--hierarchical] [--optimize] [--one-hot] [--generic-map LIST] [-o PATH] FILE [FILE ...]
+  leanvhdl synth TOP [--hierarchical] [--flatten PATH] [--optimize] [--one-hot] [--generic-map LIST] [-o PATH] FILE [FILE ...]
   leanvhdl simulate TOP [OPTIONS] FILE [FILE ...]
 
 Synthesis options:
-  --hierarchical         Keep a separate module for each elaborated entity
+  --hierarchical         Preserve entity boundaries and share matching modules
+  --flatten PATH         Inline one instance in a hierarchy (repeatable)
   --optimize             Fold constants, muxes and double inversions
   -o, --output PATH      Create a new Verilog file (default - for standard output)
   --generic-map LIST     VHDL associations for the top entity
@@ -181,7 +182,9 @@ private def writeOutput (path text : String) : IO Unit := do
 
 /-- The synthesis command writes one Verilog file after validating the whole design. -/
 private structure SynthOptions where
-  /-- Emit a specialized module for each elaborated entity. -/
+  /-- Instance paths whose logic belongs in the enclosing module. -/
+  flatten : Array String := #[]
+  /-- Retain entity boundaries and reuse matching specializations. -/
   hierarchical : Bool := false
   /-- Encode enumerated state with one wire per declared literal. -/
   oneHot : Bool := false
@@ -202,13 +205,16 @@ private def parseSynth (args : List String) : Except String SynthOptions := do
   for arg in args do
     if let some flag := pending then
       if arg.isEmpty || arg.startsWith "--" || arg == "-o" then throw s!"missing value for {flag}"
-      if flag == "--generic-map" then
+      if flag == "--flatten" then
+        options := {options with flatten := options.flatten.push arg}
+      else if flag == "--generic-map" then
         options := {options with genericMap := some arg}
       else options := {options with output := some arg}
       pending := none
     else if positional || !arg.startsWith "-" then
       options := {options with inputs := options.inputs.push arg}
     else if arg == "--" then positional := true
+    else if arg == "--flatten" then pending := some arg
     else if arg == "--hierarchical" then
       if options.hierarchical then throw "duplicate hierarchy option"
       options := {options with hierarchical := true}
@@ -234,7 +240,8 @@ private def runSynth (top : String) (options : SynthOptions) : IO UInt32 := do
   let text ← try
     let files ← options.inputs.toList.mapM fun path => SourceFile.read path
     IO.ofExcept (CircuitIR.Netlist.synthesizeFiles files {entity := top} options.genericMap
-      options.hierarchical options.optimize (if options.oneHot then .oneHot else .binary))
+      options.hierarchical options.optimize (if options.oneHot then .oneHot else .binary)
+      options.flatten.toList)
   catch e =>
     IO.eprintln s!"synthesis: {e}"
     return 3

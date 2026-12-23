@@ -2286,14 +2286,47 @@ folded expression could hide a timing annotation. An undriven initial value
 can seed the evaluator but cannot supply a hardware driver.
 
 With hierarchy enabled, [the partitioner](LeanVHDL/CircuitIR/Netlist/Hierarchy.lean)
-assigns each equation to its nearest enclosing entity. A subtree imports
-the nets it reads but does not drive, including clocks, resets and enables.
-It exports the nets it drives that are read outside or observed at the top.
-The root drives constant seeds and preserves the public port list. Child
-interfaces use scalar net identities. Each instance has its own module,
-so different generic values and port aliases cannot accidentally reuse a
-different specialization. The partitioner checks the total numbers of
-assigned gates and storage cells before emitting any text.
+resolves the selected instance paths against the original elaboration.
+An entity bound through a component uses the component label. The synthetic
+`$entity` step is hidden. In a parent-first pass, every entity, process,
+block and generate scope receives its closest retained entity as owner.
+Removing a boundary promotes the remaining children to that owner. A
+nonempty selection implies hierarchical export. The root always survives.
+
+A process supplies its own scope. An implicit assignment generated for
+an input expression uses the actual's scope instead. A constant actual
+also belongs to the caller. For example, `port map (not x(i), '1', y(i))`
+puts both the inverter and the constant driver in the enclosing module.
+The child receives two input wires. Grouping by the formal's owner here
+would put drivers on the wrong side of the interface.
+
+The [interface pass](LeanVHDL/CircuitIR/Netlist/Interface.lean) indexes
+every net view by object identity and ordinal path. It visits the retained
+entity's declared ports, including unused ports, in source order. The
+last single-bit array dimension keeps its bounds. A record contributes
+named field ports. Each actual is connected left to right, regardless of
+its index direction. A direct formal read also retains its object and
+selection. If `d` and `mask` are both wired to `x(2)`, the child can still
+emit `d and mask` and share its definition with an untied instance.
+
+A package signal can cross instances outside a port map. The
+[connection pass](LeanVHDL/CircuitIR/Netlist/Links.lean) walks from the
+driver and reader to their least common retained ancestor. It adds private
+outputs on the driving side and inputs on the reading side wherever an
+existing port does not already carry that net. The ancestor connects
+the two sides. No extra top-level port is needed.
+
+The [module emitter](LeanVHDL/CircuitIR/Netlist/Modules.lean) visits
+children before parents. For each module it checks that input ports,
+child outputs and local drivers supply every read, including clock,
+reset and enable pins. Duplicate drivers fail export. The emitter
+declares local wires before assignments, which lets it restore source
+order even when external dependencies changed the global schedule.
+Module reuse compares the entity, architecture, evaluated generic values
+and complete local definition, including port bounds, initializers,
+child specializations and connections. Global instance numbers stay
+out of the rendered definition. Reusing the definition creates a fresh
+copy of its storage at each instantiation.
 
 The exporter names wires by checked net identity. A child port and its actual
 share a wire even if their identifiers differ. Selecting names by spelling

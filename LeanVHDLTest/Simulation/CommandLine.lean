@@ -285,6 +285,20 @@ private def topGenerics (dir : FilePath) : IO Unit := do
   let bad ← invoke (args.push "bit, '1', 3) garbage") 3
   ensure (bad.stderr.contains "invalid top generic map") "trailing generic map input was ignored"
 
+/-- Check instance selection across two source files. A bad selection
+must fail before the CLI creates the requested output file. -/
+private def hierarchy (args : Array String) (output : FilePath) : IO Unit := do
+  let full ← invoke (args.push "--hierarchical") 0
+  ensure (full.stdout.contains "module leaf (" && full.stdout.contains "leaf u (")
+    "missing child module or instance label"
+  let mixed ← invoke (args ++ #["--flatten", "PARENT.U"]) 0
+  ensure (mixed.stdout.contains "module parent (" && !mixed.stdout.contains "module leaf (")
+    "selected child was not inlined"
+  discard (invoke (args.push "--flatten") 2)
+  let bad ← invoke (args ++ #["--flatten", "absent", "-o", output.toString]) 3
+  ensure (bad.stdout.isEmpty && bad.stderr.contains "absent" && !(← output.pathExists))
+    "failed selection wrote a module or lost its diagnostic"
+
 /-- Compare synthesis through the command line and embedded source. The CLI
 must preserve both existing output files and input files passed by mistake. -/
 private def synthesis (dir : FilePath) : IO Unit := do
@@ -297,6 +311,7 @@ private def synthesis (dir : FilePath) : IO Unit := do
   let expected ← IO.ofExcept (synthesize Verilog.parent (imports := [Verilog.leaf])
     (genericMap := actuals))
   let args := #["synth", "parent", leaf.toString, parent.toString, "--generic-map", actuals]
+  hierarchy args output
   let streamed ← invoke args 0
   ensure (streamed.stdout == expected && streamed.stderr.isEmpty) "incorrect synthesis stdout"
   let exported ← invoke (args ++ #["-o", output.toString]) 0

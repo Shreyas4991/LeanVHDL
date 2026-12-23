@@ -34,8 +34,9 @@ The test compares settled values only.
 Run [`lake exe ghdl_tests synthesis`](Synthesis.lean) separately with GHDL,
 Verilator and a C++ compiler. It verifies byte-identical CLI and Lean exports
 for flat and optimized hierarchical Verilog, then executes each version in
-a fresh directory with two build jobs. It
-compares every output bit and sample count against CircuitIR and VHDL
+a fresh directory with two build jobs. The flat testbench drives scalar
+ports by position. The hierarchical testbench connects packed vectors
+by name. The runner compares every output bit and sample count against CircuitIR and VHDL
 simulation in Lean and GHDL. The [fixtures](../CircuitIR/Synthesis.lean)
 exhaust the six input bits of the arithmetic circuit and the four input bits
 of the decoder. Latches, the pipeline and the counter use ordered stimuli
@@ -58,6 +59,18 @@ sequencer. For the two controllers, the flat run uses binary state and
 the optimized hierarchical run uses one-hot state. The original VHDL
 is the same for both encodings.
 
+Four circuits also run with selective flattening. The selections live in
+[`Fixture.inlinePaths`](../CircuitIR/Synthesis/Hierarchy.lean), alongside
+the structural assertions. The same chronological inputs drive all three
+exports. Each row counts its stimuli once.
+
+| Design | Samples | Inlined paths | What the comparison checks |
+| --- | ---: | --- | --- |
+| `nested` | 11 | `first`, `nested.second.u` | The first lane's child moves up and the second lane keeps its own register. |
+| `register_pair` | 18 | `right_lane` | The two registers store different payloads. The ascending field connects by position. |
+| `tiles` | 8 | `lanes(1).u` | Generated component labels, tied inputs and caller-side expressions survive module reuse. |
+| `bridge` | 4 | `send` | A package signal carries both bits between siblings even after the driver moves up. |
+
 The [converted array association](../../VHDL2008StandardVsGHDL.md#output-conversion-on-an-inout-array-variable)
 has a separate four-sample control. A known GHDL result must match
 the entire recorded transcript. The control explicitly calls both
@@ -66,7 +79,8 @@ conversion functions and must agree on every sample.
 Each sample follows one nanosecond of settling time. The runner allows 120
 seconds per Verilator invocation. Only `latches` and `phases` request
 LATCH suppression. The complementary feedback in `phases` additionally
-requires UNOPTFLAT suppression. This additional suite stays outside the default
+requires UNOPTFLAT suppression. Only `register_pair` suppresses ASCRANGE
+because its VHDL record explicitly declares `4 to 5`. This additional suite stays outside the default
 GHDL command and its published totals.
 
 ## Composite and subprogram comparison rules

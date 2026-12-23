@@ -1,6 +1,7 @@
 import LeanVHDLTest.CircuitIR.Netlist
 import LeanVHDLTest.CircuitIR.Synthesis
 import LeanVHDLTest.CircuitIR.Synthesis.Fixture
+import LeanVHDLTest.CircuitIR.Synthesis.Hierarchy
 import LeanVHDLTest.CircuitIR.Synthesis.Memory
 import LeanVHDLTest.CircuitIR.Synthesis.Processes
 import LeanVHDLTest.CircuitIR.Verilog

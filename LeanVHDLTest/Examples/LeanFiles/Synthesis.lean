@@ -11,8 +11,8 @@ import LeanVHDLTest.CircuitIR.Synthesis
 # Inspecting generated Verilog in Infoview
 
 Place the cursor on any `#synth_vhdl` line to see the module. Follow
-the fixture name to its embedded VHDL source. The last two commands
-show the same design with and without its entity boundaries.
+the fixture name to its embedded VHDL source. Compare the three exports
+of `nested` to see how individual entity boundaries affect the same circuit.
 -/
 
 open LeanVHDLTest.Synthesis
@@ -30,3 +30,12 @@ open LeanVHDLTest.Synthesis
 #synth_vhdl nested.source (top := "nested")
 
 #synth_vhdl nested.source (top := "nested") (hierarchical := true) (optimize := true)
+
+-- Inline the first lane and only the stage inside the second lane.
+#synth_vhdl nested.source (top := "nested") (flatten := ["first", "second.u"]) (optimize := true)
+
+-- Two instances share one capture definition. Each owns its registers.
+#synth_vhdl registerPair.source (top := "register_pair") (hierarchical := true)
+
+-- Keep two generated instances and inline the middle one.
+#synth_vhdl tiles.source (top := "tiles") (flatten := ["lanes(1).u"])
