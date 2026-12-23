@@ -2092,7 +2092,10 @@ any storage. This prevents a caller from accidentally supplying internal
 state as extra input bits.
 
 1. [Catalog](LeanVHDL/CircuitIR/Netlist/Catalog.lean) groups elaborated
-   scalar signal leaves by their port connections. Each group has one
+   scalar signal leaves by their port connections. Process variables
+   get private lanes in the same catalogue. INTEGER uses 32 signed bits.
+   Each user enumeration uses a consistent code for literals, ports,
+   comparisons, initializers, reset values and writes. Each group has one
    source and can have several names. A clock port on a child therefore
    resolves to the same net as its actual in the parent.
 2. [Expressions](LeanVHDL/CircuitIR/Netlist/Expressions.lean) uses the
@@ -2123,14 +2126,18 @@ state as extra input bits.
    an incomplete write enables a flip-flop. Outside an edge it enables a
    transparent latch. A complete level-sensitive write yields a gate.
    The pass checks explicit sensitivity lists, clock identity, reset coverage
-   and reset constants. Multiple processes driving a single bit fail.
+   and reset constants. A clocked bit omitted from the asynchronous arm
+   receives an enable inhibited while reset is active. An enable conjoined
+   with an edge test is lowered into the data arm. Multiple processes
+   driving a single bit fail.
 6. Each storage output becomes a private Q input to the combinational
    program. The input suffix follows cell order. Validation checks the
    resulting gate schedule and connections. A second dependency walk
-   treats a flip-flop output as available but requires every latch's data
-   and enable to be available first. A path through transparent latches
-   cannot feed itself, even when a designer expects the enables to be
-   mutually exclusive.
+   treats flip-flop outputs as available. If a cycle remains through latches
+   with opposite levels of one external enable, the checker considers both
+   phases. Each closed latch supplies its own Q independently of D. The
+   remaining transparent paths must be acyclic in each phase. Unresolved
+   cycles and excessive control splitting fail extraction.
 
 [`Machine.runBits`](LeanVHDL/CircuitIR/Netlist/Machine.lean) drives only
 the public prefix of the inputs. Each sample settles asynchronous resets
@@ -2140,14 +2147,25 @@ stable binary inputs and separated clock and data changes. The structural
 proofs on `Checked` apply to the combinational program. Storage inference,
 sampling and printing are tested separately.
 
-### Variables and calls in combinational processes
+### Process variables and subprogram activations
+
+The [persistence pass](LeanVHDL/CircuitIR/Netlist/Persistence.lean)
+starts a process with a private read of each variable bit. A write to a
+variable replaces that expression immediately. At the end of the body,
+the pass follows dependencies from the pending signal writes back through
+the variable updates. A bit read across activations needs storage. A bit
+overwritten on every path before use disappears. All lanes of a live
+enumeration stay together even when the last case arm is implicit.
+A level-sensitive variable needs a transparent hold path. A variable
+whose previous value depends on activation history alone cannot be
+implemented as a combinational gate.
 
 The [local variable pass](LeanVHDL/CircuitIR/Netlist/Temporaries.lean)
 tracks a separate expression for each scalar leaf of a temporary. An empty
 slot means the bit has no definition on at least one path to that statement.
 A missing definition is different from a defined expression whose input
-has an unknown value at power-up. Reading a missing bit requires storage
-from an earlier activation, so the combinational extractor diagnoses it.
+has an unknown value at power-up. Reading a missing subprogram-local bit fails extraction. A subprogram
+has fresh locals at each invocation.
 Reading only assigned bits is valid even while another slice is incomplete.
 
 An array subscript is measured from the left bound in the declared
@@ -2162,20 +2180,27 @@ corresponding to a resolved declaration. It binds the body's own formal
 IDs and specializes unconstrained arrays at the call site. A fresh set of
 local slots prevents a procedure's variable from shadowing or changing an
 unrelated variable in the caller. An INOUT variable gets the caller's
-value on entry and copies its result back on return. A whole signal
-formal targets the caller's pending writes. A later read still sees the
+value on entry. The compiler evaluates any output conversion in the
+callee and uses the caller's entry indices for copyback. A signal formal
+uses a positional view of the actual leaves with the formal's bounds.
+An indexed assignment through that view changes the caller's pending writes. A later read still sees the
 current signal value. A pure function cannot return pending writes.
 
-The active body list rejects recursive expansion. Function branches
-returning different widths or returning on just one arm are rejected.
+The active body list rejects recursive expansion. The
+[control-flow frame](LeanVHDL/CircuitIR/Netlist/Frame.lean) retains a
+guarded snapshot when one branch returns early. Only live branches
+execute the remaining statements, including later iterations of an
+unrolled loop. Earlier returns have priority. Function paths must yield
+the same width and all reachable paths must return.
 The [processes fixture](LeanVHDLTest/CircuitIR/Synthesis.lean) uses three
 declarations named `t`, a procedure that swaps two bits, and a variable
 with ascending bounds 4 to 7. The test visits every four-bit input.
 
 ### Indexed memory and simultaneous reads
 
-The [address decoder](LeanVHDL/CircuitIR/Netlist/Expressions.lean) recognizes
-an unsigned vector converted to an integer. It checks that every possible
+The [address decoder](LeanVHDL/CircuitIR/Netlist/Address.lean) recognizes
+signed and unsigned conversions, integer objects, static offsets, reversed
+address order and positive constant moduli on natural addresses. It checks that every possible
 code is an array index and that the index subtype permits both endpoints.
 For an array declared `3 downto 0`, address 1 selects ordinal 2. A read
 multiplexes the current scalar leaves of the selected word. A write joins
@@ -2186,9 +2211,31 @@ without making a signal write visible prematurely.
 The [bank regression](LeanVHDLTest/CircuitIR/Synthesis.lean) writes a
 descending four-word array. On the active edge the registered output
 captures the old word. After the clocked update the continuous output
-shows the new word at the same address. This is a register bank with a
-read mux and per-row enables. Dedicated RAM inference and persistent
-process-variable memories need separate lowering.
+shows the new word at the same address. The
+[dual-port example](LeanVHDLTest/CircuitIR/Synthesis/Memory.lean) instead
+writes a process variable. A following read sees the updated word immediately.
+If both writes alias, the last executed assignment wins. A conditional
+read can leave a registered output unchanged on a write.
+
+[Memory inference](LeanVHDL/CircuitIR/Netlist/Banks.lean) groups the
+ordered Q lanes of complete rectangular banks with a common clock.
+`Machine.memories` exposes source bounds, words, enables and next values.
+The Verilog backend emits register arrays with decoded lane writes and
+preserves the original Q wires for the read logic. Ineligible banks retain
+scalar cells. A table of constant read results becomes a `WordOp.lookup`
+with the literal contents and one fewer test than rows. The last row is
+the fallback after the address-domain check.
+
+### Enumerated state
+
+`Machine.stateRegisters` groups the physical lanes of each scalar state
+register and pairs each literal with its stored bit pattern. Binary codes
+are declaration positions. In one-hot mode the first literal asserts the
+leftmost bit. Equality with a single literal can read just that lane.
+The circuit assumes legal input codes. The controller and sequencer tests
+run both encodings from initialization through resets and stalls. One uses
+a separate next-state process. The other updates a process variable before
+addressing memory.
 
 ### Word operations and optimization
 
@@ -2204,9 +2251,10 @@ remainder rule. For MOD the emitter adds the divisor to a nonzero
 remainder when their signs differ.
 
 The [barrel shifter](LeanVHDL/CircuitIR/Netlist/Bits.lean) tests each
-unsigned count bit and selects a displacement of the corresponding power
+magnitude bit and selects a displacement of the corresponding power
 of two. For rotations it reduces each displacement modulo the vector
-length. Large shifts share a final fill stage. Dynamic integer conversions
+length. Negative operator counts reverse the direction. Large shifts
+share a final fill stage. Dynamic integer conversions
 are accepted only when the full source range fits the target subtype.
 
 The [fixed-point pass](LeanVHDL/CircuitIR/Netlist/FixedPoint.lean) reuses the

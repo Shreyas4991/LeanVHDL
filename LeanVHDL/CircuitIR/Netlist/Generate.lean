@@ -35,12 +35,42 @@ private def schedule (available : List (Fin n)) (work : List (Gate n)) :
     gates := next :: gates
   return gates.reverse
 
-/-- Reject missing data, clocks derived from combinational logic and
-transparent feedback. Only edge-triggered storage breaks a feedback path. -/
+/-- A latch with a direct external enable is closed in one phase. A closed
+latch provides its stored value independently of the current data input. -/
+private structure Path (n : Nat) where
+  /-- Signal whose settled value is requested. -/
+  pin : Fin n
+  /-- Values required when the path is transparent. -/
+  deps : List (Fin n)
+  /-- A direct external enable, when present. -/
+  phase : Option (Control n) := none
+
+/-- Only split on an input that actually breaks a residual cycle. Every
+phase must be acyclic. Limit branching on unrelated external controls. -/
+private def transparentSafe : Nat → List (Fin n) → List (Path n) → Bool
+  | 0, _, _ => false
+  | fuel+1, inputs, paths => Id.run do
+    let mut ready := inputs
+    let mut pending := paths
+    for _ in [:paths.length] do
+      let some next := pending.find? (fun p => p.deps.all ready.contains) | break
+      pending := pending.filter (·.pin != next.pin)
+      ready := next.pin :: ready
+    if pending.isEmpty then return true
+    let controls := pending.filterMap (·.phase)
+    let some c := controls.find? (fun x => controls.contains {x with high := !x.high})
+      | return false
+    for level in [false,true] do
+      let (closed,other) := pending.partition fun p =>
+        p.phase == some {c with high := level}
+      unless transparentSafe fuel (closed.map (·.pin) ++ ready) other do return false
+    return true
+
+/-- Require external clocks and validate all instantaneous dependencies. -/
 private def checkCells (inputs : List (Fin n)) (constants : List (Fin n))
     (gates : List (Gate n)) (cells : List (Cell n)) : Result Unit := do
   let mut ready := inputs ++ constants
-  let mut pending := gates.map fun g => (g.target, g.expression.dependencies)
+  let mut pending : List (Path n) := gates.map fun g => {pin := g.target, deps := g.expression.dependencies}
   for cell in cells do
     match cell.trigger with
     | .edge clock reset =>
@@ -48,12 +78,12 @@ private def checkCells (inputs : List (Fin n)) (constants : List (Fin n))
         fail "clock and asynchronous reset must be top-level input nets" cell.gate.output.origin
       ready := cell.gate.target :: ready
     | .latch =>
-      pending := (cell.gate.target, cell.gate.expression.dependencies ++ cell.enable.dependencies) :: pending
-  for _ in [:pending.length] do
-    let some (pin,_) := pending.find? (fun entry => entry.2.all ready.contains)
-      | fail "transparent latch feedback or undriven latch input requires a timing model"
-    pending := pending.filter (·.1 != pin)
-    ready := pin :: ready
+      let phase := (control cell.enable).filter (fun c => inputs.contains c.pin)
+      let deps := cell.gate.expression.dependencies ++ cell.enable.dependencies
+      pending := {pin := cell.gate.target, deps, phase} :: pending
+  unless transparentSafe 12 ready pending do
+    fail "transparent latch feedback or undriven latch input requires a timing model"
+  ready := pending.map (·.pin) ++ ready
   for cell in cells do
     unless (cell.gate.expression.dependencies ++ cell.enable.dependencies).all ready.contains do
       fail "undriven storage input" cell.gate.output.origin
@@ -74,7 +104,7 @@ private def certify (p : Program) (cells : List (Cell p.nets.size)) : Result Mac
   else fail "undriven output or invalid dataflow schedule"
 
 /-- Separate the external interface from the state pins appended in cell order. -/
-private def assemble (checked : Semantic.Concurrent.CheckedDesign) (nets : Array Net)
+private def assemble (encoding : StateEncoding) (checked : Semantic.Concurrent.CheckedDesign) (nets : Array Net)
     (gates : List (Gate nets.size)) (cells : List (Cell nets.size)) : Result Machine := do
   let (external, outputs) ← boundary checked nets
   let ports := external.toList.map (·.net)
@@ -84,7 +114,9 @@ private def assemble (checked : Semantic.Concurrent.CheckedDesign) (nets : Array
   let mut seeds := []
   for pin in List.finRange nets.size do
     if ports.contains pin || targets.contains pin then continue
-    if let some bit := initialBit checked nets[pin].source then seeds := (pin,bit) :: seeds
+    let src := nets[pin].source
+    if checked.design.objects[src.leaf.object.index]!.class_ == .variable then continue
+    if let some bit := initialBit checked src encoding then seeds := (pin,bit) :: seeds
   let inputs := external ++ cells.toArray.map fun c =>
     ({net := c.gate.target, info := c.gate.output} : Binding nets.size)
   let constants := seeds.map Prod.fst
@@ -94,7 +126,8 @@ private def assemble (checked : Semantic.Concurrent.CheckedDesign) (nets : Array
   certify {source := checked, info, nets, inputs, outputs, seeds := seeds.reverse, gates := ordered} cells
 
 /-- Extract a checked state transition system, including designs without storage. -/
-def generateMachine (checked : Semantic.Concurrent.CheckedDesign) : Result Machine := do
+def generateMachine (checked : Semantic.Concurrent.CheckedDesign)
+    (encoding := StateEncoding.binary) : Result Machine := do
   let design := checked.design
   for node in design.instances do
     if let .unbound .. := node.kind then fail "unbound component"
@@ -103,16 +136,16 @@ def generateMachine (checked : Semantic.Concurrent.CheckedDesign) : Result Machi
       continue
     if ![.signal, .constant, .generic_, .loopParameter].contains obj.class_ then
       fail "stateful object requires separate RTL lowering"
-  let nets ← catalog checked
+  let nets ← catalog checked encoding
   let mut gates := []
   let mut cells := []
   for process in design.processes, index in [:design.processes.size] do
-    let ctx := {checked, nets, size := rfl, owner := process.owner : Context nets.size}
+    let ctx := {checked, nets, encoding, size := rfl, owner := process.owner : Context nets.size}
     for driver in ← lowerProcess ctx index process do
       match driver with
       | .gate g => gates := g :: gates
       | .cell c => cells := c :: cells
-  assemble checked nets gates.reverse cells.reverse
+  assemble encoding checked nets gates.reverse cells.reverse
 
 /-- Extract a stateless circuit for the original combinational API. -/
 def generate (checked : Semantic.Concurrent.CheckedDesign) : Result Checked := do

@@ -32,6 +32,14 @@ def equalBits (xs ys : List (Formula n)) : Formula n :=
     | [] => .constant true
     | a :: rest => rest.foldl (.binary .and · ·) a
 
+/-- Equality against one literal of a valid one-hot value needs only
+the selected lane. The state encoder guarantees one asserted lane. -/
+def stateEqual (oneHot : Bool) (xs ys : List (Formula n)) : Formula n := Id.run do
+  if oneHot && xs.length == ys.length && ys.all (fun e => e matches .constant _) then
+    if let some (_,i) := ys.zipIdx.find? (fun (v,_) => v == .constant true) then
+      if let some bit := xs[i]? then return bit
+  return equalBits xs ys
+
 /-- Extend from the sign or with zero. Narrowing a signed RESIZE retains
 the original sign bit, unlike an arithmetic operation that wraps. -/
 def resizeBits (signed : Bool) (width : Nat) (xs : List (Formula n)) : List (Formula n) :=
@@ -167,9 +175,10 @@ def shiftBits (op : String) (numeric signed : Bool) (xs : List (Formula n)) (cou
 the count. A large shift only needs one final fill stage. Large rotations
 retain their residue modulo the vector length. -/
 def barrel (op : String) (numeric signed : Bool) (xs count : List (Formula n))
-    (origin : Origin) : Result (List (Formula n)) := do
+    (origin : Origin) (reverse := false) : Result (List (Formula n)) := do
   if xs.isEmpty then return []
-  if count.length > 31 then fail "shift count may exceed the INTEGER range" origin
+  if count.length > 32 then fail "shift count may exceed the INTEGER range" origin
+  let move := fun bits (k : Nat) => shiftBits op numeric signed bits (if reverse then -(k : Int) else k) origin
   let rotate := ["rol", "ror", "rotate_left", "rotate_right"].contains op
   let mut result := xs
   let mut large := Formula.constant (n := n) false
@@ -179,9 +188,44 @@ def barrel (op : String) (numeric signed : Bool) (xs count : List (Formula n))
     if distance >= xs.length then
       large := .binary .or large bit
       continue
-    let moved ← shiftBits op numeric signed result distance origin
+    let moved ← move result distance
     result := chooseBits bit moved result
   if large == .constant false then return result
-  return chooseBits large (← shiftBits op numeric signed xs xs.length origin) result
+  return chooseBits large (← move xs xs.length) result
+
+/-- A negative operator count reverses direction. The two's-complement
+magnitude of the minimum count is interpreted as an unsigned distance. -/
+def dynamicShift (op : String) (numeric signed negative : Bool) (xs count : List (Formula n))
+    (origin : Origin) : Result (List (Formula n)) := do
+  let forward ← barrel op numeric signed xs count origin
+  if !negative then return forward
+  if op.startsWith "shift_" || op.startsWith "rotate_" then
+    fail "shift count must be natural" origin
+  let magnitude ← unaryBits "-" true count origin
+  let backward ← barrel op numeric signed xs magnitude origin true
+  return chooseBits (count.headD (.constant false)) backward forward
+
+/-- Scalar division uses the full scalar magnitude. If the denominator
+does not fit, NUMERIC_STD returns zero before performing vector division.
+The sign-preserving resize applies to the wider intermediate result. -/
+def mixedDivision (op : String) (signed scalarLeft : Bool) (a b : List (Formula n))
+    (origin : Origin) : Result (List (Formula n)) := do
+  let width := if scalarLeft then b.length else a.length
+  let result ← binaryBits op true signed a b origin
+  let narrow := resizeBits signed width result
+  if op != "/" then return narrow
+  if !scalarLeft then
+    if b.length ≤ width then return result
+    let fit := equalBits b (resizeBits signed b.length (b.drop (b.length - width)))
+    return chooseBits fit result (List.replicate width (.constant false))
+  if !signed || a.length ≤ width then return narrow
+  -- A scalar negative power of two divided by -1 overflows at the
+  -- minimum intermediate width, even if its input wire was wider.
+  let mut special := Formula.constant (n := n) false
+  for i in [width:a.length] do
+    let minimum := integerBits (-(2 ^ (i - 1) : Int)) a.length
+    special := .binary .or special (equalBits a minimum)
+  let overflow := Formula.binary .and special (equalBits b (integerBits (-1) width))
+  return chooseBits overflow (integerBits (-(2 ^ (width-1) : Int)) width) narrow
 
 end LeanVHDL.CircuitIR.Netlist.Lowering

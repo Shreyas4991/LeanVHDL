@@ -20,65 +20,15 @@ namespace LeanVHDL.CircuitIR.Netlist.Lowering
 open ResolvedCore hiding Expr Value
 open ResolvedCore.Semantic
 
-/-- Fold identical data arms and the common positive and negative enables. -/
-def mux (c x y : Formula n) : Formula n :=
-  if x == y then x else
-  match x, y with
-  | .constant true, .constant false => c
-  | .constant false, .constant true => .not c
-  | _, _ => .choose c x y
-
-/-- Select the last data value and write enable independently. Missing
-writes hold the old state and impose no constraint on the data input. -/
-private def combine (c : Formula n) (x : Write n) (other : Option (Write n)) : Write n :=
-  match other with
-  | none => {x with enable := mux c x.enable (.constant false)}
-  | some y => Id.run do
-    let sources := (x.assignments ++ y.assignments).eraseDups
-    if let .read i _ := x.data then
-      if i == x.target then
-        return {y with enable := mux c (.constant false) y.enable, assignments := sources}
-    if let .read i _ := y.data then
-      if i == y.target then
-        return {x with enable := mux c x.enable (.constant false), assignments := sources}
-    let data := if x.data == y.data then x.data else Formula.choose c x.data y.data
-    return {x with
-      data, enable := mux c x.enable y.enable,
-      assignments := sources}
-
-/-- Join both continuations. A temporary is usable only if both arms
-establish its value. This rules out hidden state in a local variable. -/
-private def merge (c : Formula n) (yes no : Frame n) : Frame n := Id.run do
-  let mut writes := yes.writes.map fun x =>
-    combine c x (no.writes.find? (·.target == x.target))
-  for y in no.writes do
-    unless yes.writes.any (·.target == y.target) do
-      writes := writes ++ [{y with enable := mux c (.constant false) y.enable}]
-  let mut locals := []
-  for (id,xs) in yes.locals do
-    if let some ys := no.locals.lookup id then
-      if xs.length == ys.length then
-        let bits := xs.zipWith (fun x y => do pure (mux c (← x) (← y))) ys
-        locals := (id,bits) :: locals
-  let result := do
-    let xs ← yes.result
-    let ys ← no.result
-    guard (xs.length == ys.length)
-    pure (xs.zipWith (mux c) ys)
-  let partialReturn := yes.partialReturn || no.partialReturn ||
-    (result.isNone && (yes.result.isSome || no.result.isSome))
-  return {writes, locals, result, partialReturn}
-
 /-- A decoded write updates only the selected word. Other words keep any
 earlier pending writes, including their enables. -/
 private def writeRow (ctx : Context n) (frame : Frame n) (target : Expr)
     (leaves : List Concurrent.SignalLeaf) (enable : Option (Formula n))
     (bits : List (Formula n)) (sources : List Assignment) : Result (Frame n) := do
-  if bits.length != leaves.length then fail "assignment length mismatch" target.origin
+  let wires ← ctx.wires leaves
+  if bits.length != wires.length then fail "assignment length mismatch" target.origin
   let mut writes := frame.writes
-  for leaf in leaves, data in bits do
-    let pin ← ctx.pin leaf
-    let output := (← view ctx.checked leaf).info
+  for (pin,output) in wires, data in bits do
     let old := writes.find? (·.target == pin)
     let assignments := (old.map (·.assignments)).getD [] ++ sources
     let request : Write n := {target := pin, output, data, assignments}
@@ -90,14 +40,11 @@ private def writeRow (ctx : Context n) (frame : Frame n) (target : Expr)
 def writeBits (ctx : Context n) (frame : Frame n) (target : Expr)
     (bits : List (Formula n)) (sources : List Assignment) : Result (Frame n) := do
   let design := ctx.checked.design
-  let selected := ctx.target (instantiate design ctx.params target)
-  if let .index base [i] := selected.term then
-    if i.staticness == .dynamic then
-      let rows ← decodeRows ctx (fun e => ctx.bits e frame.locals) base i
-      return ← rows.foldlM (fun acc (en, leaves) =>
-        writeRow ctx acc target leaves (some en) bits sources) frame
-  let row ← Concurrent.selectSignal design ctx.owner selected
-  writeRow ctx frame target row.leaves none bits sources
+  let selected := instantiate design ctx.params target
+  let rows ← selections ctx (fun e => ctx.bits e frame.locals) design.limits.maxDepth selected
+  rows.foldlM (fun acc (test,name) => do
+    let row ← Concurrent.selectSignal design ctx.owner name (views := ctx.targets)
+    writeRow ctx acc target row.leaves test bits sources) frame
 
 /-- Delay values remain inspectable by the settled evaluator. Synthesis
 rejects them before emitting any Verilog. -/
@@ -121,12 +68,19 @@ private def variableWrite (ctx : Context n) (frame : Frame n) (target value : Ex
   return {frame with locals := ← setVariable ctx frame.locals target bits}
 
 /-- Combine the locally static choices of one case alternative. -/
-private def matchesAny (ctx : Context n) (selector : List (Formula n)) (choices : List Choice)
+private def matchesAny (ctx : Context n) (oneHot : Bool) (selector : List (Formula n)) (choices : List Choice)
     (origin : Origin) : Result (Formula n) := do
   let mut tests := []
   for choice in choices do
-    let .value value := choice | fail "expected a discrete or vector case value" origin
-    tests := equalBits selector (← ctx.bits value) :: tests
+    match choice with
+    | .value value => tests := stateEqual oneHot selector (← ctx.bits value) :: tests
+    | .range range =>
+      let d := ctx.checked.design
+      let values ← iterations d ctx.owner ctx.params range ctx.budget origin
+      for v in values do
+        let bits ← encodeValue d.program.behavior.library ctx.encoding range.left.type v origin
+        tests := stateEqual oneHot selector (bits.map Formula.constant) :: tests
+    | _ => fail "expected a discrete or vector case value" origin
   let first :: rest := tests | fail "empty case choice" origin
   return rest.foldl (.binary .or · ·) first
 
@@ -135,10 +89,12 @@ is the fallback even when its choices enumerate the remaining domain. -/
 private def cases (ctx : Context n) (run : List Behavior.Statement → Result (Frame n))
     (frame : Frame n) (e : Expr) (arms : List Behavior.Alternative) : Result (Frame n) := do
   let selector ← ctx.bits e frame.locals
+  let oneHot := ctx.encoding == .oneHot &&
+    (states ctx.checked.design.program.behavior.library e.type).isSome
   let last :: rest := arms.reverse | fail "empty case statement" e.origin
   let mut result ← run last.statements
   for arm in rest do
-    let test ← matchesAny ctx selector arm.choices e.origin
+    let test ← matchesAny ctx oneHot selector arm.choices e.origin
     result := merge test (← run arm.statements) result
   return result
 
@@ -151,11 +107,14 @@ def statements : Nat → Context n → Frame n → List Behavior.Statement → R
     let mut frame := initial
     for s in code do
       if frame.result.isSome then break
+      let prior := frame
+      frame := {frame with exited := none}
       let run := statements fuel ctx frame
       frame ← match s.node with
         | .null_ | .assignSignal _ _ .unaffected => pure frame
         | .assignSignal target mode (.transactions [t]) => assign ctx frame target mode t
         | .assignVariable target value => variableWrite ctx frame target value
+        | .return_ none => pure {frame with result := some []}
         | .return_ (some e) => do
           pure {frame with result := some (← ctx.bits e frame.locals)}
         | .call id args =>
@@ -172,7 +131,7 @@ def statements : Nat → Context n → Frame n → List Behavior.Statement → R
             statements fuel {ctx with params := (id,value) :: ctx.params, budget} acc body) frame
         | .wait .. => fail "process must have a combinational sensitivity list or a clock edge" s.origin
         | _ => fail "stateful, effectful or unsupported process body" s.origin
-      if frame.partialReturn then fail "function branches must return matching widths on all paths" s.origin
+      frame := prior.resume frame
     return frame
 
 end LeanVHDL.CircuitIR.Netlist.Lowering

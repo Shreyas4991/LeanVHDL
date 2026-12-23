@@ -47,10 +47,11 @@ from the final source or specify it explicitly. Supply dependencies in analysis
 order and optional top-level generic associations in VHDL syntax. -/
 def synthesize (source : CST.Tree) (top : Option String := none)
     (imports : List CST.Tree := []) (genericMap : Option String := none)
-    (hierarchical := false) (optimize := false) : Except String String := do
+    (hierarchical := false) (optimize := false)
+    (encoding := CircuitIR.Netlist.StateEncoding.binary) : Except String String := do
   let entity ← resolveTop source top
   CircuitIR.Netlist.synthesizeFiles (sourceFiles entity source imports) {entity} genericMap
-    hierarchical optimize
+    hierarchical optimize encoding
 
 /-- Evaluate a binary input vector in flattened port order. An omitted top selects
 the only declared entity. For many vectors, reuse a compiled `Netlist.Program`. -/
@@ -121,6 +122,7 @@ syntax "(" &"imports" " := " term ")" : vhdlSynthOption
 syntax "(" &"genericMap" " := " str ")" : vhdlSynthOption
 syntax "(" &"output" " := " str ")" : vhdlSynthOption
 syntax "(" &"hierarchical" " := " term ")" : vhdlSynthOption
+syntax "(" &"encoding" " := " term ")" : vhdlSynthOption
 syntax "(" &"optimize" " := " term ")" : vhdlSynthOption
 
 /-- `#synth_vhdl dut` shows Verilog for binary logic, latches and registers in
@@ -130,7 +132,8 @@ with different contents are preserved.
 Select an entity with `(top := "adder")`, supply earlier designs with
 `(imports := [cells])`, and set top generics with `(genericMap := "n => 4")`.
 Use `(hierarchical := true)` to retain child modules and `(optimize := true)`
-to fold constants. `LeanVHDL.synthesize` returns the text directly. -/
+to fold constants. Use `(encoding := .oneHot)` for one bit per state literal.
+The default is `.binary`. `LeanVHDL.synthesize` returns the text directly. -/
 syntax (name := synthVhdl) "#synth_vhdl " term:max (ppSpace vhdlSynthOption)* : command
 
 macro_rules
@@ -140,6 +143,7 @@ macro_rules
     let mut genericMap ← `(none)
     let mut output ← `(none)
     let mut hierarchical ← `(false)
+    let mut encoding ← `(LeanVHDL.CircuitIR.Netlist.StateEncoding.binary)
     let mut optimize ← `(false)
     let mut seen := []
     for arg in args do
@@ -152,9 +156,10 @@ macro_rules
       | `(vhdlSynthOption| (genericMap := $map:str)) => genericMap ← `(some $map)
       | `(vhdlSynthOption| (output := $path:str)) => output ← `(some $path)
       | `(vhdlSynthOption| (hierarchical := $flag:term)) => hierarchical := flag
+      | `(vhdlSynthOption| (encoding := $mode:term)) => encoding := mode
       | `(vhdlSynthOption| (optimize := $flag:term)) => optimize := flag
       | _ => Lean.Macro.throwUnsupported
     `(#eval LeanVHDL.showVerilog
-      (LeanVHDL.synthesize $source $top $imports $genericMap $hierarchical $optimize) $output)
+      (LeanVHDL.synthesize $source $top $imports $genericMap $hierarchical $optimize $encoding) $output)
 
 end LeanVHDL

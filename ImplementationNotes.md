@@ -249,6 +249,23 @@ open LeanVHDLTest.Synthesis
 #synth_vhdl nested.source (top := "nested") (hierarchical := true) (optimize := true)
 ```
 
+Compare binary and one-hot encoding in the
+[controller example](LeanVHDLTest/Examples/LeanFiles/Controller.lean).
+`#synth_vhdl controller.source (encoding := .oneHot)` uses one bit per
+enumeration literal. The CLI equivalent is `--one-hot`. A three-state
+controller needs two bits with the default binary encoding. The
+[sequencer](LeanVHDLTest/CircuitIR/Synthesis/Memory.lean) also shows
+a registered address and a write followed by a read on the next edge.
+
+Lake builds LeanVHDL as a shared library for importing modules. This
+lets the editor execute the VHDL analyzer and synthesizer natively.
+The first build includes native compilation and linking. To time a
+particular example through the same Lake configuration, run
+`lake build LeanVHDLTest.Examples.LeanFiles.Synthesis` after changing
+the example and inspect the module's build time. An unchanged build
+replays cached messages. Invoking `lean` directly without the shared
+library uses the interpreter.
+
 The [example circuits](LeanVHDLTest/CircuitIR/Synthesis.lean) also include
 the `bank` memory and `wide` arithmetic tests. The
 [synthesis contract](LeanVHDL/CircuitIR/Netlist/README.md) describes the

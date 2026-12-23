@@ -20,9 +20,20 @@ input available before its gate runs and preserve values needed by earlier stage
 namespace LeanVHDL.CircuitIR.Netlist
 open ResolvedCore
 
+/-- Physical coding of user-defined enumeration literals in an extracted circuit. -/
+inductive StateEncoding where
+  /-- Encode declaration positions from zero using the smallest nonempty word. -/
+  | binary
+  /-- Use a distinct bit for each literal, starting at the left of the word. -/
+  | oneHot
+  deriving BEq, Repr, Inhabited
+
+/-- One wire of a source leaf. Enumeration values may occupy several wires. -/
 structure View where
   leaf : Semantic.Concurrent.SignalLeaf
   info : PortInfo
+  /-- Left-to-right bit within an encoded scalar. -/
+  lane : Nat := 0
   deriving Repr, BEq, Inhabited
 
 /-- A single-source Boolean net and the hierarchical names through which it can be read. -/

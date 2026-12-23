@@ -18,7 +18,7 @@ nets in left-to-right order, first the left operand, then the right.
 
 namespace LeanVHDL.CircuitIR.Netlist
 
-/-- Arithmetic with a result width fixed by the IEEE vector overload. -/
+/-- A word-level operation with a shared operand layout across output bits. -/
 inductive WordOp where
   /-- Full-width product. -/
   | product
@@ -28,6 +28,8 @@ inductive WordOp where
   | remainder
   /-- Modulus with the divisor's sign. -/
   | modulus
+  /-- Read the first enabled constant row. The last row is the fallback. -/
+  | lookup (rows : List (List Bool))
   deriving BEq, Repr, Inhabited
 
 /-- A packed operand layout. A missing literal denotes a wire input. -/
@@ -48,6 +50,7 @@ namespace WordSpec
 def width (spec : WordSpec) : Nat :=
   match spec.op with
   | .product => spec.left.length + spec.right.length
+  | .lookup rows => (rows.headD []).length
   | .quotient => spec.left.length
   | .remainder | .modulus => spec.right.length
 
@@ -73,15 +76,18 @@ def bit (spec : WordSpec) (index : Nat) (inputs : List Bool) : Option Bool := do
   let (a,b) := spec.operands id inputs
   let x := decode spec.signed a
   let y := decode spec.signed b
-  if spec.op != .product && y == 0 then return ← none
-  let value := match spec.op with
-    | .product => x * y
-    | .quotient => x.tdiv y
-    | .remainder => x.tmod y
-    | .modulus =>
-      let r := x.tmod y
-      if r == 0 || (r < 0) == (y < 0) then r else r + y
-  return (value % (2 ^ spec.width : Int)).toNat.testBit index
+  let select := fun (value : Int) => some ((value % (2 ^ spec.width : Int)).toNat.testBit index)
+  match spec.op with
+  | .lookup rows => do
+    let row ← rows[a.idxOf true]?
+    row[spec.width - 1 - index]?
+  | .product => select (x * y)
+  | .quotient => if y == 0 then none else select (x.tdiv y)
+  | .remainder => if y == 0 then none else select (x.tmod y)
+  | .modulus =>
+    guard (y != 0)
+    let r := x.tmod y
+    select (if r == 0 || (r < 0) == (y < 0) then r else r + y)
 
 end WordSpec
 end LeanVHDL.CircuitIR.Netlist

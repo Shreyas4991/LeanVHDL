@@ -49,9 +49,24 @@ Three more exhaustive sweeps cover the 32 combinations for nested
 arithmetic and variable shifts, 32 for the signed fixed-point quantizer,
 and 16 for the function and procedure example. The last circuit also
 checks nonzero ascending bounds and partially assigned temporaries.
+The [process tests](../CircuitIR/Synthesis/Processes.lean) cover early
+returns, copyback, persistent variables, simultaneous edges on independent
+clocks, complementary latch phases, signed shift counts and fixed-point
+division. The [memory tests](../CircuitIR/Synthesis/Memory.lean) include
+two writes at the same address, a ROM, a three-state controller and a
+sequencer. For the two controllers, the flat run uses binary state and
+the optimized hierarchical run uses one-hot state. The original VHDL
+is the same for both encodings.
+
+The [converted array association](../../VHDL2008StandardVsGHDL.md#output-conversion-on-an-inout-array-variable)
+has a separate four-sample control. A known GHDL result must match
+the entire recorded transcript. The control explicitly calls both
+conversion functions and must agree on every sample.
+
 Each sample follows one nanosecond of settling time. The runner allows 120
-seconds per Verilator invocation and suppresses its intentional latch warning
-only on the latch fixture. This additional suite stays outside the default
+seconds per Verilator invocation. Only `latches` and `phases` request
+LATCH suppression. The complementary feedback in `phases` additionally
+requires UNOPTFLAT suppression. This additional suite stays outside the default
 GHDL command and its published totals.
 
 ## Composite and subprogram comparison rules

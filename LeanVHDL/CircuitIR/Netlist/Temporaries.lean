@@ -4,7 +4,6 @@ Authors: LeanVHDL Contributors
 SPDX-License-Identifier: GPL-3.0-only
 -/
 
-
 import LeanVHDL.CircuitIR.Netlist.Unroll
 
 /-!
@@ -36,9 +35,8 @@ structure Region where
   start : Nat
   /-- Subtype of the selected part. -/
   subtype : Concurrent.SubtypeInstance
-
-/-- Count selected leaves, including all leaves of a composite element. -/
-def Region.size (r : Region) : Nat := Concurrent.leafCount 1024 r.subtype
+  /-- Width of this selection after state encoding. -/
+  size : Nat
 
 /-- Translate a source index to an ordinal measured from the left bound. -/
 private def position (bounds : Concurrent.Bounds) (value : Value) (origin : Origin) :
@@ -50,7 +48,7 @@ private def position (bounds : Concurrent.Bounds) (value : Value) (origin : Orig
   return offset.toNat
 
 /-- Index dimensions in row-major order, then scale by the element width. -/
-private def indexed (d : Concurrent.Design) (owner : InstanceId) (r : Region)
+private def indexed (size : Concurrent.SubtypeInstance → Nat) (d : Concurrent.Design) (owner : InstanceId) (r : Region)
     (indices : List Expr) (origin : Origin) : Result Region := do
   let some element := r.subtype.components.head? | fail "expected an array" origin
   unless indices.length == r.subtype.indices.length do fail "index dimension mismatch" origin
@@ -59,10 +57,10 @@ private def indexed (d : Concurrent.Design) (owner : InstanceId) (r : Region)
     if i.staticness == .dynamic then fail "dynamic temporary index" i.origin
     let pos ← position bounds (← Concurrent.evaluate d owner i) i.origin
     offset := offset * bounds.length.getD 0 + pos
-  return {r with start := r.start + offset * Concurrent.leafCount 1024 element, subtype := element}
+  return {r with start := r.start + offset * size element, subtype := element, size := size element}
 
 /-- Retain slice bounds for a subsequent nested selection. -/
-private def sliced (d : Concurrent.Design) (owner : InstanceId) (r : Region)
+private def sliced (size : Concurrent.SubtypeInstance → Nat) (d : Concurrent.Design) (owner : InstanceId) (r : Region)
     (range : DiscreteRange) (origin : Origin) : Result Region := do
   let [source] := r.subtype.indices | fail "expected a one-dimensional array" origin
   let some elem := r.subtype.components.head? | fail "missing array element" origin
@@ -74,23 +72,24 @@ private def sliced (d : Concurrent.Design) (owner : InstanceId) (r : Region)
   let pos ← if count == 0 then pure 0 else position source part.left origin
   if pos + count > source.length.getD 0 then fail "slice exceeds array bounds" origin
   return {r with
-    start := r.start + pos * Concurrent.leafCount 1024 elem
+    start := r.start + pos * size elem, size := count * size elem
     subtype := {r.subtype with indices := [part]}}
 
 /-- Resolve a local name by declaration, independent of pending signal writes. -/
-def localRegion (d : Concurrent.Design) (owner : InstanceId) (shapes : Shapes) :
+def localRegion (encoding : StateEncoding) (d : Concurrent.Design) (owner : InstanceId) (shapes : Shapes) :
     Nat → Expr → Result Region
   | 0, e => fail "temporary selection exceeds nesting limit" e.origin
   | fuel+1, e => do
-    let visit := localRegion d owner shapes fuel
+    let visit := localRegion encoding d owner shapes fuel
+    let size := encodedSize d.program.behavior.library encoding 1024
     match e.term with
     | .reference id =>
       let subtype ← match shapes.lookup id with
         | some s => pure s
         | none => Concurrent.inferExpressionSubtype d owner e
-      return ⟨id, Concurrent.leafCount 1024 subtype, 0, subtype⟩
-    | .index base indices => indexed d owner (← visit base) indices e.origin
-    | .slice base range => sliced d owner (← visit base) range e.origin
+      return ⟨id, size subtype, 0, subtype, size subtype⟩
+    | .index base indices => indexed size d owner (← visit base) indices e.origin
+    | .slice base range => sliced size d owner (← visit base) range e.origin
     | .field base field =>
       let r ← visit base
       let .record fields := d.program.behavior.library.types[base.type.index]!.shape
@@ -98,8 +97,8 @@ def localRegion (d : Concurrent.Design) (owner : InstanceId) (shapes : Shapes) :
       let some (_,i) := fields.zipIdx.find? (fun ((id,_),_) => id == field)
         | fail "unknown record field" e.origin
       let some sub := r.subtype.components[i]? | fail "missing field subtype" e.origin
-      let offset := ((r.subtype.components.take i).map (Concurrent.leafCount 1024)).sum
-      return {r with start := r.start + offset, subtype := sub}
+      let offset := ((r.subtype.components.take i).map size).sum
+      return {r with start := r.start + offset, subtype := sub, size := size sub}
     | _ => fail "unsupported local selection" e.origin
 
 /-- A read of an unassigned bit would depend on a previous activation. -/

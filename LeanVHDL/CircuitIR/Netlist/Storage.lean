@@ -4,7 +4,7 @@ Authors: LeanVHDL Contributors
 SPDX-License-Identifier: GPL-3.0-only
 -/
 
-import LeanVHDL.CircuitIR.Netlist.Assignments
+import LeanVHDL.CircuitIR.Netlist.Persistence
 
 /-!
 # Latches and clocked storage in a Boolean netlist
@@ -65,7 +65,7 @@ inductive Driver (n : Nat) where
   | cell (value : Cell n)
 
 /-- Recognize a single control wire, its inverse or comparison with a level. -/
-private def control : Formula n → Option (Control n)
+def control : Formula n → Option (Control n)
   | .read pin _ => some ⟨pin,true⟩
   | .not e => (control e).map fun c => {c with high := !c.high}
   | .binary op (.read pin _) (.constant v) | .binary op (.constant v) (.read pin _) =>
@@ -94,6 +94,18 @@ private def edge (ctx : Context n) (condition : Expr) : Result (Option (Control 
     eventEdge ctx b a
   | _, _ => return none
 
+/-- An enable conjoined with the edge is equivalent to an IF inside the
+clocked arm. Preserve the edge as the only sampling event. -/
+private def edgeBody (ctx : Context n) (c : Expr) (body : List Behavior.Statement) :
+    Result (Option (Control n × List Behavior.Statement)) := do
+  if let some clk ← edge ctx c then return some (clk,body)
+  let .call f [a,b] := c.term | return none
+  unless (ctx.op f).toOption == some "and" do return none
+  for (test,guard) in [(a,b),(b,a)] do
+    if let some clk ← edge ctx test then
+      return some (clk,[{node := .branch guard body [], origin := c.origin}])
+  return none
+
 /-- Gather the data path and any asynchronous reset path separately. -/
 private structure Activation (n : Nat) where
   /-- Statements executed at an edge or during a combinational activation. -/
@@ -109,13 +121,13 @@ private structure Activation (n : Nat) where
 private def activation (ctx : Context n) (code : List Behavior.Statement) :
     Result (Activation n) := do
   if let {node := .wait [] (some c) none, ..} :: rest := code then
-    if let some clk ← edge ctx c then return {code := rest, clock := some clk, waits := true}
+    if let some (clk,data) ← edgeBody ctx c rest then return {code := data, clock := some clk, waits := true}
   let [{node := .branch c yes no, ..}] := code | return {code}
-  if let some clk ← edge ctx c then
+  if let some (clk,data) ← edgeBody ctx c yes then
     unless no.isEmpty do fail "clock edge has a nonempty ELSE arm" c.origin
-    return {code := yes, clock := some clk}
+    return {code := data, clock := some clk}
   if let [{node := .branch test data [], ..}] := no then
-    if let some clk ← edge ctx test then
+    if let some (clk,data) ← edgeBody ctx test data then
       let some reset := control (← ctx.bit c) | fail "expected one asynchronous reset signal" c.origin
       if reset.pin == clk.pin then fail "clock and reset must be distinct" c.origin
       return {code := data, clock := some clk, reset := some (reset,yes)}
@@ -129,12 +141,16 @@ private def checkSensitivity (ctx : Context n) (sensitivity : Behavior.Sensitivi
   let .explicit signals := sensitivity
     | if sensitivity == .absent then fail "process must have a sensitivity list" origin else pure ()
   let pins ← signals.flatMapM ctx.select
+  let privatePins := writes.filterMap fun w => do
+    let obj ← ctx.checked.design.objects[(← w.output.source).index]?
+    guard (obj.class_ == .variable)
+    return w.target
   if let some clock := act.clock then
     unless pins.contains clock.pin && act.reset.all (fun r => pins.contains r.1.pin) do
       fail "missing clock or asynchronous reset in sensitivity list" origin
   else
     for w in writes do
-      unless (w.data.dependencies ++ w.enable.dependencies).all pins.contains do
+      unless (w.data.dependencies ++ w.enable.dependencies).all (pins ++ privatePins).contains do
         fail "incomplete sensitivity list" origin
 
 /-- Reset branches may specify an independent binary constant per target. -/
@@ -142,7 +158,7 @@ private def resetFor (rst : Option (Control n × Frame n)) (w : Write n) :
     Result (Option (Control n × Bool) × List Assignment) := do
   let some (pin, frame) := rst | return (none, [])
   let some entry := frame.writes.find? (·.target == w.target)
-    | fail "asynchronous reset must cover every clocked target" w.output.origin
+    | return (none, [])
   let .constant value := entry.data | fail "asynchronous reset requires constant data" entry.output.origin
   unless entry.enable == .constant true do fail "conditional asynchronous reset" entry.output.origin
   return (some (pin,value), entry.assignments)
@@ -157,30 +173,41 @@ private def driver (ctx : Context n) (index : Nat) (p : Concurrent.Process)
     process := ⟨index⟩, original := p, info := ← component ctx.checked p.owner
     target := w.target, output := w.output, expression := w.data
     assignments := sources ++ w.assignments }
-  if clock.isNone && w.enable == .constant true then return .gate gate
+  if clock.isNone && w.enable == .constant true then
+    if let some id := w.output.source then
+      if ctx.checked.design.objects[id.index]!.class_ == .variable then
+        fail "process variable needs a clock or a transparent hold path" w.output.origin
+    return .gate gate
+  let enable := match rst, reset with
+    | some (pin,_), none =>
+      let src := ctx.nets[pin.pin.cast ctx.size.symm].source.info
+      let bit := Formula.read pin.pin src
+      mux (if pin.high then bit else .not bit) (.constant false) w.enable
+    | _, _ => w.enable
   let trigger := match clock with
     | some clk => Trigger.edge clk reset
     | none => Trigger.latch
-  let initial := initialBit ctx.checked ctx.nets[w.target.cast ctx.size.symm].source
-  return .cell {gate, enable := w.enable, trigger, initial}
+  let initial := initialBit ctx.checked ctx.nets[w.target.cast ctx.size.symm].source ctx.encoding
+  return .cell {gate, enable, trigger, initial}
 
 /-- Lower all the writes from one process using the instance that owns its code. -/
 private def lowerBody (ctx : Context n) (index : Nat) (p : Concurrent.Process)
     (code : List Behavior.Statement) (origin : Origin) : Result (List (Driver n)) := do
   let act ← activation ctx code
-  let run := statements ctx.checked.design.limits.maxDepth ctx {}
-  let frame ← run act.code
-  for w in frame.writes do checkSize [w.enable, w.data] w.output.origin
-  for oid in ctx.checked.design.instances[p.owner.index]!.objects do
-    let obj := ctx.checked.design.objects[oid.index]!
-    if obj.class_ == .variable && (frame.locals.lookup obj.declaration).isNone then
-      fail "stateful object requires a value on every activation" origin
-  let rst ← act.reset.mapM fun (pin, xs) => do pure (pin, ← run xs)
-  if rst.any (fun r => r.2.writes.length != frame.writes.length) then
-    fail "asynchronous reset and clocked targets differ" origin
-  checkSensitivity ctx p.sensitivity act frame.writes origin
-  if frame.writes.isEmpty then fail "process must drive at least one signal" origin
-  frame.writes.mapM (driver ctx index p act.clock rst)
+  let vars ← processLocals ctx
+  let run := statements ctx.checked.design.limits.maxDepth ctx vars.entry
+  let data ← run act.code
+  let reset ← act.reset.mapM fun (_,xs) => run xs
+  let (frame,reset) ← vars.retain data reset
+  let rst := act.reset.bind fun (pin,_) => reset.map (pin,·)
+  let mut writes := frame.writes
+  for r in reset.toList.flatMap (·.writes) do
+    unless writes.any (·.target == r.target) do
+      writes := {r with data := .constant false, enable := .constant false, assignments := []} :: writes
+  for w in writes do checkSize [w.enable, w.data] w.output.origin
+  checkSensitivity ctx p.sensitivity act writes origin
+  if writes.isEmpty then fail "process must drive at least one signal" origin
+  writes.mapM (driver ctx index p act.clock rst)
 
 /-- Translate explicit processes, concurrent statements and implicit port expressions. -/
 def lowerProcess (ctx : Context n) (index : Nat) (p : Concurrent.Process) :

@@ -4,7 +4,8 @@ Authors: LeanVHDL Contributors
 SPDX-License-Identifier: GPL-3.0-only
 -/
 
-import LeanVHDL.Evaluate
+import LeanVHDLTest.CircuitIR.Synthesis.Memory
+import LeanVHDLTest.CircuitIR.Synthesis.Processes
 
 /-!
 # Comparing VHDL simulation and extracted circuits
@@ -18,24 +19,6 @@ Clock transitions occupy their own samples. Each report observes settled data.
 namespace LeanVHDLTest.Synthesis
 
 open LeanVHDL ResolvedCore CircuitIR.Netlist VHDLFrontEnd
-
-/-- A design paired with its external widths and chronological stimulus. -/
-structure Fixture where
-  /-- Name of the circuit under test. -/
-  name : String
-  /-- Embedded VHDL entity and architecture. -/
-  source : CST.Tree
-  /-- Number of bits in X. -/
-  inputs : Nat
-  /-- Number of bits in Y. -/
-  outputs : Nat
-  /-- Vectors in port order, one sample per nanosecond. -/
-  vectors : List String
-
-/-- Sweep the complete truth table, including sign changes and wraparound. -/
-private def sweep (width : Nat) : List String :=
-  (List.range (2 ^ width)).map fun value =>
-    String.ofList ((List.range width).reverse.map fun i => if value.testBit i then '1' else '0')
 
 /-- Opposite-polarity latch banks with implicit and explicit holds.
 X carries the enable followed by two data bits. -/
@@ -394,7 +377,9 @@ def processes : Fixture := {
 
 /-- Shared designs for native and external comparisons. -/
 def fixtures : List Fixture :=
-  [cascade, quantizer, processes, bank, wide, nested, latches, pipeline, counter, arithmetic, decoder]
+  [formals, sequencer, phases, distances, ratios, priority, history, domains, dual, controller,
+    cascade, quantizer, processes,
+    bank, wide, nested, latches, pipeline, counter, arithmetic, decoder]
 
 /-- Supply stable binary inputs and let the event-driven simulator settle. -/
 def Fixture.bench (f : Fixture) : String :=
@@ -424,6 +409,26 @@ def Fixture.compare (f : Fixture) (tool : String) (expected actual : List String
     unless y == z && z.length == f.outputs do
       throw (IO.userError s!"{f.name} sample {i} input {x}: expected {y}, got {z} from {tool}")
 
+/-- Check that literal encodings and array boundaries survive extraction.
+The two state representations must produce identical external samples. -/
+private def checkStructure (f : Fixture) (files : List SourceFile) (machine : Machine)
+    (text : String) (expected : List String) : IO Unit := do
+  if ["bank","dual","sequencer"].contains f.name then
+    let [mem] := machine.memories | throw (IO.userError s!"missing memory in {f.name}")
+    let depth := if f.name == "dual" then 3 else 4
+    unless mem.width == 2 && mem.rows.length == depth && text.contains "_ram" do
+      throw (IO.userError s!"lost array bounds for {f.name}")
+    if f.name == "dual" && !text.contains "_rom" then throw (IO.userError "missing ROM")
+  if ["controller","sequencer"].contains f.name then
+    let hot ← IO.ofExcept (Machine.compile files {entity := f.name} (encoding := .oneHot))
+    let [binary] := machine.stateRegisters | throw (IO.userError "missing binary state")
+    let [oneHot] := hot.stateRegisters | throw (IO.userError "missing one-hot state")
+    unless binary.lanes.length == 2 && oneHot.lanes.length == 3 &&
+        oneHot.codes.map Prod.snd == [[true,false,false],[false,true,false],[false,false,true]] do
+      throw (IO.userError "wrong encoding for three states")
+    f.compare "one-hot" expected (← IO.ofExcept (hot.runBits f.vectors))
+    f.compare "one-hot optimized" expected (← IO.ofExcept (hot.runOptimized f.vectors))
+
 /-- Check the machine against the VHDL simulator and return its verified outputs. -/
 def Fixture.check (f : Fixture) : IO (List String) := do
   let files : List SourceFile := [{name := f.name, tree := f.source}]
@@ -439,6 +444,7 @@ def Fixture.check (f : Fixture) : IO (List String) := do
   let text ← IO.ofExcept (synthesize f.source f.name)
   unless machine.toVerilog.toOption == some text do
     throw (IO.userError s!"inconsistent emission for {f.name}")
+  checkStructure f files machine text expected
   if f.name == "nested" then
     let modules ← IO.ofExcept (synthesize f.source f.name (hierarchical := true) (optimize := true))
     unless (modules.splitOn "endmodule").length == 6 && !modules.contains " ? " do
@@ -454,6 +460,9 @@ private def unsafeStorage : IO Unit := do
   for (body, reason) in [
       ("process(all) begin if en = '1' then q <= not q; end if; end process;",
         "transparent latch feedback"),
+      ("process(clk) begin if rising_edge(clk) then q <= d; end if; end process; " ++
+        "process(en) begin if rising_edge(en) then q <= d; end if; end process;",
+        "multiple sources"),
       ("process(en) begin if en = '1' then q <= d; end if; end process;",
         "incomplete sensitivity list"),
       ("process(clk) begin if en = '0' then q <= '0'; elsif rising_edge(clk) then q <= d; end if; end process;",
@@ -470,9 +479,30 @@ end architecture;")
       | throw (IO.userError s!"unexpected success for {body}")
     unless message.contains reason do throw (IO.userError message)
 
+/-- A three-word bank needs a constrained address. An unchecked two-bit
+address can select the nonexistent fourth word. -/
+private def unsafeAddress : IO Unit := do
+  let file ← IO.ofExcept (SourceFile.ofText "bounds.vhdl" "library ieee;
+use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
+
+entity bounds is
+  port (x : in unsigned(1 downto 0); q : out std_logic);
+end entity;
+
+architecture rtl of bounds is
+  constant table_data : std_logic_vector(4 to 6) := \"101\";
+begin
+  q <= table_data(4 + to_integer(x));
+end architecture;")
+  let .error message := Machine.compile [file] {entity := "bounds"}
+    | throw (IO.userError "decoder accepted an uncovered address")
+  unless message.contains "exceed the array bounds" do throw (IO.userError message)
+
 /-- Exercise the synthesis API without an external compiler. -/
 def run : IO Unit := do
   unsafeStorage
+  unsafeAddress
   for f in fixtures do
     let values ← f.check
     if f.name == "latches" then

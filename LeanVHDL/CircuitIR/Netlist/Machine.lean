@@ -116,12 +116,12 @@ theorem runOptimized_eq (m : Machine) (inputs : List String) :
 
 /-- Elaborate the selected top once for both circuit execution and export. -/
 def compile (files : List SourceFile) (top : Semantic.Concurrent.Top)
-    (genericMap : Option String := none) : Except String Machine := do
+    (genericMap : Option String := none) (encoding := StateEncoding.binary) : Except String Machine := do
   let mapping := genericMap.map fun actuals =>
     {entity := top.entity, library := top.library, actuals : Units.RootMap}
   let format := SourceFile.formatDiagnostics files top.entity
   let index ← (indexFiles files mapping).mapError format
   let design ← (Semantic.Concurrent.elaborateIndex index top).mapError format
-  (generateMachine design).mapError format
+  (generateMachine design encoding).mapError format
 
 end LeanVHDL.CircuitIR.Netlist.Machine

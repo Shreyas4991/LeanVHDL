@@ -53,23 +53,55 @@ private def runTool (dir : FilePath) (exe : String) (args : Array String) : IO S
     throw (IO.userError s!"{exe} exited with {result.exitCode}\n{result.stdout}{result.stderr}")
   return result.stdout
 
-/-- Compile and execute the exact exported bytes. Intentional latch inference
-is confined to the transparent-latch test. -/
+/-- Compile and execute the exact exported bytes. Allow inferred latches only
+on the two explicit latch fixtures. -/
 private def compareVerilog (f : LeanVHDLTest.Synthesis.Fixture) (dir exe : FilePath)
     (expected : List String) (optimized : Bool) : IO Unit := do
   let opts := if optimized then #["--hierarchical", "--optimize"] else #[]
+  let hot := ["controller","sequencer"].contains f.name && optimized
+  let opts := if hot then opts.push "--one-hot" else opts
   let emitted ← runTool dir exe.toString (#["synth", f.name, "fixture.vhdl"] ++ opts)
   let embedded := LeanVHDL.synthesize f.source f.name (hierarchical := optimized) (optimize := optimized)
+    (encoding := if hot then .oneHot else .binary)
   unless emitted == (← IO.ofExcept embedded) do
     throw (IO.userError "the CLI and Lean emitted different modules")
   IO.FS.writeFile (dir / "design.v") emitted
   IO.FS.writeFile (dir / "bench.sv") (testbench f)
-  let flags := if f.name == "latches" then #["-Wno-LATCH"] else #[]
+  let flags := match f.name with
+    | "latches" => #["-Wno-LATCH"]
+    | "phases" => #["-Wno-LATCH", "-Wno-UNOPTFLAT"]
+    | _ => #[]
   discard (runTool dir "verilator" (#["--binary", "--timing", "-j", "2", "--top-module",
     "bench", "bench.sv", "design.v"] ++ flags))
   let log ← runTool dir (dir / "obj_dir" / "Vbench").toString #[]
   let mode := if optimized then "optimized hierarchy" else "flat"
   f.compare s!"Verilator ({mode})" expected (samples log)
+
+/-- Analyze and run a testbench in the directory containing its design. -/
+private def simulate (f : LeanVHDLTest.Synthesis.Fixture) (dir : FilePath) : IO (List String) := do
+  IO.FS.writeFile (dir / "bench.vhdl") f.bench
+  discard (checkedGhdl dir #["-a", "--std=08", "fixture.vhdl", "bench.vhdl"])
+  let g ← checkedGhdl dir #["--elab-run", "--std=08", "bench", "--assert-level=error"]
+  return samples (g.stdout ++ "\n" ++ g.stderr)
+
+/-- GHDL 6.0.0 LLVM can discard the converted output of an INOUT array.
+Check both full transcripts and require the explicit conversions to agree.
+A fixed reference compiler goes through the normal comparison path. -/
+private def reference (f : LeanVHDLTest.Synthesis.Fixture) (dir : FilePath) (expected : List String) : IO Nat := do
+  let actual ← simulate f dir
+  if f.name == "formals" && actual != expected then
+    f.compare "conversion oracle" ["10","00","01","11"] expected
+    f.compare "known GHDL copyback discrepancy" ["00","10","01","11"] actual
+    let original := f.source.source
+    let expanded := original.replace "edit(complement(v) => complement(t));"
+      "t := complement(t); edit(t); t := complement(t);"
+    if expanded == original then throw (IO.userError "missing converted call in formals")
+    withDesign "explicit copyback" expanded fun fresh => do
+      f.compare "GHDL explicit conversion" expected (← simulate f fresh)
+    IO.println "formals: 2 GHDL copyback differences, all 4 explicit conversions matched"
+    return 2
+  f.compare "GHDL" expected actual
+  return 0
 
 /-- Run each reference tool in an isolated work directory and fail at the
 first divergent sample. Neither external simulator is a library dependency. -/
@@ -79,12 +111,9 @@ def run : IO Unit := do
   for f in fixtures do
     withDesign f.name f.source.source fun dir => do
       let expected ← f.check
-      IO.FS.writeFile (dir / "bench.vhdl") f.bench
-      discard (checkedGhdl dir #["-a", "--std=08", "fixture.vhdl", "bench.vhdl"])
-      let g ← checkedGhdl dir #["--elab-run", "--std=08", "bench", "--assert-level=error"]
-      f.compare "GHDL" expected (samples (g.stdout ++ "\n" ++ g.stderr))
+      let differences ← reference f dir expected
       compareVerilog f dir exe expected false
       withDesign f.name f.source.source fun fresh => compareVerilog f fresh exe expected true
-      IO.println s!"{f.name}: {expected.length} samples matched in both Verilog modes, CircuitIR, LeanVHDL and GHDL"
+      IO.println s!"{f.name}: {expected.length} samples matched both Verilog modes, CircuitIR and LeanVHDL, {expected.length - differences}/{expected.length} matched GHDL"
 
 end LeanVHDLTest.Differential.Synthesis

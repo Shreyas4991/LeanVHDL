@@ -6,6 +6,7 @@ SPDX-License-Identifier: GPL-3.0-only
 
 import LeanVHDL.CircuitIR.Netlist.Machine
 import LeanVHDL.CircuitIR.Netlist.Hierarchy
+import LeanVHDL.CircuitIR.Netlist.Banks
 
 /-!
 # Verilog for combinational logic, latches and flip-flops
@@ -179,10 +180,11 @@ private def wordDriver (spec : WordSpec) (width : Nat) (lhs rhs out : String) :
     StateM ModuleBody Unit := do
   let sign := if spec.signed then " signed" else ""
   let decl := s!"wire{sign} [{width - 1}:0]"
-  let op := match spec.op with
-    | .product => "*"
-    | .quotient => "/"
-    | .remainder | .modulus => "%"
+  let some op := (match spec.op with
+    | .lookup _ => none
+    | .product => some "*"
+    | .quotient => some "/"
+    | .remainder | .modulus => some "%") | return
   if spec.op == .modulus && spec.signed then
     let r := out ++ "_rem"
     let d := out ++ "_divisor"
@@ -192,9 +194,26 @@ private def wordDriver (spec : WordSpec) (width : Nat) (lhs rhs out : String) :
     emit s!"{decl} {out} = {test} ? {r} + {d} : {r};"
   else emit s!"{decl} {out} = {lhs} {op} {rhs};"
 
+/-- Emit the constant contents once. The decoder order is independent
+of the source array direction and may cover a subrange of the object. -/
+private def romWire (rows : List (List Bool)) (tests : List String) : StateM ModuleBody String := do
+  let literals := rows.map fun row =>
+    s!"{row.length}'b" ++ String.ofList (row.map fun bit => if bit then '1' else '0')
+  let key := "rom " ++ String.intercalate " " (literals ++ tests)
+  if let some name := (← get).words[key]? then return name
+  let name := s!"_rom{(← get).words.size}"
+  let width := (rows.headD []).length
+  let mut rhs := literals.getLast?.getD "1'bx"
+  for (test,value) in (tests.zip literals).reverse do
+    rhs := s!"{test} ? {value} : {rhs}"
+  emit s!"wire [{width-1}:0] {name} = {rhs};"
+  modify fun s => {s with words := s.words.insert key name}
+  return name
+
 /-- The cache is local to one module. Its key includes sign, operator,
 operand order and all explicit extension bits. -/
 private def wordWire (spec : WordSpec) (inputs : List String) : StateM ModuleBody String := do
+  if let .lookup rows := spec.op then return ← romWire rows inputs
   let (a,b) := spec.operands (fun bit => if bit then "1'b1" else "1'b0") inputs
   let width := max spec.width (max a.length b.length)
   let lhs := packed spec.signed width a
@@ -291,6 +310,42 @@ private def updateCell (names : Std.HashMap Nat String) (cell : Cell n) : StateM
     else emit s!"  {guard}{q} <= {data};"
   emit "end"
 
+/-- A row is numbered by VHDL ordinal. The decoder already accounted for
+nonzero bounds and direction, so the exported array is always zero-based. -/
+private def memoryLane (mem : Memory n) (row col : Nat) : String :=
+  s!"_ram{mem.source.index}[{row}][{mem.width - 1 - col}]"
+
+/-- Preserve independent unknown initial lanes by initializing only the
+specified bits. All consumers still read the corresponding named Q wires. -/
+private def declareMemory (names : Std.HashMap Nat String) (mem : Memory n) :
+    StateM ModuleBody Unit := do
+  emit s!"reg [{mem.width-1}:0] _ram{mem.source.index} [0:{mem.rows.length-1}];"
+  for (row,i) in mem.rows.zipIdx do
+    for (cell,j) in row.zipIdx do
+      let q := memoryLane mem i j
+      let pin := cell.gate.target
+      let out := wire names pin
+      unless names.contains pin.val do emit s!"wire {out};"
+      emit s!"assign {out} = {q};"
+      if let some bit := cell.initial then
+        let value := if bit then "1'b1" else "1'b0"
+        emit s!"initial {q} = {value};"
+
+/-- All decoded writes share a sampling event. Generate their combinational
+logic outside the event block before issuing the nonblocking updates. -/
+private def updateMemory (names : Std.HashMap Nat String) (mem : Memory n) :
+    StateM ModuleBody Unit := do
+  let mut writes := #[]
+  for (row,i) in mem.rows.zipIdx do
+    for (cell,j) in row.zipIdx do
+      let data ← equation names none cell.gate.expression
+      let en ← equation names none cell.enable
+      let q := memoryLane mem i j
+      writes := writes.push s!"  if ({en}) {q} <= {data};"
+  emit s!"always @({event names mem.clock}) begin"
+  for line in writes do emit line
+  emit "end"
+
 /-- Each child is specialized independently, including its generic actuals. -/
 private def moduleName (part : Hierarchy.Part n) : String :=
   s!"_entity{part.id.index}_{identifier part.entity}"
@@ -317,11 +372,16 @@ private def body (p : Program) (count : Nat) (part : Hierarchy.Part p.nets.size)
   for child in children do
     for pin in child.outputs do
       unless names.contains pin.val do emit s!"wire _net{pin.val};"
-  for cell in part.cells do declareCell names cell
+  let memories := inferMemories p.source.design part.cells
+  let other := part.cells.filter fun cell =>
+    !memories.any (fun m => cell.gate.output.source == some m.source)
+  for mem in memories do declareMemory names mem
+  for cell in other do declareCell names cell
   if root then
     for (net, bit) in p.seeds do drive names net (.constant bit)
   for gate in part.gates do drive names gate.target gate.expression
-  for cell in part.cells do updateCell names cell
+  for mem in memories do updateMemory names mem
+  for cell in other do updateCell names cell
   for child in children do emit (instanceLine names child)
   if root then
     for port in p.outputs do
@@ -362,9 +422,9 @@ def Checked.toVerilog (checked : Checked) : Result String :=
 /-- Synthesize files in analysis order. Generic actuals are VHDL associations
 in the top entity's context. All diagnostics use the original source locations. -/
 def synthesizeFiles (files : List SourceFile) (top : Semantic.Concurrent.Top)
-    (genericMap : Option String := none) (hierarchical := false) (optimize := false) :
-    Except String String := do
-  let machine ← Machine.compile files top genericMap
+    (genericMap : Option String := none) (hierarchical := false) (optimize := false)
+    (encoding := StateEncoding.binary) : Except String String := do
+  let machine ← Machine.compile files top genericMap encoding
   (machine.toVerilog hierarchical optimize).mapError (SourceFile.formatDiagnostics files top.entity)
 
 end LeanVHDL.CircuitIR.Netlist

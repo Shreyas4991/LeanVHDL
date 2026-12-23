@@ -30,8 +30,8 @@ computes settled values independently of these annotations.
   records, aggregates, static indices and slices, and concatenation.
 * Bitwise gates, reductions, equality and muxes. Signed and unsigned
   vectors support addition, subtraction, ordering, resize, extrema,
-  shifts and rotates. Use `to_integer` on an unsigned vector to drive a
-  barrel shifter. A signed resize preserves the sign when narrowing.
+  shifts and rotates. Signed operator counts can reverse the direction.
+  Use `to_integer` on an unsigned vector for a natural shift count. A signed resize preserves the sign when narrowing.
   Arithmetic wraps to its result width. Comparisons retain the full
   integer operand even if it exceeds the range of the other operand.
 * Hierarchy, generic specialization, generated instances, port aliases
@@ -40,30 +40,53 @@ computes settled values independently of these annotations.
   and bounded static FOR loops. Assignments to local variables, including
   elements, slices and fields, take effect immediately. Signal assignments
   become visible after the process runs.
+* INTEGER uses 32 signed bits. Arithmetic assumes valid VHDL inputs,
+  subtype constraints and results in range. Hardware does not raise
+  the simulator's runtime range errors.
 * Nonrecursive pure functions and combinational procedures. Function
-  branches must agree about returning and return equal widths. Variable
-  formals copy back on return. Whole signal formals drive the actual signal.
-  Protected calls and copy-out conversions are unsupported.
+  paths must all return equal widths. Early returns retain their own
+  variable and signal snapshots. Variable formals support output conversions.
+  Indexed signal formals use the actual lanes in formal order.
+* Stateful process variables, including slices and indexed elements.
+  An assignment changes the variable immediately. A signal assignment
+  becomes visible after the process suspends.
 * Transparent latches and rising or falling edge flip-flops, with enables,
   synchronous resets and constant asynchronous reset values.
-* Indexed signal arrays with unsigned addresses, including registered reads
-  and writes and continuous reads. See [Indexed storage](#indexed-storage).
+* Indexed arrays and constant tables with registered or continuous reads.
+  See [Indexed storage](#indexed-storage).
 * Full products, quotients, remainders and moduli on signed and unsigned
   words. See [Word operations](#word-operations).
 
 ## Indexed storage
 
 The [bank fixture](../../../LeanVHDLTest/CircuitIR/Synthesis.lean) uses
-`ram(to_integer(unsigned(address)))`. An address of width k must select
-exactly the indices 0 through 2ᵏ − 1. Both range directions work. The
-extractor decodes the index into one write enable per row and selects
-the requested word with a mux. An edge-triggered process therefore
-produces a register bank. Reading the signal on the same edge as a write
-returns the old word. A concurrent read sees the new word after settling.
+`ram(to_integer(unsigned(address)))`. An unsigned address of width k
+ranges from 0 to 2ᵏ − 1. Signed addresses, constrained integer indices,
+constant offsets, reversed addressing and positive moduli on natural
+addresses can select different ranges. The compiler checks that the
+whole address domain fits. Both array directions work. Invalid codes
+must be excluded by the address expression or subtype.
 
-This implementation scales with the number of array elements. It does
-not infer dedicated RAM blocks, stateful process variables, arbitrary
-integer addresses or multi-driver memories.
+A clocked signal array reads the old word on a simultaneous write.
+A process variable forwards the new word immediately. A conditional
+output assignment implements hold on a write. Two writes to the same
+word in a single process use statement order. Independent processes
+may read a common memory. Multiple drivers of one bit are rejected.
+
+[`Machine.memories`](Banks.lean) exposes the word geometry, original
+bounds, clock and decoded write equations. The Verilog backend emits
+arrays for common-clock banks and shares constant ROM tables. Size still
+grows with the number of decoded rows. A specific FPGA block RAM or
+ASIC memory macro requires a later technology mapping step.
+
+## Enumerated controllers
+
+The default state code is the binary literal position. Use
+`#synth_vhdl source (encoding := .oneHot)` or the CLI flag `--one-hot`
+to allocate one bit per literal. The first literal occupies the leftmost
+lane. All enumerated input codes must be valid. `Machine.stateRegisters`
+exposes the codes, next-state equations and reset values. See the
+[controller examples](../../../LeanVHDLTest/Examples/LeanFiles/Controller.lean).
 
 ## Word operations
 
@@ -72,8 +95,9 @@ of each operand. A product has the sum of the input widths. A quotient
 has the dividend width. REM and MOD use the divisor width. Division
 truncates toward zero. REM takes the dividend's sign and MOD the divisor's.
 Operands can be computed expressions such as `(a + 1) * (b + 1)`.
-For scalar division operands outside the vector range, use explicitly
-sized vectors. Dynamic integer conversions must fit the declared subtype.
+For a mixed division the scalar retains its magnitude through the
+intermediate calculation. A scalar denominator outside the vector
+range gives a zero quotient as specified by NUMERIC_STD. Dynamic integer conversions must fit the declared subtype.
 
 A literal zero divisor fails extraction. A dynamic zero divisor makes
 the affected word unknown in `Machine.runBits` and `Program.evalBits`.
@@ -93,8 +117,11 @@ arguments taking precedence. A logic vector passed to `to_sfixed` or
 The [quantizer test](../../../LeanVHDLTest/CircuitIR/Synthesis.lean)
 checks saturation, wraparound, truncation and ties to even.
 
-Use explicit fixed-point words for mixed arithmetic. Dynamic REAL values,
-ascending fixed-point arrays and general fixed-point math functions
+Mixed arithmetic accepts integer operands and static REAL constants.
+Use ascending or descending logic vectors for positional conversion.
+The embedded fixed-point package requires descending ranges for numeric
+operations. Synthesis diagnoses an invalid direction instead of discarding
+the package error. Dynamic REAL and general transcendental functions
 are outside this synthesis subset.
 
 ## State and sample order
@@ -108,7 +135,9 @@ the same omitted assignment gives a clock enable.
 
 Use `rising_edge(clk)`, `falling_edge(clk)`, a matching event and level
 test, or a leading `wait until` with an edge test. An asynchronous reset
-precedes the edge in an IF/ELSIF and assigns every clocked bit. Clocks
+precedes the edge in an IF/ELSIF. Each bit assigned there has a constant
+reset value. Other bits hold while reset is asserted. A clock enable can
+also be conjoined with the edge test. Clocks
 and asynchronous resets must resolve to external input nets. An explicit
 sensitivity list must include the trigger signals. For level-sensitive
 logic it must include the data and enable dependencies.
@@ -123,16 +152,18 @@ its state starts unknown and may appear as X until loaded or reset. Use
 `#trace_vhdl` for VHDL delta cycles, delays and nine-valued logic.
 
 Extraction rejects multiple drivers, incomplete sensitivity lists, inout
-ports, combinational loops, transparent feedback paths, unsupported indices,
-stateful variables, unbound components and unsupported processes. A clocked
-feedback path is legal. The transparent-path check is conservative even
-when two latch enables might be mutually exclusive. The result is generic
+ports, combinational loops, unsupported indices, unbound components
+and unsupported processes. A clocked feedback path is legal. Opposite
+levels of an external enable can break a cycle through transparent latches.
+The checker requires an acyclic network in each phase and rejects cycles
+it cannot resolve within the control-splitting budget. The result is generic
 RTL without a physical timing model.
 
 ## Connection API
 
 * `Program.named?` looks up a hierarchical name. `Program.net?` looks up
-  an elaborated scalar signal leaf.
+  the first physical wire of an elaborated scalar signal leaf.
+  `Lowering.lanes` returns all wires of a multi-bit encoding.
 * `Checked.connected` shows that each port association shares a net with
   its actual. `Program.Connected.symm`, `trans` and `net_eq` let a proof
   follow aliases across the hierarchy.
@@ -207,5 +238,5 @@ Run `lake exe ghdl_tests synthesis` with GHDL and Verilator installed to
 compare the VHDL simulator, extracted machine, GHDL and exported Verilog
 on the [same vectors](../../../LeanVHDLTest/CircuitIR/Synthesis.lean).
 The harness also checks exact agreement between CLI and embedded output.
-It suppresses the Verilator LATCH warning only on the intentional latch
-fixture. These are sample comparisons, without a formal equivalence proof.
+Verilator latch diagnostics are suppressed only on the two explicit
+latch fixtures. The two-phase feedback fixture also permits UNOPTFLAT. These are sample comparisons, without a formal equivalence proof.

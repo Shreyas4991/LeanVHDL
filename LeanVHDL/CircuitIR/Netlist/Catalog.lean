@@ -26,6 +26,32 @@ def fail (message : String) (origin : Origin := {}) : Result α :=
 def scalarType (type : TypeId) : Bool :=
   [Semantic.Builtin.boolean, Semantic.Builtin.bit, Semantic.Builtin.logic].contains type
 
+/-- Return the number of literal positions of a user enumeration. -/
+def states (lib : Semantic.Library) (type : TypeId) : Option Nat := do
+  guard (!scalarType type)
+  let .enumeration literals := (← lib.types[type.index]?).shape | none
+  guard (!literals.isEmpty)
+  return literals.length
+
+/-- The compiler's INTEGER model uses signed 32-bit arithmetic. -/
+def integerType (type : TypeId) : Bool :=
+  type == Semantic.Builtin.integer || type == Semantic.Builtin.universalInteger
+
+/-- A scalar occupies one wire unless the design selects an enumeration encoding. -/
+def bitWidth (lib : Semantic.Library) (encoding : StateEncoding) (type : TypeId) : Nat :=
+  if integerType type then 32 else match states lib type with
+  | none => 1
+  | some count => if encoding == .oneHot then count else (count - 1).log2 + 1
+
+/-- Physical slot count, including enumerated array elements and record fields. -/
+def encodedSize (lib : Semantic.Library) (encoding : StateEncoding) :
+    Nat → Semantic.Concurrent.SubtypeInstance → Nat
+  | 0, _ => 0
+  | fuel+1, s =>
+    if s.components.isEmpty then bitWidth lib encoding s.type.template
+    else (s.indices.foldl (fun w b => w * b.length.getD 0) 1) *
+      (s.components.map (encodedSize lib encoding fuel)).sum
+
 /-- Check both possible values against the elaborated scalar constraint. -/
 def fullBooleanDomain (library : Semantic.Library)
     (subtype : Semantic.Concurrent.SubtypeInstance) : Bool :=
@@ -47,6 +73,22 @@ def bitValue (type : TypeId) (value : Semantic.Value) (origin : Origin := {}) :
     else fail "non-Boolean value" origin
   | _, _ => fail "value is outside the strong two-state Boolean abstraction" origin
 
+/-- Use one encoding for initial values, literals, case choices and writes. -/
+def encodeValue (lib : Semantic.Library) (encoding : StateEncoding) (type : TypeId)
+    (value : Semantic.Value) (origin : Origin := {}) : Result (List Bool) := do
+  if integerType type then
+    let .number x := value | fail "expected an integer" origin
+    unless x.den == 1 && -2147483648 ≤ x.num && x.num ≤ 2147483647 do
+      fail "integer exceeds the synthesis range" origin
+    let raw := (x.num % 4294967296).toNat
+    return (List.range 32).reverse.map raw.testBit
+  let some count := states lib type | return [← bitValue type value origin]
+  let .enumeration pos := value | fail "expected an enumeration literal" origin
+  if pos >= count then fail "invalid enumeration position" origin
+  let width := bitWidth lib encoding type
+  return (List.range width).map fun i =>
+    if encoding == .oneHot then i == pos else pos.testBit (width - 1 - i)
+
 /-- Retain the source name and ordinal path of one elaborated leaf. -/
 def view (checked : Semantic.Concurrent.CheckedDesign)
     (leaf : Semantic.Concurrent.SignalLeaf) : Result View := do
@@ -57,9 +99,10 @@ def view (checked : Semantic.Concurrent.CheckedDesign)
   let some (.object binding) := library.bindings[object.declaration.index]?.join
     | fail "missing signal binding"
   let some selected := Semantic.Concurrent.scalarSubtype design leaf | fail "missing scalar subtype"
-  if !scalarType selected.type.template then
-    fail "signal leaf is not boolean, bit or std_logic" declaration.origin
-  if !fullBooleanDomain library selected then
+  let type := selected.type.template
+  if !scalarType type && !integerType type && (states library type).isNone then
+    fail "unsupported scalar hardware type" declaration.origin
+  if scalarType selected.type.template && !fullBooleanDomain library selected then
     fail "constrained scalar signal excludes a Boolean value" declaration.origin
   if declaration.kind == .port && binding.mode == .inout then
     fail "bidirectional ports require a resolution model" declaration.origin
@@ -72,13 +115,21 @@ def view (checked : Semantic.Concurrent.CheckedDesign)
     origin := declaration.origin, source := some leaf.object, selection := leaf.path,
     subtype := some object.subtype }}
 
+/-- Distinguish the wire names of a multi-bit source scalar. -/
+private def positionView (width lane : Nat) (v : View) : View :=
+  if width == 1 then v else
+  {v with lane, info := {v.info with
+    path := v.info.path ++ s!"[bit:{lane}]"
+    selection := v.info.selection ++ [lane]}}
+
 /-- Connections form wire equivalence classes, including nested port maps.
 All spellings and source leaves remain as views of the same net. -/
-def catalog (checked : Semantic.Concurrent.CheckedDesign) : Result (Array Net) := do
+def catalog (checked : Semantic.Concurrent.CheckedDesign) (encoding := StateEncoding.binary) : Result (Array Net) := do
   let design := checked.design
   let mut views : Array View := #[]
   for index in [:design.objects.size] do
-    if design.objects[index]!.class_ != .signal then continue
+    let obj := design.objects[index]!
+    if obj.class_ != .signal && obj.class_ != .variable then continue
     for leaf in ← Semantic.Concurrent.objectLeaves design ⟨index⟩ do
       views := views.push (← view checked leaf)
   let mut labels := (Array.range views.size)
@@ -103,7 +154,14 @@ def catalog (checked : Semantic.Concurrent.CheckedDesign) : Result (Array Net) :
     let group := (List.range views.size).filter (fun j => labels[j]! == index)
     let [source] := group.filter (fun j => !receives[j]!)
       | fail "net has no unique source"
-    nets := nets.push {source := views[source]!, views := group.toArray.map (fun j => views[j]!)}
+    let some s := Semantic.Concurrent.scalarSubtype design views[source]!.leaf
+      | fail "missing source subtype"
+    let width := bitWidth design.program.behavior.library encoding s.type.template
+    if nets.size + width > design.limits.maxLeaves then fail "encoded net count exceeds design limit"
+    for lane in [:width] do
+      let project := positionView width lane
+      nets := nets.push {
+        source := project views[source]!, views := group.toArray.map (fun j => project views[j]!)}
   return nets
 
 /-- Resolve a leaf through the catalogue, including port aliases. -/
@@ -112,6 +170,17 @@ def netOf (nets : Array Net) (leaf : Semantic.Concurrent.SignalLeaf) :
   let some pin := (List.finRange nets.size).find? (fun pin => nets[pin].views.any (·.leaf == leaf))
     | fail "signal leaf is absent from the net catalog"
   return pin
+
+/-- All lanes of a scalar, including the particular alias used to read or write it. -/
+def lanes (nets : Array Net) (leaf : Semantic.Concurrent.SignalLeaf) :
+    Result (List (Fin nets.size × PortInfo)) := do
+  let first ← netOf nets leaf
+  let mut result := []
+  for i in [first.val:nets.size] do
+    if h : i < nets.size then
+      let some v := nets[i].views.find? (·.leaf == leaf) | break
+      result := (⟨i,h⟩,v.info) :: result
+  return result.reverse
 
 /-- Use the resolved primitive identity, never the spelling of an overloaded call. -/
 def operator (library : Semantic.Library) : Semantic.Callee → Result String
@@ -148,11 +217,11 @@ def boundary (checked : Semantic.Concurrent.CheckedDesign) (nets : Array Net) :
   for port in (← Source.capture checked checked.design.root).ports do
     let some object := port.source | fail "top port has no source object"
     for leaf in ← Semantic.Concurrent.objectLeaves checked.design object do
-      let binding : Binding nets.size := {
-        net := ← netOf nets leaf, info := (← view checked leaf).info}
-      if port.mode == .in_ then inputs := inputs.push binding
-      else if port.mode == .out || port.mode == .buffer then outputs := outputs.push binding
-      else fail "unsupported top-level port mode"
+      for (pin,info) in ← lanes nets leaf do
+        let binding : Binding nets.size := {net := pin, info}
+        if port.mode == .in_ then inputs := inputs.push binding
+        else if port.mode == .out || port.mode == .buffer then outputs := outputs.push binding
+        else fail "unsupported top-level port mode"
   return (inputs, outputs)
 
 /-- Read a composite literal in declaration and ordinal order. -/
@@ -163,7 +232,8 @@ private def scalarValues : Nat → Semantic.Value → Option (List Semantic.Valu
   | _+1, value => some [value]
 
 /-- Read the source leaf of a net in flattened subtype order. -/
-def initialBit (checked : Semantic.Concurrent.CheckedDesign) (v : View) : Option Bool := do
+def initialBit (checked : Semantic.Concurrent.CheckedDesign) (v : View)
+    (encoding := StateEncoding.binary) : Option Bool := do
   let object ← checked.design.objects[v.leaf.object.index]?
   let initial ← object.initial
   let leaves ← (Semantic.Concurrent.objectLeaves checked.design v.leaf.object).toOption
@@ -171,6 +241,7 @@ def initialBit (checked : Semantic.Concurrent.CheckedDesign) (v : View) : Option
   let values ← scalarValues checked.design.limits.maxDepth initial
   let value ← values[position]?
   let subtype ← Semantic.Concurrent.scalarSubtype checked.design v.leaf
-  (bitValue subtype.type.template value).toOption
+  let bits ← (encodeValue checked.design.program.behavior.library encoding subtype.type.template value).toOption
+  bits[v.lane]?
 
 end LeanVHDL.CircuitIR.Netlist.Lowering

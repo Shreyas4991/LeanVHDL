@@ -1,5 +1,8 @@
 import LeanVHDLTest.CircuitIR.Netlist
 import LeanVHDLTest.CircuitIR.Synthesis
+import LeanVHDLTest.CircuitIR.Synthesis.Fixture
+import LeanVHDLTest.CircuitIR.Synthesis.Memory
+import LeanVHDLTest.CircuitIR.Synthesis.Processes
 import LeanVHDLTest.CircuitIR.Verilog
 import LeanVHDLTest.Differential.All
 import LeanVHDLTest.Differential.Audit
@@ -34,6 +37,7 @@ import LeanVHDLTest.Examples.LeanFiles.Arrays.GrayCode
 import LeanVHDLTest.Examples.LeanFiles.Arrays.Scratchpad
 import LeanVHDLTest.Examples.LeanFiles.Clock
 import LeanVHDLTest.Examples.LeanFiles.Contention
+import LeanVHDLTest.Examples.LeanFiles.Controller
 import LeanVHDLTest.Examples.LeanFiles.Delay.Cancellation
 import LeanVHDLTest.Examples.LeanFiles.Delay.Inertial
 import LeanVHDLTest.Examples.LeanFiles.Delay.Rejection

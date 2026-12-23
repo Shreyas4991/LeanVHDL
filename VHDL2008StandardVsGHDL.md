@@ -120,6 +120,33 @@ handles vector `TO_UX01` overloads. The scalar overload reaches its
 [unhandled-function branch](https://github.com/ghdl/ghdl/blob/e589c698c/src/synth/synth-vhdl_eval.adb#L3640-L3645).
 A variable operand avoids that constant-folding path.
 
+## Output conversion on an INOUT array variable
+
+| Fixture | VHDL-2008 | GHDL 6.0.0 LLVM | LeanVHDL decision |
+|---|---|---|---|
+| [`formals`](LeanVHDLTest/CircuitIR/Synthesis/Processes.lean), `edit(complement(v) => complement(t))` | [`4.2.2.2](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=35) and [`6.5.7.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=95) apply the actual-side conversion on entry and the formal-side conversion on output. | The input conversion runs. The modified array fails to reach the caller. | ✓ Apply both conversions. All four outputs agree with GHDL when the two conversions are written explicitly. |
+
+The only argument of `edit` is a two-bit variable. It has no aliases in
+the procedure. For input `00` the formal arrives as `11`. The XOR assignment
+changes it to `10`. Complementing the result gives `01` and reversing the
+two lanes in `drive` gives the expected output `10`. Tracing GHDL shows
+`11` at entry and `10` at exit, only one call to `complement` and `00`
+in the caller. The behavior of an unaliased actual here should be the
+same with copying and reference passing.
+
+| Input | LeanVHDL | GHDL converted association | GHDL explicit conversions |
+|---|---|---|---|
+| `00` | `10` | `00` | `10` |
+| `01` | `00` | `10` | `00` |
+| `10` | `01` | `01` | `01` |
+| `11` | `11` | `11` | `11` |
+
+Run `lake exe ghdl_tests synthesis`. The [comparison](LeanVHDLTest/Differential/Synthesis.lean)
+checks both original transcripts and replaces only the single call with
+`t := complement(t); edit(t); t := complement(t);` in a separate GHDL
+work library. A GHDL version that matches the original directly passes
+without this exception. A different mismatch fails the run.
+
 ## Named associations in signed conversions
 
 [IEEE 1076-2008 §6.5.7][lrm] associates each named actual with its formal.

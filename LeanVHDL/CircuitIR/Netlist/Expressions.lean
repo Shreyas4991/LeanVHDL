@@ -5,7 +5,7 @@ SPDX-License-Identifier: GPL-3.0-only
 -/
 
 import LeanVHDL.CircuitIR.Netlist.FixedPoint
-import LeanVHDL.CircuitIR.Netlist.Temporaries
+import LeanVHDL.CircuitIR.Netlist.Address
 
 /-!
 # Lowering typed VHDL expressions to scalar equations
@@ -20,111 +20,37 @@ namespace LeanVHDL.CircuitIR.Netlist.Lowering
 open ResolvedCore hiding Expr Value
 open ResolvedCore.Semantic
 
-/-- Inputs to expression lowering within a single elaborated instance. -/
-structure Context (n : Nat) where
-  /-- Shared hierarchy, type information and generic values. -/
-  checked : Concurrent.CheckedDesign
-  /-- Source-to-wire mapping for the complete design. -/
-  nets : Array Net
-  /-- The index of a wire is bounded by the size of the catalogue. -/
-  size : nets.size = n
-  /-- Instance whose declarations are visible to the expression. -/
-  owner : InstanceId
-  /-- Discrete values bound by the enclosing FOR loops. -/
-  params : Parameters := []
-  /-- Product bound for the remaining nested iterations. -/
-  budget : Nat := checked.design.limits.evaluationFuel
-  /-- Bounds bound at the current call site. -/
-  shapes : Shapes := []
-  /-- Signal formals refer to the caller's actual targets. -/
-  targets : List (DeclId × Expr) := []
-  /-- Active body identities prevent recursion through a completion. -/
-  active : List DeclId := []
-  /-- Statement lowering supplies a bounded runner for pure function bodies. -/
-  invoke : Option (DeclId → List Expr → List (List (Formula n)) → Origin → Result (List (Formula n))) := none
-
-/-- Resolve an elaborated scalar signal to its net identity. -/
-def Context.pin (ctx : Context n) (leaf : Concurrent.SignalLeaf) : Result (Fin n) := do
-  return (← netOf ctx.nets leaf).cast ctx.size
-
-/-- Select leaves using the caller's scope and static index rules. -/
-def Context.select (ctx : Context n) (e : Expr) : Result (List (Fin n)) := do
-  let selected ← Concurrent.selectSignal ctx.checked.design ctx.owner e
-  selected.leaves.mapM ctx.pin
-
-/-- Read the primitive associated with the resolved overload. -/
-def Context.op (ctx : Context n) (callee : Callee) : Result String :=
-  operator ctx.checked.design.program.behavior.library callee
-
 /-- Flatten a static aggregate according to its declared element types. -/
-private def literal (lib : Library) (origin : Origin) :
+private def literal (encoding : StateEncoding) (lib : Library) (origin : Origin) :
     Nat → TypeId → Value → Result (List (Formula n))
   | 0, _, _ => fail "literal nesting exceeds the design limit" origin
   | fuel+1, type, value => do
     match value, lib.types[type.index]!.shape with
     | .array xs, .array _ sid =>
-      xs.flatMapM (literal lib origin fuel lib.subtypes[sid.index]!.base)
+      xs.flatMapM (literal encoding lib origin fuel lib.subtypes[sid.index]!.base)
     | .record xs, .record fields =>
       if xs.length != fields.length then fail "incomplete record literal" origin
-      (xs.zip fields).flatMapM fun (v,_,sid) => literal lib origin fuel lib.subtypes[sid.index]!.base v
-    | _, _ => return [.constant (← bitValue type value origin)]
-
-/-- A static shift or scalar arithmetic operand must be independent of signal values. -/
-private def integer (ctx : Context n) (e : Expr) : Result Int := do
-  if e.staticness == .dynamic then fail "dynamic integer operand" e.origin
-  let .number v ← Concurrent.evaluate ctx.checked.design ctx.owner e
-    | fail "expected an integer" e.origin
-  if v.den != 1 then fail "non-integral operand" e.origin
-  return v.num
-
-/-- Conversion between signed and unsigned views preserves the bit positions. -/
-private def signedType (t : TypeId) : Bool := t == Builtin.signed || t == Builtin.bitSigned
-
-/-- Recover the vector supplying a dynamic integer conversion. An integer
-subtype wrapper may only be dropped if it admits the whole source range. -/
-private def integerSource (ctx : Context n) (lower : Expr → Result (List (Formula n)))
-    (e : Expr) : Result (Bool × List (Formula n)) := do
-  let (term, sid) := match e.term with
-    | .checkSubtype id v => (v.term, some id)
-    | other => (other, none)
-  let .call f [arg] := term | fail "expected an integer vector conversion" e.origin
-  unless (← ctx.op f) == "to_integer" && Builtin.numericVector arg.type do
-    fail "expected to_integer on a numeric vector" e.origin
-  let bits ← lower arg
-  let signed := signedType arg.type
-  if bits.isEmpty || bits.length > (if signed then 32 else 31) then
-    fail "conversion may exceed the INTEGER range" e.origin
-  if let some id := sid then
-    let d := ctx.checked.design
-    let subtype ← Concurrent.specialize d ctx.owner id
-    let accepts := Concurrent.valueInSubtype d.program.behavior.library d.limits.maxDepth subtype
-    let (lo, hi) := Fixed.limits signed bits.length
-    unless accepts (.number (Rat.ofInt lo)) && accepts (.number (Rat.ofInt hi)) do
-      fail "integer subtype excludes a possible input" e.origin
-  return (signed, bits)
+      (xs.zip fields).flatMapM fun (v,_,sid) => literal encoding lib origin fuel lib.subtypes[sid.index]!.base v
+    | _, _ => return (← encodeValue lib encoding type value origin).map Formula.constant
 
 /-- Arithmetic wraps at the vector width. A comparison must preserve the
 entire integer, even if it lies outside the vector's range. -/
 private def scalarOperand (ctx : Context n) (lower : Expr → Result (List (Formula n)))
     (op : String) (signed : Bool)
     (e : Expr) (width : Nat) : Result (List (Formula n)) := do
-  let compare := ["=", "/=", "<", ">", "<=", ">="].contains op
+  let full := ["=", "/=", "<", ">", "<=", ">=", "/", "mod", "rem"].contains op
   if e.staticness == .dynamic then
     let (negative, bits) ← integerSource ctx lower e
     if negative && !signed then fail "signed operand may be negative" e.origin
     let size := bits.length + if signed && !negative then 1 else 0
-    if ["/", "mod", "rem"].contains op && size > width then
-      fail "division scalar exceeds vector width" e.origin
-    let target := if compare then max width size else width
+    let target := if full then max width size else width
     return if target < bits.length then bits.drop (bits.length - target)
       else resizeBits negative target bits
   let value ← integer ctx e
   if !signed && value < 0 then fail "expected a natural operand" e.origin
-  if ["/", "mod", "rem"].contains op then
-    let limit : Int := 2 ^ (if signed then width - 1 else width)
-    if value < -limit || value >= limit then
-      fail "division scalar exceeds vector width, use an explicitly sized vector" e.origin
-  let size := if compare then max width (value.natAbs.log2 + 2) else width
+  let magnitude := if value < 0 then -(value + 1) else value
+  let needed := if magnitude == 0 then 1 else magnitude.toNat.log2 + (if signed then 2 else 1)
+  let size := if full then max width needed else width
   return integerBits value size
 
 /-- Normalize scalar constants before extending the vector operands. -/
@@ -138,44 +64,96 @@ private def pair (ctx : Context n) (lower : Expr → Result (List (Formula n)))
     return (xs, ← scalarOperand ctx lower op signed b xs.length)
   return (← lower a, ← lower b)
 
+/-- The size overload can take a template vector. Its data is irrelevant. -/
+private def vectorSize (ctx : Context n) (arg : Expr) : Result Nat := do
+  if Builtin.packedVector arg.type then
+    let s ← Concurrent.inferExpressionSubtype ctx.checked.design ctx.owner arg
+    let [r] := s.indices | fail "missing vector size" arg.origin
+    let some width := r.length | fail "invalid vector bounds" arg.origin
+    return width
+  let width ← integer ctx arg
+  if width < 0 || width.toNat > ctx.checked.design.limits.maxLeaves then
+    fail "invalid resize width" arg.origin
+  return width.toNat
+
+/-- Normalize mixed vector/scalar overloads and user-defined enumeration
+comparisons using the resolved argument types. -/
+private def dyadic (ctx : Context n) (lower : Expr → Result (List (Formula n)))
+    (e : Expr) (op : String) (numeric signed : Bool) (a b : Expr) : Result (List (Formula n)) := do
+  let (xs,ys) ← pair ctx lower op signed a b
+  let scalar := fun (t : TypeId) => t == Builtin.integer || t == Builtin.universalInteger
+  if numeric && ["/","rem","mod"].contains op && (scalar a.type || scalar b.type) then
+    return ← mixedDivision op signed (scalar a.type) xs ys e.origin
+  if op == "&" && xs.length + ys.length > ctx.checked.design.limits.maxLeaves then
+    fail "concatenation exceeds the design limit" e.origin
+  if ["and","or","xor","xnor","nand","nor"].contains op then
+    if scalarType a.type && !scalarType b.type then
+      return ← binaryBits op numeric signed (List.replicate ys.length (← single xs a.origin)) ys e.origin
+    if scalarType b.type && !scalarType a.type then
+      return ← binaryBits op numeric signed xs (List.replicate xs.length (← single ys b.origin)) e.origin
+  if numeric && ["+", "-"].contains op then
+    if scalarType a.type then return ← binaryBits op true signed (resizeBits false ys.length xs) ys e.origin
+    if scalarType b.type then return ← binaryBits op true signed xs (resizeBits false xs.length ys) e.origin
+  let enum := (states ctx.checked.design.program.behavior.library a.type).isSome
+  if enum && ctx.encoding == .oneHot && ["=","/="].contains op then
+    let same := stateEqual true xs ys
+    return [if op == "=" then same else .not same]
+  if enum && ctx.encoding == .oneHot && ["<",">","<=",">="].contains op then
+    return ← binaryBits op true false xs.reverse ys.reverse e.origin
+  if op == "std_match" then return [equalBits xs ys]
+  binaryBits op (numeric || enum) signed xs ys e.origin
+
+/-- Integer expressions are signed, including address calculations and
+bounded process counters. Truncate only the unused upper half of a product. -/
+private def integerOperation (lower : Expr → Result (List (Formula n)))
+    (e : Expr) (op : String) (args : List Expr) : Result (List (Formula n)) := do
+  match args with
+  | [arg] =>
+    let bits ← lower arg
+    if op == "to_integer" then
+      let signed := signedType arg.type
+      if bits.isEmpty || bits.length > (if signed then 32 else 31) then
+        fail "conversion may exceed the INTEGER range" e.origin
+      return resizeBits signed 32 bits
+    if op == "+" then return bits
+    unaryBits op true bits e.origin
+  | [a,b] =>
+    let bits ← binaryBits op true true (← lower a) (← lower b) e.origin
+    return bits.drop (bits.length - 32)
+  | _ => fail "expected unary or binary integer operation" e.origin
+
 /-- Dispatch by resolved operator. Never infer signedness from a VHDL identifier. -/
 private def operation (ctx : Context n) (lower : Expr → Result (List (Formula n)))
     (e : Expr) (callee : Callee) (args : List Expr) : Result (List (Formula n)) := do
-  let op ← ctx.op callee
+  let raw ← ctx.op callee
   if let .declaration id := callee then
     let d := ctx.checked.design
     if let some (.fixed, generics) := Concurrent.arithmeticSettings d.program.behavior.library id then
-      return ← FixedPoint.operation d ctx.owner lower e op generics args
+      return ← FixedPoint.operation ctx lower e raw generics args
+  let op := (raw.dropPrefix "?").toString
+  let op := if raw == "??" then raw else op
+  if op == "to_integer" || (!args.isEmpty && args.all (fun a => integerType a.type) &&
+      (integerType e.type || e.type == Builtin.boolean)) then
+    return ← integerOperation lower e op args
+  if let arg :: _ := args then
+    if ["to_x01","to_x01z","to_ux01","to_01"].contains op then return ← lower arg
+    if op == "is_x" then return [.constant false]
   let numeric := args.any (fun a => Builtin.numericVector a.type)
   let signed := args.any (fun a => signedType a.type)
   match args with
   | [a] => unaryBits op numeric (← lower a) e.origin
   | [a,b] =>
     if ["resize", "to_unsigned", "to_signed"].contains op then
-      let width ← integer ctx b
-      if width < 0 || width.toNat > ctx.checked.design.limits.maxLeaves then
-        fail "invalid resize width" b.origin
+      let width ← vectorSize ctx b
       if op != "resize" then
-        return ← scalarOperand ctx lower op (op == "to_signed") a width.toNat
-      return resizeBits signed width.toNat (← lower a)
+        return ← scalarOperand ctx lower op (op == "to_signed") a width
+      return resizeBits signed width (← lower a)
     if ["shift_left","shift_right","rotate_left","rotate_right","sll","srl","sla","sra","rol","ror"].contains op then
       if b.staticness == .dynamic then
         let (negative, count) ← integerSource ctx lower b
-        if negative then fail "expected an unsigned dynamic shift count" b.origin
-        return ← barrel op numeric signed (← lower a) count e.origin
+        return ← dynamicShift op numeric signed negative (← lower a) count e.origin
       return ← shiftBits op numeric signed (← lower a) (← integer ctx b) e.origin
-    let (xs,ys) ← pair ctx lower op signed a b
-    if op == "&" && xs.length + ys.length > ctx.checked.design.limits.maxLeaves then
-      fail "concatenation exceeds the design limit" e.origin
-    if ["and","or","xor","xnor","nand","nor"].contains op then
-      if scalarType a.type && !scalarType b.type then
-        return ← binaryBits op numeric signed (List.replicate ys.length (← single xs a.origin)) ys e.origin
-      if scalarType b.type && !scalarType a.type then
-        return ← binaryBits op numeric signed xs (List.replicate xs.length (← single ys b.origin)) e.origin
-    if numeric && ["+", "-"].contains op then
-      if scalarType a.type then return ← binaryBits op true signed (resizeBits false ys.length xs) ys e.origin
-      if scalarType b.type then return ← binaryBits op true signed xs (resizeBits false xs.length ys) e.origin
-    binaryBits op numeric signed xs ys e.origin
+    dyadic ctx lower e op numeric signed a b
   | _ => fail s!"unsupported primitive '{op}'" e.origin
 
 /-- Follow the aggregate order computed by the semantic pass for named,
@@ -199,52 +177,56 @@ private def checkedView (ctx : Context n) (sid : SubtypeId) (bits : List (Formul
   if scalarType subtype.type.template then
     unless fullBooleanDomain design.program.behavior.library subtype do
       fail "subtype check excludes a Boolean value" origin
-  else if !subtype.indices.isEmpty && Concurrent.leafCount 1024 subtype != bits.length then
+  else if !subtype.indices.isEmpty && encodedSize design.program.behavior.library ctx.encoding 1024 subtype != bits.length then
     fail "array subtype length mismatch" origin
   return bits
 
-/-- Decode a dynamic unsigned index into one enable per word. Require the
-address space to match the declared index domain exactly. A missing address
-would otherwise turn an indexing error into a read of an unrelated word. -/
-def decodeRows (ctx : Context n) (lower : Expr → Result (List (Formula n)))
-    (base index : Expr) : Result (List (Formula n × List Concurrent.SignalLeaf)) := do
-  let (term, constraint) := match index.term with
-    | .checkSubtype sid v => (v.term, some sid)
-    | other => (other, none)
-  let .call f [addr] := term | fail "expected to_integer(unsigned address)" index.origin
-  unless (← ctx.op f) == "to_integer" && [Builtin.unsigned, Builtin.bitUnsigned].contains addr.type do
-    fail "expected to_integer(unsigned address)" index.origin
-  let rows ← Concurrent.selectSignal ctx.checked.design ctx.owner base
-  let [range] := rows.subtype.indices | fail "expected a single array dimension" base.origin
-  let some length := range.length | fail "invalid memory bounds" base.origin
-  let bits ← lower addr
-  let low := if range.direction == .to then range.left else range.right
-  unless rank? low == some 0 && !bits.isEmpty && length == 2 ^ bits.length do
-    fail "address must cover exactly the array indices from zero" index.origin
-  if let some sid := constraint then
-    let design := ctx.checked.design
-    let subtype ← Concurrent.specialize design ctx.owner sid
-    let accepts := Concurrent.valueInSubtype design.program.behavior.library design.limits.maxDepth subtype
-    unless accepts range.left && accepts range.right do fail "index subtype excludes a row" index.origin
-  (List.range length).mapM fun i => do
-    let pos := if range.direction == .to then i else length - 1 - i
-    let enable := equalBits bits (integerBits i bits.length)
-    return (enable, (← rows.region pos).leaves)
+/-- Read a fully selected name. A constant array contributes literal ROM
+data. A variable reads the current activation and signals read the previous
+settled value, regardless of earlier assignments to the same signal. -/
+private def selectedBits (ctx : Context n) (locals : Locals n) (e : Expr) :
+    Result (List (Formula n)) := do
+  let d := ctx.checked.design
+  let lib := d.program.behavior.library
+  if let some id := denotedObject e then
+    if let some slots := locals.lookup id then
+      let r ← localRegion ctx.encoding d ctx.owner ctx.shapes d.limits.maxDepth e
+      unless slots.length == r.width do fail "local width mismatch" e.origin
+      return ← requireBits ((slots.drop r.start).take r.size) e.origin
+    if let some (.object obj) := lib.bindings[id.index]?.join then
+      if [.constant,.generic_].contains obj.class_ then
+        let v ← Concurrent.evaluate d ctx.owner e
+        return ← literal ctx.encoding lib e.origin d.limits.maxDepth e.type v
+  let row ← Concurrent.selectSignal d ctx.owner e
+  return (← ctx.wires row.leaves).map fun (pin,info) => .read pin info
 
-/-- Convert selected leaves to reads of the pre-activation signal state. -/
-private def reads (ctx : Context n) (leaves : List Concurrent.SignalLeaf) :
-    Result (List (Formula n)) :=
-  leaves.mapM fun leaf => do
-    return .read (← ctx.pin leaf) (← view ctx.checked leaf).info
+/-- Retain ROM data in a single word layout. The decoder supplies one
+condition per row except the final, exhaustive fallback. -/
+private def rom (rows : List (Option (Formula n) × List (Formula n))) :
+    Option (List (Formula n)) := do
+  guard (rows.length > 1)
+  let data ← rows.mapM fun (_,bits) => bits.mapM fun
+    | .constant x => some x
+    | _ => none
+  let tests := (← rows.dropLast.mapM (·.1)).toArray
+  let spec : WordSpec := {op := .lookup data, signed := false,
+                          left := List.replicate tests.size none, right := []}
+  return (List.range spec.width).reverse.map fun i => .word spec i tests.size (fun j => tests[j])
 
-/-- The final address is the fallback because the decoder covers every code. -/
-private def readWord (ctx : Context n) (lower : Expr → Result (List (Formula n)))
-    (base index : Expr) : Result (List (Formula n)) := do
-  let (_, last) :: rows := (← decodeRows ctx lower base index).reverse
-    | fail "empty memory" base.origin
-  let mut result ← reads ctx last
-  for (enable, leaves) in rows do
-    result := (← reads ctx leaves).zipWith (Formula.choose enable) result
+/-- Each address selects exactly one row. The last row is a total fallback. -/
+private def readSelected (ctx : Context n) (locals : Locals n)
+    (lower : Expr → Result (List (Formula n))) (e : Expr) : Result (List (Formula n)) := do
+  let depth := ctx.checked.design.limits.maxDepth
+  if staticName depth e then return ← selectedBits ctx locals e
+  let decoded ← (← selections ctx lower depth e).mapM fun (test,name) => do
+    pure (test, ← selectedBits ctx locals name)
+  if let some word := rom decoded then return word
+  let (_,last) :: rows := decoded.reverse
+    | fail "empty memory" e.origin
+  let mut result := last
+  for (test,row) in rows do
+    let some enable := test | fail "ambiguous memory selection" e.origin
+    result := chooseBits enable row result
   return result
 
 /-- Lower a typed expression within a bounded recursive descent. -/
@@ -260,16 +242,12 @@ private def expression (ctx : Context n) (locals : Locals n) :
     | .reference id =>
       if let some value := locals.lookup id then return ← requireBits value e.origin
     | .index base _ | .slice base _ | .field base _ =>
-      if let some value := (denotedObject base).bind (fun id => locals.lookup id) then
-        let r ← localRegion design ctx.owner ctx.shapes (fuel+1) e
-        unless value.length == r.width do fail "local width mismatch" e.origin
-        return ← requireBits ((value.drop r.start).take r.size) e.origin
-      if let .index _ [i] := e.term then
-        if i.staticness == .dynamic then return ← readWord ctx lower base i
+      if e.staticness == .dynamic || (denotedObject base).any (fun id => (locals.lookup id).isSome) then
+        return ← readSelected ctx locals lower e
     | _ => pure ()
     if e.staticness != .dynamic then
       let value ← Concurrent.evaluate design ctx.owner e
-      return ← literal design.program.behavior.library e.origin (fuel+1) e.type value
+      return ← literal ctx.encoding design.program.behavior.library e.origin (fuel+1) e.type value
     match e.term with
     | .call callee args => do
       if let .declaration id := callee then
@@ -279,11 +257,11 @@ private def expression (ctx : Context n) (locals : Locals n) :
       operation ctx lower e callee args
     | .aggregate items => aggregate ctx lower e items
     | .convert target v =>
-      if Builtin.packedVector target && Builtin.packedVector v.type then lower v
+      if integerType target && integerType v.type then lower v
+      else if Builtin.packedVector target && Builtin.packedVector v.type then lower v
       else fail "unsupported dynamic type conversion" e.origin
     | .reference _ | .field .. | .index .. | .slice .. =>
-      let selected ← Concurrent.selectSignal design ctx.owner e
-      reads ctx selected.leaves
+      readSelected ctx locals lower e
     | _ => fail "unsupported expression form" e.origin
 
 /-- Bound the expanded tree before equality, dependency collection and

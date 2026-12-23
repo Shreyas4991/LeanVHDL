@@ -24,7 +24,7 @@ open LeanVHDL LeanVHDL.ResolvedCore
 /-- Command syntax and supported output destinations. -/
 private def usage : String := "usage:
   leanvhdl eval TOP BITS FILE [FILE ...]
-  leanvhdl synth TOP [--hierarchical] [--optimize] [--generic-map LIST] [-o PATH] FILE [FILE ...]
+  leanvhdl synth TOP [--hierarchical] [--optimize] [--one-hot] [--generic-map LIST] [-o PATH] FILE [FILE ...]
   leanvhdl simulate TOP [OPTIONS] FILE [FILE ...]
 
 Synthesis options:
@@ -183,6 +183,8 @@ private def writeOutput (path text : String) : IO Unit := do
 private structure SynthOptions where
   /-- Emit a specialized module for each elaborated entity. -/
   hierarchical : Bool := false
+  /-- Encode enumerated state with one wire per declared literal. -/
+  oneHot : Bool := false
   /-- Apply constant folding to each emitted equation. -/
   optimize : Bool := false
   /-- Input units in VHDL analysis order. -/
@@ -210,6 +212,9 @@ private def parseSynth (args : List String) : Except String SynthOptions := do
     else if arg == "--hierarchical" then
       if options.hierarchical then throw "duplicate hierarchy option"
       options := {options with hierarchical := true}
+    else if arg == "--one-hot" then
+      if options.oneHot then throw "duplicate state encoding option"
+      options := {options with oneHot := true}
     else if arg == "--optimize" then
       if options.optimize then throw "duplicate optimization option"
       options := {options with optimize := true}
@@ -229,7 +234,7 @@ private def runSynth (top : String) (options : SynthOptions) : IO UInt32 := do
   let text ← try
     let files ← options.inputs.toList.mapM fun path => SourceFile.read path
     IO.ofExcept (CircuitIR.Netlist.synthesizeFiles files {entity := top} options.genericMap
-      options.hierarchical options.optimize)
+      options.hierarchical options.optimize (if options.oneHot then .oneHot else .binary))
   catch e =>
     IO.eprintln s!"synthesis: {e}"
     return 3

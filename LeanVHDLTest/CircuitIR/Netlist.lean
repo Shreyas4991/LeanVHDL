@@ -248,7 +248,7 @@ private def unsupported : IO Unit := do
     end;
 
     architecture rtl of t is begin
-    process(a) variable remembered:bit;begin q<=a;end process;end;" "stateful object"
+    process(a) variable remembered:bit;begin q<=remembered; remembered:=a; end process;end;" "needs a clock"
 
 /-- Read a split design through the public API and check vector order and validation. -/
 private def fileEvaluation : IO Unit := do

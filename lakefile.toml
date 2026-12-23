@@ -24,6 +24,8 @@ needs = ["halfAdder", "finishBench"]
 
 [[lean_lib]]
 name = "LeanVHDL"
+# Run embedded VHDL analysis and synthesis natively in importing modules.
+precompileLibrary = true
 
 [[input_file]]
 name = "halfAdder"
