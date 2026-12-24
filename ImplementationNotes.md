@@ -1240,6 +1240,10 @@ and validate VCD before opening a file.
 
 Set the same version in `lakefile.toml`, `CITATION.cff` and the README
 BibTeX entry. Update the release date and citation month and year.
+For 0.1.0, the citation uses 21 December 2026, the day of the first push
+to `origin/main` (commit `206ba90`). GitHub records the publication time
+of the tagged release separately.
+
 Commit the changes and push them to `main`. Write the release notes in
 Markdown and use them as the message of an annotated tag on that commit.
 For example, to publish version 0.1.0 from a reviewed checkout of `main`,
