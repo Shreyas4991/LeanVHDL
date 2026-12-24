@@ -1236,6 +1236,27 @@ write to the caller's chosen paths. These IO functions replace existing files.
 The widget uses exclusive creation. Both interfaces render the same bytes
 and validate VCD before opening a file.
 
+## Publishing a source release
+
+Set the same version in `lakefile.toml`, `CITATION.cff` and the README
+BibTeX entry. Update the release date and citation month and year.
+Commit the changes and push them to `main`. Write the release notes in
+Markdown and use them as the message of an annotated tag on that commit.
+For example, to publish version 0.1.0 from a reviewed checkout of `main`,
+run these commands once.
+
+```sh
+git tag -a v0.1.0 --cleanup=verbatim -F notes/release/v0.1.0.md
+git push origin refs/tags/v0.1.0
+```
+
+Pushing the tag starts [native CI](.github/workflows/ci.yml). It checks
+that the tag matches both version fields and runs the same build, tests
+and browser checks as a branch push. Only the release job has permission
+to publish. It verifies the tag still points to the tested commit and
+uses the annotation as the release notes. GitHub provides ZIP and tar.gz
+source archives. A branch push alone never publishes a release.
+
 ## Building and testing
 
 Run the commands below from the repository root. Start with the same two

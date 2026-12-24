@@ -26,6 +26,16 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Check release tag against the package and citation
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !github.event.deleted
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("lakefile.toml", "rb"))["version"])')
+          citation=$(ruby -rdate -ryaml -e 'puts YAML.safe_load(File.read("CITATION.cff"), permitted_classes: [Date]).fetch("version")')
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || "$GITHUB_REF_NAME" != "v$version" || "$citation" != "$version" ]]; then
+            echo "::error::Release tag $GITHUB_REF_NAME must match Lake ($version) and CITATION.cff ($citation)."
+            exit 1
+          fi
+
       - name: Run lake build and lake test
         uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
         with:
@@ -81,3 +91,31 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  release:
+    name: Publish source release
+    needs: native
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Publish the tested tag with its annotated release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY/git"
+          tag=$(gh api "$api/ref/tags/$GITHUB_REF_NAME" --jq '.object | select(.type == "tag") | .sha')
+          if [[ -z "$tag" ]]; then
+            echo "::error::Use an annotated tag with the release notes as its message."
+            exit 1
+          fi
+          gh api "$api/tags/$tag" > "$RUNNER_TEMP/tag.json"
+          if ! jq -e --arg sha "$GITHUB_SHA" '.object.sha == $sha' "$RUNNER_TEMP/tag.json" > /dev/null; then
+            echo "::error::The tag does not point to the tested commit."
+            exit 1
+          fi
+          jq -er '.message | select(length > 0)' "$RUNNER_TEMP/tag.json" > "$RUNNER_TEMP/notes.md"
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "LeanVHDL $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
