@@ -150,6 +150,15 @@ import LeanVHDL.VHDLFrontEnd.Lexer
 import LeanVHDL.VHDLFrontEnd.Location
 import LeanVHDL.VHDLFrontEnd.Packed
 import LeanVHDL.VHDLFrontEnd.Parser
+import LeanVHDL.VHDLFrontEnd.Parser.Basic
+import LeanVHDL.VHDLFrontEnd.Parser.Concurrent
+import LeanVHDL.VHDLFrontEnd.Parser.Declarations
+import LeanVHDL.VHDLFrontEnd.Parser.DesignUnits
+import LeanVHDL.VHDLFrontEnd.Parser.Expressions
+import LeanVHDL.VHDLFrontEnd.Parser.Interfaces
+import LeanVHDL.VHDLFrontEnd.Parser.Sequential
+import LeanVHDL.VHDLFrontEnd.Parser.Specifications
+import LeanVHDL.VHDLFrontEnd.Parser.Statements
 import LeanVHDL.VHDLFrontEnd.Syntax
 import LeanVHDL.VHDLFrontEnd.Unexpanders
 import LeanVHDL.Widgets.Export

@@ -283,6 +283,30 @@ For named blocks and includes, Lean records the source location after the
 definition is accepted. Source metadata is used for navigation. Simulation
 can still run on a computed tree with no editor location.
 
+### Where to find a grammar rule
+
+[`Parser.lean`](LeanVHDL/VHDLFrontEnd/Parser.lean) selects the entry point
+and checks for trailing input. The rules in [`Parser/`](LeanVHDL/VHDLFrontEnd/Parser)
+share a token cursor and build the same concrete tree for files and quotations.
+
+| Module | Responsibility |
+| --- | --- |
+| [Basic](LeanVHDL/VHDLFrontEnd/Parser/Basic.lean) | Read tokens, report errors and group children into tree nodes. |
+| [Expressions](LeanVHDL/VHDLFrontEnd/Parser/Expressions.lean) | Parse names, associations, operator precedence, ranges and subtype indications. |
+| [Interfaces](LeanVHDL/VHDLFrontEnd/Parser/Interfaces.lean) | Parse generic and port clauses, parameters, maps and components. |
+| [Specifications](LeanVHDL/VHDLFrontEnd/Parser/Specifications.lean) | Parse context items, attributes, groups, disconnection specifications and configuration bindings. |
+| [Declarations](LeanVHDL/VHDLFrontEnd/Parser/Declarations.lean) | Parse declarative parts, including nested types, subprograms and packages. |
+| [Statements](LeanVHDL/VHDLFrontEnd/Parser/Statements.lean) | Share assignment, assertion, call and branch syntax across sequential and concurrent regions. |
+| [Sequential](LeanVHDL/VHDLFrontEnd/Parser/Sequential.lean) | Parse individual statements and statement lists in processes and subprograms. |
+| [Concurrent](LeanVHDL/VHDLFrontEnd/Parser/Concurrent.lean) | Parse processes, blocks, instantiations and generate statements. |
+| [DesignUnits](LeanVHDL/VHDLFrontEnd/Parser/DesignUnits.lean) | Pair each context clause with its library unit and assemble a design file. |
+
+For example, the sequential and concurrent parsers both use the same
+rule for `if`. The sequential parser supplies a statement list after
+`then`. The concurrent parser supplies a generate body after `generate`,
+which can introduce local declarations. This keeps the grammar for nested
+branches in one place without a circular import.
+
 ### What a successful parse establishes
 
 The frontend retains the complete source, including comments and whitespace.

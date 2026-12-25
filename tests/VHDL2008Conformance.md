@@ -32,9 +32,9 @@ means the operation is unavailable. **Out of scope** covers PSL and VHPI.
 | Clause | Topic | Status | LeanVHDL code |
 | --- | --- | --- | --- |
 | 3.1 | Design units and their relationships | Tested | [Unit model](../LeanVHDL/ResolvedCore/Units.lean#L55) |
-| 3.2 | Entities and their interfaces | Tested | [Parser](../LeanVHDL/VHDLFrontEnd/Parser.lean#L696) · [Interfaces](../LeanVHDL/ResolvedCore/Index.lean#L713) |
-| 3.3 | Architectures and their entities | Tested | [Parser](../LeanVHDL/VHDLFrontEnd/Parser.lean#L708) · [Architecture selection](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Elaborate.lean#L387) |
-| 3.4 | Configuration declarations | Tested | [Parser](../LeanVHDL/VHDLFrontEnd/Parser.lean#L662) · [Root entity](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Analyze.lean#L215) · [Binding rules](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Analyze.lean#L665) |
+| 3.2 | Entities and their interfaces | Tested | [Parser](../LeanVHDL/VHDLFrontEnd/Parser/DesignUnits.lean#L25) · [Interfaces](../LeanVHDL/ResolvedCore/Index.lean#L713) |
+| 3.3 | Architectures and their entities | Tested | [Parser](../LeanVHDL/VHDLFrontEnd/Parser/DesignUnits.lean#L39) · [Architecture selection](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Elaborate.lean#L387) |
+| 3.4 | Configuration declarations | Tested | [Parser](../LeanVHDL/VHDLFrontEnd/Parser/Specifications.lean#L130) · [Root entity](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Analyze.lean#L215) · [Binding rules](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Analyze.lean#L665) |
 
 ## 4. Subprograms and packages
 
@@ -46,7 +46,7 @@ means the operation is unavailable. **Out of scope** covers PSL and VHPI.
 | 4.4 | Generic subprogram instances | Tested | [Instantiation](../LeanVHDL/ResolvedCore/Index.lean#L906) |
 | 4.5 | Overloaded subprograms | Tested | [Profiles](../LeanVHDL/ResolvedCore/Names.lean#L234) · [Candidate selection](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L2009) |
 | 4.6 | Signal resolution functions | Tested | [Signature checks](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L872) · [Resolver binding](../LeanVHDL/Simulation/Network.lean#L52) |
-| 4.7 | Package declarations | Tested | [Parser](../LeanVHDL/VHDLFrontEnd/Parser.lean#L609) · [Package binding](../LeanVHDL/ResolvedCore/Index.lean#L576) |
+| 4.7 | Package declarations | Tested | [Parser](../LeanVHDL/VHDLFrontEnd/Parser/Declarations.lean#L215) · [Package binding](../LeanVHDL/ResolvedCore/Index.lean#L576) |
 | 4.8 | Package bodies | Tested | [Body lookup](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Elaborate.lean#L270) · [Completion checks](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Analyze.lean#L719) |
 | 4.9 | Generic package instances | Tested | [Instantiation](../LeanVHDL/ResolvedCore/Index.lean#L681) · [Generic maps](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Elaborate.lean#L251) |
 | 4.10 | Agreement between declarations and bodies | Tested | [Subprograms](../LeanVHDL/ResolvedCore/Semantic/Conformance.lean#L89) · [Subtypes](../LeanVHDL/ResolvedCore/Semantic/Conformance.lean#L73) |
@@ -73,9 +73,9 @@ means the operation is unavailable. **Out of scope** covers PSL and VHPI.
 | 6.4 | Constants, signals, variables and files | Tested | [Objects](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L1398) · [Initialization](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Elaborate.lean#L320) |
 | 6.5 | Generics, ports and parameters | Tested | [Interfaces](../LeanVHDL/ResolvedCore/Index.lean#L713) · [Associations](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Analyze.lean#L113) |
 | 6.6 | Aliases | Tested | [Alias resolution](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L614) · [Object views](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L589) |
-| 6.7 | User-defined attributes | Tested | [Parser](../LeanVHDL/VHDLFrontEnd/Parser.lean#L394) · [Attribute types](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L2701) |
-| 6.8 | Component declarations | Tested | [Parser](../LeanVHDL/VHDLFrontEnd/Parser.lean#L369) · [Interface scope](../LeanVHDL/ResolvedCore/Index.lean#L1000) |
-| 6.9 | Group templates | Tested | [Template parser](../LeanVHDL/VHDLFrontEnd/Parser.lean#L414) · [Class checks](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L2748) |
+| 6.7 | User-defined attributes | Tested | [Parser](../LeanVHDL/VHDLFrontEnd/Parser/Specifications.lean#L38) · [Attribute types](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L2701) |
+| 6.8 | Component declarations | Tested | [Parser](../LeanVHDL/VHDLFrontEnd/Parser/Interfaces.lean#L102) · [Interface scope](../LeanVHDL/ResolvedCore/Index.lean#L1000) |
+| 6.9 | Group templates | Tested | [Template parser](../LeanVHDL/VHDLFrontEnd/Parser/Specifications.lean#L58) · [Class checks](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L2748) |
 | 6.10 | Group membership | Tested | [Member lookup](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L2728) · [Validation](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L2748) |
 | 6.11 | PSL clock declarations | Out of scope | — |
 
@@ -85,7 +85,7 @@ means the operation is unavailable. **Out of scope** covers PSL and VHPI.
 | --- | --- | --- | --- |
 | 7.1 | Specification targets | Tested | [Source model](../LeanVHDL/ResolvedCore/Units.lean#L117) · [Indexing](../LeanVHDL/ResolvedCore/Index.lean#L1034) |
 | 7.2 | Attribute specifications | Tested | [Targets](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L2658) · [Validation](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L2771) |
-| 7.3 | Configuration specifications | Tested | [Parser](../LeanVHDL/VHDLFrontEnd/Parser.lean#L649) · [Binding rules](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Analyze.lean#L513) · [Selection](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Elaborate.lean#L481) |
+| 7.3 | Configuration specifications | Tested | [Parser](../LeanVHDL/VHDLFrontEnd/Parser/Specifications.lean#L117) · [Binding rules](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Analyze.lean#L513) · [Selection](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Elaborate.lean#L481) |
 | 7.4 | Disconnection specifications | Tested | [Analysis](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Disconnection.lean#L103) · [Delays](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Disconnection.lean#L130) |
 
 ## 8. Names
@@ -121,7 +121,7 @@ means the operation is unavailable. **Out of scope** covers PSL and VHPI.
 | 10.5 | Signal assignments, SELECT?, FORCE and RELEASE | Tested | [Selection](../LeanVHDL/ResolvedCore/Semantic/Behavior/Analyze.lean#L270) · [Waveforms](../LeanVHDL/Simulation/Projection.lean#L27) · [Force and release](../LeanVHDL/Simulation/Force.lean#L75) |
 | 10.6 | Variable assignments and SELECT? | Tested | [Selection](../LeanVHDL/ResolvedCore/Semantic/Behavior/Analyze.lean#L270) · [Immediate update](../LeanVHDL/Simulation/Process.lean#L119) |
 | 10.7 | Procedure calls | Tested | [Call](../LeanVHDL/Simulation/Process.lean#L177) · [Parameters](../LeanVHDL/Simulation/Subprogram.lean#L81) |
-| 10.8 | IF, ELSIF and ELSE | Tested | [Parser](../LeanVHDL/VHDLFrontEnd/Parser.lean#L828) · [Branching](../LeanVHDL/Simulation/Process.lean#L234) |
+| 10.8 | IF, ELSIF and ELSE | Tested | [Parser](../LeanVHDL/VHDLFrontEnd/Parser/Statements.lean#L125) · [Branching](../LeanVHDL/Simulation/Process.lean#L234) |
 | 10.9 | CASE and CASE? | Tested | [Matching choices](../LeanVHDL/ResolvedCore/Semantic/Behavior/Matching.lean#L103) · [Branch selection](../LeanVHDL/Simulation/Process.lean#L188) |
 | 10.10 | LOOP, FOR and WHILE | Tested | [Loop execution](../LeanVHDL/Simulation/Process.lean#L168) |
 | 10.11 | NEXT | Tested | [Loop target](../LeanVHDL/ResolvedCore/Semantic/Behavior/Analyze.lean#L88) · [Next iteration](../LeanVHDL/Simulation/Process.lean#L245) |
@@ -158,7 +158,7 @@ means the operation is unavailable. **Out of scope** covers PSL and VHPI.
 | --- | --- | --- | --- |
 | 13.1 | Primary and secondary units | Tested | [Unit kinds](../LeanVHDL/ResolvedCore/Units.lean#L26) · [Indexing](../LeanVHDL/ResolvedCore/Index.lean#L429) |
 | 13.2 | Design libraries and logical names | Tested | [Libraries](../LeanVHDL/ResolvedCore/Index.lean#L191) · [Logical names](../LeanVHDL/ResolvedCore/Index.lean#L183) |
-| 13.3 | Context declarations | Tested | [Parser](../LeanVHDL/VHDLFrontEnd/Parser.lean#L722) · [Indexing](../LeanVHDL/ResolvedCore/Index.lean#L429) |
+| 13.3 | Context declarations | Tested | [Parser](../LeanVHDL/VHDLFrontEnd/Parser/DesignUnits.lean#L54) · [Indexing](../LeanVHDL/ResolvedCore/Index.lean#L429) |
 | 13.4 | Context clauses and references | Tested | [Name resolution](../LeanVHDL/ResolvedCore/Index.lean#L751) |
 | 13.5 | Analysis order and replacement of units | Tested | [Replacement](../LeanVHDL/ResolvedCore/Index.lean#L267) · [Ordering](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Analyze.lean#L706) |
 
