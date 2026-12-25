@@ -104,6 +104,25 @@ def anonymousDesign : CST.Tree := [vhdl|
   end architecture;
 |]
 
+/-- A predefined function can be hidden by a local constant. The qualified
+name still denotes the function. Reserved words are case insensitive. -/
+vhdl timeNames where
+  ENTITY timing_example IS
+  end entity;
+
+  architecture rtl of timing_example is
+    --! Locally chosen delay.
+    constant now : time := 3 ns;
+  begin
+    process
+    begin
+      wait for NOW;
+      assert std.standard.now = 3 ns;
+      wait;
+    end process;
+  end architecture;
+end vhdl
+
 /-- First of two independent designs exporting the same primary name. -/
 vhdl first where
   entity repeated is

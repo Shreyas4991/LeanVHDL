@@ -36,6 +36,7 @@ import LeanVHDL.CircuitIR.Source
 import LeanVHDL.Editor.Catalog
 import LeanVHDL.Editor.Documentation
 import LeanVHDL.Editor.Integration
+import LeanVHDL.Editor.LanguageHelp
 import LeanVHDL.Editor.References
 import LeanVHDL.Editor.Resolution
 import LeanVHDL.Evaluate

@@ -30,6 +30,8 @@ structure Resolution where
   docs : Array Document
   /-- Compiler scopes, including interface member scopes. -/
   names : Names.Environment
+  /-- The actual STD.STANDARD package scope, independent of user-defined spellings. -/
+  standardScope : Option ScopeId
   /-- Available when the design requires and passes declaration analysis. -/
   library : Option Semantic.Library
   /-- Statement regions and snapshots before declarative items. -/
@@ -70,7 +72,10 @@ def resolution (docs : Array Document) (index : Units.Index) : Resolution :=
     d.origin.source < docs.size && d.origin.span.isSome && !d.predefined &&
       [.function_, .procedure, .field].contains d.kind
   let library := if needsTypes then (Semantic.analyzeIndex index).toOption else none
-  { docs, names := (library.map (·.names)).getD index.names, library, points := points index }
+  let standardScope := do
+    let (_, pkg) ← index.standardDeclarations.toOption
+    (← index.names.declarations[pkg.index]?).memberScope
+  { docs, names := (library.map (·.names)).getD index.names, standardScope, library, points := points index }
 
 /-- Use the nearest visible scope unless this node opens its own region. -/
 def Resolution.enter (r : Resolution) (point : Names.Point) (tree : CST.Tree) : Names.Point :=

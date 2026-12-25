@@ -34,13 +34,10 @@ private def info (base : Nat) (link : Link) : Info :=
   let start : String.Pos.Raw := ⟨base + span.start⟩
   let stop : String.Pos.Raw := ⟨base + span.stop⟩
   let stx := Syntax.atom (.synthetic start stop true) link.token.text
-  let markdown := match link.target with
-    | some target => target.symbol.markdown
-    | none => "No unique VHDL declaration is available for this formal."
   .ofDelabTermInfo {
     stx, elaborator := .anonymous, expr := mkSort Level.zero
-    lctx := {}, expectedType? := none, location? := link.target.map (·.location)
-    mkDocString? := some fun _ => pure markdown
+    lctx := {}, expectedType? := none, location? := link.location
+    mkDocString? := some fun _ => pure link.markdown
   }
 
 /-- Retain the checked command's definition and source location. The frontend

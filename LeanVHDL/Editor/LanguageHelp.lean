@@ -168,4 +168,42 @@ def keywordHelp? (kind : CST.Kind) (token : CST.Token) : Option String := do
     simulationWord word <|> controlWord word <|> operatorWord word
   return s!"`{word}`\n\n{text}"
 
+/-- Physical units in the predefined TIME type. -/
+private def timeUnit : String → Option String
+  | "fs" => some "Femtosecond, the primary unit of TIME."
+  | "ps" => some "Picosecond, equal to 1,000 femtoseconds."
+  | "ns" => some "Nanosecond, equal to 1,000 picoseconds."
+  | "us" => some "Microsecond, equal to 1,000 nanoseconds."
+  | "ms" => some "Millisecond, equal to 1,000 microseconds."
+  | "sec" => some "Second, equal to 1,000 milliseconds."
+  | "min" => some "Minute, equal to 60 seconds."
+  | "hr" => some "Hour, equal to 60 minutes."
+  | _ => none
+
+/-- Describe common declarations from STD.STANDARD, including the simulation
+clock defined in IEEE 1076-2008 §16.3. The caller checks declaration identity. -/
+def standardHelp? (name : String) : Option String := do
+  let text ← match name with
+    | "now" => some ("```vhdl\nimpure function NOW return DELAY_LENGTH;\n```\n\n" ++
+        "Returns the current simulation time. Delta cycles at the same physical time leave `now` unchanged.")
+    | "time" => some "Physical type for simulation times and durations, with units from `fs` to `hr`."
+    | "delay_length" => some "The nonnegative values of `TIME`. This is the result subtype of `now`."
+    | "boolean" => some "An enumeration with the values `false` and `true`."
+    | "true" | "false" => some "A literal of the predefined Boolean type."
+    | "bit" => some "A two-valued logic type with literals `'0'` and `'1'`."
+    | "character" => some "The predefined character enumeration."
+    | "string" => some "A one-dimensional array of characters indexed by positive integers."
+    | "integer" => some "The predefined signed integer type."
+    | "natural" => some "The integer subtype starting at zero."
+    | "positive" => some "The integer subtype starting at one."
+    | "real" => some "The predefined floating-point type."
+    | "bit_vector" | "boolean_vector" | "integer_vector" | "real_vector" | "time_vector" =>
+      some s!"A one-dimensional array of `{(name.dropEnd 7).toString}` values indexed by natural numbers."
+    | "severity_level" => some "The diagnostic levels `note`, `warning`, `error` and `failure`, in increasing order."
+    | "note" | "warning" | "error" | "failure" => some "A diagnostic level for assertions and report statements."
+    | "rising_edge" => some "Tests for a transition from low to high on a signal."
+    | "falling_edge" => some "Tests for a transition from high to low on a signal."
+    | _ => timeUnit name
+  return s!"`STD.STANDARD.{name.toUpper}`\n\n{text}"
+
 end LeanVHDL.Editor

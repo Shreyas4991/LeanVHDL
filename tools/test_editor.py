@@ -134,6 +134,42 @@ class EditorTests(unittest.TestCase):
         self.assertEqual(definition["targetUri"], target.as_uri())
         self.assertEqual(definition["targetSelectionRange"], token_range(target, declaration))
 
+    def help_text(self, path, marker, description):
+        """Check token-specific help without a spurious jump into the Lean elaborator."""
+        span = token_range(path, marker)
+        hover = self.server.query("hover", path, span)
+        self.assertIsNotNone(hover, marker)
+        self.assertEqual(hover["range"], span, marker)
+        self.assertIn(description, hover["contents"]["value"], marker)
+        self.assertFalse(self.server.query("definition", path, span), marker)
+
+    def test_language_help(self):
+        for marker, description in [
+            ("|entity| bench is", "design's interface"),
+            ("dut : |entity| work", "Instantiates an entity"),
+            ("source_clk |after| 2 ns", "Schedules a signal update"),
+            ("after 2 ns when |now|", "current simulation time"),
+            ("after 2 |ns| when", "Nanosecond"),
+            ("signal link_clk : |bit|", "two-valued logic"),
+            ("wait |for| 48 ns", "timeout"),
+            ("|for| cycle in", "Runs the loop"),
+        ]:
+            with self.subTest(reference=marker):
+                self.help_text(PAUSE, marker, description)
+        self.help_text(EDITOR, "|ENTITY| timing_example", "design's interface")
+        self.help_text(EDITOR, "|entity| single is", "design's interface")
+        self.help_text(EDITOR, "std.standard.|now|", "impure function NOW")
+        self.link(EDITOR, "wait for |NOW|", "Locally chosen delay", EDITOR,
+                  "constant |now| : time")
+
+    def test_library_prefix(self):
+        self.link(PAUSE, "dut : entity |work|.fifo_chain", "Two asynchronous FIFOs", CHAIN,
+                  "entity |fifo_chain| is")
+        self.link(PAUSE, "dut : entity work.|fifo_chain|", "Two asynchronous FIFOs", CHAIN,
+                  "entity |fifo_chain| is")
+        self.link(CHAIN, "ingress : entity |work|.async_fifo", "work.async_fifo", DESIGN,
+                  "entity |async_fifo| is")
+
     def test_buffer_edit(self):
         """A hover must follow an unsaved edit without a rebuild or a disk write."""
         span = token_range(EDITOR, "pick(x => |a|)")
@@ -205,6 +241,7 @@ class EditorTests(unittest.TestCase):
                 self.link(EDITOR, marker, description, EDITOR, target)
 
     def test_unresolved_formal(self):
+        self.help_text(EDITOR, "entity |work|.repeated", "current working library")
         span = token_range(EDITOR, "|clk| => clk")
         hover = self.server.query("hover", EDITOR, span)
         self.assertEqual(hover["range"], span)

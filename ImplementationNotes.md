@@ -49,6 +49,16 @@ takes precedence. Names in the same declaration share the description.
 Give each port a separate declaration to document it individually.
 The markers are ordinary VHDL comments.
 
+Hover over a reserved word such as `entity` or `after` for its role in the
+statement. The editor uses [language help](LeanVHDL/Editor/LanguageHelp.lean)
+for common predefined names only when the name resolves to `STD.STANDARD`.
+For example, a local constant named `now` keeps its own documentation while
+`std.standard.now` describes the simulation clock.
+
+On `work.fifo_chain`, both `work` and `fifo_chain` show the entity documentation
+and support F12. The `work` hover also explains the working library. When the
+unit cannot be identified uniquely, `work` gives library help without a jump.
+
 In [Pause.lean](LeanVHDLTest/Examples/LeanFiles/AsyncFIFO/Pause.lean), the
 first `link_clk` in `link_clk => link_clk` leads to the formal port in
 [Chain.lean](LeanVHDLTest/Examples/LeanFiles/AsyncFIFO/Chain.lean). The second

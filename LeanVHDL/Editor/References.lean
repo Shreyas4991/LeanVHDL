@@ -4,12 +4,13 @@ SPDX-License-Identifier: GPL-3.0-only
 Authors: LeanVHDL Contributors
 -/
 
+import LeanVHDL.Editor.LanguageHelp
 import LeanVHDL.Editor.Resolution
 
 /-!
 # Navigation through embedded designs
 
-Each link pairs a token in the current quotation with its declaration.
+Each link gives one token a hover and, where available, a declaration location.
 Named associations cross a scope boundary. Their formal names belong to
 the selected interface and their actual expressions belong to the caller.
 -/
@@ -18,19 +19,57 @@ namespace LeanVHDL.Editor
 
 open VHDLFrontEnd ResolvedCore
 
-/-- A token to annotate with a hover and a go-to-definition location. -/
+/-- The information attached to one token in the active quotation. -/
 structure Link where
   /-- Occurrence in the active quotation. -/
   token : CST.Token
-  /-- Source declaration, possibly in an imported Lean module. A missing
-  target marks a formal whose interface could not be resolved. -/
-  target : Option Target
+  /-- Hover contents rendered by the Lean language server. -/
+  markdown : String
+  /-- Only declarations with a known source location support navigation. -/
+  location : Option Lean.DeclarationLocation := none
 
-/-- Only links with a concrete target in a Lean source file can be displayed. -/
-private def emit (r : Resolution) (token : CST.Token) (id : DeclId) :
-    StateM (Array Link) Unit := do
-  if let some target := r.target? id then
-    modify (·.push ⟨token, target⟩)
+/-- Attach the same declaration to the defining identifier and its uses. -/
+private def declaredLink (token : CST.Token) (target : Target) : Link :=
+  {token, markdown := target.symbol.markdown, location := some target.location}
+
+/-- A keyword still has a meaning when an imported interface is unavailable. -/
+private partial def keywords (tree : CST.Tree) (out : Array Link) : Array Link := Id.run do
+  let .node kind children := tree | return out
+  let mut out := out
+  for child in children do
+    match child with
+    | .node .. => out := keywords child out
+    | .token token =>
+      if let some markdown := keywordHelp? kind token then out := out.push {token, markdown}
+  return out
+
+/-- A library prefix describes the selected primary unit. A longer name
+such as `work.pkg.f` links `work` to the package and `f` to its own declaration. -/
+private def libraryLink (r : Resolution) (id : DeclId) (token : CST.Token)
+    (member : Option CST.Token) : Link := Id.run do
+  let markdown := match token.canonical with
+    | "work" => "`work` denotes the current working library."
+    | "std" => "`std` contains the predefined VHDL packages."
+    | "ieee" => "`ieee` contains the IEEE logic and arithmetic packages."
+    | _ => "Design library containing the selected unit."
+  let some member := member | return {token, markdown}
+  let .ok [unit] := r.names.selectMember id (.ofToken member) | return {token, markdown}
+  let some target := r.target? unit | return {token, markdown}
+  let symbol := {target.symbol with owner := token.text}
+  return {token, markdown := symbol.markdown ++ "\n\n" ++ markdown, location := some target.location}
+
+/-- Predefined identifiers get help only when the design resolves them to
+STD.STANDARD. A local object with the same spelling keeps its own documentation. -/
+private def emit (r : Resolution) (token : CST.Token) (id : DeclId)
+    (member : Option CST.Token := none) : StateM (Array Link) Unit := do
+  let some decl := r.names.declarations[id.index]? | return
+  if decl.kind == .library then
+    modify (·.push (libraryLink r id token member))
+  else if let some target := r.target? id then
+    modify (·.push (declaredLink token target))
+  else if r.standardScope == some decl.scope then
+    if let some markdown := standardHelp? token.canonical then
+      modify (·.push {token, markdown})
 
 /-- Select only the head of a call or indexed name. Arguments are traversed separately. -/
 private def path (tree : CST.Tree) : List CST.Token :=
@@ -49,7 +88,7 @@ private def resolveName (r : Resolution) (point : Names.Point) (tree : CST.Tree)
     let id := match r.names.resolveSelected point head with
       | .ok [id] => some id
       | _ => if head.length == parts.length then r.typed? point tree procedure expected else none
-    if let some decl := id then emit r token decl
+    if let some decl := id then emit r token decl parts[head.length]?
     result := id
   return result
 
@@ -71,7 +110,9 @@ private def formal (r : Resolution) (owner : Option DeclId) (tree : CST.Tree) :
   let target := do
     let id ← r.formal? (← owner) token
     r.target? id
-  modify (·.push ⟨token, target⟩)
+  match target with
+  | some decl => modify (·.push (declaredLink token decl))
+  | none => modify (·.push {token, markdown := "No unique VHDL declaration is available for this formal."})
 
 /-- Descend through syntax, carrying the active interface through an association
 list only. An explicit architecture selector is not a caller expression. -/
@@ -81,6 +122,10 @@ private partial def walk (r : Resolution) (point : Names.Point) (tree : CST.Tree
   let point := r.enter point tree
   let children := View.nodes tree
   match tree.kind? with
+  | some .physicalLiteral =>
+    for token in View.directTokens tree do
+      if identifier token then
+        if let .ok id := r.names.lookupOne point (.ofToken token) then emit r token id
   | some .instantiation =>
     let some name := View.child? .name tree | return
     let callee ← resolveName r point name
@@ -120,7 +165,8 @@ private def unitLinks (r : Resolution) (unit : Units.IndexedUnit) : StateM (Arra
 /-- Retain declaration hovers when editing an incomplete library. Editor
 resolution never produces a diagnostic or changes the simulation inputs. -/
 def links (catalog : Catalog) (current : Document) : Array Link := Id.run do
-  let declarations : Array Link := current.targets.valuesArray.map fun target => ⟨target.symbol.token, some target⟩
+  let named := current.targets.valuesArray.map fun target => declaredLink target.symbol.token target
+  let declarations := keywords current.file.tree named
   let docs := dependencies catalog current
   let .ok index := indexFiles (docs.toList.map (·.file)) | return declarations
   let r := resolution docs index
