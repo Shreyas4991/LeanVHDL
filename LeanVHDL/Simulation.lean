@@ -75,6 +75,33 @@ def run (checked : Concurrent.CheckedDesign) (limits : Limits := {}) : Result Tr
     state ← step state
   errorAt {} .invalidCore "unexpected end of simulation loop"
 
+/-- The CLI and editor use the same elaboration policy. The cutoff is a
+position in STANDARD.SEVERITY_LEVEL, ordered from NOTE through FAILURE. -/
+def prepare (program : Concurrent.Program) (top : Concurrent.Top) (limits : Limits)
+    (deniedBindings : List (DeclId × DeclId) := []) :
+    Result (Except Concurrent.InitializationStop Concurrent.CheckedDesign) :=
+  let cutoff := limits.stopSeverity.map fun level => match level with
+    | .note => 0
+    | .warning => 1
+    | .error => 2
+    | .failure => 3
+  (Concurrent.elaborateUntil program top
+    {fileInputs := some limits.fileInputs, maxLineLength := limits.maxLineLength,
+     redactPaths := limits.redactPaths, deniedBindings} cutoff).run
+
+/-- An initializer can stop before the network exists. In that case the
+trace contains just the messages and external effects through the stop. -/
+def runPrepared (prepared : Except Concurrent.InitializationStop Concurrent.CheckedDesign)
+    (limits : Limits) : Result Trace := do
+  match prepared with
+  | .ok checked => run checked limits
+  | .error stopped =>
+    let messages ← stopped.notices.mapM fun (path, notice) => evaluationMessage path notice
+    let files := stopped.files.getD (FileStore.start limits.fileInputs)
+    return {
+      signals := #[], messages, files := files.files
+      outputLines := files.written, completion := .severityLimit}
+
 /-- Elaborate the selected top and simulate it with the same driver identities
 and source locations as the checked hierarchy. A VHDL `genericMap` binds
 types, subprograms, packages and constants before port analysis. -/
@@ -84,9 +111,7 @@ def runFiles (files : List SourceFile) (top : Concurrent.Top) (limits : Limits :
     errorAt {} .invalidBinding "cannot combine a generic map with precomputed top-level values"
   let mapping := genericMap.map fun actuals =>
     {entity := top.entity, library := top.library, actuals : Units.RootMap}
-  let index ← indexFiles files mapping
-  let elabLimits : Concurrent.Limits := {
-    fileInputs := some limits.fileInputs, maxLineLength := limits.maxLineLength}
-  run (← Concurrent.elaborateIndex index top elabLimits) limits
+  let program ← Concurrent.analyzeFilesWithBounds files false mapping
+  runPrepared (← prepare program top limits) limits
 
 end LeanVHDL.Simulation

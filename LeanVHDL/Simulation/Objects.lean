@@ -91,6 +91,17 @@ private def initializeMembers (enter : Snapshot → Locals → Runtime Locals) :
     let fields := values.take (values.length - locals.length)
     modify fun state => {state with storage.members := state.storage.members.insert key fields}
 
+/-- A named array constraint has a slot in each activation. A recursive
+call hides the caller's slot before computing its own range. -/
+private def namedArray (compile : CompileOperand) (ctx : Context) (id : DeclId)
+    (sid : SubtypeId) : Compile (Context × ReadOperand) := do
+  let fresh := {ctx with localBounds := ctx.localBounds.filter (·.1 != sid)}
+  let (_, load) ← compileSubtype (contents compile) fresh sid
+  let save : ReadOperand := fun snapshot locals => do
+    let subtype ← load snapshot locals
+    return {value := .array [], indices := subtype.indices}
+  return ({fresh with localBounds := (sid, id) :: fresh.localBounds}, save)
+
 /-- Compile a declaration region once. The returned function creates fresh
 objects each time the region is entered. -/
 def declarations (compile : CompileOperand) (ctx : Context) :
@@ -101,7 +112,15 @@ def declarations (compile : CompileOperand) (ctx : Context) :
     let mut nested := ctx
     let mut readers := #[]
     for id in library.names.scopes[scope.index]!.declarations do
-      let some (.object obj) := library.bindings[id.index]?.join | continue
+      let binding := library.bindings[id.index]?.join
+      if let some (.subtype sid) := binding then
+        if let .array ranges := library.subtypes[sid.index]!.constraint then
+          if ranges.all Option.isSome then
+            let (next, save) ← namedArray compile nested id sid
+            nested := next
+            readers := readers.push (id, save)
+        continue
+      let some (.object obj) := binding | continue
       if obj.class_ == .parameter then continue
       let site := library.names.declarations[id.index]!.origin
       let type := library.subtypes[obj.subtype.index]!.base

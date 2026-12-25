@@ -69,6 +69,8 @@ structure Limits where
   files : Files := []
   /-- Maximum characters per TEXTIO record, including field padding. -/
   maxLineLength : Nat := 1048576
+  /-- Suppress hierarchical names when evaluating protected source. -/
+  redactPaths : Bool := false
   deriving Repr, Inhabited
 
 /-- Use the same records for declarations and processes. -/

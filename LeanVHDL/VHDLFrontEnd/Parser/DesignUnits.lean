@@ -87,6 +87,7 @@ private def libraryUnit : P Unit := do
 
 /-- Attach context clauses to their units. A context declaration starts its own unit. -/
 def designFile : P Unit := do
+  if (← current).kind == .eof then fail "a design file requires at least one design unit"
   while (← current).kind != .eof do node .designUnit do
     node .contextClause do
       while (← isAt "library") || (← isAt "use") ||

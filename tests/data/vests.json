@@ -1414,7 +1414,7 @@
     {"ghdl": "analysis", "lean": "input", "notes": "expected a supported VHDL declaration; found 'assert'", "suite": "analysis-error", "test": "tc2956.vhd"},
     {"ghdl": "analysis", "lean": "input", "notes": "expected identifier; found ';'", "suite": "analysis-error", "test": "tc2957.vhd"},
     {"ghdl": "analysis", "lean": "input", "notes": "closing subprogram designator does not match; found 'END'", "suite": "analysis-error", "test": "tc2958.vhd"},
-    {"ghdl": "analysis", "lean": "analysis", "notes": "end name 'c02s03b00x00p03n01i02963pkg' does not match 'bodyc02s03b00x00p03n01i02963pkg'", "suite": "analysis-error", "test": "tc2963.vhd"},
+    {"ghdl": "analysis", "lean": "input", "notes": "a subprogram body belongs in the package body; found 'FUNCTION'", "suite": "analysis-error", "test": "tc2963.vhd"},
     {"ghdl": "analysis", "lean": "input", "notes": "expected ';' at end of source", "suite": "analysis-error", "test": "tc2965.vhd"},
     {"ghdl": "analysis", "lean": "analysis", "notes": "invalid operator symbol or parameter count", "suite": "analysis-error", "test": "tc2970.vhd"},
     {"ghdl": "accepted", "lean": "accepted", "notes": "Historical negative accepted under VHDL-2008.", "suite": "analysis-error", "test": "tc2971.vhd"},

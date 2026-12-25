@@ -18,6 +18,28 @@ The [test index](tests/README.md) lists both tools’ observations and
 links to the [reproduction commands](ImplementationNotes.md#test-reports).
 The tables below explain the language rules behind those results.
 
+## Declaration effects and source directives
+
+| Design | VHDL-2008 rule | GHDL 6.0.0 LLVM | LeanVHDL decision |
+| --- | --- | --- | --- |
+| [`boundEffects`](LeanVHDLTest/Simulation/Language.lean), `signal r, q : bit_vector(width downto 0)` | [§6.4.2.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=81) expands the identifier list into separate object declarations. [§14.4](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=222) elaborates the subtype indication for each. | Calls the impure `width` once in the grouped form and twice in two separate declarations. | ✓ Call it twice in both forms. Both tools call it once if the bound is on a named subtype or array type. |
+| [Vendor directive](LeanVHDLTest/Frontend/Directives.lean) before an entity | [§15.11](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=251) leaves vendor effects to the implementation. | Reports an unknown directive and exits 1 during analysis. | ✓ Preserve the line and continue. This is a tool choice. |
+| [Author and recipient inputs](LeanVHDLTest/Frontend/Directives.lean) | [§24.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=444) distinguishes plaintext marked for encryption from data requiring an authorized key. | Executes the author input. On the encrypted input it reports a syntax error on the first base64 line. | ✓ Execute plaintext. Require an explicit provider before accepting encrypted input. Both ordinary command lines reject the ciphertext. |
+
+GHDL's [parser](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-parse.adb#L4779)
+attaches the subtype indication to the first object. Its
+[analyzer](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-sem_decls.adb#L1246)
+marks later objects as references. The
+[elaborator](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap3.adb#L2777)
+skips the bound calculation for references. The two-line control above
+isolates the effect of this sharing.
+
+The [directive scanner](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-scanner.adb#L1481)
+reports an error for an unknown tool. Its
+[PROTECT handler](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-scanner-directive_protect.adb)
+consumes one directive line, leaving the following encoded lines for
+ordinary VHDL parsing.
+
 ## Bit strings, matching statements and object names
 
 Run `lake exe ghdl_tests language` for the
@@ -658,9 +680,9 @@ concurrent assertion fixtures.
 | GHDL 6.0.0 testsuite, 9,668 VHDL files | Files |
 | --- | ---: |
 | Both parsers accepted | 8,514 |
-| Both rejected | 832 |
+| Both rejected | 838 |
 | GHDL alone accepted | 113 |
-| LeanVHDL alone accepted | 102 |
+| LeanVHDL alone accepted | 96 |
 | GHDL failed internally | 107 |
 
 The GHDL-only group fell from 523 to 113 after frontend changes. Examples
@@ -672,11 +694,21 @@ and `issue3138`. Inline package maps added six more across `bug057`,
 agreements across the Billowitch and Ashenden examples. Both parsers
 reject the specification in the process of `tc1695`. Both parsers now accept
 the optional END FOR in `issue2277/ent.vhdl` and the configuration attributes
-in `tc996`. Both reject the missing separator in `tc2696`. Remaining differences
-include PSL syntax. Some inputs are deliberately
-malformed or target other revisions. The inventory compares the Lean
-parser with `ghdl -f --std=08`, so it cannot establish that either tool
-accepts a complete legal design.
+in `tc996`. Both reject the missing separator in `tc2696`.
+
+The [follow-up analysis](tests/ConformanceAudit.md#reviewing-the-file-listings)
+found six more files that both parsers now reject. In `gna/bug014/bug3.vhdl`
+and VESTs `tc2963`, a subprogram body appears in a package declaration.
+In `gna/issue1646/test.vhdl` the file element has an inline constraint.
+The files `gna/bug16144/adder.vhdl`, `gna/issue309/tb.vhdl` and
+`gna/issue376/repro_pkg.vhdl` have no design unit. The
+[grammar regressions](LeanVHDLTest/Frontend/Parser.lean) cover all three rules.
+
+The inventory compares the Lean parser with `ghdl -f --std=08`.
+Of the 113 files accepted only by that command, 97 contain PSL.
+GHDL analysis rejects 14 of the other 16. In `tc2854` and `tc2861`
+it still accepts colons around the digits of a based literal.
+LeanVHDL requires number signs under [§15.5.3](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=244).
 
 The [generated crash report](tests/GHDL/Crashes.md) lists individual
 failures from the file inventory, the local driver and VESTs. It keeps

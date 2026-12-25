@@ -7,7 +7,7 @@ This file is part of LeanVHDL and is licensed under the GNU General Public
 License v3.0. See LICENSE in the project root for the full license text.
 -/
 
-import LeanVHDL.VHDLFrontEnd.CST
+import LeanVHDL.VHDLFrontEnd.Protect.Envelope
 
 /-!
 # VHDL tokens and source positions
@@ -22,22 +22,33 @@ range.
 namespace LeanVHDL.VHDLFrontEnd
 open CST
 
+/-- A lexical or syntax error anchored to the original source. -/
 structure Diagnostic where
+  /-- Zero-based UTF-8 byte position of the error. -/
   offset : Nat
+  /-- Human-readable description without the line and column. -/
   message : String
   deriving Repr, BEq, Inhabited
 
+/-- Render one-based line and character coordinates, treating CRLF as one boundary. -/
 def Diagnostic.format (source : String) (d : Diagnostic) : String := Id.run do
   let mut line := 1
   let mut column := 1
   let mut byte := 0
+  let mut previous := 0
   for c in source.toList do
     if byte ≥ d.offset then break
     byte := byte + c.utf8Size
-    if c == '\n' then
-      line := line + 1
+    if Protect.lineEnd c then
+      if (previous == 13 && c.toNat == 10) || (previous == 10 && c.toNat == 13) then
+        previous := 0
+      else
+        line := line + 1
+        previous := c.toNat
       column := 1
-    else column := column + 1
+    else
+      previous := 0
+      column := column + 1
   return s!"{line}:{column}: {d.message}"
 
 private def keywords : List String :=
@@ -62,16 +73,59 @@ private def graphic (c : Char) : Bool :=
   (32 ≤ c.toNat && c.toNat ≤ 126) || (160 ≤ c.toNat && c.toNat ≤ 255)
 
 /-- A format effector other than horizontal tab ends a VHDL line. -/
-private def lineEnd (c : Char) : Bool := 10 ≤ c.toNat && c.toNat ≤ 13
+private abbrev lineEnd := Protect.lineEnd
 
 private def wordChar (c : Char) : Bool := letter c || c.isDigit || c == '_'
 
 private def bitBase (s : String) : Bool :=
   ["b", "o", "x", "d", "ub", "uo", "ux", "sb", "so", "sx"].contains s.toLower
 
+/-- A tool instruction with its original spelling and source interval. -/
+structure ToolDirective where
+  /-- Identifier as written, including delimiters for extended names. -/
+  name : String
+  /-- Graphic characters after the identifier, excluding the line ending. -/
+  arguments : String
+  /-- From the grave accent up to the end of the instruction. -/
+  span : Span
+  deriving Repr, BEq
+
+/-- Directives identified outside strings, character literals and comments. -/
+structure Directives where
+  /-- Vendor instructions are retained without executing external code. -/
+  vendor : Array ToolDirective := #[]
+  /-- Source regions that the author designated for encryption. -/
+  requests : Array Protect.Request := #[]
+  /-- Validated ciphertext available only to the protected-input driver. -/
+  protectedRegions : Array Protect.Region := #[]
+  /-- Policy statements found in a decrypted fragment, with their original extent. -/
+  policy : Array (Span × List Protect.Field) := #[]
+
+/-- An author's specification followed by the text between BEGIN and END. -/
+private structure AuthorRegion where
+  /-- Position of the first specification in this envelope. -/
+  start : Nat
+  /-- First source byte after BEGIN, once the marker has been read. -/
+  body : Option Nat := none
+  /-- Header expressions, including comment directives from the body. -/
+  fields : Array Protect.Field := #[]
+  /-- Original comment locations for exclusion from encrypted source text. -/
+  comments : Array Span := #[]
+
+/-- Current input position and the directive state at that boundary. -/
 private structure LexState where
+  /-- Unconsumed characters. -/
   rest : List Char
+  /-- UTF-8 byte position of the next character. -/
   offset : Nat := 0
+  /-- Only a private scan for protected regions may consume ciphertext. -/
+  scanProtected : Bool := false
+  /-- License and viewport directives may be inside the encrypted text. -/
+  decrypted : Bool := false
+  /-- Instructions and complete envelopes seen so far. -/
+  directives : Directives := {}
+  /-- An author envelope spanning multiple source lines. -/
+  author : Option AuthorRegion := none
 
 private abbrev L := StateT LexState (Except Diagnostic)
 
@@ -85,7 +139,7 @@ private def pop : L Char := do
   match s.rest with
   | [] => failLex "unexpected end of source"
   | c :: cs =>
-    set ({ rest := cs, offset := s.offset + c.utf8Size } : LexState)
+    set {s with rest := cs, offset := s.offset + c.utf8Size}
     return c
 
 private def takeWhile (p : Char → Bool) : L String := do
@@ -109,22 +163,77 @@ private partial def quoted (delimiter : Char) : L String := do
         return result
   unreachable!
 
-/-- Preserve implementation-specific tool directives with leading trivia.
-Protected input requires a processing service. Never discard an envelope
-marker and then treat its contents as ordinary design text. -/
+/-- Attach protection errors to the directive, without quoting payload data. -/
+private def atDirective (start : Nat) (action : Except String α) : L α := do
+  match action with
+  | .ok value => return value
+  | .error message => throw ({offset := start, message} : Diagnostic)
+
+/-- Record a plaintext region without changing the source used by the author. -/
+private def authorDirective (span : Span) (fields : List Protect.Field) : L Unit := do
+  let s ← get
+  let region := s.author.getD {start := span.start}
+  if let some start := region.body then
+    if fields.map (·.key) == ["end"] then
+      let request : Protect.Request := {
+        span := {start := region.start, stop := span.stop}, body := {start, stop := span.start}
+        fields := region.fields.toList, comments := region.comments}
+      set {s with author := none, directives.requests := s.directives.requests.push request}
+    else if fields.all (·.key == "comment") then
+      let next := {region with
+        fields := region.fields ++ fields.toArray, comments := region.comments.push span}
+      set {s with author := some next}
+    -- Only the first END delimits the body. Other instructions remain source text.
+    else pure ()
+    return
+  let beginText := fields.getLast?.any (·.key == "begin")
+  let header := if beginText then fields.dropLast else fields
+  let accumulated := region.fields ++ header.toArray
+  if beginText then atDirective span.start (Protect.checkHeader accumulated.toList)
+  let body := if beginText then some (span.stop + Protect.ending s.rest) else none
+  set {s with author := some {region with fields := accumulated, body}}
+
+/-- Keep encrypted blocks outside the regular VHDL token stream. -/
+private def protection (span : Span) (args : String) : L String := do
+  let fields ← atDirective span.start (Protect.parseFields args)
+  if (← get).decrypted && fields.all (fun f =>
+      ["decrypt_license", "runtime_license", "viewport", "comment"].contains f.key) then
+    modify fun s => {s with directives.policy := s.directives.policy.push (span, fields)}
+    return ""
+  unless fields.head?.any (·.key == "begin_protected") do
+    authorDirective span fields
+    return ""
+  let s ← get
+  unless s.scanProtected do
+    throw ({offset := span.start, message := "PROTECT requires an authorized decryption provider"} : Diagnostic)
+  if s.author.any (·.body.isNone) then failLex "unexpected PROTECT envelope in an encryption header"
+  let (envelope, text, rest) ← atDirective span.start (Protect.readEnvelope fields.tail s.rest)
+  let offset := span.stop + text.utf8ByteSize
+  let region : Protect.Region := {span := {span with stop := offset}, envelope}
+  -- A recipient envelope inside author text belongs to the text being encrypted.
+  let nested := s.author.isSome
+  let regions := if nested then s.directives.protectedRegions else s.directives.protectedRegions.push region
+  set {s with rest, offset, directives.protectedRegions := regions}
+  return text
+
+/-- Vendor directives take effect as preserved trivia at any token boundary.
+Extended names are case-sensitive and distinct from the basic name PROTECT. -/
 private def directive : L String := do
   let start := (← get).offset
   let tick ← pop
   let space ← takeWhile (fun c => c == ' ' || c.toNat == 160 || c == '\t')
-  let name ← if (← peek) == some '\\' then quoted '\\' else takeWhile wordChar
-  if name.isEmpty || name.front.isDigit || name.startsWith "_" || name.endsWith "_" ||
-      name.contains "__" || keywords.contains name.toLower then
+  let extended := (← peek) == some '\\'
+  let name ← if extended then quoted '\\' else takeWhile wordChar
+  unless extended || (name.toList.head?.any letter && !name.endsWith "_" &&
+      !name.contains "__" && !keywords.contains name.toLower) do
     failLex "expected a tool directive identifier"
-  if name.toLower == "protect" then
-    throw ({offset := start, message := "PROTECT envelope processing is unavailable"} : Diagnostic)
-  let rest ← takeWhile (fun c => !lineEnd c)
-  unless rest.toList.all graphic do failLex "expected graphic characters in a tool directive"
-  return String.singleton tick ++ space ++ name ++ rest
+  let arguments ← takeWhile (fun c => !lineEnd c)
+  unless arguments.toList.all graphic do failLex "expected graphic characters in a tool directive"
+  let span : Span := {start, stop := (← get).offset}
+  let text := String.singleton tick ++ space ++ name ++ arguments
+  if name.toLower == "protect" then return text ++ (← protection span arguments)
+  modify fun s => {s with directives.vendor := s.directives.vendor.push {name, arguments, span}}
+  return text
 
 private partial def trivia : L String := do
   let ws ← takeWhile fun c => c.isWhitespace || lineEnd c || c.toNat == 160
@@ -235,17 +344,36 @@ The length and base of a bit string already form a single token. -/
 private def needsSeparator (token : Token) : Bool :=
   token.kind == .identifier || token.kind == .extendedIdentifier || token.kind == .numeric
 
-/-- Lossless lexing. The final EOF token owns trailing comments and whitespace. -/
-def lex (source : String) : Except Diagnostic (Array Token) := do
+/-- A protected scan exposes metadata only. Ordinary lexing must reject ciphertext. -/
+private def scan (source : String) (scanProtected : Bool) (decrypted := false) :
+    Except Diagnostic (Array Token × Directives) := do
   let action : L (Array Token) := do
     let mut tokens := #[]
     repeat
       let t ← nextToken tokens.back? (← trivia)
+      if let some region := (← get).author then
+        if region.body.isNone || t.kind == .eof then
+          throw ({offset := region.start, message := "incomplete PROTECT encryption envelope"} : Diagnostic)
       if t.leading.isEmpty && needsSeparator t && tokens.back?.any needsSeparator then
         throw ({offset := t.span.start, message := "expected a separator between adjacent names or numbers"} : Diagnostic)
       tokens := tokens.push t
       if t.kind == .eof then return tokens
     unreachable!
-  return (← action.run { rest := source.toList }).1
+  let (tokens, state) ← action.run {rest := source.toList, scanProtected, decrypted}
+  return (tokens, state.directives)
+
+/-- Lossless lexing. The final EOF token owns trailing comments and whitespace. -/
+def lex (source : String) : Except Diagnostic (Array Token) :=
+  (scan source false).map Prod.fst
+
+/-- Inspect tool instructions and protected regions without producing a design
+that silently omits protected logic. -/
+def scanDirectives (source : String) : Except Diagnostic Directives :=
+  (scan source true).map Prod.snd
+
+/-- Identify licenses and nested envelopes in source returned by a trusted
+provider. The caller must enforce every policy before analysis. -/
+def scanDecrypted (source : String) : Except Diagnostic Directives :=
+  (scan source true true).map Prod.snd
 
 end LeanVHDL.VHDLFrontEnd

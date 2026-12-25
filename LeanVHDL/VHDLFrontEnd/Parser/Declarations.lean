@@ -100,11 +100,13 @@ mutual
 
 /-- A disconnection specification belongs to a declarative part that can
 declare signals. Process, subprogram and package bodies exclude it. -/
-partial def declarations (allowDisconnect : Bool) : P Unit := do
+partial def declarations (allowDisconnect : Bool) (packageHeader := false) : P Unit := do
   while !(← isAt "begin") && !(← isAt "end") do
     if !allowDisconnect && (← isAt "disconnect") then
       fail "disconnection specification is not permitted in this declarative part"
     declaration
+    if packageHeader && (← get).output.back!.kind? == some .subprogramBody then
+      fail "a subprogram body belongs in the package body"
 
 /-- Dispatch a declarative item using its leading keyword. -/
 partial def declaration : P Unit := do
@@ -153,7 +155,14 @@ private partial def typeDeclaration : P Unit := node .typeDecl do
   | "array" => arrayType
   | "record" => recordType
   | "access" => node .accessType do take; subtype
-  | "file" => do take; expect "of"; name
+  | "file" => do
+    take
+    expect "of"
+    name
+    -- A selected or attributed type mark is legal. A final application
+    -- would instead constrain the element inline (§5.5.1).
+    if (← get).output.back!.children.any (·.kind? == some .appliedName) then
+      fail "file elements require a type mark without an inline constraint"
   | "range" => rangeType
   | "protected" => protectedType
   | _ => fail "expected a supported type definition"
@@ -229,7 +238,7 @@ partial def packageUnit : P Unit := do
     if ← isAt "generic" then
       mapClause true
       expect ";"
-  declarations (!body)
+  declarations (!body) (!body)
   expect "end"
   if ← accept "package" then
     if body then discard (accept "body")

@@ -570,10 +570,10 @@ python3 tools/test_reports.py stats | cmp - tests/data/statistics.json
 Use the [project toolchain](../lean-toolchain) and Lake. The native suite runs without GHDL.
 
 ```sh
-LEAN_NUM_THREADS=4 python3 tools/test_reports.py native --verify
+LEAN_NUM_THREADS=2 python3 tools/test_reports.py native --verify
 ```
 
-For the full comparison, put GHDL 6.0.0 on your PATH. The [conformance audit](runs/conformance-audit.json)
+For the full comparison, put GHDL 6.0.0 on your PATH. The [conformance audit](runs/initialization-and-directives.json)
 used the LLVM backend on macOS arm64. Other builds can produce different diagnostics.
 Fetch the [pinned sources](inputs.json) once, skipping this step if you already have them.
 
@@ -588,7 +588,7 @@ Check the source hashes, then run all suites, including the native tests.
 
 ```sh
 python3 tools/test_reports.py inputs
-LEAN_NUM_THREADS=4 python3 tools/test_reports.py all --verify
+LEAN_NUM_THREADS=2 python3 tools/test_reports.py all --verify
 ```
 
 `--verify` exits with an error if fresh results differ from the checkout and leaves
@@ -596,6 +596,10 @@ the tracked reports unchanged. See `.lake/test-results/all-run.json` for command
 exit codes and timings. To rerun one group, replace `all` with `native`, `local`,
 `ghdl` or `ieee`. See [Implementation notes](../ImplementationNotes.md#test-reports)
 for custom source directories and instructions for updating the reports.
+
+The optional [source protection tests](../ImplementationNotes.md#optional-openssl-provider)
+use OpenSSL 3. Run `LEAN_NUM_THREADS=2 tools/protect/test.sh` separately.
+They are outside the native and GHDL counts.
 """
 
 
@@ -641,7 +645,7 @@ def render(snapshots, annotations):
     crash_count, files["GHDL/Crashes.md"] = crash_report(snapshots, annotations)
     lines = [HEADER, "# Test results", "", "[Reproduce these results](#reproducing-the-results) · "
              "[Statistics](Statistics.md) · [VHDL-2008 conformance inventory](VHDL2008Conformance.md) · "
-             "[Audit findings](ConformanceAudit.md)", "",
+             "[Rules and test code](RuleCoverage.md) · [Audit findings](ConformanceAudit.md)", "",
              f"[GHDL crashes by test](GHDL/Crashes.md) · {crash_count:,} affected rows. "
              "These rows also appear in their original suites.", "",
              "The tables show what each tool did. A negative test can pass by rejecting the design. "
@@ -666,6 +670,33 @@ def render(snapshots, annotations):
     lines.append(reproduction_guide(read(OUT / "inputs.json")))
     files["README.md"] = "\n".join(lines)
     return files
+
+
+def check_rule_coverage(root):
+    """Match the ordered implementation inventory to the independently reviewed examples."""
+    inventory = (root / "VHDL2008Conformance.md").read_text(encoding="utf-8")
+    examples = (root / "RuleCoverage.md").read_text(encoding="utf-8")
+    topics = re.findall(r"^\| ([\d.]+) \| [^|]+ \| (?:Tested|Partial) \|", inventory, re.M)
+    rows = re.findall(r"^\| ([\d.]+) \| [^|]+ \| ([^|]+) \|$", examples, re.M)
+    observed = [number for number, _ in rows]
+    if not topics or list(dict.fromkeys(observed)) != topics:
+        raise ValueError("Rule coverage must include each tested or partial clause in inventory order")
+    if observed != sorted(observed, key=lambda n: tuple(map(int, n.split(".")))):
+        raise ValueError("Rule coverage is out of clause order")
+    sources = {}
+    for number, cell_text in rows:
+        links = re.findall(r"\[`(\w+)\.(\w+)`\]\(([^)]+\.lean)#L(\d+)\)", cell_text)
+        if not links:
+            raise ValueError(f"Missing test reference for clause {number}")
+        for module, name, path, line in links:
+            target = root / path
+            if target not in sources:
+                sources[target] = target.read_text(encoding="utf-8").splitlines()
+            src = sources[target]
+            index = int(line) - 1
+            if (target.stem != module or not 0 <= index < len(src) or
+                    not re.search(rf"\bdef {re.escape(name)}\b", src[index])):
+                raise ValueError(f"Stale test reference for clause {number}: {path}#L{line}")
 
 
 def main():
@@ -698,6 +729,8 @@ def main():
     if args.reuse and args.group not in ("native", "local", "check"):
         parser.error("--reuse applies only to native, local or check (native CI)")
     updates = {} if args.group in ("render", "check", "stats") else run(args)
+    if args.group == "check":
+        check_rule_coverage(OUT)
     if args.group == "check" and args.reuse:
         updates["native"] = native_snapshot()
     snapshots = {name: updates[name] if name in updates else read(DATA / (name + ".json"))

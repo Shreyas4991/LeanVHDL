@@ -20,11 +20,18 @@ hierarchy, discover signal drivers and check the resulting design.
 
 namespace LeanVHDL.ResolvedCore.Semantic.Concurrent
 
-def elaborateProgram (program : Program) (top : Top) (limits : Limits := {}) : Result CheckedDesign := do
+/-- Simulation may stop inside an initializer. Only a complete hierarchy
+can undergo driver discovery and become a checked design. -/
+def elaborateUntil (program : Program) (top : Top) (limits : Limits)
+    (cutoff : Option Nat) : Initializing CheckedDesign := do
   validateProgram program
-  let design ← elaborateHierarchy program top limits
+  let design ← elaborateHierarchyUntil program top limits cutoff
   let drivers ← discoverDrivers design
-  checkDesign {design with drivers}
+  return ← checkDesign {design with drivers}
+
+/-- Elaborate without a severity cutoff for reuse across simulations. -/
+def elaborateProgram (program : Program) (top : Top) (limits : Limits := {}) : Result CheckedDesign :=
+  Initializing.complete (elaborateUntil program top limits none)
 
 /-- Analyze and elaborate a previously indexed design. This preserves the package
 environment chosen by `indexFiles` or `indexStandardFiles` and the original source IDs. -/

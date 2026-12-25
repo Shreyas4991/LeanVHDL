@@ -571,6 +571,88 @@ private def fileCutoff : IO Unit := do
         records == (if stop then #["11"] else #["11", "37"]) do
       throw (IO.userError s!"incorrect initializer file state at {repr trace.completion}: {records}")
 
+/-- A later I/O error cannot override a failure that already stopped elaboration.
+Disabling the cutoff exercises the same call through the failing open. -/
+private def initializerInterruption : IO Unit := do
+  let src := cutoffFile.replace "file_open(f, \"words.txt\", append_mode);"
+    "file_open(f, \"absent.txt\", read_mode);"
+  let file ← IO.ofExcept (SourceFile.ofText "interrupt.vhd" src)
+  let trace ← IO.ofExcept ((Simulation.runFiles [file] {entity := "bench"}).mapError reprStr)
+  unless trace.completion == .severityLimit && trace.messages.map (·.text) == #["stop here"] &&
+      (← IO.ofExcept (trace.textFile "words.txt")) == #["11"] do
+    throw (IO.userError "initializer ran beyond the severity cutoff")
+  let .error errors := Simulation.runFiles [file] {entity := "bench"} {stopSeverity := none}
+    | throw (IO.userError "missing file did not fail when continuing past FAILURE")
+  unless errors.any (·.message.contains "NAME_ERROR") do
+    throw (IO.userError s!"unexpected continuation error {repr errors}")
+
+/-- A named range runs once. Each identifier in a multiple-object declaration
+has a separate subtype indication when the constraint is written inline. -/
+private def boundEffects : IO Unit := do
+  for (decls, count) in [
+      ("subtype word is bit_vector(width downto 0); subtype alias_t is word; signal r, q : alias_t;", 1),
+      ("type word is array (width downto 0) of bit; signal r, q : word;", 1),
+      ("signal r, q : bit_vector(width downto 0);", 2),
+      ("signal r : bit_vector(width downto 0); signal q : bit_vector(width downto 0);", 2)] do
+    let src := s!"entity bench is
+end entity;
+
+architecture rtl of bench is
+  impure function width return integer is
+  begin
+    report \"evaluating width\";
+    return 3;
+  end function;
+  {decls}
+begin
+  assert q'length = 4 and r'length = 4 severity failure;
+end architecture;"
+    let file ← IO.ofExcept (SourceFile.ofText "bounds.vhd" src)
+    let trace ← IO.ofExcept ((Simulation.runFiles [file] {entity := "bench"}).mapError reprStr)
+    unless trace.messages.toList.map (·.text) == List.replicate count "evaluating width" do
+      throw (IO.userError s!"unexpected elaboration count for {decls}: {repr trace.messages}")
+
+/-- A record field constraint belongs to the type, and a function's
+constraint belongs to each activation. A recursive return must restore
+the caller's bounds in both evaluation paths. -/
+private def activationBounds : IO Unit := do
+  let src := r#"entity bench is
+end entity;
+
+architecture rtl of bench is
+  impure function measure(n : natural) return natural is
+  begin
+    report integer'image(n);
+    return n;
+  end function;
+
+  type packet is record
+    data : bit_vector(measure(3) downto 0);
+  end record;
+  signal a, b : packet;
+
+  impure function count(n : natural) return natural is
+    subtype word is bit_vector(measure(n) downto 0);
+    variable x, y : word;
+  begin
+    if n = 0 then return x'length + y'length; end if;
+    return count(n-1) + x'length + y'length;
+  end function;
+  constant total : natural := count(2);
+begin
+  process
+  begin
+    assert a.data'length = 4 and b.data'length = 4 severity failure;
+    assert total = 12 and count(1) = 6 severity failure;
+    report "completed";
+    wait;
+  end process;
+end architecture;"#
+  let file ← IO.ofExcept (SourceFile.ofText "activation.vhd" src)
+  let trace ← IO.ofExcept ((Simulation.runFiles [file] {entity := "bench"}).mapError reprStr)
+  unless trace.messages.map (·.text) == #["3", "2", "1", "0", "1", "0", "completed"] do
+    throw (IO.userError s!"incorrect bounds in recursive activations: {repr trace.messages}")
+
 /-- The binary projection of "1-" must depend only on the high input bit. -/
 private def decoder : IO Unit := do
   let file ← IO.ofExcept (SourceFile.ofText "decoder.vhdl" r#"library ieee; use ieee.std_logic_1164.all;
@@ -603,6 +685,9 @@ def run : IO Unit := do
   suppliedFile
   initialCutoff
   fileCutoff
+  initializerInterruption
+  boundEffects
+  activationBounds
   decoder
 
 end LeanVHDLTest.LanguageTests

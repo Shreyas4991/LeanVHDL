@@ -8,6 +8,7 @@ License v3.0. See LICENSE in the project root for the full license text.
 -/
 
 import LeanVHDL.VHDLFrontEnd.Unexpanders
+import LeanVHDLTest.Frontend.Directives
 
 /-!
 # Frontend regression tests
@@ -83,8 +84,28 @@ private def sourceSpans : IO Unit := do
   check (literal.span == ⟨7, 11⟩) "literal span must exclude the leading comment"
   check (tree.span? == some literal.span) "expression span must exclude trailing comments"
   check (eof.span == ⟨18, 18⟩) "EOF must occupy an empty span after trailing text"
-  let empty ← accepted .design "-- comment only"
-  check empty.span?.isNone "a tree containing only EOF has no span"
+  let .ok #[only] := lex "-- comment only" | throw (IO.userError "expected only EOF")
+  check (Tree.node .designFile [.token only]).span?.isNone "a tree containing only EOF has no span"
+
+/-- Complete files require a unit. Package declarations and file type
+definitions use a narrower grammar than their enclosing declarative part. -/
+private def designGrammar : IO Unit := do
+  for source in ["", "-- comment only", "/* block */", "`vendor options\n"] do
+    rejected .design source
+  let body := "function f return integer is begin return 1; end function;"
+  rejected .design s!"package pkg is {body} end package;"
+  discard (accepted .design s!"package pkg is
+  function f return integer;
+end package;
+
+package body pkg is
+  {body}
+end package body;")
+  rejected .declaration "type samples is file of real_vector(0 to 3);"
+  discard (accepted .design "package files is
+  subtype row is real_vector(0 to 3);
+  type samples is file of row;
+end package;")
 
 /-- The lexer preserves tool lines and distinguishes ISO graphic characters
 from line boundaries and extended identifier delimiters. -/
@@ -107,6 +128,8 @@ private def lexicalBoundaries : IO Unit := do
 
 /-- Check parsing, lossless reconstruction and malformed input diagnostics. -/
 def unitTests : IO Unit := do
+  DirectiveTests.run
+  designGrammar
   sourceSpans
   lexicalBoundaries
   librarySyntax

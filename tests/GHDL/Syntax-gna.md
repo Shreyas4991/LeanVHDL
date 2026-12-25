@@ -140,7 +140,7 @@ LeanVHDL parsing and source round trip compared with `ghdl -f --std=08`. No elab
 | gna/bug0139/repro4.vhdl | ok | ok | — | — |
 | gna/bug014/bug.vhdl | ok | ok | — | — |
 | gna/bug014/bug2.vhdl | ok | ok | — | — |
-| gna/bug014/bug3.vhdl | ok | reject | GHDL subprogram body not allowed in a package | — |
+| gna/bug014/bug3.vhdl | reject | reject | — | — |
 | gna/bug0140/repro.vhdl | ok | ok | — | — |
 | gna/bug0140/repro2.vhdl | ok | ok | — | — |
 | gna/bug0141/LFSR_segfault.vhdl | ok | ok | — | — |
@@ -545,7 +545,7 @@ LeanVHDL parsing and source round trip compared with `ghdl -f --std=08`. No elab
 | gna/bug15993/testbench_15993.vhdl | ok | ok | — | — |
 | gna/bug16095/module.vhd | reject | reject | — | — |
 | gna/bug16096/module.vhd | ok | ok | — | — |
-| gna/bug16144/adder.vhdl | ok | reject | GHDL design file is empty (no design unit found) | — |
+| gna/bug16144/adder.vhdl | reject | reject | — | — |
 | gna/bug16287/16287.vhd | ok | ok | — | — |
 | gna/bug16695/lfsr_updown.vhd | ok | ok | — | — |
 | gna/bug16695/lfsr_updown_tb.vhd | ok | ok | — | — |
@@ -909,7 +909,7 @@ LeanVHDL parsing and source round trip compared with `ghdl -f --std=08`. No elab
 | gna/issue1637/show_bug.vhdl | ok | ok | — | — |
 | gna/issue1639/ap.vhdl | ok | ok | — | — |
 | gna/issue1640/test.vhdl | ok | ok | — | — |
-| gna/issue1646/test.vhdl | ok | reject | GHDL type mark expected | — |
+| gna/issue1646/test.vhdl | reject | reject | — | — |
 | gna/issue1654/issue.vhdl | reject | ok | LeanVHDL expected identifier; found 'default' | — |
 | gna/issue1654/issue2.vhdl | reject | ok | LeanVHDL expected identifier; found 'default' | — |
 | gna/issue1655/absenc_master.vhdl | ok | ok | — | — |
@@ -2037,7 +2037,7 @@ LeanVHDL parsing and source round trip compared with `ghdl -f --std=08`. No elab
 | gna/issue3079/d.vhdl | ok | ok | — | — |
 | gna/issue3086/test.vhdl | ok | ok | — | — |
 | gna/issue3086/test2.vhdl | ok | ok | — | — |
-| gna/issue309/tb.vhdl | ok | reject | GHDL design file is empty (no design unit found) | — |
+| gna/issue309/tb.vhdl | reject | reject | — | — |
 | gna/issue3090/tb.vhdl | ok | ok | — | — |
 | gna/issue3090/tb_proc.vhdl | ok | ok | — | — |
 | gna/issue3091/tb.vhdl | ok | ok | — | — |
@@ -2170,7 +2170,7 @@ LeanVHDL parsing and source round trip compared with `ghdl -f --std=08`. No elab
 | gna/issue376/fx3_model_unmodified.vhdl | ok | ok | — | — |
 | gna/issue376/repro.vhdl | ok | ok | — | — |
 | gna/issue376/repro2.vhdl | ok | ok | — | — |
-| gna/issue376/repro_pkg.vhdl | ok | reject | GHDL design file is empty (no design unit found) | — |
+| gna/issue376/repro_pkg.vhdl | reject | reject | — | — |
 | gna/issue376/util.vhdl | ok | ok | — | — |
 | gna/issue379/e.vhdl | ok | ok | — | — |
 | gna/issue38/bugreport_aliasprotected.vhdl | ok | ok | — | — |

@@ -318,6 +318,49 @@ still reject a feature. Indexing reports unsupported generic bindings.
 An aggregate target proceeds to statement analysis, which needs the
 type of the source and the declaration of every destination.
 
+### Tool directives and protected input
+
+The [lexer](LeanVHDL/VHDLFrontEnd/Lexer.lean) reads a tool directive where
+a separator is allowed. It retains the full line as trivia. A separate
+`scanDirectives` call returns the original spelling, arguments and byte
+span of each vendor instruction. Quoted text and comments cannot start
+a directive. A vendor instruction has no simulation effect.
+
+An author's `protect begin` and `protect end` delimit plaintext. A normal
+quotation still contains that plaintext. To exchange the design, use the
+[author API](LeanVHDL/VHDLFrontEnd/Protect/Author.lean) **before** embedding
+it. This step hands the body and its specifications to a trusted service,
+checks the requested recipients and methods, renders the encoded blocks and
+parses the result again. It copies source outside each envelope unchanged.
+
+The ordinary parser stops at `begin_protected`. Treating the payload as
+trivia could produce a successful simulation with part of a circuit missing.
+The [protected runner](LeanVHDL/Simulation/Protected.lean) processes the
+envelope separately. It validates metadata and byte counts, checks licenses,
+asks the host for verified plaintext and inspects nested directives before
+analysis. Each expanded envelope retains a byte range in the resulting file.
+The [viewport check](LeanVHDL/Simulation/Viewport.lean) resolves each qualified
+name against declarations in that range. The result pairs a declaration ID
+with the granting interval and its access mode. Before requesting runtime
+licenses the checker visits typed expressions, statements and port maps.
+A read on the right of an assignment is checked separately from the update
+to the target. Array indices on the target side are reads too.
+
+An external name can refer to a different object in each instance.
+The checker finds possible targets with the same final identifier. For
+each candidate it applies the object's permissions to the proxy for that
+external name. An illegal operation puts the pair of declaration IDs in
+`deniedBindings`. When [binding the reference](LeanVHDL/ResolvedCore/Semantic/Concurrent/External.lean),
+the elaborator checks the proxy and the actual target together, before
+the reference is available to an initializer or statement. This permits
+a read of a child’s signal even if a signal in the parent with the same
+name is write-only.
+
+For protected runs, hierarchical path attributes return a single colon.
+The runner returns only a completion category. Its internal trees and trace are
+unavailable to quotation expansion, waveform export and synthesis. See the
+[host requirements](ImplementationNotes.md#protected-designs) for limitations.
+
 ## Visibility and name resolution
 
 ### Build the index before allocating instances
@@ -1730,6 +1773,33 @@ Only evaluation of the declaration commits its changes and reports.
 Evaluating a call to infer a result's bounds leaves the snapshot unchanged.
 File cursors follow the same rule. A trial evaluation that reads the
 first record leaves that record available to the declaration itself.
+
+A bound in an explicit subtype indication can itself call an impure
+function. The [elaborator](LeanVHDL/ResolvedCore/Semantic/Concurrent/Elaborate.lean)
+executes a named constraint at its declaration. The cache key pairs the
+declaring instance with the subtype ID. Lookup follows lexical parents,
+then checks for a shared library package. A subtype alias can reuse that
+result. An inline constraint belongs to each object declaration. An open
+dimension still takes its bounds from the actual. The
+[bound checks](LeanVHDLTest/Simulation/Language.lean) count calls even when
+the returned bounds happen to be identical.
+
+When running directly from source, [`Simulation.prepare`](LeanVHDL/Simulation.lean)
+passes the stopping threshold into the declaration evaluator. A stopping
+message immediately unwinds the call with the messages so far and the
+current file state. The trace has no signals because the network does
+not yet exist. A later failing `FILE_OPEN` cannot replace that message.
+Analysis errors still precede elaboration. The separate API for constructing
+a reusable checked design must complete elaboration, so it has no threshold.
+
+A record field's constraint belongs to the record type. A function-local
+constraint instead has a new lifetime on each call. The initializer
+interpreter keeps it in the current evaluation context and captures only
+enclosing declarations. The process interpreter saves each named array range
+in the current activation before entering the next declaration. A recursive
+call hides that slot until it returns. [`activationBounds`](LeanVHDLTest/Simulation/Language.lean)
+counts the calls to the bound function and checks the lengths on return
+through both interpreters.
 
 The checked design can be run with different severity thresholds. Each
 initializer report or failed assertion keeps the file state at that point.

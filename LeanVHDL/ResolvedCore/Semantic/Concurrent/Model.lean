@@ -327,6 +327,11 @@ structure Limits where
   fileInputs : Option FileInputs := none
   /-- Maximum TEXTIO characters per record, including field padding. -/
   maxLineLength : Nat := 1048576
+  /-- Suppress hierarchical names when evaluating protected source. -/
+  redactPaths : Bool := false
+  /-- Disallowed pairs of external-name proxy and target declarations.
+  Checked as each instance binds, before a reference can enter an initializer. -/
+  deniedBindings : List (DeclId × DeclId) := []
   deriving Repr, BEq, Inhabited
 
 structure Top where
@@ -350,6 +355,22 @@ structure EvaluationNotice where
   /-- File effects through this notice, for runs that stop at its severity. -/
   files : Option FileStore := none
   deriving Repr
+
+/-- All observable effects through a severity stop during elaboration.
+An interrupted hierarchy never becomes a checked design. -/
+structure InitializationStop where
+  /-- Ordered reports with their elaboration paths, including the stopping report. -/
+  notices : Array (String × EvaluationNotice)
+  /-- External state at the point where initialization ended. -/
+  files : Option FileStore
+
+/-- Keep a requested severity stop distinct from an elaboration error. -/
+abbrev Initializing := ExceptT InitializationStop Result
+
+/-- Callers building a reusable design or previewing a value set no cutoff. -/
+def Initializing.complete (action : Initializing α) : Result α := do
+  let .ok result ← action.run | errorAt {} .invalidCore "unexpected initialization stop without a cutoff"
+  return result
 
 /-- An allocated variable or private field retains its concrete bounds. -/
 structure DesignatedVariable where
@@ -397,6 +418,8 @@ structure Design where
   top : Top
   limits : Limits
   root : InstanceId
+  /-- Concrete bounds of named subtypes, evaluated once per declaring instance. -/
+  subtypeBounds : Std.HashMap (Nat × Nat) SubtypeInstance := {}
   /-- Messages from evaluated object defaults in declaration order. -/
   initialNotices : Array (String × EvaluationNotice) := #[]
   /-- Private fields after initialization, before process activation. -/

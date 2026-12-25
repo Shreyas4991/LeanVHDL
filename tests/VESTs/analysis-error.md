@@ -1428,7 +1428,7 @@ Both analyzers use strict bounds checks. Some VHDL-93 negatives are legal in VHD
 | tc2956.vhd | input | analysis | expected a supported VHDL declaration; found 'assert' | — |
 | tc2957.vhd | input | analysis | expected identifier; found ';' | — |
 | tc2958.vhd | input | analysis | closing subprogram designator does not match; found 'END' | — |
-| tc2963.vhd | analysis | analysis | end name 'c02s03b00x00p03n01i02963pkg' does not match 'bodyc02s03b00x00p03n01i02963pkg' | — |
+| tc2963.vhd | input | analysis | a subprogram body belongs in the package body; found 'FUNCTION' | — |
 | tc2965.vhd | input | analysis | expected ';' at end of source | — |
 | tc2970.vhd | analysis | analysis | invalid operator symbol or parameter count | — |
 | tc2971.vhd | accepted | accepted | Historical negative accepted under VHDL-2008. §4.5.2 permits unary and binary overloads of AND. | — |

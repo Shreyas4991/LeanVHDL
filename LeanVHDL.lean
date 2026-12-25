@@ -89,12 +89,16 @@ import LeanVHDL.Simulation.Network
 import LeanVHDL.Simulation.Objects
 import LeanVHDL.Simulation.Process
 import LeanVHDL.Simulation.Projection
+import LeanVHDL.Simulation.Protected
 import LeanVHDL.Simulation.Scheduler
 import LeanVHDL.Simulation.Storage
 import LeanVHDL.Simulation.Subprogram
 import LeanVHDL.Simulation.TextIO.Codec
 import LeanVHDL.Simulation.TextIO.Compile
 import LeanVHDL.Simulation.Vcd
+import LeanVHDL.Simulation.Viewport
+import LeanVHDL.Simulation.Viewport.Access
+import LeanVHDL.Simulation.Viewport.Rules
 import LeanVHDL.Simulation.Waveform
 import LeanVHDL.Standard.Binary64
 import LeanVHDL.Standard.Bootstrap
@@ -159,6 +163,10 @@ import LeanVHDL.VHDLFrontEnd.Parser.Interfaces
 import LeanVHDL.VHDLFrontEnd.Parser.Sequential
 import LeanVHDL.VHDLFrontEnd.Parser.Specifications
 import LeanVHDL.VHDLFrontEnd.Parser.Statements
+import LeanVHDL.VHDLFrontEnd.Protect.Author
+import LeanVHDL.VHDLFrontEnd.Protect.Directives
+import LeanVHDL.VHDLFrontEnd.Protect.Encoding
+import LeanVHDL.VHDLFrontEnd.Protect.Envelope
 import LeanVHDL.VHDLFrontEnd.Syntax
 import LeanVHDL.VHDLFrontEnd.Unexpanders
 import LeanVHDL.Widgets.Export

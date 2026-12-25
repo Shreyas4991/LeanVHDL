@@ -14,6 +14,23 @@ import test_reports as reports
 class TestReports(unittest.TestCase):
     """Check publication boundaries independently of either simulator."""
 
+    def test_clause_examples(self):
+        """Detect a dropped topic or a line link that shifted to another declaration."""
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            inventory = root / "VHDL2008Conformance.md"
+            examples = root / "RuleCoverage.md"
+            inventory.write_text("| 4.9 | Packages | Tested | code |\n| 4.10 | Bodies | Partial | code |")
+            (root / "Cases.lean").write_text("private def example := true")
+            first = "| 4.9 | Packages | [`Cases.example`](Cases.lean#L1) |"
+            last = first.replace("4.9", "4.10")
+            examples.write_text(first + "\n" + last)
+            reports.check_rule_coverage(root)
+            for broken in [first, last + "\n" + first, first + "\n" + last.replace("L1", "L2")]:
+                examples.write_text(broken)
+                with self.assertRaises(ValueError):
+                    reports.check_rule_coverage(root)
+
     def test_numeric_rejection_retains_both_diagnostics(self):
         """A shared stopping stage can conceal a difference in the reason for rejection."""
         for name in ("ieee", "ieee-bit"):

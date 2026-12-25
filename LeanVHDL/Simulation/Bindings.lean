@@ -40,6 +40,8 @@ structure Context where
   /-- Process subtypes and call templates. A frame's operands hold
   the actual index ranges of open formals and dynamic locals. -/
   objects : List (DeclId × Concurrent.SubtypeInstance) := []
+  /-- Named array constraints stored once per subprogram invocation. -/
+  localBounds : List (SubtypeId × DeclId) := []
   /-- Sequential loop parameters, distinct from elaborated generate parameters. -/
   loopParameters : List DeclId := []
   /-- Active subprogram declarations, used to defer recursive calls. -/
@@ -207,6 +209,14 @@ def compileSubtype (read : CompileRead) (ctx : Context) (sid : SubtypeId) :
     Compile (Concurrent.SubtypeInstance × (Snapshot → Locals → Runtime Concurrent.SubtypeInstance)) := do
   let design := ctx.kernel.design
   let source := design.program.behavior.library.subtypes[sid.index]!
+  if let some fixed := Concurrent.instanceSubtype? design ctx.owner sid then
+    return (fixed, fun _ _ => pure fixed)
+  let original := source.inherited.getD sid
+  if let some id := ctx.localBounds.lookup original then
+    let template ← Concurrent.arrayTemplate design ctx.owner sid
+    return (template, fun _ locals => do
+      let some saved := locals.lookup id | errorAt {} .invalidCore "missing local subtype bounds"
+      return {template with indices := saved.indices})
   if let .array ranges := source.constraint then
     let ranges := ranges.filterMap id
     if ranges.any fun r => r.directionOf.isSome || r.left.staticness == .dynamic ||

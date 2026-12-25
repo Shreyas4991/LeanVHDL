@@ -124,6 +124,8 @@ def bind (d : Design) (owner : InstanceId) (ext : ExternalName) : Result Design 
   let origin := lib.names.declarations[ext.proxy.index]!.origin
   let id ← locate d owner ext origin
   let obj := d.objects[id.index]!
+  if d.limits.deniedBindings.contains (ext.proxy, obj.declaration) then
+    errorAt origin .invalidBinding "external object access denied"
   let .object view ← Behavior.binding lib ext.proxy | errorAt origin .invalidCore "missing external object view"
   let class_ := if obj.class_ == .generic_ then ObjectClass.constant else obj.class_
   unless class_ == view.class_ do errorAt origin .typeMismatch "external object class mismatch"

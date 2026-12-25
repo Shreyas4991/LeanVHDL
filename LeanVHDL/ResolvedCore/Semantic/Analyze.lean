@@ -510,7 +510,8 @@ private partial def resolveDecl (id : DeclId) (allowIncomplete : Bool := false) 
           resolveSubtype actual.point (.node .subtypeIndication [.node .name (actual.tree.tokens.map CST.Tree.token)])
         else resolveSubtype source.visibleAt (← View.required d.origin.source .subtypeIndication source.tree)
       let value ← subtype sid
-      pure (Binding.subtype (← addSubtype {value with declaration := some id, mark := none}))
+      let inherited := if value.declaration.isSome then some sid else none
+      pure (Binding.subtype (← addSubtype {value with declaration := some id, mark := none, inherited}))
     | .enumerationLiteral | .physicalUnit | .field =>
       let source ← site id
       let library ← lib

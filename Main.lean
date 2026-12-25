@@ -157,10 +157,8 @@ private def simulate (files : List SourceFile) (top : String) (limits : Simulati
   let mapping := genericMap.map fun actuals => {entity := top, actuals : Units.RootMap}
   let program ← (Semantic.Concurrent.analyzeFilesWithBounds files strictBounds mapping).mapError
     (describe "analysis")
-  let checked ← (Semantic.Concurrent.elaborateProgram program {entity := top}
-    {fileInputs := some limits.fileInputs, maxLineLength := limits.maxLineLength}).mapError
-    (describe "elaboration")
-  (Simulation.run checked limits).mapError (describe "simulation")
+  let prepared ← (Simulation.prepare program {entity := top} limits).mapError (describe "elaboration")
+  (Simulation.runPrepared prepared limits).mapError (describe "simulation")
 
 /-- Use the same text view as `#trace_vhdl`. The last file supplies the
 main source document and the rest supply earlier source indices. -/

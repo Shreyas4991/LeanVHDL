@@ -6,9 +6,11 @@ SPDX-License-Identifier: GPL-3.0-only
 
 # VHDL-2008 conformance audit
 
-[Clause inventory](VHDL2008Conformance.md) · [Results by suite](README.md) · [Reproduction commands](README.md#rerun-the-tests)
+[Clause inventory](VHDL2008Conformance.md) · [Rules and test code](RuleCoverage.md) · [Results by suite](README.md) · [Reproduction commands](README.md#rerun-the-tests)
 
-The December 2026 review started at `62cc0ef`. The inventory follows the
+The first review started at `62cc0ef`. The follow-up started at `a88bb8c`,
+after the parser split and the changes to file snapshots during elaboration.
+The inventory follows the
 [contents of IEEE 1076-2008](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=9)
 through the first level of subclauses. The 204 rows include the annexes,
 reference material and excluded PSL and VHPI entries. Each row covers a topic.
@@ -17,15 +19,16 @@ marked **Tested** would give a misleading conformance percentage.
 
 ## Results after the fixes
 
-The [run record](runs/conformance-audit.json) gives the tool versions, times
-and a checksum of the [statistics](data/statistics.json). The rows below
+The [current run record](runs/initialization-and-directives.json) and
+[previous run record](runs/conformance-audit.json) give the tool versions, times
+and checksums. The current checksum covers the [statistics](data/statistics.json). The rows below
 answer different questions and some use the same inputs.
 
 | Test set | What happened |
 | --- | --- |
 | [Native](Native.md) | All 42 modules passed. |
 | [Local comparisons](README.md#local-comparisons-with-ghdl) | Of 870 comparisons, 748 had the same outcome. The 122 differences include 30 [GHDL crashes](GHDL/Crashes.md). |
-| [GHDL syntax](README.md#ghdl-testsuite) | Out of 9,668 files, both parsers accepted 8,514 and rejected 832. GHDL alone accepted 113, LeanVHDL alone accepted 102 and GHDL crashed on 107. |
+| [GHDL syntax](README.md#ghdl-testsuite) | Out of 9,668 files, both parsers accepted 8,514 and rejected 838. GHDL alone accepted 113, LeanVHDL alone accepted 96 and GHDL crashed on 107. |
 | [VESTs compliant designs](VESTs/compliant.md) | Both tools reached the expected success report in 1,394 of 1,427 designs. |
 | [VESTs analysis errors](VESTs/analysis-error.md) | Both rejected 1,438 of 1,472 designs. Both accepted 33 historical negatives under 2008 rules. Only LeanVHDL accepted the multidimensional alias in `tc177`. |
 | [VESTs simulation errors](VESTs/simulation-error.md) | Both tools stopped in all 15 cases. LeanVHDL caught two during elaboration. |
@@ -34,12 +37,51 @@ answer different questions and some use the same inputs.
 | [Adapted NUMERIC_STD](IEEE/ieee-length.md) and [NUMERIC_BIT](IEEE/ieee-bit-length.md) | Repeating those 184 cases with a typed parameter gave 114 shared success reports and 70 matching assertion stops. |
 | [IEEE package workers](README.md#ieee-package-tests) | All 104 unsigned, 98 fixed-point, 169 floating-point and 89 real and complex math cases matched GHDL. The [additional experiments](IEEE/exploratory.md) include a separate run of part of the same fixed-point bench. |
 
-Of the 558 VESTs rows with different result labels, 536 are shared
+Of the 559 VESTs rows with different result labels, 537 are shared
 rejections. LeanVHDL reports an input error and the GHDL driver groups
 these errors under analysis. The [language decisions](../VHDL2008StandardVsGHDL.md)
 explain the alias rule and the [33 historical negatives](../VHDL2008StandardVsGHDL.md#historical-negatives-accepted-under-vhdl-2008).
 
-## Findings
+## Follow-up checks
+
+The [rule table](RuleCoverage.md) links 165 observations to executable cases
+for the 109 topics with code in the inventory. The first 163 use the native
+test library. The last two use a separate OpenSSL host. The clause numbers
+refer to the [2008 edition](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=9).
+
+| Clause | Failure or question | What the regression establishes |
+| --- | --- | --- |
+| [4.7](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=44) | The frontend accepted a function body in the declaration of a package. | [`designGrammar`](../LeanVHDLTest/Frontend/Parser.lean) rejects that placement and accepts the declaration and body in their separate regions. |
+| [5.5.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=69) | The parser allowed `file of real_vector(0 to 3)`. | [Use a named subtype](../LeanVHDLTest/Frontend/Parser.lean) for a constrained element. |
+| [6.4.2.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=81), 14.4 | Reports from a bound function disappeared, or the function ran again at each use of a named constraint. | [`boundEffects`](../LeanVHDLTest/Simulation/Language.lean) distinguishes aliases, array types, inline constraints and separate declarations. [GHDL differs on the grouped form](../VHDL2008StandardVsGHDL.md#declaration-effects-and-source-directives). |
+| [13.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=209) | A file containing only trivia passed as a design. | [Empty, comment-only and directive-only files](../LeanVHDLTest/Frontend/Parser.lean) fail. Lexing still preserves the trailing trivia. |
+| 14.4 | A failed file operation hid an earlier stopping report in the same function. | [`initializerInterruption`](../LeanVHDLTest/Simulation/Language.lean) stops at the report and keeps the first file record. With stopping disabled the missing file produces NAME_ERROR. The cutoff is a simulator setting. |
+| 14.4, 14.6 | A record field bound ran once per object. A local range ran once per use in a call. | [`activationBounds`](../LeanVHDLTest/Simulation/Language.lean) checks a single field evaluation, a fresh range per recursive frame and the lengths after each return. Both tools report `3, 2, 1, 0, 1, 0`. |
+| 15.11 | Vendor instructions require a valid identifier and graphic payload. | [Directive tests](../LeanVHDLTest/Frontend/Directives.lean) check extended names, mixed case, line endings, byte offsets and quoted text. |
+| 24.1 | Earlier builds rejected every PROTECT line. | [Native tests](../LeanVHDLTest/Frontend/Directives.lean) check author input, transport, metadata, access denial, nested envelopes and read/write permissions in mixed designs. [OpenSSL tests](../tools/protect/Test.lean) check an independent AES vector, direct and wrapped keys, and missing or invalid signatures. |
+
+## Reviewing the file listings
+
+A file listing can succeed even when a design fails analysis. Of the 113
+files accepted only by `ghdl -f --std=08`, 97 contain PSL constructs,
+including the four `issue2116/psl0*` inputs. We ran `ghdl -a --std=08`
+on the other 16 individually, each with a fresh work directory.
+
+| Inputs | Files | Result of GHDL analysis |
+| --- | ---: | --- |
+| `issue2070/crash47*`, `issue2116/attr13` and `attr16`, `issue2768/bad_inter` | 5 | Rejected. Earlier type or declaration errors can hide the malformed target. |
+| `issue2116/sign01` and `sign02`, `issue2613/mre` | 3 | Rejected the misplaced signature or non-signal target. |
+| `issue470/e`, `issue864/mwe` and `mwe2` | 3 | Rejected a type in a protected interface or an invalid configuration. |
+| `tc1283`, `tc1353`, `tc2561` | 3 | Rejected all three VHDL-93 negative cases in 2008 mode. |
+| `tc2854` and `tc2861` | 2 | Accepted the historical colon delimiters for based literals. [§15.5.3](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=244) requires number signs. |
+
+The reverse comparison found the three parser errors described above.
+For the remaining VESTs files that only LeanVHDL parses, the
+[analysis-error results](VESTs/analysis-error.md) distinguish delayed rejection
+from success. [`tc1735`](VESTs/compliant.md) is a separate concurrent assertion
+case. The [GHDL notes](../VHDL2008StandardVsGHDL.md) explain the BOOLEAN prefix.
+
+## Findings from the first review
 
 The checks below use small designs to isolate a rule. The last column links
 to the regressions that exercise it. These cases are part of the ordinary
@@ -83,9 +125,21 @@ slice, a record choice expression and an incomplete type without a completion.
 
 ## Limits
 
-Initialization has tests for object order, shared state and file effects.
-The [scheduler](../LeanVHDL/Simulation/Scheduler.lean) selects the visible file
-state for a severity stop after elaboration. The tests do not establish that
-a later elaboration error can never mask an earlier report. The
-[lexer](../LeanVHDL/VHDLFrontEnd/Lexer.lean) preserves vendor directives and
-diagnoses PROTECT. It cannot process a protected envelope.
+- The [rule table](RuleCoverage.md) gives examples for each implemented topic.
+  A rule may have additional conditions or interact with other clauses.
+  For example, the recursive array test does not exhaust combinations of
+  generic packages, nested subprograms and protected receivers.
+- An [active simulation](../LeanVHDL/Simulation.lean) can stop in an initializer.
+  Constructing a checked design for later replay requires elaboration to
+  finish. Analysis still precedes either operation.
+- [Protected simulation](../ImplementationNotes.md#protected-designs) needs a
+  trusted host. [Viewport checks](../LeanVHDL/Simulation/Viewport.lean)
+  cover aliases, shadowing, external signal names, procedure arguments
+  and port maps. They include an initializer that reads a child’s signal
+  with the same name as a restricted signal in the parent. The runner
+  exposes no objects to a debugger. The OpenSSL tests
+  do not cover third-party key stores, license servers or other vendors'
+  encrypted designs.
+- The [run record](runs/initialization-and-directives.json) identifies the
+  groups refreshed after follow-up fixes. A fresh `all --verify` checks the
+  combined published results in one pass. PSL and VHPI remain outside scope.

@@ -1,0 +1,45 @@
+{
+  "system": "Darwin",
+  "machine": "arm64",
+  "python": "3.9.6",
+  "lean": "Lean (version 4.37.1, arm64-apple-darwin24.6.0, commit 6be762c4573d467cf3159beda61a8e74cc269a36, Release)",
+  "lean_num_threads": 2,
+  "ghdl": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
+  "date": "2026-12-25",
+  "inventory_jobs": 2,
+  "statistics_sha256": "cb1d3302596e05d28484ff709404d0a9a47d20aea56a17a52733b5a230dda01e",
+  "method": "The native and GHDL groups overlapped. IEEE followed the first native run. After the parser and local subtype fixes we ran local and repeated native, the complete syntax inventory and the VESTs negative cases with tc1 as a control. VESTs compliant, configuration and file cases and the IEEE group are from the first pass. After adding mixed viewport checks we reran the frontend and optional provider tests. wall_seconds gives the full group measurements, using the second native run. Separate driver builds are excluded.",
+  "first_native_wall_seconds": 213.723,
+  "refresh_wall_seconds": {
+    "syntax": 43.264,
+    "vests": 123.62
+  },
+  "viewport_regressions": {
+    "command": "LEAN_NUM_THREADS=2 lake --wfail exe frontend_tests",
+    "result": "passed"
+  },
+  "optional_provider": {
+    "command": "LEAN_NUM_THREADS=1 tools/protect/test.sh",
+    "libcrypto": "3.6.4",
+    "result": "passed"
+  },
+  "reproduce": "LEAN_NUM_THREADS=2 python3 tools/test_reports.py all --verify",
+  "wall_seconds": {
+    "native": 214.039,
+    "local": 358.133,
+    "syntax": 44.655,
+    "vests": 635.518,
+    "vests-config": 2.52,
+    "vests-files": 30.496,
+    "ieee-syntax": 1.401,
+    "ieee": 127.253,
+    "ieee-length": 133.691,
+    "ieee-bit": 60.436,
+    "ieee-bit-length": 45.107,
+    "ieee-unsigned": 26.033,
+    "ieee-fixed": 57.68,
+    "ieee-float": 115.88,
+    "ieee-math": 19.0,
+    "exploratory": 124.213
+  }
+}

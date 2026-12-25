@@ -201,6 +201,92 @@ time. For incremental builds, declare the external file as an `input_file`
 and add it to the importing library’s `needs` in `lakefile.toml`. See
 [the test library configuration](lakefile.toml) for an example.
 
+## Protected designs
+
+Ordinary Lean quotations preserve plaintext, including code between
+`protect begin` and `protect end`. Anyone who can read the Lean source or
+its compiled definition can read that code. The CLI and Infoview refuse
+encrypted input. The following APIs are for a trusted host that controls
+the provider and the process executing Lean.
+
+- [`VHDLFrontEnd.scanDirectives`](LeanVHDL/VHDLFrontEnd/Lexer.lean) lists
+  vendor instructions, author requests and validated encrypted envelopes.
+  Use it to inspect public metadata without constructing a circuit.
+- [`VHDLFrontEnd.Protect.encrypt`](LeanVHDL/VHDLFrontEnd/Protect/Author.lean)
+  takes a service and a source string. The service receives UTF-8 bytes,
+  including the newline before END. It supplies encryption, fresh IVs,
+  key selection, session keys and any requested signature. LeanVHDL
+  handles base64 or historical uuencode and checks the resulting envelope.
+- [`Simulation.runProtected`](LeanVHDL/Simulation/Protected.lean) takes an
+  authorized decryption service, source strings and a top. The service must
+  refuse unavailable or forbidden keys, unsupported methods and invalid
+  signatures. It must verify the plaintext before returning it. The host
+  can also supply `acquire`, a registry mapping a license request to its
+  integer result and release action. Missing registrations deny access.
+  The source cannot select a host library to load. Decryption licenses are
+  released before runtime licenses are acquired. Exceptions release previous
+  grants. Execution yields `completed`, `failed` or `unavailable`.
+
+The core has no default provider, keys or license server. The host can
+use the [optional OpenSSL provider](#optional-openssl-provider) or supply
+its own. The host must protect its logs, memory and callbacks. The runner
+accepts eight nested layers. It exposes no viewport data to the debugger.
+
+A [viewport](LeanVHDL/Simulation/Viewport.lean) can restrict reads or writes
+by VHDL outside the envelope. For example, `bench:rtl.sample` names the
+object `sample` in architecture `rtl` of `bench`. With access `R` an ordinary
+assertion outside the envelope may read it. With `W` a direct assignment
+can update it, but `sample <= sample;` also reads it and fails the check.
+The [access check](LeanVHDL/Simulation/Viewport/Access.lean) uses resolved
+declarations, including aliases, procedure modes and port directions.
+A local variable named `sample` does not inherit a signal's permissions.
+The [hierarchy builder](LeanVHDL/ResolvedCore/Semantic/Concurrent/External.lean)
+checks an external name when it binds the reference to an actual object.
+This also covers references in initializers before hierarchy construction
+finishes. See [the audit](tests/ConformanceAudit.md#limits) for the limits
+of the interoperability tests.
+
+Run `lake exe frontend_tests` to check [the public fixtures](LeanVHDLTest/Frontend/Directives.lean).
+The test provider recognizes a fixed OpenSSL test vector. These tests exercise
+the provider interface and denial paths. They cannot validate the security
+of a deployed service.
+
+### Optional OpenSSL provider
+
+[`tools/protect/OpenSSL.lean`](tools/protect/OpenSSL.lean) connects a host
+profile to the author and simulator APIs. The
+[bindings](tools/protect/evp.c) call OpenSSL 3
+[EVP encryption](https://docs.openssl.org/3.0/man3/EVP_EncryptInit/),
+[public-key operations](https://docs.openssl.org/3.0/man3/EVP_PKEY_encrypt/)
+and [signature verification](https://docs.openssl.org/3.0/man3/EVP_DigestSignInit/).
+The profile selects the method and key material independently of the source.
+Use one profile for the author and one for the receiver. Give the author
+the recipient's public key and its own signing key. Give the receiver its
+private key and the author's verification key. No design file may supply
+key bytes, paths, libraries or commands.
+
+Run `LEAN_NUM_THREADS=2 tools/protect/test.sh` from the project root on
+macOS or Linux with a C compiler, pkg-config, OpenSSL 3 development files
+and the `openssl` command. The script builds the optional module under
+`.lake/protect` and loads it only into the integration test process.
+[The tests](tools/protect/Test.lean) use short-lived RSA keys in private
+temporary directories. The fixed AES input has an all-zero test key and IV
+bytes 0 through 15. It was generated independently of the EVP binding.
+
+| Host selection | Behavior |
+| --- | --- |
+| `Profile.mode` | A direct symmetric key, or a fresh data key with one encrypted copy per configured recipient. The author requests one `key_block` per recipient. |
+| Cipher | AES-CBC with 128, 192 or 256 bits. CBC blocks start with the IV and use EVP padding. Session keys can also be wrapped with RSAES-OAEP. |
+| `Profile.signer` | An RSA key and pinned digest. Request `digest_block` in the source. SHA-256 is an additional method. The receiver refuses a missing or unexpected signature. |
+| `Profile.allowUnsigned` | False by default. Allow unsigned input only with no signer configured. Unsigned CBC has no signature protecting the plaintext. |
+| `Profile.legacy` | False by default. Explicit interoperability mode for the [historical methods in §24.1.3](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=452). DES-CBC requires OpenSSL's [legacy provider](https://docs.openssl.org/3.0/man7/OSSL_PROVIDER-legacy/). The host can also enable SHA-1 or MD5 signatures in this mode. |
+
+The provider runs in the trusted host process. Lean byte arrays can remain
+in memory after use. This example does not isolate a user who controls the
+host process or guarantee key erasure. It is intended for local interoperability
+checks with authorized designs. No key distribution, secure storage or vendor
+license integration is included.
+
 ## Combinational evaluation
 
 [`LeanVHDL.evaluate`](LeanVHDL/Evaluate.lean) returns an `Except String String`.

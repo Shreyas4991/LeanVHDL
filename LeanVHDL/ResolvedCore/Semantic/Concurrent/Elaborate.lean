@@ -25,7 +25,7 @@ context for formal defaults. The resulting hierarchy is the input to driver disc
 namespace LeanVHDL.ResolvedCore.Semantic.Concurrent
 
 /-- Thread the growing hierarchy through elaboration, stopping on diagnostics. -/
-private abbrev Build := StateT Design (Except Diagnostics)
+private abbrev Build := StateT Design (ReaderT (Option Nat) Initializing)
 
 /-- Report a diagnostic at the original VHDL source position. -/
 private def fail (origin : Origin) (code : ErrorCode) (message : String) : Build α := liftM (errorAt origin code message)
@@ -87,9 +87,17 @@ private def addProcess (value : Process) : Build ProcessId := do
 /-- Execute the initializer once for its value and messages. Queries
 used to infer bounds do not commit a second copy of the messages. -/
 private def initialValue (owner : InstanceId) (path : String) (value : Expr) : Build Value := do
-  let (result, design) ← evaluateInitializer (← get) owner path value
+  let (result, design) ← evaluateInitializerUntil (← get) owner path value (← read)
   set design
   return result
+
+/-- Evaluate a declared constraint once and commit effects before the
+object's default expression. Unconstrained arrays still use actual bounds. -/
+private def declaredSubtype (owner : InstanceId) (path : String) (sid : SubtypeId)
+    (inferred : Option SubtypeInstance := none) : Build SubtypeInstance := do
+  let (value, design) ← initializeSubtype (← get) owner path sid inferred (← read)
+  set design
+  return value
 
 /-- Generic actuals execute in the caller, defaults in the new instance.
 Use that instance's path to attribute reports before any process starts. -/
@@ -133,7 +141,7 @@ private def partialInterface (owner scopeCaller : InstanceId) (id : DeclId) (kin
       let direction := match (library.subtypes[index.index]!).constraint with | .scalar r => r.direction | _ => Direction.to
       let bounds : Bounds := {left := if direction == .to then low.2 else high.2,right := if direction == .to then high.2 else low.2,direction}
       inferred := some {template := source.subtype,type := typeIdentity (← get) owner sourceSubtype.base,indices := [bounds],components := [← specialize (← get) owner element]}
-  let subtype ← specialize (← get) owner source.subtype inferred
+  let subtype ← declaredSubtype owner (← get).instances[owner.index]!.path source.subtype inferred
   let initial ← if kind == .port && source.mode != .in_ then
       source.initial.mapM (interfaceValue owner)
     else pure none
@@ -159,7 +167,7 @@ private def partialInterface (owner scopeCaller : InstanceId) (id : DeclId) (kin
         if !compatible 1024 formal.subtype actual.subtype then fail entry.origin .typeMismatch "individual port association type/bounds mismatch"
         for (formal,actual) in formal.leaves.zip actual.leaves do modify fun d => {d with connections := d.connections.push {formal,actual}}
       | .error errors =>
-        if source.mode != .in_ then throw errors
+        if source.mode != .in_ then throwThe Diagnostics errors
         if entry.inertial || expression.staticness == .dynamic then
           let _ ← addProcess {owner,code := .association oid entry.selection {owner := scopeCaller,expression},postponed := false,sensitivity := associationSensitivity library expression}
           pure ()
@@ -208,7 +216,7 @@ private def newInterface (owner : InstanceId) (scope : ScopeId) (caller : Instan
       partialInterface owner caller id kind entries
       continue
     let (value, inferred, bound) ← wholeInterface owner caller kind source entries.head?
-    let subtype ← specialize (← get) owner source.subtype inferred
+    let subtype ← declaredSubtype owner (← get).instances[owner.index]!.path source.subtype inferred
     if let .array dimensions _ := ((← library).types[subtype.type.template.index]!).shape then
       if subtype.indices.length != dimensions.length then fail (← declaration id).origin .invalidPortMap "unconstrained interface requires actual bounds or a default"
     if kind == .generic_ && value.isNone then fail (← declaration id).origin .invalidPortMap "generic requires an actual or default value"
@@ -232,7 +240,7 @@ private def newInterface (owner : InstanceId) (scope : ScopeId) (caller : Instan
           for (formal,actual) in leaves.zip selected.leaves do
             modify fun design => {design with connections := design.connections.push {formal,actual}}
         | .error errors =>
-          if source.mode != .in_ then throw errors
+          if source.mode != .in_ then throwThe Diagnostics errors
           if inertial || bound.expression.staticness == .dynamic then
             let _ ← addProcess {owner,code := .association oid entries.head!.selection bound,postponed := false,sensitivity := associationSensitivity design.program.behavior.library bound.expression}
             pure ()
@@ -325,7 +333,7 @@ private def localObject (owner : InstanceId) (path : String) (id : DeclId)
       (← declaration id).kind == .port then return
   let inferred ← source.initial.mapM fun expression => do
     return (inferExpressionSubtype (← get) owner expression).toOption
-  let subtype ← specialize (← get) owner source.subtype inferred.join
+  let subtype ← declaredSubtype owner path source.subtype inferred.join
   let initial ← if source.class_ == .variable && source.initial.any (·.staticness == .dynamic) then
       pure none
     else if let some expression := source.initial then
@@ -334,9 +342,16 @@ private def localObject (owner : InstanceId) (path : String) (id : DeclId)
   let publicId := (lib.constantCompletions.lookup id).getD id
   let object ← addObject owner publicId subtype initial
   if source.class_ == .file then
-    set (← initializeFile (← get) owner path object source.opening)
+    set (← initializeFileUntil (← get) owner path object source.opening (← read))
   if let .protected_ _ scope := lib.types[subtype.type.template.index]!.shape then
-    set (← initializeReceiver (← get) owner path object scope)
+    set (← initializeReceiverUntil (← get) owner path object scope (← read))
+
+/-- A named constraint belongs to its declaration. Leave open dimensions
+for later specialization with the bounds of an actual object. -/
+private def localSubtype (owner : InstanceId) (path : String) (sid : SubtypeId) : Build Unit := do
+  unless declaresBounds (← library) sid do return
+  let subtype ← declaredSubtype owner path sid
+  modify fun d => {d with subtypeBounds := d.subtypeBounds.insert (owner.index, sid.index) subtype}
 
 /-- Allocate declarations in source order. A package has one storage
 location per enclosing instance, or one for the entire library. -/
@@ -366,6 +381,9 @@ private partial def locals (owner : InstanceId) (scope : ScopeId)
       for body in packageBodies lib members do locals owner body (some path) shared
       continue
     let entry : Option Binding := lib.bindings[id.index]?.join
+    if let some (.subtype sid) := entry then
+      if decl.kind == .subtype_ || decl.kind == .type_ then
+        localSubtype owner (packagePath.getD inst.path) sid
     if let some (.object source) := entry then
       if packagePath.isSome && !packageStorage lib id source then continue
       localObject owner (packagePath.getD inst.path) id source
@@ -686,7 +704,8 @@ private partial def choiceMatches (owner : InstanceId) (value : Value) (choice :
 end
 
 /-- Hierarchy construction; driver discovery and independent validation follow. -/
-def elaborateHierarchy (program : Program) (top : Top) (limits : Limits := {}) : Result Design := do
+def elaborateHierarchyUntil (program : Program) (top : Top) (limits : Limits)
+    (cutoff : Option Nat) : Initializing Design := do
   let library := program.behavior.library
   let some logical := library.index.libraries.find? (·.name.key == top.library.toLower) | errorAt {} .unknownLibrary "top library does not exist"
   let selected := library.index.units.find? (fun unit => [Units.Kind.entity,.configuration].contains unit.kind && unit.library == logical.declaration &&
@@ -711,8 +730,12 @@ def elaborateHierarchy (program : Program) (top : Top) (limits : Limits := {}) :
   if cfg.isSome && top.architecture.isSome then errorAt {} .invalidBinding "a top configuration determines its architecture"
   let explicit := (cfg.map (·.architecture)).orElse (fun _ => explicit)
   let (_,design) ← (entityInstance none none top.entity entity.declaration explicit generics [] none limits.maxDepth (cfg.map (·.declaration))).run {
-    program, top, limits, root := ⟨0⟩, initialFiles := limits.fileInputs.map FileStore.start}
+    program, top, limits, root := ⟨0⟩, initialFiles := limits.fileInputs.map FileStore.start} cutoff
   let design ← bindStatements design
   return {design with disconnectDelays := ← disconnectionDelays design}
+
+/-- Construct the entire hierarchy for reuse with different simulation settings. -/
+def elaborateHierarchy (program : Program) (top : Top) (limits : Limits := {}) : Result Design :=
+  Initializing.complete (elaborateHierarchyUntil program top limits none)
 
 end LeanVHDL.ResolvedCore.Semantic.Concurrent

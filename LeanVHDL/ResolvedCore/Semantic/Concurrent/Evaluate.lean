@@ -111,7 +111,7 @@ structure EvaluationContext where
   /-- Subprogram file declarations and formals refer to connection identities. -/
   files : List (DeclId × Nat) := []
   locals : List (DeclId × Value) := []
-  /-- Bounds of array parameters captured in the current call frame. -/
+  /-- Concrete array objects and named constraints in the current call frame. -/
   arrays : List (DeclId × SubtypeInstance) := []
   deriving Inhabited
 
@@ -121,6 +121,8 @@ private structure EvaluationState where
   fuel : Nat
   /-- Present only when the caller can deliver messages to a simulation. -/
   notices : Option (Array EvaluationNotice) := none
+  /-- Active declaration path and first stopping severity in STANDARD order. -/
+  cutoff : Option (String × Nat) := none
   /-- Access storage shared by nested calls. A preview has its own snapshot. -/
   heap : EvaluationHeap := #[]
   /-- Private fields changed or initialized in this evaluation. -/
@@ -154,7 +156,22 @@ private inductive Argument where
 
 private abbrev LocalTarget := LocalRoot × List SelectionStep
 
-private abbrev EvalM := StateT EvaluationState (Except Diagnostics)
+private abbrev EvalM := StateT EvaluationState Initializing
+
+/-- Stop inside the executing call, before another statement can fail or
+change a file. A preview never inherits the caller's stopping policy. -/
+private def recordNotice (design : Design) (notice : EvaluationNotice) : EvalM Unit := do
+  let state ← get
+  let some previous := state.notices | return
+  let notices := previous.push {notice with files := state.files}
+  if let some (path, threshold) := state.cutoff then
+    let level := match notice.severity with
+      | some (.enumeration n) => n
+      | _ => if notice.assertion then 2 else 0
+    if level ≥ threshold then
+      throwThe InitializationStop {
+        notices := design.initialNotices ++ notices.map (path, ·), files := state.files}
+  set {state with notices := some notices}
 
 /-- Resolve the private state of a single receiver. Changes in a call
 are immediately visible to later calls in the same initializer. -/
@@ -433,6 +450,42 @@ private inductive Flow where
   | normal | procedureReturn | return_ (expression : Expr) | next_ (loop : ScopeId) | exit_ (loop : ScopeId)
   deriving Inhabited
 
+/-- Reuse an elaborated subtype only in its declaring region, lexical
+descendants or users of its library package. -/
+private def cachedBounds (context : EvaluationContext) (sid : SubtypeId) :
+    Option SubtypeInstance := Id.run do
+  let design := context.design
+  if let some decl := design.program.behavior.library.subtypes[sid.index]?.bind (·.declaration) then
+    if let some localType := context.arrays.lookup decl then return some localType
+  if design.subtypeBounds.isEmpty then return none
+  let mut owner := some context.owner
+  for _ in [:design.instances.size] do
+    let some id := owner | break
+    if let some saved := design.subtypeBounds[(id.index, sid.index)]? then return some saved
+    owner := design.instances[id.index]?.bind (·.lexicalParent)
+  let lib := design.program.behavior.library
+  let some id := lib.subtypes[sid.index]?.bind (·.declaration) | return none
+  let some decl := lib.names.declarations[id.index]? | return none
+  let some root := design.instances[design.root.index]? | return none
+  if root.libraryPackages.any (·.1 == decl.scope) then
+    return design.subtypeBounds[(design.root.index, sid.index)]?
+  return none
+
+/-- The runtime compiler shares named constraints with elaboration. Anonymous
+indications still run once per object or call, in the owning frame. -/
+def instanceSubtype? (design : Design) (owner : InstanceId) (sid : SubtypeId) :
+    Option SubtypeInstance :=
+  cachedBounds {design, owner} sid
+
+/-- Only declarations with their own bounds or component constraints need
+a saved shape. An open index still obtains its range from an actual. -/
+def declaresBounds (library : Library) (sid : SubtypeId) : Bool := Id.run do
+  let some source := library.subtypes[sid.index]? | return false
+  match source.constraint with
+  | .array ranges => return ranges.all Option.isSome
+  | .scalar _ | .record _ => return true
+  | .none => return library.types[source.base.index]?.any fun t => t.shape matches .record _
+
 mutual
 private partial def eval (context : EvaluationContext) (expression : Expr) : EvalM Value := do
   tick expression.origin
@@ -448,7 +501,9 @@ private partial def checkedScalar (context : EvaluationContext) (sid : SubtypeId
     (value : Value) (origin : Origin) : EvalM Value := do
   let subtype ← Behavior.subtype (valueLibrary context) sid
   if let .scalar constraint := subtype.constraint then
-    let range ← bounds context constraint
+    let range ← match (cachedBounds context sid).bind (·.scalarRange) with
+      | some cached => pure cached
+      | none => bounds context constraint
     unless ScalarInterval.contains ⟨range.left, range.right, range.direction⟩ value do
       errorAt origin .typeMismatch "value outside scalar subtype during elaboration"
   return value
@@ -878,6 +933,32 @@ private partial def localFile (context : EvaluationContext) (id : DeclId)
   openDeclaration context key object.opening
   return {context with files := (id, key) :: context.files}
 
+/-- Elaborate local type declarations before their uses and retain each
+object's concrete bounds. Looking up an attribute such as LENGTH must
+not call an impure bound function a second time. -/
+private partial def enterLocal (frame : EvaluationContext) (id : DeclId) :
+    EvalM EvaluationContext := do
+  let library := valueLibrary frame
+  let binding := library.bindings[id.index]?.join
+  if let some (.subtype sid) := binding then
+    if declaresBounds library sid then
+      let subtype ← concrete frame sid none
+      return {frame with arrays := (id, subtype) :: frame.arrays}
+    return frame
+  let some (.object object) := binding | return frame
+  if object.class_ == .parameter then return frame
+  if object.class_ == .file then return ← localFile frame id object
+  let base := library.subtypes[object.subtype.index]!.base
+  if let .protected_ _ scope := library.types[base.index]!.shape then
+    return ← localReceiver frame id scope
+  let subtype ← concrete frame object.subtype none
+  let value ← if let some initial := object.initial then
+      pure (some (← eval frame initial))
+    else defaultValue frame subtype
+  let some value := value | return frame
+  let arrays := if subtype.indices.isEmpty then frame.arrays else (id, subtype) :: frame.arrays
+  return {frame with locals := (id, value) :: frame.locals, arrays}
+
 /-- Bind the formal declaration IDs from the body and initialize local
 objects in lexical order. The caller supplies the input values and bounds. -/
 private partial def callFrame (caller active : EvaluationContext) (body : Behavior.Body)
@@ -899,20 +980,8 @@ private partial def callFrame (caller active : EvaluationContext) (body : Behavi
         let inferred ← expressionSubtype caller actual
         let subtype ← concrete frame formal.subtype (some inferred)
         frame := {frame with arrays := (key, subtype) :: frame.arrays}
-  for id in (library.names.scopes[body.scope.index]!).declarations do
-    let some (.object object) := library.bindings[id.index]?.join | continue
-    if object.class_ == .parameter then continue
-    if object.class_ == .file then
-      frame ← localFile frame id object
-      continue
-    let base := library.subtypes[object.subtype.index]!.base
-    if let .protected_ _ scope := library.types[base.index]!.shape then
-      frame ← localReceiver frame id scope
-      continue
-    let value ← if let some initial := object.initial then
-        pure (some (← eval frame initial))
-      else defaultValue frame (← concrete frame object.subtype none)
-    if let some value := value then frame := {frame with locals := (id, value) :: frame.locals}
+  for id in library.names.scopes[body.scope.index]!.declarations do
+    frame ← enterLocal frame id
   return frame
 
 /-- Resolve the implementation once, with a shared nesting limit for
@@ -1098,7 +1167,7 @@ private partial def consumeField (context : EvaluationContext) (name : String)
     let severity := Value.enumeration (if field.failure then 3 else 2)
     let notice : EvaluationNotice := {
       origin, assertion := field.assertion, text := some (TextFields.characters message), severity}
-    modify fun s => {s with notices := s.notices.map (·.push {notice with files := s.files})}
+    recordNotice context.design notice
   return frame
 
 /-- TEXTIO field operations share their conversions and record transfers
@@ -1281,6 +1350,10 @@ private partial def concrete (context : EvaluationContext) (sid : SubtypeId) (in
   tick {}
   let library := context.design.program.behavior.library
   let source ← Behavior.subtype library sid
+  if !deferIndices && source.declaration.isSome then
+    if let some saved := cachedBounds context sid then return saved
+    if let some prior := source.inherited then
+      if let some saved := cachedBounds context prior then return {saved with template := sid}
   let mut result : SubtypeInstance := {template := sid, type := typeIdentity context.design context.owner source.base, resolved := source.resolution.isSome}
   match source.constraint with
   | .scalar range => result := {result with scalarRange := some (← bounds context range)}
@@ -1408,8 +1481,7 @@ private partial def emitNotice (context : EvaluationContext) (origin : Origin)
     return
   let text ← message.mapM (eval context)
   let severity ← severity.mapM (eval context)
-  modify fun state => {state with
-    notices := state.notices.map (·.push {assertion, text, severity, origin, files := state.files})}
+  recordNotice context.design {assertion, text, severity, origin}
 
 private partial def iterate (context : EvaluationContext) (scope : ScopeId) (scheme : Behavior.LoopScheme)
     (statements : List Behavior.Statement) (range : Option (DeclId × Bounds)) (offset : Nat) : EvalM (Flow × EvaluationContext) := do
@@ -1441,9 +1513,10 @@ private def preview (design : Design) : EvaluationState :=
 
 /-- Publish reports and changes to shared objects together. A failed
 initializer cannot expose partially initialized fields to another call. -/
-private def commitEffects (design : Design) (path : String) (action : EvalM α) :
-    Result (α × Design) := do
-  let (value, state) ← action.run {preview design with notices := some #[]}
+private def commitEffects (design : Design) (path : String) (cutoff : Option Nat)
+    (action : EvalM α) : Initializing (α × Design) := do
+  let (value, state) ← action.run {preview design with
+    notices := some #[], cutoff := cutoff.map (path, ·)}
   let emitted := (state.notices.getD #[]).map (path, ·)
   let shared := if state.temporary == 0 then state.members else
     state.members.filter fun receiver _ => receiver.root < design.objects.size
@@ -1458,52 +1531,78 @@ private def commitEffects (design : Design) (path : String) (action : EvalM α) 
 
 /-- Open a design file in declaration order when records were supplied
 at elaboration. The same file object stays open into simulation. -/
-def initializeFile (design : Design) (owner : InstanceId) (path : String)
-    (object : ObjectId) (opening : Option FileOpening) : Result Design := do
+def initializeFileUntil (design : Design) (owner : InstanceId) (path : String)
+    (object : ObjectId) (opening : Option FileOpening) (cutoff : Option Nat) : Initializing Design := do
   if design.initialFiles.isNone then return design
   let action := openDeclaration {design, owner} (objectHandle object.index) opening
-  return (← commitEffects design path action).2
+  return (← commitEffects design path cutoff action).2
 
 /-- A shared receiver becomes available to later declarations as one unit.
 A deferred tree keeps none of the tentative writes or messages. -/
-def initializeReceiver (design : Design) (owner : InstanceId) (path : String)
-    (object : ObjectId) (scope : ScopeId) : Result Design := do
+def initializeReceiverUntil (design : Design) (owner : InstanceId) (path : String)
+    (object : ObjectId) (scope : ScopeId) (cutoff : Option Nat) : Initializing Design := do
   let prepare := prepareMembers {design, owner} design.limits.maxDepth {root := object.index} scope
-  let (ready, updated) ← commitEffects design path prepare
+  let (ready, updated) ← commitEffects design path cutoff prepare
   return if ready then updated else design
 
 /-- Evaluate a declaration once and retain the resulting shared state. -/
+def evaluateInitializerUntil (design : Design) (owner : InstanceId) (path : String)
+    (expression : Expr) (cutoff : Option Nat) : Initializing (Value × Design) :=
+  commitEffects design path cutoff (eval {design, owner} expression)
+
+/-- Open a file while preparing a reusable design without a severity cutoff. -/
+def initializeFile (design : Design) (owner : InstanceId) (path : String)
+    (object : ObjectId) (opening : Option FileOpening) : Result Design :=
+  Initializing.complete (initializeFileUntil design owner path object opening none)
+
+/-- Prepare a shared receiver for replay with any stopping policy. -/
+def initializeReceiver (design : Design) (owner : InstanceId) (path : String)
+    (object : ObjectId) (scope : ScopeId) : Result Design :=
+  Initializing.complete (initializeReceiverUntil design owner path object scope none)
+
+/-- Retain all initializer effects when preparing a reusable design. -/
 def evaluateInitializer (design : Design) (owner : InstanceId) (path : String)
     (expression : Expr) : Result (Value × Design) :=
-  commitEffects design path (eval {design, owner} expression)
+  Initializing.complete (evaluateInitializerUntil design owner path expression none)
+
+/-- Execute bounds in declaration order. The other specialization queries
+are previews and must not repeat observable effects. -/
+def initializeSubtype (design : Design) (owner : InstanceId) (path : String)
+    (sid : SubtypeId) (inferred : Option SubtypeInstance) (cutoff : Option Nat) :
+    Initializing (SubtypeInstance × Design) :=
+  commitEffects design path cutoff (concrete {design,owner} sid inferred)
+
+/-- Value and shape queries run on a private copy without a stopping policy. -/
+private def inspectValue (action : EvalM α) (state : EvaluationState) : Result (α × EvaluationState) :=
+  Initializing.complete (action.run state)
 
 /-- Evaluate an expression without committing writes or reports. -/
 def evaluate (design : Design) (owner : InstanceId) (expression : Expr) : Result Value := do
-  return (← (eval {design,owner} expression).run (preview design)).1
+  return (← inspectValue (eval {design,owner} expression) (preview design)).1
 
 /-- Evaluate an initializer or resolver, preserving messages in statement order. -/
 def evaluateWithNotices (design : Design) (owner : InstanceId) (expression : Expr) :
     Result (Value × Array EvaluationNotice) := do
-  let (value, state) ← (eval {design, owner} expression).run {
+  let (value, state) ← inspectValue (eval {design, owner} expression) {
     preview design with notices := some #[]}
   return (value, state.notices.getD #[])
 
 def specialize (design : Design) (owner : InstanceId) (subtype : SubtypeId) (inferred : Option SubtypeInstance := none) : Result SubtypeInstance := do
-  return (← (concrete {design,owner} subtype inferred).run (preview design)).1
+  return (← inspectValue (concrete {design,owner} subtype inferred) (preview design)).1
 
 /-- Specialize an array's element subtype while leaving frame-dependent
 index expressions to the sequential evaluator. -/
 def arrayTemplate (design : Design) (owner : InstanceId) (sid : SubtypeId) : Result SubtypeInstance := do
-  return (← (concrete {design,owner} sid none true).run (preview design)).1
+  return (← inspectValue (concrete {design,owner} sid none true) (preview design)).1
 
 def inferExpressionSubtype (design : Design) (owner : InstanceId) (expression : Expr) : Result SubtypeInstance := do
-  return (← (expressionSubtype {design,owner} expression).run (preview design)).1
+  return (← inspectValue (expressionSubtype {design,owner} expression) (preview design)).1
 
 def initialDefault (design : Design) (owner : InstanceId) (subtype : SubtypeInstance) : Result (Option Value) := do
-  return (← (defaultValue {design,owner} subtype).run (preview design)).1
+  return (← inspectValue (defaultValue {design,owner} subtype) (preview design)).1
 
 def evaluateBounds (design : Design) (owner : InstanceId) (range : DiscreteRange) : Result Bounds := do
-  return (← (bounds {design,owner} range).run (preview design)).1
+  return (← inspectValue (bounds {design,owner} range) (preview design)).1
 
 end LeanVHDL.ResolvedCore.Semantic.Concurrent
 

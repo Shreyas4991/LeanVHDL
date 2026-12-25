@@ -3359,7 +3359,7 @@ LeanVHDL parsing and source round trip compared with `ghdl -f --std=08`. No elab
 | vests/vhdl-93/billowitch/non_compliant/analyzer_failure/tc2957.vhd | reject | reject | — | — |
 | vests/vhdl-93/billowitch/non_compliant/analyzer_failure/tc2958.vhd | reject | reject | — | — |
 | vests/vhdl-93/billowitch/non_compliant/analyzer_failure/tc296.vhd | ok | ok | — | — |
-| vests/vhdl-93/billowitch/non_compliant/analyzer_failure/tc2963.vhd | ok | reject | GHDL subprogram body not allowed in a package | — |
+| vests/vhdl-93/billowitch/non_compliant/analyzer_failure/tc2963.vhd | reject | reject | — | — |
 | vests/vhdl-93/billowitch/non_compliant/analyzer_failure/tc2965.vhd | reject | reject | — | — |
 | vests/vhdl-93/billowitch/non_compliant/analyzer_failure/tc2970.vhd | ok | ok | — | — |
 | vests/vhdl-93/billowitch/non_compliant/analyzer_failure/tc2971.vhd | ok | ok | — | — |

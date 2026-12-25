@@ -109,6 +109,7 @@ a region and preserving case inside extended identifiers. -/
 def render (d : Design) (owner : InstanceId) (target : DeclId) (full : Bool) : Value := Id.run do
   let lib := d.program.behavior.library
   let decl := lib.names.declarations[target.index]!
+  if d.limits.redactPaths then return .array [.enumeration ':'.toNat]
   let mut parts := path d owner target full
   for unit in lib.index.units do
     if unit.scope == decl.scope || unit.declaration == target then

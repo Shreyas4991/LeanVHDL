@@ -133,6 +133,9 @@ structure Subtype where
   /-- Subtype denoted by the type mark before an anonymous constraint or
   resolution indication. Section 7.4 compares these marks for disconnection. -/
   mark : Option SubtypeId := none
+  /-- A subtype declaration that only names another subtype inherits its
+  elaborated bounds. Its own identity still matters in disconnection rules. -/
+  inherited : Option SubtypeId := none
   constraint : Constraint := .none
   /-- An access subtype constrains the designated object while retaining the access type's identity. -/
   designated : Option SubtypeId := none
