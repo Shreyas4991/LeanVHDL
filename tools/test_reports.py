@@ -124,8 +124,10 @@ def execution_row(name, source, test, lean, ghdl, left, right):
             if f"(assertion {severity}): {message}" not in right:
                 raise ValueError(f"Different assertion messages in {file} {test}")
             notes = left
-        elif lean == "analysis-unsupported" and "prefix of array attribute" in right:
+        elif lean in ("analysis", "analysis-unsupported") and "prefix of array attribute" in right:
             notes = "Direct 'length on a function result. See the separate length probe."
+            if "no compatible subprogram overload" in left:
+                notes += " LeanVHDL reports no compatible overload. GHDL identifies the invalid prefix."
         return name, f"{file} / {test}", notes, ""
 
     issue = notes = ""
@@ -355,7 +357,8 @@ def context(name, suite):
             "simulation-error": "These designs should stop with an error. The stage shows how far each tool got.",
             "compliant": "A witness is the expected success report. Matching reports establish that both tools reached the checkpoint.",
         }[suite] + (" The result names the stopping stage. Input includes parser errors. "
-                    "Unsupported identifies a LeanVHDL feature gap. Notes quote the first LeanVHDL diagnostic when available.")
+                    "Unsupported records a LeanVHDL diagnostic. The input itself may be invalid. "
+                    "Notes quote the first LeanVHDL diagnostic when available.")
     if name == "exploratory":
         return ("The adapter replaces VUnit dispatch. Each row describes a full bench or a labeled probe. "
                 "Completion requires every case marker. A blocked bench has no simulation verdict. "
@@ -535,7 +538,8 @@ def statistics_report(stats):
         lines.append(f"| [{name}](data/{name}.json) | " + " | ".join(f"{n:,}" for n in values) + " |")
     lines += ["", "Same outcome compares the two recorded result fields exactly. This includes shared "
               "rejections and diagnostics. Shared witness counts only rows where both tools reached "
-              "the expected success marker. Unsupported counts explicit LeanVHDL feature gaps. "
+              "the expected success marker. Unsupported counts results labeled `-unsupported` by LeanVHDL. "
+              "This includes some invalid inputs and misses legal inputs rejected with other diagnostics. "
               "[Crashes](GHDL/Crashes.md) include compiler crashes, executable aborts and internal null access errors.",
               "", "These columns overlap. The rows also have different units, from source files to complete benches. "
               "The configuration, paired file and length probes reuse inputs. Adding all rows would double-count cases.",
@@ -569,7 +573,7 @@ Use the [project toolchain](../lean-toolchain) and Lake. The native suite runs w
 LEAN_NUM_THREADS=4 python3 tools/test_reports.py native --verify
 ```
 
-For the full comparison, put GHDL 6.0.0 on your PATH. The [checkpoint 19 run](runs/checkpoint19.json)
+For the full comparison, put GHDL 6.0.0 on your PATH. The [conformance audit](runs/conformance-audit.json)
 used the LLVM backend on macOS arm64. Other builds can produce different diagnostics.
 Fetch the [pinned sources](inputs.json) once, skipping this step if you already have them.
 
@@ -636,7 +640,8 @@ def render(snapshots, annotations):
                 f"| [{title}]({file}) | {len(rows):,} | {cell(summary)} | {bugs or '—'} |")
     crash_count, files["GHDL/Crashes.md"] = crash_report(snapshots, annotations)
     lines = [HEADER, "# Test results", "", "[Reproduce these results](#reproducing-the-results) · "
-             "[Statistics](Statistics.md) · [VHDL-2008 conformance inventory](VHDL2008Conformance.md)", "",
+             "[Statistics](Statistics.md) · [VHDL-2008 conformance inventory](VHDL2008Conformance.md) · "
+             "[Audit findings](ConformanceAudit.md)", "",
              f"[GHDL crashes by test](GHDL/Crashes.md) · {crash_count:,} affected rows. "
              "These rows also appear in their original suites.", "",
              "The tables show what each tool did. A negative test can pass by rejecting the design. "
@@ -648,7 +653,7 @@ def render(snapshots, annotations):
         ("native", "Native tests", "These suites run without GHDL."),
         ("local", "Local comparisons with GHDL", "Rows represent fixtures, vectors, records or named sweeps."),
         ("syntax", "GHDL testsuite", f"File listings from [GHDL v6.0.0]({GH}). The directory name identifies the source set. Even entries under synth receive syntax checks only."),
-        ("vests", "Billowitch VESTs", f"Enabled [VHDL-93 manifest entries]({GH}/vests/vhdl-93/billowitch) run in VHDL-2008 mode. Unsupported means LeanVHDL stopped at a feature it cannot handle."),
+        ("vests", "Billowitch VESTs", f"Enabled [VHDL-93 manifest entries]({GH}/vests/vhdl-93/billowitch) run in VHDL-2008 mode. Unsupported describes the LeanVHDL diagnostic. Many inputs intentionally contain errors."),
         ("ieee", "IEEE package tests", f"The [IEEE-SA working group snapshot]({IEEE}) dates from 2019. [Which tests run and why](../LeanVHDLTest/Differential/Upstream/README.md#which-ieee-tests-run) explains the coverage. These results do not certify conformance."),
     ]:
         lines += ["## " + title, "", intro, "", "| Test set | Rows | Outcomes | GHDL bug rows |",

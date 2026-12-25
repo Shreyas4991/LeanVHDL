@@ -1098,7 +1098,7 @@ private partial def consumeField (context : EvaluationContext) (name : String)
     let severity := Value.enumeration (if field.failure then 3 else 2)
     let notice : EvaluationNotice := {
       origin, assertion := field.assertion, text := some (TextFields.characters message), severity}
-    modify fun s => {s with notices := s.notices.map (·.push notice)}
+    modify fun s => {s with notices := s.notices.map (·.push {notice with files := s.files})}
   return frame
 
 /-- TEXTIO field operations share their conversions and record transfers
@@ -1293,7 +1293,7 @@ private partial def concrete (context : EvaluationContext) (sid : SubtypeId) (in
         indices := indices ++ [bound]
     result := {result with indices}
   | _ => pure ()
-  match (library.types[source.base.index]!).shape with
+  match source.shape library.types[source.base.index]!.shape with
   | .enumeration literals =>
     if result.scalarRange.isNone then result := {result with scalarRange := some {left := .enumeration 0, right := .enumeration (literals.length-1), direction := .to}}
   | .array indices element =>
@@ -1409,7 +1409,7 @@ private partial def emitNotice (context : EvaluationContext) (origin : Origin)
   let text ← message.mapM (eval context)
   let severity ← severity.mapM (eval context)
   modify fun state => {state with
-    notices := state.notices.map (·.push {assertion, text, severity, origin})}
+    notices := state.notices.map (·.push {assertion, text, severity, origin, files := state.files})}
 
 private partial def iterate (context : EvaluationContext) (scope : ScopeId) (scheme : Behavior.LoopScheme)
     (statements : List Behavior.Statement) (range : Option (DeclId × Bounds)) (offset : Nat) : EvalM (Flow × EvaluationContext) := do

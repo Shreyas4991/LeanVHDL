@@ -169,9 +169,11 @@ The [selection table](LeanVHDLTest/Differential/Upstream/README.md#which-ieee-te
 accounts for every file and explains the changes to the test harness.
 
 **Why use VHDL-93 tests?** Many rules survived the revision. We take
-every enabled entry in the three Billowitch manifests. Expected analysis
-errors and tests that exchange files stop at analysis. We compare both
+every enabled entry in the three Billowitch manifests. We compare both
 tools under 2008 rules and keep the original expectations for context.
+The first pass checks file producers and consumers separately. A [second
+pass](tests/VESTs/file-execution.md) runs them in pairs so each consumer
+can read its producer's output.
 
 VHDL-2008 is **not fully backward compatible**.
 For example, a shared integer variable was legal in 1993, but

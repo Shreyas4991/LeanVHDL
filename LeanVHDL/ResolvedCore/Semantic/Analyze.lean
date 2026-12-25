@@ -298,7 +298,7 @@ private def definiteFileElement (library : Library) (root : SubtypeId) : Bool :=
     | 0, _ => false
     | fuel + 1, sid =>
       let sub := library.subtypes[sid.index]!
-      match library.types[sub.base.index]!.shape with
+      match sub.shape library.types[sub.base.index]!.shape with
       | .array _ child =>
         match sub.constraint with
         | .array ranges => ranges.all Option.isSome && visit fuel child
@@ -750,7 +750,8 @@ private partial def resolveType (id : DeclId) : AnalyzeM Binding := do
   else if View.hasToken "file" source.tree then
     let mark ← View.required d.origin.source .name source.tree
     let element ← resolveSubtype source.visibleAt (.node .subtypeIndication [mark])
-    match ← shape (← subtype element).base with
+    let subject ← subtype element
+    match subject.shape (← shape subject.base) with
     | .file _ | .access _ | .protected_ .. | .interface_ | .incomplete => fail d.origin .typeMismatch "invalid file element type"
     | .array dimensions child =>
       if dimensions.length != 1 then fail d.origin .typeMismatch "a file element array must be one-dimensional"
@@ -829,7 +830,9 @@ private partial def resolveType (id : DeclId) : AnalyzeM Binding := do
           pure {preliminary with left := ← endpoint preliminary.left, right := ← endpoint preliminary.right}
         else pure preliminary
       setFirstConstraint tid (.scalar bounds)
-  else fail d.origin .unsupported "incomplete or unsupported type definition"
+  else if !View.hasToken "is" source.tree then
+    fail d.origin .typeMismatch "incomplete type requires a full declaration"
+  else fail d.origin .unsupported "unsupported type definition"
   return .subtype sid
 
 /-- Resolve type-valued attributes without interpreting them as function calls. -/
@@ -843,7 +846,7 @@ private partial def typeAttribute (point : Names.Point) (tree : CST.Tree) : Anal
   | "base", .subtype _ => baseOf context.base
   | "subtype", .value _ => return sid
   | "element", _ =>
-    let .array _ element ← shape context.base | fail origin .typeMismatch "ELEMENT requires an array"
+    let .array _ element := context.shape (← shape context.base) | fail origin .typeMismatch "ELEMENT requires an array"
     return element
   | _, _ => fail origin .typeMismatch "expected a type-valued attribute"
 
@@ -853,6 +856,8 @@ private partial def typeMark (point : Names.Point) (head : CST.Tree) (allowIncom
   let origin ← originAt point head
   if let some attr := View.child? .attributeName head then return ← typeAttribute point attr
   let [id] ← resolvedNames point head | fail origin .ambiguous "type mark is not unique"
+  if (← declaration id).kind == .library then
+    fail origin .typeMismatch "a library name cannot serve as a type mark"
   if !allowIncomplete then
     let definitions := (← lib).index.declarations.toList.filter (·.declaration == id)
     if let some full := definitions.find? (·.completion) then
@@ -905,6 +910,83 @@ private partial def resolveIndication (point : Names.Point) (tree : CST.Tree)
     fields := (field, ← resolveIndication point nested (← subtype sid).base) :: fields
   return .record fields.reverse
 
+/-- Peel applications from the outside inward. Each parenthesized list
+constrains one level of a composite subtype, in source order. -/
+private partial def constraintParts (tree : CST.Tree) : CST.Tree × List CST.Tree := Id.run do
+  let some applied := View.child? .appliedName tree | return (tree, [])
+  let some args := View.child? .associationList applied | return (tree, [])
+  let head := CST.Tree.node .name (applied.children.filter (·.kind? != some .associationList))
+  let (mark, earlier) := constraintParts head
+  return (mark, earlier ++ [args])
+
+/-- An index constraint supplies one discrete range per dimension. Empty
+ranges need no endpoint check against the index subtype. -/
+private partial def indexConstraint (point : Names.Point) (indices : List SubtypeId)
+    (args : CST.Tree) (origin : Origin) : AnalyzeM Constraint := do
+  let actuals := View.children .association args
+  if actuals.length != indices.length then fail origin .typeMismatch "wrong number of array index constraints"
+  let mut ranges := []
+  for (actual, dimension) in actuals.zip indices do
+    let [range] := View.nodes actual | fail origin .typeMismatch "invalid array index constraint"
+    let index ← subtype dimension
+    let range ← resolveRange point range (some index.base)
+    if let some length := rangeLength (← lib) range then
+      if length > 0 then
+        for bound in [range.left, range.right] do
+          if let some value := staticValue (← lib) bound then
+            if !valueFits (← lib) index value then
+              fail origin .typeMismatch "array constraint exceeds its index subtype"
+    ranges := some range :: ranges
+  return .array ranges.reverse
+
+/-- A field name belongs to the record, while its constraint expressions
+use the enclosing lexical scope. Preserve the declaration order of fields. -/
+private partial def recordConstraint (point : Names.Point) (fields : List (DeclId × SubtypeId))
+    (args : CST.Tree) (origin : Origin) : AnalyzeM Constraint := do
+  let mut changes : List (DeclId × SubtypeId) := []
+  for actual in View.children .association args do
+    let [expr] := View.nodes actual | fail origin .typeMismatch "expected a record element constraint"
+    let some name := View.child? .name expr | fail origin .typeMismatch "expected a record element name"
+    let (mark, parts) := constraintParts name
+    let [token] := mark.tokens | fail origin .typeMismatch "expected a simple field name"
+    let key := (Names.Designator.ofToken token).key
+    let some (field, sid) ← fields.findM? (fun (id, _) => return (← declaration id).name.key == key)
+      | fail origin .unresolvedName "unknown record field in subtype constraint"
+    if changes.any (·.1 == field) then fail origin .duplicate "duplicate record field constraint"
+    if parts.isEmpty then fail origin .typeMismatch "missing record field constraint"
+    let child ← constrainComposite point (← subtype sid) parts (← originAt point actual)
+    changes := (field, ← addSubtype {child with declaration := none, mark := some sid}) :: changes
+  return .record (fields.map fun (id, sid) => (id, (changes.lookup id).getD sid))
+
+/-- Apply a constraint to the current subtype. Only array element constraints
+continue past the first list. OPEN retains the existing outer bounds. -/
+private partial def constrainComposite (point : Names.Point) (parent : Subtype)
+    (parts : List CST.Tree) (origin : Origin) : AnalyzeM Subtype := do
+  let args :: rest := parts | return parent
+  match parent.shape (← shape parent.base) with
+  | .array indices child =>
+    let openIndex := args.tokens.map (·.canonical) == ["(", "open", ")"]
+    let constraint ← if openIndex then pure parent.constraint else do
+      if let .array prior := parent.constraint then
+        if prior.any Option.isSome then fail origin .typeMismatch "array is already constrained"
+      indexConstraint point indices args origin
+    if rest.isEmpty then return {parent with constraint}
+    let inner ← constrainComposite point (← subtype child) rest origin
+    let element ← addSubtype {inner with declaration := none, mark := some child}
+    return {parent with constraint, element := some element}
+  | .record fields =>
+    unless rest.isEmpty do fail origin .typeMismatch "unexpected constraint after record constraint"
+    return {parent with constraint := ← recordConstraint point fields args origin}
+  | .access sid =>
+    let target := parent.designated.getD sid
+    let designatedType ← subtype target
+    unless (← shape designatedType.base) matches .array .. | .record .. do
+      fail origin .typeMismatch "constraint requires a designated array or record"
+    let inner ← constrainComposite point designatedType parts origin
+    let designated ← addSubtype {inner with declaration := none, mark := some target}
+    return {parent with designated := some designated}
+  | _ => fail origin .typeMismatch "element constraint requires an array or record"
+
 /-- Resolve a subtype in its lexical context, retaining constraints and resolution. -/
 private partial def resolveSubtype (point : Names.Point) (tree : CST.Tree) (allowIncomplete : Bool := false) : AnalyzeM SubtypeId := do
   let origin ← originAt point tree
@@ -914,41 +996,14 @@ private partial def resolveSubtype (point : Names.Point) (tree : CST.Tree) (allo
     | [mark] => pure mark
     | [_, mark] => pure mark
     | _ => fail origin .unsupported "expected one subtype mark"
-  let applied := (mark.find .appliedName).head?
-  let head := applied.map (fun applied => CST.Tree.node .name (applied.children.filter (fun c => c.kind? != some .associationList))) |>.getD mark
+  let (head, parts) := constraintParts mark
   let baseId ← typeMark point head allowIncomplete
   let parent ← subtype baseId
   if marks.length > 1 then
     if (← shape parent.base) matches .access _ | .file _ | .protected_ .. then
       fail origin .typeMismatch "access, file and protected types cannot be resolved"
-  let mut constraint := parent.constraint
-  let mut designated := parent.designated
-  if let some applied := applied then
-    let target ← match ← shape parent.base with
-      | .access sid => pure (some (parent.designated.getD sid))
-      | _ => pure none
-    let subject ← subtype (target.getD baseId)
-    let .array dimensions _ ← shape subject.base | fail origin .typeMismatch "index constraint applied to a non-array type"
-    let associations ← View.required origin.source .associationList applied
-    let actuals := View.children .association associations
-    if actuals.length != dimensions.length then fail origin .typeMismatch "wrong number of array index constraints"
-    let mut ranges := []
-    for (actual, dimension) in actuals.zip dimensions do
-      let [range] := View.nodes actual | fail origin .unsupported "invalid array index constraint"
-      let index ← subtype dimension
-      let range ← resolveRange point range (some index.base)
-      if let some length := rangeLength (← lib) range then
-        if length > 0 then
-          for bound in [range.left, range.right] do
-            if let some value := staticValue (← lib) bound then
-              unless valueFits (← lib) index value do
-                fail origin .typeMismatch "array constraint exceeds its index subtype"
-      ranges := ranges ++ [some range]
-    if let some sid := target then
-      if let .array prior := subject.constraint then
-        if prior.any Option.isSome then fail origin .typeMismatch "designated array is already constrained"
-      designated := some (← addSubtype {subject with constraint := .array ranges, declaration := none, mark := some sid})
-    else constraint := .array ranges
+  let constrained ← constrainComposite point parent parts origin
+  let mut constraint := constrained.constraint
   let rangeConstraint := (View.child? .range tree).orElse (fun _ => if View.hasToken "range" tree then some tree else none)
   if let some range := rangeConstraint then
     if !scalar (← lib) parent.base then fail origin .typeMismatch "scalar range constraint applied to composite type"
@@ -960,8 +1015,16 @@ private partial def resolveSubtype (point : Names.Point) (tree : CST.Tree) (allo
   let resolution ← match marks with
     | [resolver, _] => do pure (some (← resolveIndication point resolver parent.base))
     | _ => pure parent.resolution
-  if constraint == parent.constraint && resolution == parent.resolution && designated == parent.designated then return baseId
-  return ← addSubtype {parent with constraint, resolution, designated, declaration := none, mark := some baseId}
+  let result := {constrained with constraint, resolution}
+  if result == parent then return baseId
+  return ← addSubtype {result with declaration := none, mark := some baseId}
+
+/-- Selections use the constraints of the prefix object even when other
+objects of the same nominal type have different bounds. -/
+private partial def objectShape (expr : Expr) : AnalyzeM TypeShape := do
+  let base ← shape expr.type
+  let some sid := expr.subtype | return base
+  return (← subtype sid).shape base
 
 /-- Resolve an attribute prefix without flattening a selected object name.
 Package members and type marks use declaration lookup. For a record
@@ -1006,6 +1069,9 @@ still require the declared type. Freeze only locally static bounds. -/
 private partial def resolveDefiningRange (point : Names.Point) (tree : CST.Tree)
     (physical : Bool) : AnalyzeM DiscreteRange := do
   let [lo, hi] := View.children .expression tree | do
+    -- §5.2.1 requires a range here. A subtype mark alone is only a discrete range.
+    if (rangeAttribute? tree).isNone then
+      fail (← originAt point tree) .typeMismatch "expected TO, DOWNTO or a range attribute"
     let range ← resolveRange point tree none
     if physical && !(← integralType range.left.type) then
       fail range.left.origin .typeMismatch "physical range requires integer bounds"
@@ -1058,7 +1124,6 @@ private partial def resolveRange (point : Names.Point) (tree : CST.Tree) (expect
       let (base, sid) ← attributePrefix point attrTree
       let context ← subtype sid
       let range ← match context.constraint with
-        | .scalar range => pure range
         | .array ranges =>
           let dimensions := (View.child? .associationList attrTree).map (View.children .association) |>.getD []
           let dimension ← match dimensions with
@@ -1087,19 +1152,15 @@ private partial def resolveRange (point : Names.Point) (tree : CST.Tree) (expect
               left := bound "left", right := bound "right", direction := .to,
               directionOf := id, dimension
               ascending := if id.isNone then some {(bound "ascending") with type := Builtin.boolean} else none}
-        | .none =>
-          let .enumeration literals ← shape context.base | fail origin .unsupported "range bounds are not available"
-          pure {
-            left := {type := context.base, term := .literal (.enumeration 0), staticness := .local, origin}
-            right := {type := context.base, term := .literal (.enumeration (literals.length-1)), staticness := .local, origin}
-            direction := Direction.to}
-        | _ => fail origin .typeMismatch "range attribute prefix has no scalar or array bounds"
+        | _ => fail origin .typeMismatch "range attribute requires an array prefix"
       let range ← if expected == some Builtin.integer && range.left.type == Builtin.universalInteger then do
           let convert := fun (e : Expr) => {e with type := Builtin.integer, term := .convert Builtin.integer e}
           pure {range with left := convert range.left, right := convert range.right}
         else pure range
       if expected.any (· != range.left.type) then fail origin .typeMismatch "range has a different nominal bound type"
       return if name == "reverse_range" then {range with left := range.right, right := range.left, direction := if range.direction == .to then .downto else .to} else range
+    if (View.child? .name expression).isNone then
+      fail origin .typeMismatch "expected a discrete range or a subtype name"
     let sid ← resolveSubtype point (.node .subtypeIndication (View.nodes expression))
     let context ← subtype sid
     if expected.any (· != context.base) then fail origin .typeMismatch "incompatible discrete range subtype"
@@ -1659,7 +1720,7 @@ private partial def resolveExpr (point : Names.Point) (tree : CST.Tree) (expecte
         pure record
       if fieldToken.canonical == "all" then pure record
       else do
-        let .record fields ← shape record.type | fail origin .typeMismatch "selected value is not a record"
+        let .record fields ← objectShape record | fail origin .typeMismatch "selected value is not a record"
         let some (field, sid) ← fields.findM? fun (field, _) => return (← declaration field).name.key == (Names.Designator.ofToken fieldToken).key
           | fail origin .unresolvedName "unknown record field"
         pure {type := (← subtype sid).base, subtype := some sid, term := .field record field, staticness := record.staticness, origin}
@@ -2078,7 +2139,7 @@ private partial def resolveArray (point : Names.Point) (array : Expr) (actuals :
   let array ← if let .access sid ← shape array.type then do
     pure ({type := (← subtype sid).base, subtype := some sid, term := .dereference array, origin} : Expr)
   else pure array
-  let .array indices element ← shape array.type | fail origin .typeMismatch "indexed object is not an array"
+  let .array indices element ← objectShape array | fail origin .typeMismatch "indexed object is not an array"
   let mut slice? := none
   if let [actual] := actuals then
     if let [arg] := View.nodes actual then
@@ -2093,11 +2154,14 @@ private partial def resolveArray (point : Names.Point) (array : Expr) (actuals :
   if let some bounds := slice? then
     if indices.length != 1 then fail origin .typeMismatch "slice requires a one-dimensional array"
     let range ← resolveRange point bounds (some (← subtype indices[0]!).base)
-    let sid ← addSubtype {base := array.type, constraint := .array [some range], resolution := (← subtype (array.subtype.getD (← first array.type))).resolution}
+    let source ← subtype (array.subtype.getD (← first array.type))
+    let sid ← addSubtype {source with constraint := .array [some range], declaration := none}
     return {type := array.type, subtype := some sid, term := .slice array range, staticness := array.staticness, origin}
   if actuals.length != indices.length then fail origin .typeMismatch "wrong number of array indices"
   let mut expressions := []
   for (actual, index) in actuals.zip indices do
+    if (View.child? .range actual).isSome then
+      fail (← originAt point actual) .typeMismatch "a slice requires a one-dimensional array"
     expressions := expressions ++ [← resolveExpr point actual (some index)]
   return {
     type := (← subtype element).base, subtype := some element, term := .index array expressions,
@@ -2157,7 +2221,7 @@ private partial def resolveAggregate (point : Names.Point) (tree : CST.Tree) (ex
   let mut actual := sid
   let mut used : List DeclId := []
   let mut position := 0
-  match ← shape context.base with
+  match context.shape (← shape context.base) with
   | .record fields =>
     for association in associations do
       let expressions := View.children .expression association
@@ -2173,7 +2237,7 @@ private partial def resolveAggregate (point : Names.Point) (tree : CST.Tree) (ex
           let choiceTrees := expressions.dropLast
           let mut selected := []
           for choice in choiceTrees do
-            let [token] := choice.tokens | fail origin .unsupported "record aggregate choice must be a simple name"
+            let [token] := choice.tokens | fail origin .typeMismatch "record aggregate choice must be a simple name"
             let key := (Names.Designator.ofToken token).key
             let some field ← fields.findM? fun (id,_) => return (← declaration id).name.key == key
               | fail origin .unresolvedName "unknown aggregate field"
@@ -2383,6 +2447,7 @@ private partial def resolveSignalAttribute (point : Names.Point) (signal : Expr)
   if name == "driving" || name == "driving_value" then
     checkDriverAttribute signal origin
   unless isImplicitSignal signal do
+    unless staticName 1024 signal do fail origin .typeMismatch "signal attribute requires a static signal name"
     let some id := denotedObject signal | fail origin .typeMismatch "attribute requires a signal"
     let .object obj ← resolveDecl id | fail origin .typeMismatch "attribute requires a signal"
     if obj.parameterClass == some .signal && implicitSignalName name then

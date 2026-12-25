@@ -160,9 +160,90 @@ begin
   end process;
 end architecture;"#
 
+/-- Configuration declarative items precede the outer block configuration. -/
+def configurationItems := r#"package declarations is
+  attribute tag : integer;
+  group templates is (configuration);
+end package;
+
+entity bench is
+end entity;
+
+architecture rtl of bench is
+begin
+  process
+  begin
+    report "completed";
+    wait;
+  end process;
+end architecture;
+
+use work.declarations.all;
+
+configuration selected of bench is
+  attribute tag of selected : configuration is 42;
+  group g : templates (selected);
+  for rtl
+  end for;
+end configuration;"#
+
+/-- The optional closing END FOR belongs to the specification, before BEGIN. -/
+private def explicitEnd := r#"entity child is
+end entity;
+
+architecture rtl of child is
+begin
+  process
+  begin
+    report "completed";
+    wait;
+  end process;
+end architecture;
+
+entity bench is
+end entity;
+
+architecture rtl of bench is
+  component child is
+  end component;
+  for u : child use entity work.child(rtl); end for;
+begin
+  u : child;
+end architecture;"#
+
+/-- A record field and an array element can each acquire bounds at the
+object declaration. A sibling subtype retains its own direction. -/
+def compositeConstraints := r#"entity bench is
+end entity;
+
+architecture rtl of bench is
+  type packet is record
+    payload : bit_vector;
+  end record;
+  type words is array (natural range <>) of bit_vector;
+  subtype nibbles is words(open)(3 downto 0);
+begin
+  process
+    variable p : packet(payload(3 downto 0)) := (payload => "0101");
+    variable q : packet(payload(1 to 4)) := (payload => "1100");
+    variable x : words(0 to 1)(3 downto 0) := ("1010", "0111");
+    variable y : nibbles(1 to 2) := x;
+  begin
+    assert p.payload(0) = '1' and p.payload'length = 4 severity failure;
+    assert q.payload'ascending and q.payload(1) = '1' severity failure;
+    assert x(1)(0) = '1' and x(0)(3) = '1' severity failure;
+    y(1)(0) := '1';
+    assert y(1) = "1011" and y(1)'left = 3 severity failure;
+    report "completed";
+    wait;
+  end process;
+end architecture;"#
+
 /-- Paired regression inputs and identifiers for the optional comparison suite. -/
 def declarationDesigns : List (String × String) :=
   [("replacement", replacement), ("groups", groups), ("emptyTail", emptyTail),
+   ("configurationItems", configurationItems), ("explicitEnd", explicitEnd),
+   ("compositeConstraints", compositeConstraints),
    ("linkage", linkage), ("rebound", rebound), ("procedurePath", procedurePath),
    ("functionPath", functionPath), ("operatorPrefix", operatorPrefix), ("expandedDefault", expandedDefault),
    ("passiveCall", passiveCall), ("concurrentCall", concurrentCall), ("literalProfiles", literalProfiles),
@@ -176,7 +257,8 @@ def declarationDesigns : List (String × String) :=
    ("convertedBit", convertedBit), ("convertedInout", convertedInout),
    ("nullActual", nullActual), ("nullSlice", nullSlice), ("nullFormal", nullFormal)]
 
-/-- Use the configuration itself as the elaboration root for the rebinding test. -/
-def top (label : String) : String := if label == "rebound" then "selected" else "bench"
+/-- Use the named configuration as the elaboration root for configuration tests. -/
+def top (label : String) : String :=
+  if ["rebound", "configurationItems"].contains label then "selected" else "bench"
 
 end LeanVHDLTest.LanguageTests

@@ -136,6 +136,8 @@ structure Subtype where
   constraint : Constraint := .none
   /-- An access subtype constrains the designated object while retaining the access type's identity. -/
   designated : Option SubtypeId := none
+  /-- Element subtype constrained separately from the outer array indices. -/
+  element : Option SubtypeId := none
   resolution : Option Resolution := none
   declaration : Option DeclId := none
   deriving Repr, BEq, Inhabited
@@ -159,6 +161,14 @@ inductive TypeShape where
   | interface_
   | incomplete
   deriving Repr, BEq, Inhabited
+
+/-- Apply a composite subtype's constraints without changing its nominal type.
+Record constraints retain the full list of fields in declaration order. -/
+def Subtype.shape (sub : Subtype) (base : TypeShape) : TypeShape :=
+  match base, sub.constraint with
+  | .array indices child, _ => .array indices (sub.element.getD child)
+  | .record _, .record fields => .record fields
+  | _, _ => base
 
 structure NominalType where
   shape : TypeShape

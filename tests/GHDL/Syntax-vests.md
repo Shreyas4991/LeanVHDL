@@ -451,7 +451,7 @@ LeanVHDL parsing and source round trip compared with `ghdl -f --std=08`. No elab
 | vests/vhdl-93/ashenden/compliant/ch_20_ch_20_08.vhd | ok | ok | — | — |
 | vests/vhdl-93/ashenden/compliant/ch_20_ch_20_09.vhd | ok | ok | — | — |
 | vests/vhdl-93/ashenden/compliant/ch_20_ch_20_10.vhd | ok | ok | — | — |
-| vests/vhdl-93/ashenden/compliant/ch_20_ch_20_11.vhd | reject | ok | LeanVHDL expected a supported VHDL declaration; found 'group' | — |
+| vests/vhdl-93/ashenden/compliant/ch_20_ch_20_11.vhd | ok | ok | — | — |
 | vests/vhdl-93/ashenden/compliant/ch_20_fg_20_05.vhd | ok | ok | — | — |
 | vests/vhdl-93/ashenden/compliant/ch_20_fg_20_06.vhd | ok | ok | — | — |
 | vests/vhdl-93/ashenden/compliant/ch_20_fg_20_07.vhd | ok | ok | — | — |
@@ -465,7 +465,7 @@ LeanVHDL parsing and source round trip compared with `ghdl -f --std=08`. No elab
 | vests/vhdl-93/ashenden/compliant/ch_20_fg_20_17.vhd | ok | ok | — | — |
 | vests/vhdl-93/ashenden/compliant/ch_20_fg_20_18.vhd | ok | ok | — | — |
 | vests/vhdl-93/ashenden/compliant/ch_20_fg_20_19.vhd | ok | ok | — | — |
-| vests/vhdl-93/ashenden/compliant/ch_20_fg_20_20.vhd | reject | ok | LeanVHDL expected a supported VHDL declaration; found 'group' | — |
+| vests/vhdl-93/ashenden/compliant/ch_20_fg_20_20.vhd | ok | ok | — | — |
 | vests/vhdl-93/ashenden/compliant/ch_21_ch_21_01.vhd | ok | ok | — | — |
 | vests/vhdl-93/ashenden/compliant/ch_21_ch_21_02.vhd | ok | ok | — | — |
 | vests/vhdl-93/ashenden/compliant/ch_21_ch_21_03.vhd | ok | ok | — | — |
@@ -2085,7 +2085,7 @@ LeanVHDL parsing and source round trip compared with `ghdl -f --std=08`. No elab
 | vests/vhdl-93/billowitch/compliant/tc940.vhd | ok | ok | — | — |
 | vests/vhdl-93/billowitch/compliant/tc942.vhd | ok | ok | — | — |
 | vests/vhdl-93/billowitch/compliant/tc943.vhd | ok | ok | — | — |
-| vests/vhdl-93/billowitch/compliant/tc945.vhd | reject | ok | LeanVHDL expected ';'; found '.' | — |
+| vests/vhdl-93/billowitch/compliant/tc945.vhd | ok | ok | — | — |
 | vests/vhdl-93/billowitch/compliant/tc951.vhd | ok | ok | — | — |
 | vests/vhdl-93/billowitch/compliant/tc952.vhd | ok | ok | — | — |
 | vests/vhdl-93/billowitch/compliant/tc953.vhd | ok | ok | — | — |
@@ -2147,7 +2147,7 @@ LeanVHDL parsing and source round trip compared with `ghdl -f --std=08`. No elab
 | vests/vhdl-93/billowitch/disputed/tc851.vhd | ok | ok | — | — |
 | vests/vhdl-93/billowitch/disputed/tc865.vhd | ok | ok | — | — |
 | vests/vhdl-93/billowitch/disputed/tc882.vhd | ok | ok | — | — |
-| vests/vhdl-93/billowitch/disputed/tc996.vhd | reject | ok | LeanVHDL expected 'for'; found 'ATTRIBUTE' | — |
+| vests/vhdl-93/billowitch/disputed/tc996.vhd | ok | ok | — | — |
 | vests/vhdl-93/billowitch/non_compliant/analyzer_failure/tc1000.vhd | ok | ok | — | — |
 | vests/vhdl-93/billowitch/non_compliant/analyzer_failure/tc1001.vhd | ok | ok | — | — |
 | vests/vhdl-93/billowitch/non_compliant/analyzer_failure/tc1002.vhd | ok | ok | — | — |
@@ -3162,7 +3162,7 @@ LeanVHDL parsing and source round trip compared with `ghdl -f --std=08`. No elab
 | vests/vhdl-93/billowitch/non_compliant/analyzer_failure/tc2693.vhd | reject | reject | — | — |
 | vests/vhdl-93/billowitch/non_compliant/analyzer_failure/tc2694.vhd | ok | reject | GHDL digit expected after exponent | — |
 | vests/vhdl-93/billowitch/non_compliant/analyzer_failure/tc2695.vhd | reject | reject | — | — |
-| vests/vhdl-93/billowitch/non_compliant/analyzer_failure/tc2696.vhd | ok | reject | GHDL space is required between number and unit name | — |
+| vests/vhdl-93/billowitch/non_compliant/analyzer_failure/tc2696.vhd | reject | reject | — | — |
 | vests/vhdl-93/billowitch/non_compliant/analyzer_failure/tc270.vhd | ok | ok | — | — |
 | vests/vhdl-93/billowitch/non_compliant/analyzer_failure/tc2706.vhd | ok | reject | GHDL negative exponent not allowed for integer literal | — |
 | vests/vhdl-93/billowitch/non_compliant/analyzer_failure/tc271.vhd | ok | ok | — | — |
@@ -3952,7 +3952,7 @@ LeanVHDL parsing and source round trip compared with `ghdl -f --std=08`. No elab
 | vests/vhdl-ams/ashenden/compliant/attributes-and-groups/CPU.vhd | ok | ok | — | — |
 | vests/vhdl-ams/ashenden/compliant/attributes-and-groups/add_with_overflow.vhd | ok | ok | — | — |
 | vests/vhdl-ams/ashenden/compliant/attributes-and-groups/bottom.vhd | ok | ok | — | — |
-| vests/vhdl-ams/ashenden/compliant/attributes-and-groups/clock_buffer.vhd | reject | ok | LeanVHDL expected a supported VHDL declaration; found 'group' | — |
+| vests/vhdl-ams/ashenden/compliant/attributes-and-groups/clock_buffer.vhd | ok | ok | — | — |
 | vests/vhdl-ams/ashenden/compliant/attributes-and-groups/controller.vhd | ok | ok | — | — |
 | vests/vhdl-ams/ashenden/compliant/attributes-and-groups/display_interface.vhd | ok | ok | — | — |
 | vests/vhdl-ams/ashenden/compliant/attributes-and-groups/flipflop.vhd | ok | ok | — | — |
@@ -3967,7 +3967,7 @@ LeanVHDL parsing and source round trip compared with `ghdl -f --std=08`. No elab
 | vests/vhdl-ams/ashenden/compliant/attributes-and-groups/inline_08.vhd | ok | ok | — | — |
 | vests/vhdl-ams/ashenden/compliant/attributes-and-groups/inline_09.vhd | ok | ok | — | — |
 | vests/vhdl-ams/ashenden/compliant/attributes-and-groups/inline_10.vhd | ok | ok | — | — |
-| vests/vhdl-ams/ashenden/compliant/attributes-and-groups/inline_11.vhd | reject | ok | LeanVHDL expected a supported VHDL declaration; found 'group' | — |
+| vests/vhdl-ams/ashenden/compliant/attributes-and-groups/inline_11.vhd | ok | ok | — | — |
 | vests/vhdl-ams/ashenden/compliant/attributes-and-groups/mem_pkg.vhd | ok | ok | — | — |
 | vests/vhdl-ams/ashenden/compliant/attributes-and-groups/mem_read.vhd | ok | ok | — | — |
 | vests/vhdl-ams/ashenden/compliant/attributes-and-groups/sequencer.vhd | ok | ok | — | — |

@@ -441,6 +441,7 @@ private def negatives : IO Unit := do
   for text in [r#"3UX"F""#, r#"3SX"4""#] do
     check "truncation" (bench s!"constant a : bit_vector := {text};" "null;") (some "discard")
   check "decimal" (bench r#"constant a : bit_vector := D"A";"# "null;") (some "decimal")
+  check "exponentWidth" (bench r#"constant a : bit_vector := 1E1X"0";"# "null;") (some "invalid bit string")
   check "large" (bench r#"constant a : bit_vector := 999999999X"1";"# "null;") (some "resource")
   let selector := "variable s : std_logic_vector(1 downto 0);"
   for (choices, reason) in [
@@ -474,6 +475,14 @@ private def negatives : IO Unit := do
 
 /-- Enforce group membership and the special access rules of LINKAGE. -/
 private def declarations : IO Unit := do
+  check "unknownField" (compositeConstraints.replace "packet(payload(3" "packet(unknown(3")
+    (some "unknown record field")
+  check "duplicateField" (compositeConstraints.replace "packet(payload(3" "packet(payload(1 to 4), payload(3")
+    (some "duplicate record field")
+  check "fixedTwice" (compositeConstraints.replace "nibbles(1 to 2)" "nibbles(1 to 2)(0 to 3)")
+    (some "already constrained")
+  check "dynamicEvent" (matching.replace "variable tmp" "variable i : integer := 0; variable tmp"
+    |>.replace "assert tmp = '1'" "assert sel(i)'event") (some "static signal name")
   let driving := (passiveCall.replace "x : in bit" "x : inout bit").replace
     "assert x = '0' severity failure;" "x <= '1';"
   check "changedResult" changedResult (some "does not conform")
@@ -548,6 +557,20 @@ private def initialCutoff : IO Unit := do
       trace.messages.all (fun m => m.process.isNone && m.instant == {} && m.origin.span.isSome) do
     throw (IO.userError s!"unexpected initializer trace {repr trace.messages}")
 
+/-- Replaying the same elaborated design with different severity policies
+must expose exactly the file effects through the chosen stopping point. -/
+private def fileCutoff : IO Unit := do
+  let file ← IO.ofExcept (SourceFile.ofText "cutoff.vhd" cutoffFile)
+  let design ← IO.ofExcept ((Semantic.Concurrent.elaborateFiles [file] {entity := "bench"}
+    {fileInputs := some {}}).mapError reprStr)
+  for stop in [true, false, true] do
+    let severity := if stop then some Simulation.Severity.failure else none
+    let trace ← IO.ofExcept ((Simulation.run design {stopSeverity := severity}).mapError reprStr)
+    let records ← IO.ofExcept (trace.textFile "words.txt")
+    unless trace.completion == (if stop then .severityLimit else .quiescent) &&
+        records == (if stop then #["11"] else #["11", "37"]) do
+      throw (IO.userError s!"incorrect initializer file state at {repr trace.completion}: {records}")
+
 /-- The binary projection of "1-" must depend only on the high input bit. -/
 private def decoder : IO Unit := do
   let file ← IO.ofExcept (SourceFile.ofText "decoder.vhdl" r#"library ieee; use ieee.std_logic_1164.all;
@@ -579,6 +602,7 @@ def run : IO Unit := do
   replayProtected
   suppliedFile
   initialCutoff
+  fileCutoff
   decoder
 
 end LeanVHDLTest.LanguageTests

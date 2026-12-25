@@ -70,8 +70,9 @@ private def checkPackage (index : Units.Index) (source : Nat) : IO Units.Indexed
     pkg.origin.span.isSome && pkg.origin.span == pkg.tree.span?) "lost STANDARD source span"
   ensure (pkg.dependencies.isEmpty && index.names.scopes[pkg.contextScope.index]!.uses.isEmpty)
     "STANDARD imported itself"
-  let work ← must (index.names.lookupOne (index.names.point pkg.scope) (ident "work"))
-  ensure (work == std.declaration) "WORK in STANDARD should denote STD"
+  -- §13.2 excludes STANDARD from both implicit library names and the use clause.
+  for name in ["std", "work"] do
+    rejects .unresolvedName (index.names.lookupOne (index.names.point pkg.scope) (ident name))
   return pkg
 
 /-- Look up BIT at the exact point where the consumer port is declared. Both
@@ -120,15 +121,33 @@ private def checkSecondary (standard : SourceFile) : IO Unit := do
     body.dependencies.contains pkg.declaration && body.dependencies.contains env.declaration)
     "ENV lost a primary or implicit package dependency"
 
-/-- Reject impostors and duplicate primaries while preserving separate logical
-libraries, missing-primary errors and import cycle diagnostics. -/
+/-- Reanalysis keeps the last version of a primary. The normal index appends
+the embedded package. In a supplied catalog, bootstrap must reject a replacement
+that merely borrows the name STD.STANDARD. -/
+private def checkReplacement (standard other : SourceFile) : IO Unit := do
+  let builtin ← must (indexFiles [other])
+  let (_, id) ← must builtin.standardDeclarations
+  let declaration ← must (builtin.names.getDeclaration id)
+  ensure (declaration.origin.source == 1) "the prelude did not supply STD.STANDARD"
+  discard (must (Semantic.analyzeIndex builtin))
+  for result in [indexStandardFiles [standard, standard], indexStandardFiles [other, standard]] do
+    let index ← must result
+    ensure (index.units.size == 1) "multiple active versions of STD.STANDARD"
+    discard (checkPackage index 1)
+    discard (must (Semantic.analyzeIndex index))
+  let replaced ← must (indexStandardFiles [standard, other])
+  let .error [diagnostic] := Semantic.analyzeIndex replaced
+    | throw (IO.userError "expected rejection of a substituted STD.STANDARD")
+  ensure (diagnostic.code == .invalidCore && diagnostic.origin.source == 1 &&
+    diagnostic.message.contains "expected the embedded STD.STANDARD declaration")
+    "bootstrap did not identify the substituted STD.STANDARD"
+
+/-- Check package identity across logical libraries, missing primaries and cycles. -/
 private def negativeCases (standard : SourceFile) : IO Unit := do
   let other := {standard with tree := [vhdl| package Standard is end; |]}
   rejects .unknownPackage (indexStandardFiles [other])
   rejects .unknownPackage (indexStandardFiles [{standard with library := "work"}])
-  rejects .duplicate (indexFiles [other])
-  rejects .duplicate (indexStandardFiles [standard, standard])
-  rejects .duplicate (indexStandardFiles [standard, other])
+  checkReplacement standard other
   let independent ← must (indexStandardFiles [standard, {other with library := "work"}])
   ensure (independent.units.size == 2) "same package name in a different library collided"
   let pkg ← checkPackage independent 0

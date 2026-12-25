@@ -1,0 +1,31 @@
+{
+  "system": "Darwin",
+  "machine": "arm64",
+  "python": "3.9.6",
+  "lean": "Lean (version 4.37.1, arm64-apple-darwin24.6.0, commit 6be762c4573d467cf3159beda61a8e74cc269a36, Release)",
+  "lean_num_threads": 2,
+  "ghdl": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
+  "date": "2026-12-25",
+  "inventory_jobs": 2,
+  "statistics_sha256": "8822dfbd2d04553a4920ddc1f50898b3e881950018031915a9c53171fd6ea2a1",
+  "method": "After the fixes, the native suite ran before the IEEE tests. The GHDL inventories ran before the local comparisons. These two sequences overlapped. Timings exclude the separate build commands.",
+  "reproduce": "LEAN_NUM_THREADS=2 python3 tools/test_reports.py all --verify",
+  "wall_seconds": {
+    "native": 216.453,
+    "local": 369.93,
+    "syntax": 42.756,
+    "vests": 623.003,
+    "vests-config": 2.404,
+    "vests-files": 30.811,
+    "ieee-syntax": 1.314,
+    "ieee": 122.178,
+    "ieee-length": 128.698,
+    "ieee-bit": 57.528,
+    "ieee-bit-length": 44.299,
+    "ieee-unsigned": 26.356,
+    "ieee-fixed": 57.992,
+    "ieee-float": 113.49,
+    "ieee-math": 20.114,
+    "exploratory": 118.67
+  }
+}

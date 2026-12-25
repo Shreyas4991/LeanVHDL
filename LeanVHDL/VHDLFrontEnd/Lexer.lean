@@ -230,12 +230,19 @@ private def nextToken (previous : Option Token) (leading : String) : L Token := 
         else failLex s!"unexpected character '{c}'"
   return { kind, text, leading, span := { start, stop := (← get).offset } }
 
+/-- §15.3 requires a separator between adjacent identifiers and abstract literals.
+The length and base of a bit string already form a single token. -/
+private def needsSeparator (token : Token) : Bool :=
+  token.kind == .identifier || token.kind == .extendedIdentifier || token.kind == .numeric
+
 /-- Lossless lexing. The final EOF token owns trailing comments and whitespace. -/
 def lex (source : String) : Except Diagnostic (Array Token) := do
   let action : L (Array Token) := do
     let mut tokens := #[]
     repeat
       let t ← nextToken tokens.back? (← trivia)
+      if t.leading.isEmpty && needsSeparator t && tokens.back?.any needsSeparator then
+        throw ({offset := t.span.start, message := "expected a separator between adjacent names or numbers"} : Diagnostic)
       tokens := tokens.push t
       if t.kind == .eof then return tokens
     unreachable!

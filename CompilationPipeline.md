@@ -925,6 +925,16 @@ the following information.
 | `Object.class_`, `parameterClass`, `mode` | Whether an object is a variable, signal or value parameter and where writes are permitted |
 | `Callable.parameters` and `result` | Formal order, modes, defaults, parameter declarations and optional result subtype |
 
+In `words(0 to 1)(3 downto 0)`, the first list constrains the array and
+the second constrains each word. The analyzer stores the word subtype in
+`Subtype.element`. For `packet(payload(3 downto 0))`, it resolves the field
+in the record and the bounds in the scope of the declaration. It keeps
+the fields in declaration order. [`Subtype.shape`](LeanVHDL/ResolvedCore/Semantic/Model.lean)
+applies these choices during selection, aggregate analysis, value checks
+and elaboration. The [regression](LeanVHDLTest/Simulation/Declarations.lean)
+creates two packets with opposite payload directions. Updating the nominal
+type itself would change the interpretation of the first packet.
+
 `resolveActuals` associates positional and named arguments, fills defaults
 and checks required object classes. `expectType` rejects incompatible
 nominal types and statically detectable constraint violations. It can wrap a
@@ -1696,6 +1706,13 @@ Only evaluation of the declaration commits its changes and reports.
 Evaluating a call to infer a result's bounds leaves the snapshot unchanged.
 File cursors follow the same rule. A trial evaluation that reads the
 first record leaves that record available to the declaration itself.
+
+The checked design can be run with different severity thresholds. Each
+initializer report or failed assertion keeps the file state at that point.
+If the run stops there, the [scheduler](LeanVHDL/Simulation/Scheduler.lean)
+uses that state for file exports. Otherwise it uses the final state from
+elaboration. [`fileCutoff`](LeanVHDLTest/Simulation/Language.lean) runs the
+same design three times, stopping, continuing and stopping again.
 
 An allocation records the designated subtype and array bounds. For an
 INOUT actual such as `p.all`, the target keeps the original address through

@@ -406,6 +406,10 @@ def validateLibrary (library : Library) : Result Unit := do
     | .access sid | .file sid => let _ ← getSubtype library sid; pure ()
   for subtype in library.subtypes do
     let type ← getType library subtype.base
+    if let some sid := subtype.element then
+      let .array _ child := type.shape | errorAt {} .invalidCore "element constraint on non-array"
+      require ((← getSubtype library child).base == (← getSubtype library sid).base)
+        "array constraint changes element type"
     if let some sid := subtype.designated then
       let .access parent := type.shape | errorAt {} .invalidCore "designated constraint on non-access type"
       require ((← getSubtype library parent).base == (← getSubtype library sid).base) "invalid access constraint"
@@ -430,7 +434,12 @@ def validateLibrary (library : Library) : Result Unit := do
           validateExpression library 1024 range.left
           validateExpression library 1024 range.right
           require (range.left.type == range.right.type && (range.left.type == (← getSubtype library index).base || (range.left.type == Builtin.universalInteger && integral library (← getSubtype library index).base))) "array constraint bound/type mismatch"
-    | .record fields => for (_,sid) in fields do let _ ← getSubtype library sid; pure ()
+    | .record fields =>
+      let .record declared := type.shape | errorAt {} .invalidCore "record constraint on non-record"
+      require (declared.map Prod.fst == fields.map Prod.fst) "record constraint changes field order"
+      for ((_, original), (_, constrained)) in declared.zip fields do
+        require ((← getSubtype library original).base == (← getSubtype library constrained).base)
+          "record constraint changes field type"
   for n in [:library.bindings.size] do
     let d := library.names.declarations[n]!
     require (d.signature != .pending) "unresolved overload profile in typed library" d.origin

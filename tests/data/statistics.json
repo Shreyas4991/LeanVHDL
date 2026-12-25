@@ -21,43 +21,43 @@
   },
   "ieee": {
     "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
-    "different": 100,
+    "different": 0,
     "ghdl_crash": 0,
     "rows": 271,
-    "same": 171,
-    "sha256": "585c145fdc32f8797d55c2422ede52bd776facdd19119d77ec9339ef2c8724f3",
+    "same": 271,
+    "sha256": "c2acc936488dec33f756fcaec00391fcb9acf642d9f2ea0d796ff8c4f21ae47a",
     "shared_witness": 111,
     "suites": {
       "ieee": {
-        "different": 100,
+        "different": 0,
         "ghdl_crash": 0,
         "rows": 271,
-        "same": 171,
+        "same": 271,
         "shared_witness": 111,
-        "unsupported": 100
+        "unsupported": 0
       }
     },
-    "unsupported": 100
+    "unsupported": 0
   },
   "ieee-bit": {
     "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
-    "different": 84,
+    "different": 0,
     "ghdl_crash": 0,
     "rows": 187,
-    "same": 103,
-    "sha256": "5c67b4978294848f3fecdbdb0e6b9130803d8bfb3e2e83774cacbf523e5547af",
+    "same": 187,
+    "sha256": "1d03fd3ff0c8e69c2d02a02a13d63ecb2a8239de897b209b78dec72b2d532ecd",
     "shared_witness": 77,
     "suites": {
       "ieee-bit": {
-        "different": 84,
+        "different": 0,
         "ghdl_crash": 0,
         "rows": 187,
-        "same": 103,
+        "same": 187,
         "shared_witness": 77,
-        "unsupported": 84
+        "unsupported": 0
       }
     },
-    "unsupported": 84
+    "unsupported": 0
   },
   "ieee-bit-length": {
     "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
@@ -281,11 +281,11 @@
   },
   "local": {
     "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
-    "different": 98,
-    "ghdl_crash": 24,
-    "rows": 795,
-    "same": 697,
-    "sha256": "86fc3a1a21319897a7376637c85f31145f24c7c00377d9f4adf7c17fd936b868",
+    "different": 122,
+    "ghdl_crash": 30,
+    "rows": 870,
+    "same": 748,
+    "sha256": "d884d117ebfb738d4fec4fb7ad5e91211aaacc586bf0d4f10fa10046d2494645",
     "shared_witness": 0,
     "suites": {
       "Aggregates": {
@@ -299,8 +299,8 @@
       "Analysis": {
         "different": 0,
         "ghdl_crash": 0,
-        "rows": 34,
-        "same": 34,
+        "rows": 42,
+        "same": 42,
         "shared_witness": 0,
         "unsupported": 0
       },
@@ -377,10 +377,10 @@
         "unsupported": 0
       },
       "Language": {
-        "different": 6,
-        "ghdl_crash": 3,
-        "rows": 11,
-        "same": 5,
+        "different": 30,
+        "ghdl_crash": 9,
+        "rows": 78,
+        "same": 48,
         "shared_witness": 0,
         "unsupported": 0
       },
@@ -489,18 +489,18 @@
   },
   "syntax": {
     "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
-    "different": 338,
+    "different": 322,
     "ghdl_crash": 107,
     "rows": 9668,
-    "same": 9330,
-    "sha256": "c7e76c0d76a9c956b919565fd07696d6a2e21c690f314a2cc6cca0d4fd4adedc",
+    "same": 9346,
+    "sha256": "2d7f29d0853a15c8b34e21751ccc6a1f694407c1e56588db2807abfa7368f254",
     "shared_witness": 0,
     "suites": {
       "gna": {
-        "different": 120,
+        "different": 112,
         "ghdl_crash": 30,
         "rows": 3096,
-        "same": 2976,
+        "same": 2984,
         "shared_witness": 0,
         "unsupported": 0
       },
@@ -513,10 +513,10 @@
         "unsupported": 0
       },
       "sanity": {
-        "different": 1,
+        "different": 0,
         "ghdl_crash": 0,
         "rows": 10,
-        "same": 9,
+        "same": 10,
         "shared_witness": 0,
         "unsupported": 0
       },
@@ -529,10 +529,10 @@
         "unsupported": 0
       },
       "vests": {
-        "different": 155,
+        "different": 148,
         "ghdl_crash": 76,
         "rows": 4317,
-        "same": 4162,
+        "same": 4169,
         "shared_witness": 0,
         "unsupported": 0
       },
@@ -557,28 +557,28 @@
   },
   "vests": {
     "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
-    "different": 660,
+    "different": 558,
     "ghdl_crash": 1,
     "rows": 3096,
-    "same": 2436,
-    "sha256": "f93dc0cf3004afc3300b31afe7437d33af83cdfa0dba2b1a7b6bbde73840c765",
-    "shared_witness": 1370,
+    "same": 2538,
+    "sha256": "fb5e228eed41b91c6b94072a3f78c9fe1e93bdd9a461b676b978e8d1a816ddd2",
+    "shared_witness": 1394,
     "suites": {
       "analysis-error": {
-        "different": 611,
+        "different": 533,
         "ghdl_crash": 0,
         "rows": 1472,
-        "same": 861,
+        "same": 939,
         "shared_witness": 0,
-        "unsupported": 79
+        "unsupported": 0
       },
       "compliant": {
-        "different": 34,
+        "different": 10,
         "ghdl_crash": 1,
         "rows": 1427,
-        "same": 1393,
-        "shared_witness": 1370,
-        "unsupported": 9
+        "same": 1417,
+        "shared_witness": 1394,
+        "unsupported": 0
       },
       "file-io": {
         "different": 0,
@@ -597,7 +597,7 @@
         "unsupported": 0
       }
     },
-    "unsupported": 88
+    "unsupported": 0
   },
   "vests-config": {
     "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",

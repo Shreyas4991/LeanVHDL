@@ -116,9 +116,10 @@ can represent X and Z.
 After a failed read, check GOOD before inspecting VALUE. STD.TEXTIO leaves
 the unread line unchanged. The IEEE overloads consume characters through
 the offending character and report severity `error` if GOOD is omitted.
-The embedded TEXTIO package provides the DIGITS overload for REAL.
-The additional FORMAT overload in [§16.4](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=288)
-is absent from this snapshot and remains unsupported.
+The [embedded TEXTIO package](LeanVHDL/Standard/VHDL2008/STD/TextIO.lean#L170)
+provides both DIGITS and FORMAT overloads for REAL. The
+[formatted WRITE tests](LeanVHDLTest/Simulation/ScalarText.lean) exercise
+positional and named FORMAT arguments.
 
 A `LINE` is an access value. An assignment such as `copy := row` shares
 the designated string. A TEXTIO operation that replaces the string can
@@ -810,7 +811,9 @@ Both statements support an explicit `severity` expression. A successful
 assertion skips the message and severity expressions. Supported message
 expressions include string literals, concatenation and `'image` for integers,
 enumerations, real values and time. Time images use the simulation resolution
-of 1 fs. Images of user-defined physical types remain unsupported.
+of 1 fs. User-defined physical types use their primary unit. The
+[scalar tests](LeanVHDLTest/Simulation/ScalarText.lean) check a distance
+image in millimetres and convert it back with `'value`.
 
 `Simulation.Limits.stopSeverity` sets the lowest severity that stops
 execution. The order is `note`, `warning`, `error`, `failure`. LeanVHDL

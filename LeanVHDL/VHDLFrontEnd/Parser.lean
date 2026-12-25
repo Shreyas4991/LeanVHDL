@@ -652,6 +652,24 @@ private partial def configurationSpecification : P Unit := node .configurationSp
   expect ":"
   name
   bindingIndication
+  if (← isAt "end") && (← look 1) == "for" then
+    take
+    take
+    expect ";"
+
+/-- A configuration admits USE clauses, attribute specifications and
+group declarations. Attribute declarations and group templates are excluded. -/
+private partial def configurationDeclarations : P Unit := do
+  repeat
+    match (← current).canonical with
+    | "use" => contextItem
+    | "attribute" =>
+      unless (← look 2) == "of" do fail "expected an attribute specification"
+      attributeDeclaration
+    | "group" =>
+      unless (← look 2) == ":" do fail "expected a group declaration"
+      groupDeclaration
+    | _ => break
 
 private partial def configurationItem : P Unit := do
   let start := (← get).output.size
@@ -716,7 +734,7 @@ private partial def unit : P Unit := do
     expect "of"
     name
     expect "is"
-    while ← isAt "use" do contextItem
+    configurationDeclarations
     configurationItem
     expect "end"
     discard (accept "configuration")

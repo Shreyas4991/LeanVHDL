@@ -14,6 +14,16 @@ import test_reports as reports
 class TestReports(unittest.TestCase):
     """Check publication boundaries independently of either simulator."""
 
+    def test_numeric_rejection_retains_both_diagnostics(self):
+        """A shared stopping stage can conceal a difference in the reason for rejection."""
+        for name in ("ieee", "ieee-bit"):
+            _, _, notes, issue = reports.execution_row(
+                name, "fixture.vhdl", "length", "analysis", "analysis",
+                "no compatible subprogram overload", "prefix of array attribute must be an object name")
+            self.assertIn("no compatible overload", notes)
+            self.assertIn("invalid prefix", notes)
+            self.assertFalse(issue)
+
     def test_outcome_counts_distinguish_rejection_from_success(self):
         rows = [dict(lean=a, ghdl=b) for a, b in [
             ("analysis", "analysis"), ("witness", "witness"),

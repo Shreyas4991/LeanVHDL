@@ -302,7 +302,7 @@ def valueFits (library : Library) (subtype : Subtype) (value : Value) : Bool :=
         | .array [some range] => match value, rangeLength library range with
           | .array values, some length => values.length == length | _, _ => true
         | _ => true
-      own && match (library.types[subtype.base.index]?).map NominalType.shape, value with
+      own && match (library.types[subtype.base.index]?).map (fun t => subtype.shape t.shape), value with
       | some (.array _ sid), .array values =>
         (library.subtypes[sid.index]?).any (fun s => values.all (fits fuel s))
       | some (.record fields), .record values => fields.length == values.length &&

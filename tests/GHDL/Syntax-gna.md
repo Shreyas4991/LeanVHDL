@@ -589,7 +589,7 @@ LeanVHDL parsing and source round trip compared with `ghdl -f --std=08`. No elab
 | gna/bug21497/repro.vhdl | ok | ok | — | — |
 | gna/bug21500/resolv1.vhdl | ok | ok | — | — |
 | gna/bug21500/resolv2.vhdl | ok | ok | — | — |
-| gna/bug21513/pb.vhdl | reject | ok | LeanVHDL expected ';'; found '.' | — |
+| gna/bug21513/pb.vhdl | ok | ok | — | — |
 | gna/bug22868/fails1.vhdl | ok | ok | — | — |
 | gna/bug22868/fails2.vhdl | ok | ok | — | — |
 | gna/bug22868/works.vhdl | ok | ok | — | — |
@@ -1206,7 +1206,7 @@ LeanVHDL parsing and source round trip compared with `ghdl -f --std=08`. No elab
 | gna/issue2098/test2.vhdl | ok | ok | — | — |
 | gna/issue2100/ent.vhdl | ok | ok | — | — |
 | gna/issue2101/ent.vhdl | ok | ok | — | — |
-| gna/issue2103/pkg_logic_misc.vhdl | reject | ok | LeanVHDL expected entity, architecture, package, or context declaration; found 'function' | — |
+| gna/issue2103/pkg_logic_misc.vhdl | ok | ok | — | — |
 | gna/issue2103/pkg_math_signed.vhdl | ok | ok | — | — |
 | gna/issue2103/pkg_math_utils.vhdl | ok | ok | — | — |
 | gna/issue2103/repro.vhdl | ok | ok | — | — |
@@ -1264,21 +1264,21 @@ LeanVHDL parsing and source round trip compared with `ghdl -f --std=08`. No elab
 | gna/issue2116/cons01.vhdl | ok | reject | GHDL incorrect constraint for a subtype indication | — |
 | gna/issue2116/cons02.vhdl | ok | reject | GHDL incorrect constraint for a subtype indication | — |
 | gna/issue2116/cons03.vhdl | ok | ok | — | — |
-| gna/issue2116/err01.vhdl | reject | ok | LeanVHDL unexpected character 'å' | — |
+| gna/issue2116/err01.vhdl | ok | ok | — | — |
 | gna/issue2116/eval1.vhdl | ok | ok | — | — |
 | gna/issue2116/eval2.vhdl | ok | ok | — | — |
 | gna/issue2116/func1.vhdl | ok | ok | — | — |
 | gna/issue2116/func2.vhdl | ok | ok | — | — |
 | gna/issue2116/func3.vhdl | ok | ok | — | — |
 | gna/issue2116/func3_1.vhdl | ok | ok | — | — |
-| gna/issue2116/func4.vhdl | reject | ok | LeanVHDL unexpected character 'ÿ' | — |
+| gna/issue2116/func4.vhdl | ok | ok | — | — |
 | gna/issue2116/func4_0.vhdl | ok | ok | — | — |
 | gna/issue2116/func4_1.vhdl | ok | ok | — | — |
 | gna/issue2116/func5.vhdl | ok | ok | — | — |
 | gna/issue2116/func6.vhdl | ok | ok | — | — |
 | gna/issue2116/func7.vhdl | ok | ok | — | — |
 | gna/issue2116/name01.vhdl | ok | crash | — | Architecture lookup receives an attribute name and raises an internal error. |
-| gna/issue2116/name02.vhdl | reject | ok | LeanVHDL unexpected character 'å' | — |
+| gna/issue2116/name02.vhdl | ok | ok | — | — |
 | gna/issue2116/pkg1.vhdl | ok | ok | — | — |
 | gna/issue2116/pkg10.vhdl | ok | ok | — | — |
 | gna/issue2116/pkg11.vhdl | ok | ok | — | — |
@@ -1410,9 +1410,9 @@ LeanVHDL parsing and source round trip compared with `ghdl -f --std=08`. No elab
 | gna/issue2223/repro7.vhdl | ok | ok | — | — |
 | gna/issue223/repro.vhdl | ok | ok | — | — |
 | gna/issue2233/free_slice_name.vhdl | reject | reject | — | — |
-| gna/issue2233/to_string_real-1.vhdl | reject | ok | LeanVHDL unexpected character 'Ï' | — |
+| gna/issue2233/to_string_real-1.vhdl | ok | ok | — | — |
 | gna/issue2233/to_string_real-2.vhdl | ok | ok | — | — |
-| gna/issue2233/to_string_real-3.vhdl | reject | ok | LeanVHDL unexpected character ' ' | — |
+| gna/issue2233/to_string_real-3.vhdl | ok | ok | — | — |
 | gna/issue2235/test1.vhdl | ok | ok | — | — |
 | gna/issue2235/test2.vhdl | ok | ok | — | — |
 | gna/issue2238/port_map2.vhdl | ok | ok | — | — |
@@ -1433,7 +1433,7 @@ LeanVHDL parsing and source round trip compared with `ghdl -f --std=08`. No elab
 | gna/issue227/test.vhdl | ok | ok | — | — |
 | gna/issue2271/ent.vhdl | ok | ok | — | — |
 | gna/issue2276/mwe.vhdl | ok | ok | — | — |
-| gna/issue2277/ent.vhdl | reject | ok | LeanVHDL expected 'begin'; found 'end' | — |
+| gna/issue2277/ent.vhdl | ok | ok | — | — |
 | gna/issue228/tb.vhdl | ok | ok | — | — |
 | gna/issue2288/tb_minimal.vhdl | ok | ok | — | — |
 | gna/issue2299/tb_dct.vhdl | ok | ok | — | — |

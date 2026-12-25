@@ -29,6 +29,7 @@ aliases and the sampled attribute value.
 
 | Design | [VHDL-2008][lrm] rule | GHDL 6.0.0 LLVM | LeanVHDL decision |
 | --- | --- | --- | --- |
+| [`1E1X"0"`](LeanVHDLTest/Simulation/Language.lean) | [§15.8](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=246) requires an integer width. The [§15.5.2 grammar](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=244) allows an exponent on a decimal literal, outside the integer production. | Accepts a ten-bit value. The [scanner](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-scanner-scan_literal.adb#L281-L294) evaluates the exponent before the [parser](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-parse.adb#L6957-L6974) uses the integer token as a width. | ✓ Reject the exponent. Both tools accept `10X"0"` and produce ten bits. |
 | [`genericIndex`](LeanVHDLTest/Simulation/ArrayAssociations.lean) | [§§9.3.2 and 9.3.3.3](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=149) give the string literal the bounds of the corresponding positional aggregate. The index subtype supplies its left bound and direction. | [Create_Range_Subtype_From_Type](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-evaluation.adb#L500-L507) asserts local staticness. GHDL crashes with a generic left bound and a string literal, but works with a fixed bound or with three positional character literals. | ✓ Evaluate the generic in its instance. Both forms span 7 downto 5. |
 | [`dynamicChoice`](LeanVHDLTest/Simulation/ArrayAssociations.lean) | [§9.3.3.3](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=148) allows a nonstatic range when the aggregate has just one association and one choice. | GHDL's [vector assignment code](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap7.adb#L3522-L3528) asserts that the range is locally static. The compiler crashes on `(1 to x'length => x)`. | ✓ Evaluate the range in the call frame and check that its length matches the actual vector. |
 | [`dynamicTarget`](LeanVHDLTest/Simulation/ArrayAssociations.lean) | [§9.3.3.3](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=148) counts the elements in the vector value of a positional association. | GHDL's [destination check](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap7.adb#L4056-L4076) compares the actual target length with a static count. The five-bit assignment fails for both directions. A fixed five-bit target, five scalar associations and concatenation all pass. | ✓ Count the two scalars and the three elements of the actual argument. |
@@ -639,7 +640,7 @@ question.
 | Billowitch `tc1735` | GHDL rejects `boolean'left` in a concurrent assertion but accepts the sequential form. [§11.5](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=187) gives the concurrent assertion an equivalent process and resolves ambiguity in favor of VHDL. | ✓ Accept the ordinary subtype attribute. The Lean simulation reaches the test's success report. |
 | Billowitch `tc2463` and IEEE `numeric_std_tb2` A.1 and A.2 | A positional element followed by `others` sets the leftmost element before filling the rest under §9.3.3.3. LeanVHDL formerly discarded the prefix and changed the sign of a 200-bit operand. GHDL preserved it. | ✓ Fixed aggregate evaluation and constant indexing. The [native check](LeanVHDLTest/Upstream/Semantics.lean) exercises ascending and descending bounds, negation and absolute value. |
 | IEEE `numeric_std_tb4` A.5–A.8 and A.11–A.14 | The mixed overloads in the [embedded package](LeanVHDL/Standard/VHDL2008/IEEE/NumericStd.lean#L2171) convert the integer to the width of the vector first. LeanVHDL used to skip the truncation warning if a metavalue made the result unknown. | ✓ Report the conversion warning even for an `XX` result, as GHDL does. |
-| IEEE direct `f(x)'length` assertions | [§16.2.3](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=258) requires an array object, an alias of one or a constrained array subtype. GHDL diagnoses the bad prefix. LeanVHDL stops at its unsupported-name check. | ✓ Keep the direct form out of VHDL-2008 execution. The legal version reads the length of an unconstrained formal from each actual value. LeanVHDL previously required static bounds. |
+| IEEE direct `f(x)'length` assertions | [§16.2.3](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=258) requires an array object, an alias of one or a constrained array subtype. GHDL diagnoses the bad prefix. LeanVHDL reports no compatible overload on the enclosing call. | ✓ Keep the direct form out of VHDL-2008 execution. The legal version reads the length of an unconstrained formal from each actual value. LeanVHDL previously required static bounds. |
 | Billowitch `tc787`, `tc818`, `tc1664`, `tc2923`, `tc2926` | GHDL rejects non-shared variables outside their allowed regions and local signals and components in subprograms. See §§3.2, 3.3, 4.3, 6.4 and 11.2. | ✓ Check the declaration's lexical region. Signal formals are separate interface declarations. |
 
 For `tc1735`, GHDL's [concurrent parser](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-parse.adb#L11036-L11043)
@@ -656,20 +657,22 @@ concurrent assertion fixtures.
 
 | GHDL 6.0.0 testsuite, 9,668 VHDL files | Files |
 | --- | ---: |
-| Both parsers accepted | 8,492 |
-| Both rejected | 831 |
-| GHDL alone accepted | 135 |
-| LeanVHDL alone accepted | 103 |
+| Both parsers accepted | 8,514 |
+| Both rejected | 832 |
+| GHDL alone accepted | 113 |
+| LeanVHDL alone accepted | 102 |
 | GHDL failed internally | 107 |
 
-The GHDL-only group fell from 523 to 135 after frontend changes. Examples
+The GHDL-only group fell from 523 to 113 after frontend changes. Examples
 include external names, protected types, aggregate targets and generic
 interfaces. Parsing generic subprogram headers and instantiations added
 ten agreements across `issue2693`, `issue3020`, `issue3090`, `issue3110`
 and `issue3138`. Inline package maps added six more across `bug057`,
 `bug058` and `bug059`. Disconnection specifications added eleven
 agreements across the Billowitch and Ashenden examples. Both parsers
-reject the specification in the process of `tc1695`. Remaining differences
+reject the specification in the process of `tc1695`. Both parsers now accept
+the optional END FOR in `issue2277/ent.vhdl` and the configuration attributes
+in `tc996`. Both reject the missing separator in `tc2696`. Remaining differences
 include PSL syntax. Some inputs are deliberately
 malformed or target other revisions. The inventory compares the Lean
 parser with `ghdl -f --std=08`, so it cannot establish that either tool
@@ -833,13 +836,11 @@ in each file produced ten identical success messages in the two tools.
 The [configuration probes](tests/VESTs/configurations.md) use the
 same VHDL-2008 settings and are separate from the manifest counts.
 
-The record pass also exposed a gap in chained attributes. LeanVHDL
-previously reported an overload error for `tc1172`, `tc3161` and `tc3162`.
-It now stops at the unsupported `'BASE` prefix in all three. GHDL rejects
-`tc1172` because `A` is an object where `'BASE` requires a type mark. In
-`tc3161` the two enumeration types have no common equality operator.
-GHDL accepts the legal chains in `tc3162`. We count the two negative
-cases as unsupported until LeanVHDL checks the intended errors.
+[Chained attributes](tests/VESTs/compliant.md) now reach the success
+report in `tc3162` on both simulators. Both reject `tc1172` and `tc3161`.
+LeanVHDL reports an overload error for both. GHDL identifies the invalid
+type mark in the first case and the lack of an equality operator for the
+two enumeration types in the second.
 
 Eleven negative cases moved from unsupported to rejection during the
 generic and subprogram work. For `tc3007`–`tc3009` the full constant's
@@ -945,8 +946,9 @@ that stop before simulation and distinguishes the separate file-free probe.
 
 All 184 blocked configurations contain the direct length prefix above.
 The length probes repeat only those cases, using a typed formal. Both
-tools reject the original statements. LeanVHDL still labels the prefix
-unsupported. Keep those results distinct from a successful simulation.
+tools reject the original statements during analysis. LeanVHDL reports
+no compatible overload. GHDL identifies the invalid array attribute prefix.
+The adapted cases exercise arithmetic that the original statements cannot reach.
 
 The [unsigned vector benches](LeanVHDLTest/Differential/Upstream/Unsigned.lean)
 use the typed formal throughout. The original workers run in source

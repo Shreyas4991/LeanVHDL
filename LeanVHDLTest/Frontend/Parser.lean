@@ -89,6 +89,11 @@ private def sourceSpans : IO Unit := do
 /-- The lexer preserves tool lines and distinguishes ISO graphic characters
 from line boundaries and extended identifier delimiters. -/
 private def lexicalBoundaries : IO Unit := do
+  for source in ["10ns", "2#10#ns", "2#10#123", "10\\units\\"] do
+    let .error diagnostic := lex source | throw (IO.userError s!"missing separator in {source}")
+    check (diagnostic.message.contains "separator") "unexpected separator diagnostic"
+  for source in ["10 ns", "10/* gap */ns", "10X\"0\""] do
+    discard (accepted .expression source)
   discard (accepted .expression "`vendor option(1)\r\nÉtage + 1")
   discard (accepted .expression "-- discard\rÉtage + 1")
   discard (accepted .expression "`\\tool name\\ text\n'ÿ'")

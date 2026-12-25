@@ -620,4 +620,32 @@ begin
   end process;
 end architecture;"#
 
+/-- Close the file on both sides of a report. A stopped run must see
+only the first record, even when a later run reuses the same design. -/
+def cutoffFile := r#"use std.textio.all;
+
+entity bench is
+end entity;
+
+architecture rtl of bench is
+  file f : text;
+  impure function load return integer is
+    variable l : line;
+  begin
+    file_open(f, "words.txt", write_mode);
+    write(l, 11);
+    writeline(f, l);
+    file_close(f);
+    report "stop here" severity failure;
+    file_open(f, "words.txt", append_mode);
+    write(l, 37);
+    writeline(f, l);
+    file_close(f);
+    return 23;
+  end function;
+  constant first : integer := load;
+begin
+  assert first = 23 severity failure;
+end architecture;"#
+
 end LeanVHDLTest.LanguageTests

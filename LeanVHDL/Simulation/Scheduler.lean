@@ -137,17 +137,17 @@ private def resolutionLog (trace : Trace) (updates : Array Update) (now : Instan
         return {trace with messages, completion := .severityLimit}
   return {trace with messages}
 
-/-- Initializers precede signal resolution and process activation at
-time zero. A severity cutoff keeps the triggering message in the trace. -/
+/-- Each run chooses its severity cutoff after elaboration. Keep the triggering
+message and the file state at that point, excluding later initializer writes. -/
 private def initializationLog (design : Concurrent.Design) (trace : Trace)
-    (updates : Array Update) (cutoff : Option Severity) : Result Trace := do
+    (updates : Array Update) (cutoff : Option Severity) : Result (Trace × Option FileStore) := do
   let mut messages := #[]
   for (path, notice) in design.initialNotices do
     let message ← evaluationMessage path notice
     messages := messages.push message
     if cutoff.any (fun level => compare message.severity level != .lt) then
-      return {trace with messages, completion := .severityLimit}
-  return resolutionLog {trace with messages} updates {} cutoff true
+      return ({trace with messages, completion := .severityLimit}, notice.files)
+  return (resolutionLog {trace with messages} updates {} cutoff true, design.initialFiles)
 
 /-- Preserve addresses held by protected objects, including holes left
 by deallocation. File handles and private members occupy separate maps. -/
@@ -183,10 +183,10 @@ def start (checked : Concurrent.CheckedDesign) (limits : Limits := {}) : Result 
   let (kernel, processes, setup) ← prepareProcesses {kernel with stopSeverity := limits.stopSeverity}
   let drivers := design.drivers.map fun d => some kernel.routes[kernel.slot d.target]!.initial
   let updates ← kernel.propagate drivers {}
-  let reports ← initializationLog design {signals := channels} updates limits.stopSeverity
+  let (reports, files) ← initializationLog design {signals := channels} updates limits.stopSeverity
   let history : Array History := updates.map fun u =>
     {current := u.value, previous := u.value, registerValue := u.registerValue}
-  let storage ← initialStorage design limits
+  let storage ← initialStorage {design with initialFiles := files} limits
   let activation : Activation := {
     limits, storage, remaining := limits.maxStatements, process := ⟨0⟩, path := design.instances[design.root.index]!.path
     implicitSignals := kernel.implicitSignals, stopSeverity := kernel.stopSeverity}

@@ -68,6 +68,19 @@ end entity;"
 
 /-- A grouped set of positive and negative controls. -/
 def cases : List Case := [
+  ⟨"physical range requires bounds", design "type limits is range 0 to 99;
+    type distance is range limits units mm; end units;", false⟩,
+  ⟨"scalar range attribute", design "type limits is range 0 to 99;
+    type distance is range limits'range units mm; end units;", false⟩,
+  ⟨"array range attribute", design "type limits is array (0 to 99) of bit;
+    type distance is range limits'range units mm; end units;", true⟩,
+  ⟨"array indices require ranges", design "type table is array (5, 2) of integer;", false⟩,
+  ⟨"library as subtype", sequential "variable x : work;" "null;", false⟩,
+  ⟨"matrix slice", sequential "type matrix is array (1 to 5, 1 to 5) of bit;
+    variable x : matrix;" "x(1 to 3, 1 to 3) := x(3 to 5, 3 to 5);", false⟩,
+  ⟨"record choice expression", sequential "type pair is record a, b : integer; end record;
+    variable x : pair;" "x := (1 + 1 => 20, b => 0);", false⟩,
+  ⟨"missing type completion", design "type missing;", false⟩,
   ⟨"attribute class", design "signal q : bit; attribute n : integer;
     attribute n of q : constant is 1;", false⟩,
   ⟨"attribute forward reference", design "attribute n : integer;

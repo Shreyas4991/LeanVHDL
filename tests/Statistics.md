@@ -15,15 +15,15 @@ The [native suite](Native.md) passed 42 of 42 test modules.
 
 | Snapshot | Rows | Same outcome | Different outcomes | Shared witness | LeanVHDL unsupported | GHDL crash |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| [local](data/local.json) | 795 | 697 | 98 | 0 | 0 | 24 |
-| [syntax](data/syntax.json) | 9,668 | 9,330 | 338 | 0 | 0 | 107 |
-| [vests](data/vests.json) | 3,096 | 2,436 | 660 | 1,370 | 88 | 1 |
+| [local](data/local.json) | 870 | 748 | 122 | 0 | 0 | 30 |
+| [syntax](data/syntax.json) | 9,668 | 9,346 | 322 | 0 | 0 | 107 |
+| [vests](data/vests.json) | 3,096 | 2,538 | 558 | 1,394 | 0 | 1 |
 | [vests-config](data/vests-config.json) | 10 | 10 | 0 | 10 | 0 | 0 |
 | [vests-files](data/vests-files.json) | 182 | 182 | 0 | 177 | 0 | 0 |
 | [ieee-syntax](data/ieee-syntax.json) | 39 | 39 | 0 | 0 | 0 | 0 |
-| [ieee](data/ieee.json) | 271 | 171 | 100 | 111 | 100 | 0 |
+| [ieee](data/ieee.json) | 271 | 271 | 0 | 111 | 0 | 0 |
 | [ieee-length](data/ieee-length.json) | 100 | 100 | 0 | 61 | 0 | 0 |
-| [ieee-bit](data/ieee-bit.json) | 187 | 103 | 84 | 77 | 84 | 0 |
+| [ieee-bit](data/ieee-bit.json) | 187 | 187 | 0 | 77 | 0 | 0 |
 | [ieee-bit-length](data/ieee-bit-length.json) | 84 | 84 | 0 | 53 | 0 | 0 |
 | [ieee-unsigned](data/ieee-unsigned.json) | 104 | 104 | 0 | 0 | 0 | 0 |
 | [ieee-fixed](data/ieee-fixed.json) | 98 | 98 | 0 | 0 | 0 | 0 |
@@ -31,7 +31,7 @@ The [native suite](Native.md) passed 42 of 42 test modules.
 | [ieee-math](data/ieee-math.json) | 89 | 89 | 0 | 0 | 0 | 0 |
 | [exploratory](data/exploratory.json) | 13 | 13 | 0 | 0 | 0 | 0 |
 
-Same outcome compares the two recorded result fields exactly. This includes shared rejections and diagnostics. Shared witness counts only rows where both tools reached the expected success marker. Unsupported counts explicit LeanVHDL feature gaps. [Crashes](GHDL/Crashes.md) include compiler crashes, executable aborts and internal null access errors.
+Same outcome compares the two recorded result fields exactly. This includes shared rejections and diagnostics. Shared witness counts only rows where both tools reached the expected success marker. Unsupported counts results labeled `-unsupported` by LeanVHDL. This includes some invalid inputs and misses legal inputs rejected with other diagnostics. [Crashes](GHDL/Crashes.md) include compiler crashes, executable aborts and internal null access errors.
 
 These columns overlap. The rows also have different units, from source files to complete benches. The configuration, paired file and length probes reuse inputs. Adding all rows would double-count cases.
 

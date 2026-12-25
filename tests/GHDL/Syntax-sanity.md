@@ -20,7 +20,7 @@ LeanVHDL parsing and source round trip compared with `ghdl -f --std=08`. No elab
 | sanity/001hello87/hello.vhdl | ok | ok | — | — |
 | sanity/002hello2008/err93.vhdl | ok | ok | — | — |
 | sanity/002hello2008/hello.vhdl | ok | ok | — | — |
-| sanity/004all08/all08.vhdl | reject | ok | LeanVHDL expected a supported VHDL declaration; found 'group' | — |
+| sanity/004all08/all08.vhdl | ok | ok | — | — |
 | sanity/004all08/ams08.vhdl | reject | reject | — | — |
 | sanity/006upf/test.vhdl | ok | ok | — | — |
 | sanity/008coverage/ecounter.vhdl | ok | ok | — | — |

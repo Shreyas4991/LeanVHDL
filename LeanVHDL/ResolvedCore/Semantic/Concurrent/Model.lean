@@ -347,6 +347,8 @@ structure EvaluationNotice where
   severity : Option Value
   /-- Source span of the assertion or report statement. -/
   origin : Origin
+  /-- File effects through this notice, for runs that stop at its severity. -/
+  files : Option FileStore := none
   deriving Repr
 
 /-- An allocated variable or private field retains its concrete bounds. -/
