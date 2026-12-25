@@ -30,8 +30,12 @@ clients use the same type IDs, values and operators as the analyzer.
 | [Operations](Operations.lean) | Predefined operations, vector logic, arithmetic, signature checks and native service identification |
 
 The timed simulator implements both overloads of `std.env.stop` and `std.env.finish`
-[in Lean](../../ImplementationNotes.md#explicit-termination). The
-[numeric example](../../LeanVHDLTest/Examples/LeanFiles/Arithmetic/MultiplyAccumulate.lean)
+[in Lean](../../ImplementationNotes.md#explicit-termination).
+The [embedded ENV source](VHDL2008/STD/Env.lean#L48) also declares
+`RESOLUTION_LIMIT`. The [ordinary environment](Declarations.lean#L27)
+does not yet register that function. See the [reproduction](../../tests/ConformanceAudit.md#verified-language-gaps).
+
+The [numeric example](../../LeanVHDLTest/Examples/LeanFiles/Arithmetic/MultiplyAccumulate.lean)
 uses `ieee.numeric_std` to accumulate signed products.
 
 ## Quoted VHDL-2008 designs

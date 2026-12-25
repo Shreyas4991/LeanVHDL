@@ -6,16 +6,22 @@ SPDX-License-Identifier: GPL-3.0-only
 
 # Resolved core
 
-The target is full VHDL-2008, including testbenches. This folder separates source
-library/declaration analysis from hierarchy elaboration and from the concrete
-parser in `LeanVHDL/VHDLFrontEnd`. Full language support is not complete. Import
-`LeanVHDL` for the public API.
+LeanVHDL resolves source declarations, checks statement bodies and builds
+an instance hierarchy. Import `LeanVHDL` for the public API.
+
+**For VHDL-2008 simulation**, start with [`Simulation.runFiles`](../Simulation.lean)
+or `LeanVHDL.trace`. Both use the general semantic pipeline. The separate
+[scalar API](#current-scalar-elaboration-subset) accepts a narrower set of
+designs. Its restrictions apply only to callers of that API. The
+[clause inventory](../../tests/VHDL2008Conformance.md) links to implementation
+code and the [audit](../../tests/ConformanceAudit.md#verified-language-gaps)
+records reproduced failures.
 
 ## General concurrent analysis and elaboration
 
-`Semantic.Concurrent.analyzeFiles` checks all concurrent templates;
+`Semantic.Concurrent.analyzeFiles` checks concurrent templates.
 `Semantic.Concurrent.elaborateFiles files top` returns an independently checked
-general hierarchy. This is separate from the older scalar API shown above.
+general hierarchy. The simulator uses this hierarchy.
 It specializes generics and subtype bounds; expands blocks and all three generate
 forms; binds entities/components/configurations; preserves process suspension and
 transaction delays; and checks scalar connections and signal sources at port
@@ -24,7 +30,7 @@ for the data model, supported forms and limitations.
 
 ## General declaration and scope foundation
 
-`indexFiles : List SourceFile → Result Units.Index` collects library units and
+`indexFiles files` collects library units and
 nested declaration regions without selecting a top or instantiating a circuit.
 It supports logical libraries, packages and bodies, entities/architectures,
 context declarations/references, use clauses, generic/port/parameter names,
@@ -45,9 +51,11 @@ are never split at embedded dots. Lookup handles lexical hiding, overload
 profiles, selected names, direct/use visibility, ambiguity, and nominal-type
 profile selection. Pending overload profiles are explicit and cannot be guessed.
 Visibility points preserve declaration order, including enclosing declarations
-visible when a nested scope opens. All names in a grouped declaration share the
-same visibility point for their initializer. Package use clauses are not
-implicitly re-exported as package members.
+visible when a nested scope opens. During an ordinary object declaration,
+`Point.hidden` excludes the names being introduced. An outer `seed` is
+already hidden inside `variable seed : integer := seed;` and the new
+variable is not yet visible. See the [initializer tests](../../LeanVHDLTest/ResolvedCore/Semantic.lean).
+Package use clauses are not implicitly re-exported as package members.
 
 `Units.Index.validate` checks ownership, source spans, visibility points and
 dependency order. Each source unit follows its prerequisites in `index.units`.
@@ -56,9 +64,13 @@ the selected member in the use clause.
 
 `index.packageLinks` connects each formal package and package instance to its
 generic template. Its declaration site retains the original generic map.
-`Units.Index.pending` lists overload profiles, package specializations and
-unit bodies awaiting analysis. Instance scopes remain empty until specialization.
-The type checker reports pending specialization at the source declaration.
+The [ordinary indexer](Index.lean) specializes generic packages when it
+binds their actuals. [`indexStandardFiles`](../Standard/README.md#indexing-the-quoted-standard-package)
+supports catalog inspection without specialization. In that mode,
+`Units.Index.pending` can retain unbound maps. Analyzing the entire
+unspecialized catalog stops at one of these maps. The
+[catalog regression](../../LeanVHDLTest/Standard/Index.lean) checks that
+diagnostic separately from ordinary design execution.
 
 The ordinary `indexFiles` path appends the embedded STD.STANDARD declaration,
 loads STD.TEXTIO when mentioned and adds the quoted IEEE.STD_LOGIC_1164
@@ -80,10 +92,10 @@ also exposes separate entry points:
 -- elaborateAnalyzed analysis top : Result CheckedDesign
 ```
 
-One scalar analysis can be reused for several top/architecture selections. The
-new general semantic pass below consumes the same source index. The scalar pass
-still resolves architecture/process expressions per instantiated hierarchy; it
-has not yet been replaced by general behavioral analysis.
+A caller can reuse a scalar analysis for several top or architecture
+selections. That API resolves architecture and process expressions as it
+instantiates the hierarchy. The general pipeline below checks statement
+bodies before selecting the active instances.
 
 ## General type/subtype and expression analysis
 
@@ -113,8 +125,8 @@ assert that their statements are legal or executable.
 Implemented declaration/expression analysis includes:
 
 - Nominal enumerations, integer/real and physical types, scaled physical units,
-  constrained/unconstrained arrays, records, access types, and unopened file
-  objects. Incomplete types can be completed for access-mediated recursion.
+  constrained/unconstrained arrays, records, access types, and file
+  objects. File opening takes place during elaboration or execution. Incomplete types can be completed for access-mediated recursion.
 - Separate base types, first subtypes, constraints, inherited resolution
   descriptors, and scalar and array element resolution indications. Intermediate arithmetic uses base subtypes. Array bounds retain
   their direction and expressions; generic defaults are never substituted as
@@ -133,13 +145,15 @@ Implemented declaration/expression analysis includes:
   predefined and user overload selection; positional/named/default calls;
   qualification and related-type conversions; field selection, explicit/implicit
   access dereference, indexing, slicing, allocators, record aggregates, and
-  one-dimensional array aggregates. Static named array choices are checked for
-  overlap and constrained-range coverage.
+  multidimensional array aggregates. The [aggregate tests](../../LeanVHDLTest/Simulation/Aggregates.lean)
+  check shape, direction, choice overlap and coverage.
 - Scalar/array bound attributes, discrete position/successor attributes,
   image/value attribute typing, and selected signal history attributes. Signal
   attributes remain dynamic. Constant evaluation supports the implemented pure
-  primitives and static selections, including typed binary64 rounding. User function
-  bodies and image/value conversion are not evaluated.
+  primitives and static selections, including typed binary64 rounding. The [elaboration evaluator](Semantic/Concurrent/Evaluate.lean)
+  and [simulator](../Simulation/Process.lean) also execute user functions.
+  [Scalar text tests](../../LeanVHDLTest/Simulation/ScalarText.lean) cover
+  `'image` and `'value`.
 
 `Semantic.Expr` refers to source `DeclId`s, with nominal type, optional subtype,
 source origin, staticness, and selected callable references. It does not contain
@@ -153,7 +167,7 @@ acceptance by this stage-specific checker; it is not a proof of full VHDL legali
 or of semantic preservation of analysis.
 
 See the [conformance inventory](../../tests/VHDL2008Conformance.md) for
-the tests and open issues by clause. Some named aggregates and
+implementation links by clause and [rule coverage](../../tests/RuleCoverage.md) for examples. Some named aggregates and
 attributes type-check without a constant value being available. The embedded
 STANDARD, STD_LOGIC_1164 and NUMERIC_STD declarations supply their interfaces.
 [Numeric evaluation](../../CompilationPipeline.md#bind-and-execute-numeric-operations)
@@ -161,7 +175,7 @@ uses the selected signed or unsigned type and the operands' actual widths.
 REAL calculations round each typed result to binary64. Physical literals
 use exact unit scales and integral primary units. Builtin integer/natural/positive use the
 current fixed bounds; user numeric base types do not model implementation-specific
-finite ranges. These choices remain to be parameterized for execution semantics.
+finite ranges. See the [numeric model](../../ImplementationNotes.md#checking-the-embedded-standard) for the built-in bounds.
 
 ## Sequential behavior and testbench analysis
 
@@ -178,7 +192,7 @@ open LeanVHDL.ResolvedCore
 ```
 
 Supported statements include variable/signal assignments, conditional and
-selected assignments, force/release, if/elsif/else, ordinary case, for/while/plain
+selected assignments, force/release, if/elsif/else, ordinary and matching case, for/while/plain
 loops, labelled next/exit, return, procedure calls with named/default actuals,
 wait/on/until/for, assertions, reports, and null. Discrete loop ranges can be
 subtypes or constrained `'range`/`'reverse_range` attributes. Postponed process
@@ -200,13 +214,14 @@ it does not prove correspondence to the source or full standard conformance.
 `Program.pendingConcurrent` explicitly retains concurrent regions awaiting
 analysis. `Library.pendingBodies` still describes the declaration-only stage;
 consult the `Program` for analyzed sequential regions. No concurrent region is
-silently marked checked by the sequential pass. General component/entity binding,
-generic/generate elaboration, aggregate assignment targets,
-protected/shared state, file opening/I/O, and standard-library
-bodies remain unfinished. The [simulator](../Simulation.lean) executes a
-timed scalar subset of the checked hierarchy and produces signal traces.
+silently marked checked by the sequential pass. The next stages handle the remaining work.
 
-The behavioral and concurrent tests share a testbench with a suspending procedure and delayed signal assignments.
+| Operation | Implementation and evidence |
+| --- | --- |
+| Bind components, specialize generics and expand generates | [Concurrent elaboration](Semantic/Concurrent/Elaborate.lean) and [configured generic instances](../../LeanVHDLTest/Simulation/Declarations.lean) |
+| Distribute assignments across composite targets | [Aggregate tests](../../LeanVHDLTest/Simulation/Aggregates.lean) and [array associations](../../LeanVHDLTest/Simulation/ArrayAssociations.lean) |
+| Execute impure initializers, file operations and protected calls | [Initialization](../../LeanVHDLTest/Simulation/Initialization.lean) and [storage](../../LeanVHDLTest/Simulation/Storage.lean) |
+| Schedule scalar and composite signals across instances | [Scheduler](../Simulation/Scheduler.lean) and [signal tests](../../LeanVHDLTest/Simulation/Signals.lean) |
 
 ## Representation
 
@@ -234,7 +249,12 @@ The behavioral and concurrent tests share a testbench with a suspending procedur
 | `API.lean` | Checked elaboration entry points and diagnostic rendering |
 | [Scalar tests](../../LeanVHDLTest/ResolvedCore/Scalar.lean) | Whole-design, accepted/rejected fixture, standard-logic, and corruption tests |
 
-A `Design` owns tables of types, subtypes, subprograms, objects, instances,
+### Scalar representation
+
+The rest of this section describes `ResolvedCore.Design`. For the hierarchy
+used by timed simulation, see [`Semantic.Concurrent.Design`](Semantic/Concurrent/README.md).
+
+A scalar `Design` owns tables of types, subtypes, subprograms, objects, instances,
 processes, and drivers. Every core expression carries a base type and source
 origin. Object declarations retain subtype constraints and resolution functions.
 Names become typed IDs; calls identify a selected overload. Direct port-to-signal
@@ -255,8 +275,8 @@ static delay ordering/rejection constraints, and multiple drivers on unresolved
 canonical nets. Recursive expression/statement checks have a depth limit of 1024.
 `CheckedDesign.wellFormed` proves that this checker accepted the design. It is not
 a proof that elaboration implements every VHDL rule or that a circuit satisfies a
-timing property. More detailed boundary-resolution semantics belong to the later
-signal-history interpretation.
+timing property. The [general simulator](../Simulation/Network.lean) resolves
+contributions across port boundaries.
 
 ## Current scalar elaboration subset
 
@@ -285,7 +305,7 @@ libraries. All scalar interfaces are analyzed; only architectures reachable from
 the selected top have their bodies resolved. The frontend accepts a broader syntax
 than this first semantic implementation.
 
-## Validation and next stage
+## Running the checks
 
 ```sh
 lake exe semantic_tests

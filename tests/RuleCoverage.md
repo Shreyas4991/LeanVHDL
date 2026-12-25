@@ -12,7 +12,7 @@ Use the [inventory](VHDL2008Conformance.md) to find implementation code.
 The tables below link each in-scope topic to examples that exercise specific
 rules. Each row says what to look for in the linked fixture or check. Several
 rows can refer to the same test. Counting rows gives neither a test total nor
-a conformance percentage.
+a conformance percentage. See also the [verified language gaps](ConformanceAudit.md#verified-language-gaps).
 
 `lake test` runs the native checks, including tests inside imported modules.
 The last two rows use the separate [OpenSSL tests](../tools/protect/test.sh).
@@ -88,7 +88,7 @@ for nested declarations, protected input and external data.
 | 6.5 | Keep the caller’s bounds and index direction for every instance of a generic type. | [`GenericTypes.vectorBounds`](../LeanVHDLTest/Simulation/GenericTypes.lean#L30) · [`GenericTypes.matrixBounds`](../LeanVHDLTest/Simulation/GenericTypes.lean#L41) · [`GenericTypes.capturedItem`](../LeanVHDLTest/Simulation/GenericTypes.lean#L49) |
 | 6.5 | Preserve a field constraint and the low and high bounds of a scalar passed by name or by position. | [`GenericTypes.fieldConstraint`](../LeanVHDLTest/Simulation/GenericTypes.lean#L66) · [`GenericTypes.namedRange`](../LeanVHDLTest/Simulation/GenericTypes.lean#L87) · [`GenericTypes.positionalRange`](../LeanVHDLTest/Simulation/GenericTypes.lean#L94) |
 | 6.5 | Reject values passed to a type formal and subtypes passed to a constant formal. | [`GenericTypes.literalAsType`](../LeanVHDLTest/Simulation/GenericTypes.lean#L116) · [`GenericTypes.typeAsValue`](../LeanVHDLTest/Simulation/GenericTypes.lean#L123) |
-| 6.5 | Propagate conversions in both directions and retain empty selections. | [`PortConversions.convertedInout`](../LeanVHDLTest/Simulation/PortConversions.lean#L55) · [`PortConversions.nullSlice`](../LeanVHDLTest/Simulation/PortConversions.lean#L124) |
+| 6.5 | Convert a whole formal in both directions and retain empty actual selections. | [`PortConversions.convertedInout`](../LeanVHDLTest/Simulation/PortConversions.lean#L55) · [`PortConversions.nullSlice`](../LeanVHDLTest/Simulation/PortConversions.lean#L124) |
 | 6.5 | Capture the destination index at procedure entry. | [`Initialization.initializerCall`](../LeanVHDLTest/Simulation/Initialization.lean#L102) |
 | 6.5 | Evaluate the index of a directly associated `inout` variable once, even when the index function changes state. | [`CompositeBounds.procedures`](../LeanVHDLTest/Simulation/CompositeBounds.lean#L108) |
 | 6.5 | Read and write the same element across an inward conversion, a wait and an outward conversion. | [`CompositeBounds.convertedParameter`](../LeanVHDLTest/Simulation/CompositeBounds.lean#L186) |

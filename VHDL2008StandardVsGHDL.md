@@ -18,6 +18,17 @@ The [test index](tests/README.md) lists both tools’ observations and
 links to the [reproduction commands](ImplementationNotes.md#test-reports).
 The tables below explain the language rules behind those results.
 
+## Open LeanVHDL differences
+
+GHDL follows the standard in these [reproducible examples](tests/ConformanceAudit.md#verified-language-gaps).
+The last column describes the failures observed at `e7f9fad`.
+
+| Design | VHDL-2008 rule | GHDL 6.0.0 LLVM | LeanVHDL |
+| --- | --- | --- | --- |
+| [Conversion on a port element](tests/ConformanceAudit.md#output-conversions) | [§6.5.7.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=97) permits the individually associated element of this one-bit port. | Converts `q(0)` to `true`. | Rejects the indexed formal inside the conversion. |
+| [Impure output conversion](tests/ConformanceAudit.md#output-conversions) | [§6.5.7.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=96) permits this unary function with matching types. | Converts `q` to `true`. | Requires the function to be pure. |
+| [Time resolution](tests/ConformanceAudit.md#time-resolution) | [§16.5](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=289) exposes the current resolution through `STD.ENV.RESOLUTION_LIMIT`. | Returns 1 fs for this run. | Cannot resolve the function name. |
+
 ## Declaration effects and source directives
 
 | Design | VHDL-2008 rule | GHDL 6.0.0 LLVM | LeanVHDL decision |

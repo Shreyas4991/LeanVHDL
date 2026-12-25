@@ -42,7 +42,7 @@ For decisions where a simulator disagrees with a language rule see
 ## Entry points and intermediate results
 
 ```text
-vhdl … where      [vhdl| … ]      #include_vhdl      SourceFile.read
+vhdl … where      [vhdl| … |]      #include_vhdl      SourceFile.read
       └──────────────────┬──────────────────┘                │
                       CST.Tree                               │
                          └─────────────┬─────────────────────┘
@@ -319,7 +319,7 @@ The [upstream scan](LeanVHDLTest/Differential/Upstream/README.md) reconstructs
 each successfully parsed file and checks that text against the decoded input.
 For example, the parser recognizes protected bodies, external names,
 type and subprogram generics and aggregate targets. Later passes can
-still reject a feature. Indexing reports unsupported generic bindings.
+still reject a feature. The indexer checks generic bindings before specialization.
 An aggregate target proceeds to statement analysis, which needs the
 type of the source and the declaration of every destination.
 
@@ -489,10 +489,12 @@ parameter types and different meanings for `combine`.
    configuration rules. The specialized interface supplies the names for
    binding maps. With no explicit map, each entity generic looks up its
    corresponding component generic by name. The component and its bound
-   entity remain separate hierarchy nodes. The binding stores the original
-   entity ID. If an external configuration changes that entity, elaboration
-   reports an unsupported binding. Reusing the first entity's compiled
-   architecture could silently execute a different circuit.
+   entity remain separate hierarchy nodes. The index prepares
+   [separate candidates](LeanVHDL/ResolvedCore/Index.lean#L1067) for
+   configuration bindings. During [elaboration](LeanVHDL/ResolvedCore/Semantic/Concurrent/Elaborate.lean#L597),
+   the selected rule chooses the candidate at its source site. In the
+   [rebinding test](LeanVHDLTest/Simulation/Declarations.lean#L88) only
+   instance `v` changes entity. The sibling keeps its default binding.
 7. For `#trace_vhdl` and `simulate`, a top-level association list goes
    through the VHDL parser. Its caller is a child of the entity context
    scope. It can see imported names and cannot see declarations from the
@@ -1532,6 +1534,8 @@ element in either array direction.
   its result to the captured positions. An inverse conversion on an
   `inout` reads only those positions. In [convertedBit](LeanVHDLTest/Simulation/PortConversions.lean)
   the child drives bit 1. The caller remains the sole driver of bits 0 and 2.
+  Here the selected bit is on the **actual** side. Applying a conversion
+  to a selected **formal** still fails during [analysis](tests/ConformanceAudit.md#verified-language-gaps).
   The actual's declaration identifies its owner even for a null slice.
   An empty destination adds no driver. An empty source still supplies
   a value to a conversion with a nonempty destination.

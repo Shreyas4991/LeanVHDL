@@ -7,7 +7,8 @@ SPDX-License-Identifier: GPL-3.0-only
 # Concurrent analysis and hierarchy elaboration
 
 Import `LeanVHDL` and use the `LeanVHDL.ResolvedCore.Semantic.Concurrent` namespace.
-The existing scalar API remains available separately.
+This is the hierarchy used by `Simulation.runFiles`. The
+[scalar API](../../README.md#current-scalar-elaboration-subset) is separate.
 
 `analyzeFiles` checks every concurrent source region, including inactive generate
 alternatives. `elaborateProgram` can reuse that analyzed program for different
@@ -31,6 +32,8 @@ for/if/elsif/else/case generates. Bounds and generate choices specialize per
 instance. Null and descending ranges, enumeration parameters, opposite array
 directions, scalar/record/array connections, individual formal associations,
 input expressions, defaults, and open outputs are represented and checked.
+[Output conversions](../../../../tests/ConformanceAudit.md#output-conversions)
+currently require a whole formal and, for functions, a pure declaration.
 Explicit `inertial` input actuals create anonymous-signal processes even for a
 constant actual. Concurrent process sensitivities retain the standard's inputs,
 excluding transaction times and assertion report/severity expressions.
@@ -42,8 +45,10 @@ explicit generic/port maps, incremental bindings, nested component/block
 configurations, and generate value/range/alternative selections. Source-list
 order defines which entity/configuration declarations have been previously
 analyzed for an explicit reference. Default component binding is deferred until
-elaboration. This is a batch library model, not an implementation of library
-replacement, obsolescence, or incremental reanalysis.
+elaboration. The [indexer](../../Index.lean) retains the last
+version of a unit in the batch and rebuilds dependencies. A new invocation
+starts with a fresh library. See the [replacement and generic rebinding
+tests](../../../../LeanVHDLTest/Simulation/Declarations.lean).
 
 Driver checking retains scalar subelements and each intervening port boundary.
 Different assignments by one process share its driver. Disjoint static
@@ -73,13 +78,19 @@ for the differences between language requirements and the external tool’s beha
 [Matching selections](../Behavior/Matching.lean) share the case dispatch rules
 with sequential statements. [External names](External.lean) resolve through
 the instance tree and reuse the original object and its drivers.
-The simulator manages file handles, access values and protected objects
-when it initializes the elaborated hierarchy. Elaboration-time user-function execution currently
-supports a bounded pure-function subset; impure initialization, arbitrary
-subprogram effects, and all composite function-return bounds are not complete.
-`STD.ENV.FINISH` and `STOP` overloads have explicit trusted termination-effect
-summaries, not invented VHDL bodies. Unsupported constructs produce diagnostics. This is therefore a substantial
-general elaborator, **not complete VHDL-2008 concurrent support**.
+The [elaboration evaluator](Evaluate.lean) can execute impure functions,
+nested procedure calls, file operations, allocations and protected methods
+while creating the hierarchy. [Initialization tests](../../../../LeanVHDLTest/Simulation/Initialization.lean)
+check which effects happen, their order and the state seen by later calls.
+[Composite bounds tests](../../../../LeanVHDLTest/Simulation/CompositeBounds.lean)
+cover unconstrained results, open elements and record fields.
+
+There are two ways to finish elaboration. [`elaborateProgram`](API.lean)
+must produce a complete checked hierarchy for reuse. An active
+[simulation](../../../Simulation.lean) can stop during initialization
+and return the notices produced up to that point. The
+[conformance audit](../../../../tests/ConformanceAudit.md#verified-language-gaps)
+lists specific language cases that still fail.
 
 The [simulator](../../../Simulation/Scheduler.lean) consumes the checked
 hierarchy. Block guards update before processes resume. An ordinary

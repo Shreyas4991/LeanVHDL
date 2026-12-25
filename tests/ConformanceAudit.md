@@ -17,9 +17,108 @@ reference material and excluded PSL and VHPI entries. Each row covers a topic.
 The standard contains further rules within those topics, so counting rows
 marked **Tested** would give a misleading conformance percentage.
 
+## Verified language gaps
+
+At `e7f9fad` the following examples fail during LeanVHDL analysis. GHDL
+6.0.0 (`e589c698c`, LLVM, `--std=08`) runs each to the `completed` report.
+These checks are separate from the [published regression results](#results-after-the-fixes).
+The zero counts in the “LeanVHDL unsupported” column of the [statistics](Statistics.md)
+apply only to the inputs and diagnostics recorded in those snapshots.
+
+| Rule | Failing example | Cause in LeanVHDL |
+| --- | --- | --- |
+| [§6.5.7.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=97) allows a named association for each element of a port. | `high(q(0)) => a` | [Conversion recognition](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Analyze.lean#L65) expects a single token inside the conversion. The indexed name falls through to ordinary lookup, which reports `unknown source declaration`. |
+| [§6.5.7.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=96) specifies the conversion function's parameter and result types without requiring purity. | `high(q) => a` with `impure function high` | [Overload selection](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Analyze.lean#L105) rejects the declaration with `impure port conversion`, even when the body has no side effects. |
+| [§16.5](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=289) defines a function returning the simulator's time resolution. | `std.env.resolution_limit` | The [quoted package](../LeanVHDL/Standard/VHDL2008/STD/Env.lean#L48) declares it. The [built-in interface](../LeanVHDL/Standard/Declarations.lean#L27) registers only `stop` and `finish`, so lookup reports `unknown source declaration`. |
+
+### Reproduce a case
+
+Build once with `lake build leanvhdl`. Save one example as `design.vhdl`
+in a fresh directory for each variant. From the repository root, set
+`case_dir` to that directory. Run the two tools independently so that a
+failed analysis in one does not skip the other.
+
+```sh
+.lake/build/bin/leanvhdl simulate bench "$case_dir/design.vhdl"
+(
+  cd "$case_dir" &&
+  ghdl -a --std=08 design.vhdl &&
+  ghdl --elab-run --std=08 bench --assert-level=error
+)
+```
+
+### Output conversions
+
+The one-bit vector makes the association complete. The selected element
+belongs to the child port on the left of `=>`. The [existing passing test](../LeanVHDLTest/Simulation/PortConversions.lean#L19)
+selects an element of the parent signal on the right.
+
+```vhdl
+entity cell is
+  port (q : out bit_vector(0 to 0));
+end entity;
+
+architecture rtl of cell is
+begin
+  q <= "1";
+end architecture;
+
+entity bench is
+end entity;
+
+architecture rtl of bench is
+  function high(b : bit) return boolean is
+  begin
+    return b = '1';
+  end function;
+  signal a : boolean;
+begin
+  u : entity work.cell
+    port map (
+      high(q(0)) => a
+    );
+  process
+  begin
+    wait for 1 ns;
+    assert a severity failure;
+    report "completed";
+    wait;
+  end process;
+end architecture;
+```
+
+For the passing control, change `bit_vector(0 to 0)` to `bit`, `"1"` to
+`'1'` and `high(q(0))` to `high(q)`. Both tools complete at 1 ns.
+Starting with that scalar control, change only `function high` to
+`impure function high` to reproduce the second failure. A fix also needs
+tests with observable side effects to check when the simulator calls the function.
+
+### Time resolution
+
+Both simulators use 1 fs in this test. The expected value depends on the
+simulator setting. Replacing `std.env.resolution_limit` with `std.standard.now`
+checks that the wait reaches 1 fs in both tools.
+
+```vhdl
+entity bench is
+end entity;
+
+architecture rtl of bench is
+begin
+  process
+  begin
+    wait for 1 fs;
+    assert std.env.resolution_limit = 1 fs severity failure;
+    report "completed";
+    wait;
+  end process;
+end architecture;
+```
+
 ## Results after the fixes
 
-The [full regression run](runs/systems.json) repeated the native, local,
+The [full regression run](runs/systems.json) based on `f63c7dd` predates
+the examples above. It repeated the native, local,
 scheduling, upstream RTL, syntax, VESTs and IEEE tests. Compared with
 `f63c7dd`, no existing outcome changed. Four [VESTs diagnostics](VESTs/analysis-error.md)
 still had the wording from before `61137a9` in the saved results. The

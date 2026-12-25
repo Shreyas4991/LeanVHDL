@@ -10,6 +10,7 @@ SPDX-License-Identifier: GPL-3.0-only
 
 **Tested** means examples exercise the topic. A passing example cannot establish
 every rule in a clause.
+**Partial** means the topic has working examples and a [reproduced gap](ConformanceAudit.md#verified-language-gaps).
 **Out of scope** covers PSL and VHPI.
 **Reference** marks background material with no separate implementation.
 
@@ -71,7 +72,7 @@ every rule in a clause.
 | 6.2 | Type declarations and completion | Tested | [Definition](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L686) · [Type marks](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L870) |
 | 6.3 | Subtype constraints and resolution | Tested | [Subtypes](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L1007) · [Resolution](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L907) |
 | 6.4 | Constants, signals, variables and files | Tested | [Objects](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L1419) · [Initialization](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Elaborate.lean#L328) · [Object constraints](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L298) |
-| 6.5 | Generics, ports and parameters | Tested | [Interfaces](../LeanVHDL/ResolvedCore/Index.lean#L713) · [Associations](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Analyze.lean#L113) · [Generic subtype](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L499) · [Variable parameters](../LeanVHDL/Simulation/Subprogram.lean#L85) |
+| 6.5 | Generics, ports and parameters | Partial | [Conversions](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Analyze.lean#L65) · [Interfaces](../LeanVHDL/ResolvedCore/Index.lean#L713) · [Associations](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Analyze.lean#L113) · [Generic subtype](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L499) · [Variable parameters](../LeanVHDL/Simulation/Subprogram.lean#L85) |
 | 6.6 | Aliases | Tested | [Alias resolution](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L630) · [Object views](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L605) |
 | 6.7 | User-defined attributes | Tested | [Parser](../LeanVHDL/VHDLFrontEnd/Parser/Specifications.lean#L38) · [Attribute types](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L2738) |
 | 6.8 | Component declarations | Tested | [Parser](../LeanVHDL/VHDLFrontEnd/Parser/Interfaces.lean#L134) · [Interface scope](../LeanVHDL/ResolvedCore/Index.lean#L1002) |
@@ -198,7 +199,7 @@ every rule in a clause.
 | 16.2 | Predefined attributes | Tested | [Scalar](../LeanVHDL/ResolvedCore/Semantic/Eval.lean#L72) · [Bounds](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L2510) · [Signals](../LeanVHDL/Simulation/History.lean#L50) · [Delayed signals](../LeanVHDL/Simulation/Implicit.lean#L42) · [Names](../LeanVHDL/ResolvedCore/Semantic/Concurrent/NameAttributes.lean#L109) |
 | 16.3 | STD.STANDARD | Tested | [Declarations](../LeanVHDL/Standard/VHDL2008/STD/Standard.lean#L24) · [Initialization](../LeanVHDL/Standard/Bootstrap.lean#L61) |
 | 16.4 | STD.TEXTIO | Tested | [Declarations](../LeanVHDL/Standard/VHDL2008/STD/TextIO.lean#L23) · [Procedures](../LeanVHDL/Simulation/TextIO/Compile.lean#L90) · [Line transfers](../LeanVHDL/ResolvedCore/Semantic/FileStore.lean#L149) |
-| 16.5 | STD.ENV | Tested | [Declarations](../LeanVHDL/Standard/VHDL2008/STD/Env.lean#L23) · [STOP and FINISH](../LeanVHDL/Standard/Operations.lean#L283) |
+| 16.5 | STD.ENV | Partial | [Built-in interface](../LeanVHDL/Standard/Declarations.lean#L27) · [Declarations](../LeanVHDL/Standard/VHDL2008/STD/Env.lean#L23) · [STOP and FINISH](../LeanVHDL/Standard/Operations.lean#L283) |
 | 16.6 | MATH_REAL and MATH_COMPLEX | Tested | [Real functions](../LeanVHDL/Standard/MathReal.lean#L175) · [Complex functions](../LeanVHDL/Standard/VHDL2008/IEEE/MathComplex.lean#L1110) |
 | 16.7 | STD_LOGIC_1164 | Tested | [Resolution](../LeanVHDL/Standard/StdLogic1164.lean#L105) · [Logic operations](../LeanVHDL/Standard/LogicOperations.lean#L186) |
 | 16.8 | NUMERIC_STD, NUMERIC_BIT and unsigned packages | Tested | [STD](../LeanVHDL/Standard/VHDL2008/IEEE/NumericStd.lean#L24) · [BIT](../LeanVHDL/Standard/VHDL2008/IEEE/NumericBit.lean#L24) · [STD_UNSIGNED](../LeanVHDL/Standard/VHDL2008/IEEE/NumericStdUnsigned.lean#L23) · [BIT_UNSIGNED](../LeanVHDL/Standard/VHDL2008/IEEE/NumericBitUnsigned.lean#L23) · [Arithmetic](../LeanVHDL/Standard/NumericStd.lean#L370) |

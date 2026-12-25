@@ -151,7 +151,9 @@ and try the clock example there.
 ## Tests and results
 
 The [test index](tests/README.md) lists the results for each suite and
-links to the full Markdown reports. The [counts and reproduction instructions](tests/Statistics.md)
+links to the full Markdown reports. The [clause inventory](tests/VHDL2008Conformance.md)
+shows which language topics have examples. The [audit](tests/ConformanceAudit.md#verified-language-gaps)
+lists confirmed gaps and how to reproduce them. The [counts and reproduction instructions](tests/Statistics.md)
 show how to check those results. The [GHDL crash report](tests/GHDL/Crashes.md)
 lists the affected tests and what LeanVHDL did in each case.
 
@@ -159,14 +161,14 @@ lists the affected tests and what LeanVHDL did in each case.
 | --- | --- |
 | [LeanVHDL regression tests](tests/Native.md) | Run `lake test` to check the parser, simulator and waveform viewer without GHDL. |
 | [Local comparisons with GHDL](tests/README.md#local-comparisons-with-ghdl) | We run the same designs in both tools and compare diagnostics, outputs and waveforms. |
-| [GHDL 6.0.0 testsuite](tests/README.md#ghdl-testsuite) | We compare how both tools parse the VHDL files in the suite. |
+| [GHDL 6.0.0 testsuite](tests/README.md#ghdl-testsuite) | We compare file syntax and separately run [selected RTL simulations](tests/GHDL/RTL.md). |
 | [Billowitch VESTs](tests/README.md#billowitch-vests) | We check all 3,096 enabled VHDL-93 cases under VHDL-2008 rules. |
 | [IEEE-SA package tests](tests/README.md#ieee-package-tests) | We parse all 39 files and attempt all 36 testbenches in both tools. |
 
 **Which IEEE tests run?** Our drivers replace VUnit’s test selection
 so both tools receive the same design. We include all active cases.
-The [coverage report](tests/IEEE/exploratory.md) shows where a bench
-stops before completion. Three files supply packages for the tests.
+The [IEEE reports](tests/README.md#ieee-package-tests) distinguish original
+cases, adapted checks and expected assertion stops. Three files supply packages for the tests.
 The [selection table](LeanVHDLTest/Differential/Upstream/README.md#which-ieee-tests-run)
 accounts for every file and explains the changes to the test harness.
 

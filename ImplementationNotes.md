@@ -81,7 +81,7 @@ LEAN_NUM_THREADS=2 lake env python3 tools/test_editor.py
 ## From source to a checked design
 
 1. The [frontend](LeanVHDL/VHDLFrontEnd) lexes and parses a design into a
-   `VHDLFrontEnd.CST.Tree`. A named `vhdl … where` block, a `[vhdl| … ]`
+   `VHDLFrontEnd.CST.Tree`. A named `vhdl … where` block, a `[vhdl| … |]`
    quotation and `#include_vhdl` all produce this representation.
 2. The [resolved core](LeanVHDL/ResolvedCore/README.md) resolves names and
    overloads, checks expression types and represents sequential statements.
@@ -116,8 +116,11 @@ and the [clock regression](LeanVHDLTest/Standard/Bootstrap.lean).
 The embedded snapshot declares a signed 32-bit INTEGER and a signed 64-bit
 TIME in femtoseconds. The native suite checks their bounds, the finite binary64
 limits of REAL, the index subtypes of STRING and BIT_VECTOR,
-and all eight unit scales. These checks cover this snapshot. Execution of
-every predefined operation and package body is still pending.
+and all eight unit scales. The [standard library guide](LeanVHDL/Standard/README.md)
+identifies the operations implemented in Lean and those running quoted
+VHDL bodies. One [verified gap](tests/ConformanceAudit.md#verified-language-gaps)
+is `STD.ENV.RESOLUTION_LIMIT`. The embedded source declares it, but the
+ordinary simulator interface exposes only `STOP` and `FINISH` from `STD.ENV`.
 
 ### Files during elaboration
 
@@ -736,11 +739,14 @@ a diagnostic. A procedure may suspend with its frames intact. A function
 may never suspend. Signal parameters require static names.
 
 The quoted catalog still retains unbound templates for inspection.
-Port conversions cover whole-object port connections with pure functions
-or type marks. A separate configuration that changes the entity of a
-specialized generic component is unsupported. The
-[standards ledger](VHDL2008StandardVsGHDL.md) records the cases in which
-the reference compiler could not produce a result.
+For a generic component, a separate configuration can select a different
+entity for one instance. The [rebinding test](LeanVHDLTest/Simulation/Declarations.lean#L88)
+checks that its sibling keeps the default binding.
+
+A pure conversion on a whole output formal can drive a selected actual,
+as in `invert(q) => bits(1)`. Converting a selected formal such as
+`high(q(0)) => a` and using an impure output conversion function both
+fail analysis. See the [examples and controls](tests/ConformanceAudit.md#verified-language-gaps).
 
 ### Force and release in simulation
 
@@ -1141,10 +1147,12 @@ explains how the compiler orders choices and evaluates each source.
 
 The runtime preserves the ranges of open array parameters and user
 function results. A constrained matrix checks each dimension on
-assignment. The current implementation requires statically sized
-array-valued associations within a vector aggregate. Aliases with a
-different subtype view and arbitrary open element constraints remain
-outside this support.
+assignment. [Array-valued associations](LeanVHDLTest/Simulation/ArrayAssociations.lean)
+can obtain their lengths at runtime. [Array aliases](LeanVHDLTest/Simulation/Arrays.lean)
+can reverse direction or change the index labels while preserving the
+positions in the original object. [Open elements and record fields](LeanVHDLTest/Simulation/CompositeBounds.lean)
+can acquire bounds from their actual values. Individual cases still need
+compatible shapes and bounds.
 
 ### Function execution
 
