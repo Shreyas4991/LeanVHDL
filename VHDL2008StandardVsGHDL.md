@@ -38,6 +38,13 @@ instead of the two child outputs `00` and `11`. Both pairs produce
 | [Generic outer and inner](LeanVHDLTest/Simulation/Declarations.lean#L310) | [§§4.8–4.9](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=45) give each instance its own declarations and body. | [Origin registration](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-sem_inst.adb#L88-L97) hits an assertion in `Set_Origin`. | ✓ Both specialized bodies see their own widths and private masks. |
 | [Nongeneric outer](LeanVHDLTest/Simulation/Declarations.lean#L349) | The inner template retains the visibility of the body at its declaration site. | The analyzer reports an unhandled memory access error without a GHDL source location. The precise cause is undetermined. | ✓ Run both specializations. Reject a reference to a later private declaration in the companion test. |
 
+The [synthesis tests](LeanVHDLTest/CircuitIR/Netlist.lean#L172) also exercise
+both one-sided associations on a two-bit signal. GHDL 6.0.0 rejects
+`invert(q) => line` and `q => flip(line)` during analysis. With
+[functions in both directions](LeanVHDLTest/CircuitIR/Synthesis/PortConversions.lean#L62),
+GHDL and LeanVHDL agree on all four inputs. For the one-sided cases the
+native tests check the parent and nested reader against explicit truth tables.
+
 Both implementations reject converters with a `signal` parameter in the
 [parameter-class tests](LeanVHDLTest/Simulation/Language.lean#L677).
 LeanVHDL passes a sampled value to the converter. This is a conservative

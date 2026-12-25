@@ -5,6 +5,7 @@ Authors: LeanVHDL Contributors
 -/
 
 import LeanVHDLTest.Differential.All
+import LeanVHDLTest.Differential.Resolved
 import LeanVHDLTest.Differential.Synthesis
 import LeanVHDLTest.Differential.Upstream.RTL
 import LeanVHDLTest.Differential.Upstream.Unsigned
@@ -31,7 +32,7 @@ open LeanVHDLTest.Differential
 private def usage : String :=
   "usage: lake exe ghdl_tests [scalar|numeric|fixed|float|math|audit|composites|scheduling|upstream (rtl|ieee-unsigned|ieee-fixed|ieee-float|ieee-math) ROOT|upstream exploratory ROOT [--filter BENCH]|" ++
   "upstream (syntax|vests|vests-files|vests-config|ieee|ieee-length|ieee-bit|ieee-bit-length) ROOT REPORT|" ++
-  "semantic|behavior|language|netlist|synthesis [--filter TEXT]|timed [--filter TEXT]|" ++
+  "semantic|behavior|language|netlist|resolved|synthesis [--filter TEXT]|timed [--filter TEXT]|" ++
   "concurrent [--filter TEXT] [--jobs N]]"
 
 /-- Parse hierarchy options before starting any external tools. -/
@@ -87,6 +88,7 @@ private def selectSuite : List String → Except String (String → IO Unit)
   | ["semantic"] => .ok (fun _ => Declarations.run)
   | ["language"] => .ok Language.run
   | ["behavior"] => .ok (fun _ => Behavior.run)
+  | ["resolved"] => .ok (fun _ => ResolvedRTL.run)
   | ["netlist"] => .ok (fun _ => Netlist.run)
   | ["synthesis"] => .ok (fun _ => LeanVHDLTest.Differential.Synthesis.run)
   | ["synthesis", "--filter", pattern] =>

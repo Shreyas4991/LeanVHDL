@@ -8,6 +8,7 @@ import LeanVHDLTest.CircuitIR.Synthesis.Hierarchy
 import LeanVHDLTest.CircuitIR.Synthesis.Memory
 import LeanVHDLTest.CircuitIR.Synthesis.Optimization
 import LeanVHDLTest.CircuitIR.Synthesis.Partial
+import LeanVHDLTest.CircuitIR.Synthesis.PortConversions
 import LeanVHDLTest.CircuitIR.Synthesis.Processes
 
 /-!
@@ -412,7 +413,8 @@ def window : Fixture := {
 
 /-- Shared designs for native and external comparisons. -/
 def fixtures : List Fixture :=
-  [sharing, taps, simplifications, registerPair, tiles, mappedInput, bridge, formals, sequencer, phases,
+  [sharing, taps, simplifications, registerPair, tiles, mappedInput, mappedOutput, mappedBus,
+    mappedBuffer, bridge, formals, sequencer, phases,
     distances, ratios, priority, history, domains, dual, controller,
     cascade, quantizer, processes, window,
     bank, wide, nested, latches, pipeline, counter, arithmetic, decoder]
@@ -536,6 +538,17 @@ end architecture;")
     | throw (IO.userError "decoder accepted an uncovered address")
   unless message.contains "exceed the array bounds" do throw (IO.userError message)
 
+/-- Check the functions independently of both VHDL simulators. -/
+private def checkPortConversions (f : Fixture) (values : List String) : IO Unit := do
+  let check := fun expected => f.compare "port conversion truth table" expected values
+  match f.name with
+  | "mapped_input" => check ["10","01"]
+  | "mapped_output" => check (["0","1","1","0"].flatMap fun parity =>
+      (sweep 2).map (parity ++ ·))
+  | "mapped_bus" => check ["1111","1001","0110","0000"]
+  | "mapped_buffer" => check ["1","1","0","0","0","1","1"]
+  | _ => pure ()
+
 /-- Exercise the synthesis API without an external compiler. -/
 def run : IO Unit := do
   preservation
@@ -543,8 +556,7 @@ def run : IO Unit := do
   unsafeAddress
   for f in fixtures do
     let values ← f.check
-    if f.name == "mapped_input" then
-      f.compare "input conversions" ["10","01"] values
+    checkPortConversions f values
     if f.name == "latches" then
       f.compare "latch truth table"
         ["0000","0011","0001","0101","1101","1001","1010","1000","0000"] values

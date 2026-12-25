@@ -1,4 +1,5 @@
 import LeanVHDLTest.CircuitIR.Netlist
+import LeanVHDLTest.CircuitIR.Resolved
 import LeanVHDLTest.CircuitIR.Schematic
 import LeanVHDLTest.CircuitIR.Synthesis
 import LeanVHDLTest.CircuitIR.Synthesis.Fixture
@@ -6,6 +7,7 @@ import LeanVHDLTest.CircuitIR.Synthesis.Hierarchy
 import LeanVHDLTest.CircuitIR.Synthesis.Memory
 import LeanVHDLTest.CircuitIR.Synthesis.Optimization
 import LeanVHDLTest.CircuitIR.Synthesis.Partial
+import LeanVHDLTest.CircuitIR.Synthesis.PortConversions
 import LeanVHDLTest.CircuitIR.Synthesis.Processes
 import LeanVHDLTest.CircuitIR.Verilog
 import LeanVHDLTest.Differential.All
@@ -24,6 +26,7 @@ import LeanVHDLTest.Differential.Math
 import LeanVHDLTest.Differential.Netlist
 import LeanVHDLTest.Differential.Numeric
 import LeanVHDLTest.Differential.NumericMessages
+import LeanVHDLTest.Differential.Resolved
 import LeanVHDLTest.Differential.Scalar
 import LeanVHDLTest.Differential.Synthesis
 import LeanVHDLTest.Differential.Timed

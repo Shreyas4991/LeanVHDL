@@ -8,6 +8,7 @@ import LeanVHDL.VHDLFrontEnd.Elab
 import LeanVHDL.CircuitIR.Netlist.Evaluate
 import LeanVHDLTest.CircuitIR.Verilog
 import LeanVHDLTest.CircuitIR.Synthesis
+import LeanVHDLTest.CircuitIR.Resolved
 import LeanVHDLTest.CircuitIR.Schematic
 
 /-!
@@ -167,6 +168,23 @@ private def portDefaults : IO Unit := do
       m:entity work.mid port map(q);end;").program
   ensure (p.seeds.map Prod.snd == [false]) "nested output lost its subtype default"
 
+/-- Compare direct connections with each one-sided conversion. GHDL 6
+requires both functions, so the truth tables check the direct path too. -/
+private def returnPaths : IO Unit := do
+  let bus := LeanVHDLTest.Synthesis.mappedBus
+  let source := bus.source.source
+  for (mapping, expected) in [
+      ("q => line", ["0000","0101","1010","1111"]),
+      ("invert(q) => line", ["1111","1010","0101","0000"]),
+      ("q => flip(line)", ["0000","0110","1001","1111"])] do
+    let text := source.replace "invert(q) => flip(line)" mapping
+    let circuit ← compile text bus.name
+    let actual ← bus.vectors.mapM fun x => IO.ofExcept (circuit.program.evalBits x)
+    bus.compare mapping expected actual
+    discard (must (Machine.toVerilog ⟨circuit, []⟩ true))
+  let shared := source.replace "y(3 downto 2) <= line;" "line <= x; y(3 downto 2) <= line;"
+  reject (shared.replace "mapped_bus" "t") "multiple drivers"
+
 /-- Check that extraction diagnoses unsupported state and resolution requirements. -/
 private def unsupported : IO Unit := do
   reject "
@@ -184,7 +202,7 @@ private def unsupported : IO Unit := do
     end entity;
 
     architecture rtl of t is
-      function invert(b : bit) return bit is
+      impure function invert(b : bit) return bit is
       begin
         return not b;
       end function;
@@ -193,7 +211,16 @@ private def unsupported : IO Unit := do
         port map (
           invert(q) => y
         );
-    end architecture;" "output port conversions"
+    end architecture;" "impure function"
+  reject "
+    entity t is
+      port (pad : inout bit);
+    end entity;
+
+    architecture rtl of t is
+    begin
+      pad <= '0';
+    end architecture;" "external driver model"
   reject "
     library ieee; use ieee.std_logic_1164.all;
 
@@ -311,9 +338,11 @@ def run : IO Unit := do
   fileEvaluation
   connections
   portDefaults
+  returnPaths
   unsupported
   LeanVHDLTest.Verilog.run
   LeanVHDLTest.SchematicTests.run
+  LeanVHDLTest.ResolvedTests.run
   LeanVHDLTest.Synthesis.run
   IO.println "Netlist tests passed: gate evaluation, alias routing, hierarchy, arrays, \
     generics, muxes, and explicit rejection cases."

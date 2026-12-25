@@ -104,8 +104,8 @@ def view (checked : Semantic.Concurrent.CheckedDesign)
     fail "unsupported scalar hardware type" declaration.origin
   if scalarType selected.type.template && !fullBooleanDomain library selected then
     fail "constrained scalar signal excludes a Boolean value" declaration.origin
-  if declaration.kind == .port && binding.mode == .inout then
-    fail "bidirectional ports require a resolution model" declaration.origin
+  if declaration.kind == .port && binding.mode == .inout && object.owner == design.root then
+    fail "top-level bidirectional ports require an external driver model" declaration.origin
   let some owner := design.instances[object.owner.index]? | fail "missing signal owner"
   let suffix := leaf.path.foldl (fun s index => s ++ s!"[ordinal:{index}]") ""
   let typeName := (library.types[selected.type.template.index]?).map (·.name) |>.getD ""
@@ -121,6 +121,47 @@ private def positionView (width lane : Nat) (v : View) : View :=
   {v with lane, info := {v.info with
     path := v.info.path ++ s!"[bit:{lane}]"
     selection := v.info.selection ++ [lane]}}
+
+private abbrev LeafSet := Std.HashSet (Nat × List Nat)
+
+/-- Follow the effective value through direct inputs and nested INOUTs.
+An OUT or BUFFER driving the port still reads its own local value. -/
+private def returnLeaves (d : Semantic.Concurrent.Design) : LeafSet := Id.run do
+  let mut leaves : LeafSet := {}
+  for c in d.converted do
+    if c.conversion.inward.isNone || c.conversion.outward.isNone then continue
+    for leaf in c.formalView.leaves do leaves := leaves.insert (leaf.object.index, leaf.path)
+  if leaves.isEmpty then return leaves
+  let lib := d.program.behavior.library
+  for _ in [:d.connections.size] do
+    let before := leaves.size
+    for c in d.connections do
+      unless leaves.contains (c.actual.object.index, c.actual.path) do continue
+      let obj := d.objects[c.formal.object.index]!
+      let some (.object port) := lib.bindings[obj.declaration.index]?.join | continue
+      if [.in_, .inout].contains port.mode then
+        leaves := leaves.insert (c.formal.object.index, c.formal.path)
+    if before == leaves.size then break
+  return leaves
+
+/-- Keep each existing alias group intact on the drive side. Append one
+return wire per affected lane, shared by every reader of that value. -/
+private def splitReturns (d : Semantic.Concurrent.Design) (nets : Array Net) :
+    Result (Array Net) := do
+  let leaves := returnLeaves d
+  if leaves.isEmpty then return nets
+  let split := fun (v : View) => leaves.contains (v.leaf.object.index, v.leaf.path)
+  let drive := fun (v : View) => if split v then
+      {v with role := .driving, info := {v.info with path := v.info.path ++ "$driving"}}
+    else v
+  let mut result := nets
+  for net in nets, i in [:nets.size] do
+    let readers := (net.views.filter split).map fun v => {v with role := .effective}
+    let some source := readers[0]? | continue
+    if result.size >= d.limits.maxLeaves then fail "return wires exceed design limit" source.info.origin
+    result := result.set! i {source := drive net.source, views := net.views.map drive}
+    result := result.push {source, views := readers}
+  return result
 
 /-- Connections form wire equivalence classes, including nested port maps.
 All spellings and source leaves remain as views of the same net. -/
@@ -162,23 +203,24 @@ def catalog (checked : Semantic.Concurrent.CheckedDesign) (encoding := StateEnco
       let project := positionView width lane
       nets := nets.push {
         source := project views[source]!, views := group.toArray.map (fun j => project views[j]!)}
-  return nets
+  splitReturns design nets
 
 /-- Resolve a leaf through the catalogue, including port aliases. -/
-def netOf (nets : Array Net) (leaf : Semantic.Concurrent.SignalLeaf) :
-    Result (Fin nets.size) := do
-  let some pin := (List.finRange nets.size).find? (fun pin => nets[pin].views.any (·.leaf == leaf))
+def netOf (nets : Array Net) (leaf : Semantic.Concurrent.SignalLeaf)
+    (read := false) : Result (Fin nets.size) := do
+  let some pin := (List.finRange nets.size).find? (fun pin =>
+      nets[pin].views.any (fun v => v.leaf == leaf && v.role.accepts read))
     | fail "signal leaf is absent from the net catalog"
   return pin
 
 /-- All lanes of a scalar, including the particular alias used to read or write it. -/
-def lanes (nets : Array Net) (leaf : Semantic.Concurrent.SignalLeaf) :
-    Result (List (Fin nets.size × PortInfo)) := do
-  let first ← netOf nets leaf
+def lanes (nets : Array Net) (leaf : Semantic.Concurrent.SignalLeaf)
+    (read := false) : Result (List (Fin nets.size × PortInfo)) := do
+  let first ← netOf nets leaf read
   let mut result := []
   for i in [first.val:nets.size] do
     if h : i < nets.size then
-      let some v := nets[i].views.find? (·.leaf == leaf) | break
+      let some v := nets[i].views.find? (fun v => v.leaf == leaf && v.role.accepts read) | break
       result := (⟨i,h⟩,v.info) :: result
   return result.reverse
 

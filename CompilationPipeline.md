@@ -35,6 +35,7 @@ For decisions where a simulator disagrees with a language rule see
 - [Signal updates and scheduling](#signal-updates-and-scheduling)
 - [Traces and the Infoview](#traces-and-the-infoview)
 - [Combinational evaluation](#combinational-evaluation)
+- [Resolved signals and bidirectional pins](#resolved-signals-and-bidirectional-pins)
 - [Inferring logic and storage](#inferring-logic-and-storage)
 - [Exporting the checked network](#exporting-the-checked-network)
 - [What the checks establish](#what-the-checks-establish)
@@ -59,27 +60,29 @@ vhdl … where      [vhdl| … |]      #include_vhdl      SourceFile.read
       Top + limits → Concurrent.elaborateProgram → Concurrent.CheckedDesign
                                                     │
                               ┌─────────────────────┴────────────────────┐
-                         Simulation.run                         Netlist.generate
-                              │                                         │
-                    Simulation.start + step                       Netlist.Checked
-                              │                                  ┌──────┴──────┐
-                       Simulation.Trace                      evalBits     net metadata
+                         Simulation.run                         Hardware.compile (*)
+                              │                                ┌─────────┴────────────┐
+                    Simulation.start + step            Netlist.generateMachine   Resolved.extract
+                              │                                │                      │
+                       Simulation.Trace                 Netlist.Machine        Resolved.Machine
                          ┌────┴────┐
                     histories   ProofWidgets / terminal
 ```
 
 Here `Behavior` and `Concurrent` are under `LeanVHDL.ResolvedCore.Semantic`.
-`Netlist` is under `LeanVHDL.CircuitIR`. The general hierarchy path above is
+`Netlist`, `Resolved` and `Hardware` are under `LeanVHDL.CircuitIR`.
+(*) `Hardware.compile` performs elaboration internally and dispatches on the
+checked design. The general hierarchy path above is
 distinct from the older scalar API in [ResolvedCore](LeanVHDL/ResolvedCore/README.md).
 
 | Starting point | Calls made | Successful result |
 | --- | --- | --- |
 | [`#trace_vhdl`](LeanVHDL/Widgets/Waveform.lean) | `Widgets.showDesign` → `LeanVHDL.trace` → `Simulation.runFiles` | A trace rendered in the Infoview and as a terminal table |
-| [`#eval_vhdl`](LeanVHDL/Evaluate.lean) | `LeanVHDL.evaluate` → `Netlist.compileSources` → `Program.evalBits` | The output bits for one binary input vector |
+| [`#eval_vhdl`](LeanVHDL/Evaluate.lean) | `LeanVHDL.evaluate` → `Hardware.compile` → `Hardware.eval` | Settled output levels for one input vector |
 | [`#synth_vhdl`](LeanVHDL/Evaluate.lean) | `LeanVHDL.synthesize` → `Netlist.synthesizeFiles` → `Machine.toVerilog` | A structural Verilog module in Infoview or a file |
 | [`leanvhdl synth`](Main.lean) | `SourceFile.read` → `Netlist.synthesizeFiles` → `Machine.toVerilog` | The same module on standard output or in a new file |
 | [`leanvhdl simulate`](Main.lean) | `SourceFile.read` → `Concurrent.analyzeFiles` → `Concurrent.elaborateProgram` → `Simulation.run` | A timed trace, optional JSON and VCD, and a process exit code |
-| [`leanvhdl eval`](Main.lean) | `Netlist.compilePaths` reads files, then uses the same netlist operations | Settled output bits on standard output |
+| [`leanvhdl eval`](Main.lean) | `SourceFile.read` → `Hardware.compile` → `Hardware.eval` | Settled output levels on standard output |
 | [`Concurrent.elaborateFiles`](LeanVHDL/ResolvedCore/Semantic/Concurrent/API.lean) | `analyzeFiles` → `elaborateProgram` | A checked hierarchy for inspection, simulation or extraction |
 
 The public [Lean functions](LeanVHDL/Evaluate.lean) infer the top only when
@@ -2629,14 +2632,36 @@ gates by dependency and checks that every requested output is available.
 Unbound components, unsupported state, conflicting drivers or a dependency
 cycle can prevent extraction. The waiting workers require simulation.
 
-Before cataloguing nets, [input conversion lowering](LeanVHDL/CircuitIR/Netlist/Generate.lean#L131)
-creates an implicit assignment for each converted input and rechecks the
-drivers. The [caller](LeanVHDL/CircuitIR/Netlist/Storage.lean) evaluates
-the expression, including supported pure functions. The selected destination
-belongs to the child. This prevents a converted input from looking like
-an undriven constant. Conversions on outputs and bidirectional ports stop
-extraction with a diagnostic. Simulation retains the original port maps
-and their delta-cycle semantics.
+[Port conversion lowering](LeanVHDL/CircuitIR/Netlist/PortConversions.lean)
+works from the two selections saved at elaboration. Each selection retains
+its bounds and its leaves in VHDL order. For an outward conversion the
+child supplies the data, while the parent supplies the function's lexical
+context. A temporary argument binds those wires and their selected subtype.
+The [parity example](LeanVHDLTest/CircuitIR/Synthesis/PortConversions.lean#L23)
+passes `q(7 downto 6)` to an unconstrained parameter and indexes it at
+7 and 6. The result occupies just one wire.
+
+An internal `inout` can have different driving and effective values.
+The [catalogue](LeanVHDL/CircuitIR/Netlist/Catalog.lean) follows direct
+input and bidirectional associations down from the converted formal.
+Each affected lane gets a separate return wire. Assignments write the
+driving wire, while expression and sensitivity reads use the effective
+wire. An output driving that port still reads its own local value.
+
+Both conversions belong to the parent. The outward path reads the child's
+drive and writes the actual's drive. The inward path reads the actual's
+effective value and supplies the child's return wire. A same-type direct
+path can replace either function. The [linker](LeanVHDL/CircuitIR/Netlist/Links.lean)
+exposes return wires as private inputs to retained children that need them.
+An [example](LeanVHDLTest/CircuitIR/Synthesis/PortConversions.lean#L62)
+drives `01`, produces `10` in the parent and returns `01` after reversing
+the bits. A nested reader observes the return wire.
+
+Conversion gates follow the source processes in the netlist's numbering.
+The checked source design retains its original associations for simulation.
+The common driver and schedule checks reject competing writers and
+combinational cycles, including paths through a converter. External pins use the
+[resolved model](#resolved-signals-and-bidirectional-pins) below.
 
 [`Netlist.Checked`](LeanVHDL/CircuitIR/Netlist/Model.lean) carries a
 successful validation result and evidence about links, gate ordering,
@@ -2651,6 +2676,68 @@ values so that a dynamic zero divisor can propagate X to the affected outputs.
 A downstream model can use the same checked netlist and source metadata.
 The VHDL simulator handles waits, transaction delays and delta cycles
 directly from the elaborated design.
+
+## Resolved signals and bidirectional pins
+
+[Hardware.compile](LeanVHDL/CircuitIR/Hardware.lean) checks for external
+`inout` pins and multiple sources on the same elaborated leaf before the
+binary netlist can merge aliases. Each child driving a parent signal counts
+as a source. Either condition selects the resolved extractor. Otherwise
+binary extraction runs first. If that fails, a successful resolved
+extraction can replace it only when the design explicitly releases a line
+with `Z` in a driver or its initial state. The original binary diagnostic
+survives other failures. A Lean caller can also request `Resolved.compile`
+directly.
+
+### Local drivers and effective values
+
+1. [Layout](LeanVHDL/CircuitIR/Resolved/Layout.lean) assigns each scalar
+   leaf a finite index using its object ID and ordinal path. This keeps
+   identical declarations in two instances separate. The resolver is
+   identified through the bound IEEE declaration.
+2. [Process lowering](LeanVHDL/CircuitIR/Resolved/Processes.lean) keeps
+   pending writes by local target. A later assignment in the same process
+   replaces an earlier one on the affected lanes. Alternative paths merge
+   through a conditional expression. A second process gets a distinct
+   source ID even if its expression is identical.
+3. [Extraction](LeanVHDL/CircuitIR/Resolved/Extract.lean) checks each
+   process against the elaborator's driver inventory. A child output or
+   bidirectional port contributes its local driving value once. A child
+   reading an `inout` follows the connection up to the effective value.
+   A child reading its own `out` sees its local value. Keeping these paths
+   separate prevents a resolved bus from feeding back into its own drivers.
+4. An unresolved internal wire has exactly one driver. An IEEE resolved wire
+   combines a list of drivers. A top-level pad also takes an optional external
+   contribution. The IEEE resolver preserves a singleton unchanged. Adding
+   an artificial `Z` to every list would change the result for a lone `-`.
+
+### Evaluation and proof boundary
+
+[Signal equations](LeanVHDL/CircuitIR/Resolved/Semantics.lean) specify
+steady values given an interpretation, environment and stored contributions.
+[Schedule validation](LeanVHDL/CircuitIR/Resolved/Schedule.lean) checks
+complete coverage, unique source IDs per net and availability of every
+instantaneous operand. A register supplies its stored contribution during
+settling, so only combinational paths constrain this order. The vector
+implementation agrees with a functional update at every index. Lean proves
+that solving the equations and executing any checked order give the same
+valuation. [Projection](LeanVHDL/CircuitIR/Resolved/Denotation.lean) hides
+internal nets and proves uniqueness of the output bundle.
+
+[Machine.step](LeanVHDL/CircuitIR/Resolved/Machine.lean) first settles
+the inputs and old storage. All active edges read that snapshot. It then
+stores the new contributions by target and source and settles again.
+The first vector establishes clock levels. For comparisons, the
+[GHDL testbench](LeanVHDLTest/Differential/Resolved.lean) lets an external
+drive settle before changing the clock. Changing both simultaneously could
+sample a previous drive because of the delta that propagates the assignment.
+
+[Flat export](LeanVHDL/CircuitIR/Resolved/Verilog.lean) emits independent
+continuous assignments to a wire. A registered release becomes a data
+register and an output enable register. The proofs above concern settled
+equations. Front-end extraction, edge transitions and export are tested
+separately. Verilator checks binary observations. GHDL checks all nine
+levels, including weak drives and contention. See the [API and limits](LeanVHDL/CircuitIR/Resolved/README.md).
 
 ## Inferring logic and storage
 
@@ -2998,7 +3085,7 @@ LeanVHDL simulation and the extracted machine on the same samples.
 
 [`LeanVHDL.netlist`](LeanVHDL/Evaluate.lean) resolves the top and the
 source list once. [`Verilog.plan`](LeanVHDL/CircuitIR/Netlist/Verilog.lean)
-validates delays, seeds and port conversions before applying preservation
+validates delays and constant sources before applying preservation
 constraints and the requested flattening policy. The viewer defaults to
 retained hierarchy. Both versions use the same boundaries and show the
 automatic stage protection that optimization would apply.

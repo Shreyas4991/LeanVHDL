@@ -1,0 +1,81 @@
+{
+  "date": "2026-12-26",
+  "base": "c84ac26",
+  "scope": "Port conversion synthesis. Native counts include all settled synthesis fixtures. The focused comparison repeats the four mapped fixtures. Extra one-sided and direct checks are separate.",
+  "ghdl": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
+  "verilator": "Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905",
+  "commands": [
+    "LEAN_NUM_THREADS=2 lake --wfail build leanvhdl leanvhdl_tests netlist_tests ghdl_tests",
+    "LEAN_NUM_THREADS=1 lake exe netlist_tests",
+    "LEAN_NUM_THREADS=1 lake exe ghdl_tests synthesis --filter mapped_"
+  ],
+  "native": {
+    "designs": 32,
+    "samples": 604,
+    "samples_by_design": {
+      "sharing_demo": 8,
+      "taps": 4,
+      "simplify_demo": 4,
+      "register_pair": 18,
+      "tiles": 8,
+      "mapped_input": 2,
+      "mapped_output": 16,
+      "mapped_bus": 4,
+      "mapped_buffer": 7,
+      "bridge": 4,
+      "formals": 4,
+      "sequencer": 36,
+      "phases": 7,
+      "distances": 24,
+      "ratios": 24,
+      "priority_mux": 16,
+      "history": 30,
+      "domains": 15,
+      "dual": 30,
+      "controller": 36,
+      "cascade": 32,
+      "quantizer": 32,
+      "processes": 16,
+      "window": 16,
+      "bank": 15,
+      "wide": 56,
+      "nested": 11,
+      "latches": 9,
+      "pipeline": 15,
+      "counter": 25,
+      "arithmetic": 64,
+      "decoder": 16
+    }
+  },
+  "comparison": {
+    "mapped_input": {
+      "samples": 2,
+      "verilog_modes": 2,
+      "matched_ghdl": 2
+    },
+    "mapped_output": {
+      "samples": 16,
+      "verilog_modes": 3,
+      "matched_ghdl": 16
+    },
+    "mapped_bus": {
+      "samples": 4,
+      "verilog_modes": 3,
+      "matched_ghdl": 4
+    },
+    "mapped_buffer": {
+      "samples": 7,
+      "verilog_modes": 3,
+      "matched_ghdl": 7
+    }
+  },
+  "additional_native_checks": {
+    "source": "LeanVHDLTest/CircuitIR/Netlist.lean",
+    "function": "returnPaths",
+    "samples_per_mapping": 4,
+    "direct": "Passed",
+    "outward_only": "Passed",
+    "inward_only": "Passed",
+    "ghdl": "GHDL 6.0.0 rejects the one-sided forms during analysis. See VHDL2008StandardVsGHDL.md#port-bounds-and-nested-generic-packages."
+  }
+}

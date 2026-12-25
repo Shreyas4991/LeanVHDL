@@ -4,7 +4,8 @@ Authors: LeanVHDL Contributors
 SPDX-License-Identifier: GPL-3.0-only
 -/
 
-import LeanVHDL.CircuitIR.Netlist.Machine
+import LeanVHDL.CircuitIR.Hardware
+import LeanVHDL.CircuitIR.Resolved.Verilog
 import LeanVHDL.CircuitIR.Netlist.Modules
 import LeanVHDL.CircuitIR.Netlist.Banks
 import LeanVHDL.CircuitIR.Netlist.Specialize
@@ -54,13 +55,8 @@ private def checkSeed (design : Semantic.Concurrent.Design) (source : View) : Re
         return
   reject info.origin s!"undriven net '{info.path}' depends on an initial value"
 
-/-- Reject conversions and source behavior the Boolean network cannot represent. -/
+/-- Check the assignments and constant sources retained after extraction. -/
 private def check (p : Program) : Result Unit := do
-  if let some port := p.source.design.converted[0]? then
-    let some obj := p.source.design.objects[port.formal.index]?
-      | reject p.info.origin "missing port object for conversion"
-    let decl ← p.source.design.program.behavior.library.names.getDeclaration obj.declaration
-    reject decl.origin "port conversions require separate logic"
   for gate in p.gates do
     for a in gate.assignments do checkAssignment a
   for (net, _) in p.seeds do checkSeed p.source.design p.nets[net].source
@@ -440,7 +436,13 @@ def synthesizeFiles (files : List SourceFile) (top : Semantic.Concurrent.Top)
     (genericMap : Option String := none) (hierarchical := false) (optimize := false)
     (encoding := StateEncoding.binary) (flatten : List String := [])
     (dontTouch : List String := []) : Except String String := do
-  let machine ← Machine.compile files top genericMap encoding
-  (machine.toVerilog hierarchical optimize flatten dontTouch).mapError (SourceFile.formatDiagnostics files top.entity)
+  match ← Hardware.compile files top genericMap encoding with
+  | .binary machine =>
+    (machine.toVerilog hierarchical optimize flatten dontTouch).mapError
+      (SourceFile.formatDiagnostics files top.entity)
+  | .resolved machine =>
+    if hierarchical || optimize || !flatten.isEmpty || !dontTouch.isEmpty || encoding != .binary then
+      throw "resolved RTL supports flat unoptimized export without encoding or preservation overrides"
+    machine.toVerilog
 
 end LeanVHDL.CircuitIR.Netlist

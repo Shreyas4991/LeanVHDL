@@ -115,13 +115,18 @@ theorem runOptimized_eq (m : Machine) (inputs : List String) :
   rw [same]
 
 /-- Elaborate the selected top once for both circuit execution and export. -/
-def compile (files : List SourceFile) (top : Semantic.Concurrent.Top)
-    (genericMap : Option String := none) (encoding := StateEncoding.binary) : Except String Machine := do
+def elaborate (files : List SourceFile) (top : Semantic.Concurrent.Top)
+    (genericMap : Option String := none) : Except String Semantic.Concurrent.CheckedDesign := do
   let mapping := genericMap.map fun actuals =>
     {entity := top.entity, library := top.library, actuals : Units.RootMap}
   let format := SourceFile.formatDiagnostics files top.entity
   let index ← (indexFiles files mapping).mapError format
-  let design ← (Semantic.Concurrent.elaborateIndex index top).mapError format
-  (generateMachine design encoding).mapError format
+  (Semantic.Concurrent.elaborateIndex index top).mapError format
+
+/-- Compile a machine that satisfies the Boolean single-driver invariants. -/
+def compile (files : List SourceFile) (top : Semantic.Concurrent.Top)
+    (genericMap : Option String := none) (encoding := StateEncoding.binary) : Except String Machine := do
+  let design ← elaborate files top genericMap
+  (generateMachine design encoding).mapError (SourceFile.formatDiagnostics files top.entity)
 
 end LeanVHDL.CircuitIR.Netlist.Machine

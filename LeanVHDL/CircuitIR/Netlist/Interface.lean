@@ -94,6 +94,7 @@ def laneIndex (p : Program) : LaneIndex p.nets.size := Id.run do
   let mut table : LaneIndex p.nets.size := {}
   for pin in (List.finRange p.nets.size).reverse do
     for v in p.nets[pin].views do
+      unless v.role.accepts (v.info.mode == .in_) do continue
       let key := (v.leaf.object.index, v.leaf.path)
       table := table.insert key (pin :: table.getD key [])
   return table
@@ -133,7 +134,7 @@ private def group (d : Semantic.Concurrent.Design) (index : LaneIndex n) (info :
     Result (List (Port n)) := do
   let some obj := info.source | Lowering.fail "missing port object" info.origin
   let some sub := info.subtype | Lowering.fail "missing port subtype" info.origin
-  unless [.in_, .out, .buffer].contains info.mode do
+  unless [.in_, .out, .buffer, .inout].contains info.mode do
     Lowering.fail "unsupported hierarchical port mode" info.origin
   let mut ports : List (Port n) := []
   for leaf in ← objectLeaves d obj do

@@ -25,7 +25,7 @@ earlier pending writes, including their enables. -/
 private def writeRow (ctx : Context n) (frame : Frame n) (target : Expr)
     (leaves : List Concurrent.SignalLeaf) (enable : Option (Formula n))
     (bits : List (Formula n)) (sources : List Assignment) : Result (Frame n) := do
-  let wires ← ctx.wires leaves
+  let wires ← ctx.wires leaves (read := false)
   if bits.length != wires.length then fail "assignment length mismatch" target.origin
   let mut writes := frame.writes
   for (pin,output) in wires, data in bits do

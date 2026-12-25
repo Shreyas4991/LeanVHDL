@@ -27,7 +27,12 @@ private def usage : String := "usage:
   leanvhdl synth TOP [--hierarchical] [--flatten PATH] [--dont-touch PATH] [--optimize] [--one-hot] [--generic-map LIST] [-o PATH] FILE [FILE ...]
   leanvhdl simulate TOP [OPTIONS] FILE [FILE ...]
 
+Evaluation:
+  Binary inputs use 0 and 1. Resolved circuits accept IEEE levels.
+  Each INOUT takes an external drive (. for absent) and returns its resolved value.
+
 Synthesis options:
+  Resolved buses support flat export with default options.
   --hierarchical         Preserve entity boundaries and share matching modules
   --flatten PATH         Inline one instance in a hierarchy (repeatable)
   --dont-touch PATH      Preserve one subtree (repeatable), or '*' for all
@@ -296,8 +301,9 @@ def main (args : List String) : IO UInt32 := do
   | "eval" :: top :: bits :: file :: rest =>
     try
       let paths := (file :: rest).map System.FilePath.mk
-      let checked ← CircuitIR.Netlist.compilePaths paths {entity := top}
-      IO.println (← IO.ofExcept (checked.program.evalBits bits))
+      let files ← paths.mapM fun path => ResolvedCore.SourceFile.read path
+      let circuit ← IO.ofExcept (CircuitIR.Hardware.compile files {entity := top})
+      IO.println (← IO.ofExcept (circuit.eval bits))
       return 0
     catch error =>
       IO.eprintln error

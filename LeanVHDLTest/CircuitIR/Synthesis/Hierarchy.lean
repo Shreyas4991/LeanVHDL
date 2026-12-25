@@ -202,6 +202,7 @@ def Fixture.inlinePaths (f : Fixture) : List String :=
   | "nested" => ["first", "nested.second.u"]
   | "register_pair" => ["right_lane"]
   | "tiles" => ["lanes(1).u"]
+  | "mapped_bus" | "mapped_output" | "mapped_buffer" => ["child"]
   | "bridge" => ["send"]
   | _ => []
 
@@ -238,6 +239,11 @@ def Fixture.checkHierarchy (f : Fixture) (machine : Machine) : IO Unit := do
     | "tiles" =>
       pure (count full == 2 && full.contains "tile u__3 (" && full.contains "tile tied (" &&
         !mixed.contains "tile u__3 (" && mixed.contains "and (y[1],")
+    | "mapped_bus" =>
+      pure (count full == 3 && full.contains "input wire _link0" &&
+        full.contains "output wire [1:0] q" && count mixed == 2)
+    | "mapped_output" | "mapped_buffer" =>
+      pure (count full == 2 && count mixed == 1)
     | "bridge" =>
       pure (count full == 3 && full.contains "output wire _link0" &&
         full.contains "input wire _link0" && count mixed == 2 &&

@@ -28,12 +28,29 @@ inductive StateEncoding where
   | oneHot
   deriving BEq, Repr, Inhabited
 
+/-- A converted INOUT drives its caller and reads back the caller's
+effective value. Direct aliases can share just one side of that boundary. -/
+inductive WireRole where
+  /-- Reads and writes share the same wire. -/
+  | shared
+  /-- The value before outward conversion. -/
+  | driving
+  /-- The value after inward conversion. -/
+  | effective
+  deriving Repr, BEq, Inhabited
+
+/-- Select the wire for an expression read or a driver target. -/
+def WireRole.accepts (role : WireRole) (read : Bool) : Bool :=
+  if read then role != .driving else role != .effective
+
 /-- One wire of a source leaf. Enumeration values may occupy several wires. -/
 structure View where
   leaf : Semantic.Concurrent.SignalLeaf
   info : PortInfo
   /-- Left-to-right bit within an encoded scalar. -/
   lane : Nat := 0
+  /-- Direction at an internal bidirectional boundary. -/
+  role : WireRole := .shared
   deriving Repr, BEq, Inhabited
 
 /-- A single-source Boolean net and the hierarchical names through which it can be read. -/
@@ -201,11 +218,11 @@ structure Program where
   seeds : List (Fin nets.size × Bool)
   gates : List (Gate nets.size)
 
-/-- Find the net that carries a particular elaborated scalar signal. -/
+/-- Find the common physical connection, before any return conversion. -/
 def Program.net? (program : Program) (leaf : Semantic.Concurrent.SignalLeaf) :
     Option (Fin program.nets.size) :=
   (List.finRange program.nets.size).find? (fun p =>
-    program.nets[p].views.any (·.leaf == leaf))
+    program.nets[p].views.any (fun v => v.leaf == leaf && v.role.accepts false))
 
 /-- Look up a net by any of its hierarchical names, including port aliases. -/
 def Program.named? (program : Program) (path : String) : Option (Fin program.nets.size) :=

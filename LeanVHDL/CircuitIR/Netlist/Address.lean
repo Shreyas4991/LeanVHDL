@@ -46,10 +46,10 @@ structure Context (n : Nat) where
   invoke : Option (DeclId → List Expr → List (List (Formula n)) → Origin → Result (List (Formula n))) := none
 
 /-- Resolve all physical wires of a typed selection in source order. -/
-def Context.wires (ctx : Context n) (leaves : List Concurrent.SignalLeaf) :
+def Context.wires (ctx : Context n) (leaves : List Concurrent.SignalLeaf) (read := true) :
     Result (List (Fin n × PortInfo)) :=
   leaves.flatMapM fun leaf => do
-    return (← lanes ctx.nets leaf).map fun (pin,info) => (pin.cast ctx.size,info)
+    return (← lanes ctx.nets leaf read).map fun (pin,info) => (pin.cast ctx.size,info)
 
 /-- Select leaves using the caller's scope and static index rules. -/
 def Context.select (ctx : Context n) (e : Expr) : Result (List (Fin n)) := do

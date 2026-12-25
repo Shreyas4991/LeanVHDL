@@ -348,11 +348,11 @@ license integration is included.
 ## Combinational evaluation
 
 [`LeanVHDL.evaluate`](LeanVHDL/Evaluate.lean) returns an `Except String String`.
-The `#eval_vhdl` command displays that result. The [circuit IR](LeanVHDL/CircuitIR/README.md)
-and [netlist generator](LeanVHDL/CircuitIR/Netlist/README.md) convert supported
-designs to dependency-ordered Boolean gates. CircleanN imports the checked
-netlist to define physical timing contracts and prove circuit properties.
-For repeated evaluations, compile once with `CircuitIR.Netlist.compileSources`
+The `#eval_vhdl` command displays that result. The
+[circuit IR](LeanVHDL/CircuitIR/README.md) selects a binary netlist or
+resolved signal equations. CircleanN imports the checked binary netlist
+to define physical timing contracts and prove circuit properties.
+For repeated binary evaluations, compile once with `CircuitIR.Netlist.compileSources`
 and call `program.evalBits` for each input vector.
 
 Try the [half adder](LeanVHDLTest/Examples/VHDLfiles/half_adder.vhdl) with both inputs high.
@@ -364,12 +364,33 @@ lake exe leanvhdl eval half_adder 11 LeanVHDLTest/Examples/VHDLfiles/half_adder.
 The result is `01` because the sum is low and the carry is high.
 Use `leanvhdl eval TOP BITS FILE [FILE ...]` with the files in analysis order.
 The command loads them into WORK, elaborates the top and prints the settled
-outputs in flattened port order. Each input bit must be `0` or `1`. Pass
+outputs in flattened port order. Binary designs take `0` or `1` per input. Pass
 `''` for a design without inputs.
 
-This command supports the [combinational subset](LeanVHDL/CircuitIR/Netlist/README.md).
-It does not schedule events, execute clocked testbenches or produce waveforms.
-Errors go to standard error and return a nonzero exit status.
+This command evaluates combinational circuits. It does not schedule
+events, execute clocked testbenches or produce waveforms. Errors go to
+standard error and return a nonzero exit status.
+
+## Resolved circuits
+
+The [transceiver walkthrough](LeanVHDL/CircuitIR/Resolved/README.md)
+shows how to drive a bus from Lean, read back its resolved value and
+sample it on a clock edge. Each external `inout` pin takes an input
+contribution and returns an output level. For the
+[shared pad](LeanVHDLTest/CircuitIR/Resolved.lean), `#eval_vhdl sharedPad "0111Z"`
+returns `XX`. The two enabled drivers disagree, so the pad and the separate
+readback both report contention. With `"0000Z"` all three drivers release
+the line and the result is `ZZ`.
+
+Use `CircuitIR.Resolved.compile` and `Machine.run` for clocked histories.
+Use `#synth_vhdl` with default options for flat Verilog. The netlist widget,
+hierarchy and optimization options currently require the binary model.
+
+Run `lake exe netlist_tests` for the native checks. Run
+`lake exe ghdl_tests resolved` with GHDL, Verilator and a C++ compiler for
+the [external comparisons](LeanVHDLTest/Differential/Resolved.lean).
+The [run record](tests/runs/resolved-circuits.json) separates nine-level
+GHDL checks from binary output samples of the exported Verilog.
 
 ## Inspecting a netlist in Infoview
 
@@ -766,13 +787,21 @@ only the public declarations of that instance.
 The [nested generic test](LeanVHDLTest/Simulation/Declarations.lean#L310)
 also specializes the inner package, then checks the result from each body.
 
-For netlist evaluation, a [converted input](LeanVHDLTest/CircuitIR/Synthesis/Hierarchy.lean#L110)
-becomes logic in the parent when the expression can be synthesized.
-The comparison uses two copies of a wire. One receives an inverted bit
-and the other receives the original bit through a type conversion.
-To check both inputs with GHDL and Verilator, run
-`lake exe ghdl_tests synthesis --filter mapped_input`.
-Output and bidirectional conversions remain simulation-only.
+In synthesis, a [converted input](LeanVHDLTest/CircuitIR/Synthesis/Hierarchy.lean#L110)
+and [converted outputs, buffers and internal bidirectional ports](LeanVHDLTest/CircuitIR/Synthesis/PortConversions.lean)
+use gates in the parent. The converter must be a supported type conversion
+or a synthesizable pure function. The binary netlist checks that
+each wire has a single driver. Use direct port maps with the
+[resolved model](#resolved-circuits) for external pins and shared buses.
+Combining port conversions with shared drivers still requires simulation.
+
+Run `lake exe netlist_tests` for the truth tables and rejection cases.
+Run `lake exe ghdl_tests synthesis --filter mapped_` for the GHDL and
+Verilator comparisons. The [run record](tests/runs/synthesis-ports.json)
+lists the tested designs, sample counts and export modes.
+The [one-sided variants](LeanVHDLTest/CircuitIR/Netlist.lean#L172)
+run separately in the native suite. GHDL 6.0.0
+[rejects those associations](VHDL2008StandardVsGHDL.md#port-bounds-and-nested-generic-packages).
 
 ### Force and release in simulation
 

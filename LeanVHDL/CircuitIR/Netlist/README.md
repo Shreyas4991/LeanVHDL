@@ -151,8 +151,8 @@ setup and hold time. A binary initial value seeds a storage cell. Otherwise
 its state starts unknown and may appear as X until loaded or reset. Use
 `#trace_vhdl` for VHDL delta cycles, delays and nine-valued logic.
 
-Extraction rejects multiple drivers, incomplete sensitivity lists, inout
-ports, combinational loops, unsupported indices, unbound components
+Extraction rejects multiple drivers, incomplete sensitivity lists, external
+bidirectional pins, combinational loops, unsupported indices, unbound components
 and unsupported processes. A clocked feedback path is legal. Opposite
 levels of an external enable can break a cycle through transparent latches.
 The checker requires an acyclic network in each phase and rejects cycles
@@ -163,8 +163,9 @@ RTL without a physical timing model.
 
 * `Program.named?` looks up a hierarchical name. `Program.net?` looks up
   the first physical wire of an elaborated scalar signal leaf.
-  `Lowering.lanes` returns all wires of a multi-bit encoding.
-* `Checked.connected` shows that each port association shares a net with
+  `Lowering.lanes` returns all wires of a multi-bit encoding. Pass
+  `(read := true)` to select the effective value on a converted INOUT.
+* `Checked.connected` shows that each direct connection shares a net with
   its actual. `Program.Connected.symm`, `trans` and `net_eq` let a proof
   follow aliases across the hierarchy.
 * `Program.initialize` supplies top-level inputs and constant seeds.
@@ -253,10 +254,21 @@ same net. Gates feed internal wires or outputs directly. Equality becomes
 XNOR and inequality becomes XOR on binary inputs. A mux uses a conditional
 continuous assignment. The module makes no claim about X or Z inputs.
 
-A supported pure function on an [input connection](../../../LeanVHDLTest/CircuitIR/Synthesis/Hierarchy.lean#L110)
-becomes combinational logic in the parent. Extraction rejects conversions
-on outputs and bidirectional ports. Export also rejects explicit `after`
-delays, transport, rejection times and undriven nets supplied by initial values. A static
+[Port conversions](PortConversions.lean) become combinational logic in
+the parent. This covers supported pure functions and type conversions
+on inputs, outputs, buffers and single-driver internal bidirectional
+ports. The [examples](../../../LeanVHDLTest/CircuitIR/Synthesis/PortConversions.lean)
+include a slice reduced to one bit and a register with an inverted output.
+
+A converted `inout` can read a different value from the one it drives.
+Hierarchical Verilog exposes the driving value as a child output.
+The linker routes the effective value back on private inputs where needed.
+This representation requires a single driver. The separate
+[resolved circuit model](../Resolved/README.md) handles external bidirectional
+pins, tri-state buses and multiple IEEE drivers with direct port maps.
+
+Export rejects explicit `after` delays, transport, rejection times and
+undriven nets supplied by initial values. A static
 whole-port input association such as `port map ('1', q)` supplies an explicit
 constant driver. For a local constant output, use a concurrent assignment.
 A private Verilog register drives each storage output. A latch uses a

@@ -31,6 +31,13 @@ The netlist suite checks all 38 binary input cases across 15 designs. A VHDL
 testbench samples each output ten nanoseconds after applying a vector.
 The test compares settled values only.
 
+Run [`lake exe ghdl_tests resolved`](Resolved.lean) for
+[resolved circuits](../../LeanVHDL/CircuitIR/Resolved/README.md).
+GHDL checks three simultaneous IEEE drivers, a transceiver with an
+external driver and two child instances sharing a bus. Verilator checks
+binary output samples of the exported transceiver during a change of
+ownership. This last check requires Verilator and a C++ compiler.
+
 Run [`lake exe ghdl_tests synthesis`](Synthesis.lean) separately with GHDL,
 Verilator and a C++ compiler. It verifies byte-identical CLI and Lean exports
 for flat and optimized hierarchical Verilog, then executes each version in

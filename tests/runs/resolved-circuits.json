@@ -1,0 +1,49 @@
+{
+  "date": "2026-12-26",
+  "base": "394ff28",
+  "scope": "Working tree. Full native run before vector materialization. Final build, netlist suite including the 768-sample history, and external comparisons after materialization.",
+  "lean": "Lean (version 4.37.1, arm64-apple-darwin24.6.0, commit 6be762c4573d467cf3159beda61a8e74cc269a36, Release)",
+  "ghdl": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator\nWritten by Tristan Gingold.\n\nCopyright (C) 2003 - 2026 Tristan Gingold.\nGHDL is free software, covered by the GNU General Public License.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.",
+  "verilator": "Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905",
+  "commands": [
+    "LEAN_NUM_THREADS=2 lake --wfail build leanvhdl leanvhdl_tests ghdl_tests netlist_tests",
+    "LEAN_NUM_THREADS=1 lake --wfail test",
+    "python3 tools/test_reports.py check --reuse",
+    "LEAN_NUM_THREADS=1 lake exe netlist_tests",
+    "LEAN_NUM_THREADS=1 lake exe ghdl_tests resolved"
+  ],
+  "native": {
+    "passed_modules": 42,
+    "binary_designs": 32,
+    "binary_settled_samples": 604,
+    "resolved_fixture": "LeanVHDLTest/CircuitIR/Resolved.lean",
+    "three_driver_samples": 729,
+    "pair_history_samples": 768
+  },
+  "comparisons": [
+    {
+      "tool": "GHDL",
+      "design": "shared_pad",
+      "matched": 729
+    },
+    {
+      "tool": "GHDL",
+      "design": "transceiver",
+      "matched": 6
+    },
+    {
+      "tool": "GHDL",
+      "design": "pair",
+      "matched": 12
+    },
+    {
+      "tool": "Verilator",
+      "design": "transceiver",
+      "matched": 3
+    }
+  ],
+  "notes": [
+    "GHDL compares settled IEEE levels. External drives settle before the active edge.",
+    "Verilator checks binary observations of the exported transceiver with one owner. It does not check nine-valued resolution."
+  ]
+}

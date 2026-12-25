@@ -11,8 +11,8 @@ import LeanVHDL.CircuitIR.Netlist.Schematic.Build
 /-!
 # Evaluating, synthesizing and tracing embedded VHDL designs
 
-`evaluate` applies a binary input vector to a combinational design. `synthesize`
-exports binary logic, latches and registers as Verilog. `trace` runs a testbench
+`evaluate` applies one input vector to a combinational design. `synthesize`
+exports binary circuits and supported resolved IEEE buses as Verilog. `trace` runs a testbench
 and records physical times and delta cycles. All accept quoted or included VHDL.
 
 Use `#eval_vhdl dut "11"` to print the settled output vector of a quoted or
@@ -42,7 +42,7 @@ private def sourceFiles (entity : String) (source : CST.Tree) (imports : List CS
     {name := s!"import {i + 1}", tree}
   dependencies ++ [{name := entity, tree := source}]
 
-/-- Produce Verilog for binary RTL. Infer the top
+/-- Produce Verilog for binary or resolved IEEE RTL. Infer the top
 from the final source or specify it explicitly. Supply dependencies in analysis
 order and optional top-level generic associations in VHDL syntax. Use
 `flatten` to inline selected instance paths in a hierarchical export. -/
@@ -67,13 +67,13 @@ def netlist (source : CST.Tree) (top : Option String := none)
   CircuitIR.Netlist.Schematic.build (sourceFiles entity source imports) {entity} genericMap
     hierarchical encoding flatten dontTouch
 
-/-- Evaluate a binary input vector in flattened port order. An omitted top selects
-the only declared entity. For many vectors, reuse a compiled `Netlist.Program`. -/
+/-- Evaluate a vector in flattened port order. Resolved circuits also take
+one external drive per INOUT pin and return that pin's resolved level. -/
 def evaluate (source : CST.Tree) (input : String) (top : Option String := none) :
     Except String String := do
   let entity ← resolveTop source top
-  let checked ← CircuitIR.Netlist.compileSources [{name := entity, tree := source}] {entity}
-  checked.program.evalBits input
+  let circuit ← CircuitIR.Hardware.compile [{name := entity, tree := source}] {entity}
+  circuit.eval input
 
 /-- Simulate an embedded testbench until quiescence, interruption or a physical time limit.
 `result.completion` distinguishes `std.env.stop` and `std.env.finish`. Both
@@ -99,8 +99,10 @@ def trace (source : CST.Tree) (top : Option String := none) (limits : Simulation
 settled output bits in the Lean Infoview. The design may come from a
 `vhdl … where` block, a quotation or `#include_vhdl`.
 
-Supply one `0` or `1` per input bit in flattened port order, or `""` for no
-inputs. Outputs follow the same ordering convention. For example, a half
+For a binary circuit, supply one `0` or `1` per input bit in flattened port
+order, or `""` for no inputs. A resolved circuit accepts IEEE logic levels.
+Each INOUT contributes an external input (`.` for absent) and a resolved
+output. Outputs follow the same ordering convention. For example, a half
 adder with sum before carry prints `01` for input `11`.
 
 If the design declares several entities, select one explicitly with
@@ -141,8 +143,9 @@ syntax "(" &"hierarchical" " := " term ")" : vhdlSynthOption
 syntax "(" &"encoding" " := " term ")" : vhdlSynthOption
 syntax "(" &"optimize" " := " term ")" : vhdlSynthOption
 
-/-- `#synth_vhdl dut` shows Verilog for binary logic, latches and registers in
-Infoview. Use `(output := "dut.v")` to create a file instead. Existing files
+/-- `#synth_vhdl dut` shows Verilog in Infoview. Resolved IEEE buses support
+flat export with default options. The hierarchy, optimization and encoding
+options below apply to binary circuits. Use `(output := "dut.v")` to create a file instead. Existing files
 with different contents are preserved.
 
 Select an entity with `(top := "adder")`, supply earlier designs with

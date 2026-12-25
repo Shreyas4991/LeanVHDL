@@ -4,17 +4,21 @@ Authors: LeanVHDL Contributors
 SPDX-License-Identifier: GPL-3.0-only
 -->
 
-# Circuit interfaces and Boolean netlists
+# Circuit interfaces and hardware models
 
-The [netlist generator](Netlist/README.md) extracts logic, latches and registers from
-an elaborated VHDL design. A program records which signal each gate drives,
-which nets it reads and the order in which the gates can run. For combinational
-designs, `#eval_vhdl` and `leanvhdl eval` evaluate this program on one input.
+[Hardware.compile](Hardware.lean) elaborates a design and chooses a circuit
+representation. Both expose port metadata from the checked hierarchy.
+Use `#eval_vhdl` or `leanvhdl eval` for one combinational sample and
+`#synth_vhdl` or `leanvhdl synth` to emit Verilog.
 
-[`Netlist.Machine`](Netlist/Machine.lean) adds state to the same program.
-Use `runBits` to apply successive samples. Both `#synth_vhdl` and
-`leanvhdl synth` use this machine to emit flat or hierarchical Verilog.
-The [optimizer](Netlist/Optimize.lean) preserves sampled circuit behavior.
+| Representation | Signal model | Input histories | Export |
+| --- | --- | --- | --- |
+| [`Netlist.Machine`](Netlist/README.md) | Single-driver Boolean nets, latches and registers | `runBits` | Flat or hierarchical, optional optimization |
+| [`Resolved.Machine`](Resolved/README.md) | IEEE logic, shared drivers, bidirectional pins and edge registers | `run` | Flat, with explicit tri-state drivers |
+
+The [binary evaluator](Netlist/Evaluate.lean) and [resolved equations](Resolved/Semantics.lean)
+have separate correctness results. The [pipeline](../../CompilationPipeline.md#resolved-signals-and-bidirectional-pins)
+explains where resolution occurs across component boundaries.
 
 ## Identifying a signal
 

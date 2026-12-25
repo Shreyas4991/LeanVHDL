@@ -1,5 +1,6 @@
 import LeanVHDL.CircuitIR.Basic
 import LeanVHDL.CircuitIR.Connections
+import LeanVHDL.CircuitIR.Hardware
 import LeanVHDL.CircuitIR.Netlist.Address
 import LeanVHDL.CircuitIR.Netlist.Assignments
 import LeanVHDL.CircuitIR.Netlist.Banks
@@ -20,6 +21,7 @@ import LeanVHDL.CircuitIR.Netlist.Model
 import LeanVHDL.CircuitIR.Netlist.Modules
 import LeanVHDL.CircuitIR.Netlist.Optimize
 import LeanVHDL.CircuitIR.Netlist.Persistence
+import LeanVHDL.CircuitIR.Netlist.PortConversions
 import LeanVHDL.CircuitIR.Netlist.Preserve
 import LeanVHDL.CircuitIR.Netlist.Routing
 import LeanVHDL.CircuitIR.Netlist.Schematic.Build
@@ -32,6 +34,15 @@ import LeanVHDL.CircuitIR.Netlist.Temporaries
 import LeanVHDL.CircuitIR.Netlist.Unroll
 import LeanVHDL.CircuitIR.Netlist.Verilog
 import LeanVHDL.CircuitIR.Netlist.Word
+import LeanVHDL.CircuitIR.Resolved.Denotation
+import LeanVHDL.CircuitIR.Resolved.Extract
+import LeanVHDL.CircuitIR.Resolved.Layout
+import LeanVHDL.CircuitIR.Resolved.Machine
+import LeanVHDL.CircuitIR.Resolved.Model
+import LeanVHDL.CircuitIR.Resolved.Processes
+import LeanVHDL.CircuitIR.Resolved.Schedule
+import LeanVHDL.CircuitIR.Resolved.Semantics
+import LeanVHDL.CircuitIR.Resolved.Verilog
 import LeanVHDL.CircuitIR.Source
 import LeanVHDL.Editor.Catalog
 import LeanVHDL.Editor.Documentation
