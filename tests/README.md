@@ -36,6 +36,7 @@ Rows represent fixtures, vectors, records or named sweeps.
 | [Arrays](GHDL/Arrays.md) | 22 | 12 Completed, 8 Bounds error, 1 Completed / Compiler crash, 1 Equal / Unequal | 2 |
 | [Audit](GHDL/Audit.md) | 56 | 55 Completed, 1 Completed / Rejected | 1 |
 | [Behavior](GHDL/Behavior.md) | 33 | 18 Rejected, 15 Accepted | — |
+| [Bus arbitration and byte writes](GHDL/SharedMemory.md) | 5 | 5 Completed | — |
 | [Conformance](GHDL/Conformance.md) | 55 | 26 matches, 29 differences | 27 |
 | [Declarations](GHDL/Declarations.md) | 23 | 13 Accepted, 10 Rejected | — |
 | [Exponent types in memory bounds](GHDL/Powers.md) | 3 | 2 Completed, 1 Rejected | — |

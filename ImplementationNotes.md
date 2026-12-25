@@ -1425,7 +1425,7 @@ uses only the Python standard library.
 | `python3 tools/test_reports.py language` | Run just the language comparisons and write a separate table to `.lake/test-results/language.md`. Append `--reuse` to render the latest focused JSON without running either simulator. |
 | `lake exe ghdl_tests language` | Run self-checking language designs and write the observed outcomes to `.lake/test-results/language.json`. The combined comparison snapshot stays intact. |
 | `python3 tools/test_reports.py local` | The combined local GHDL comparison driver |
-| `python3 tools/test_reports.py scheduling` | [Simultaneous updates and delays](tests/GHDL/Scheduling.md), [independent clocks](tests/GHDL/ClockDomains.md) and [exponent types](tests/GHDL/Powers.md) |
+| `python3 tools/test_reports.py scheduling` | [Simultaneous updates and delays](tests/GHDL/Scheduling.md), [independent clocks](tests/GHDL/ClockDomains.md), [exponent types](tests/GHDL/Powers.md) and [shared memory](tests/GHDL/SharedMemory.md) |
 | `python3 tools/test_reports.py rtl` | [Generic type constraints](tests/GHDL/GenericTypes.md) and [upstream RTL simulations](tests/GHDL/RTL.md) |
 | `python3 tools/test_reports.py ghdl` | The RTL group, syntax checks across the GHDL testsuite and the enabled Billowitch VESTs |
 | `python3 tools/test_reports.py ieee` | IEEE package file listing, numeric configurations, separate length probes and adapted worker tests |
@@ -1473,6 +1473,26 @@ reach the other side on the third strictly later edge, after two sampling
 edges. A write that reuses a RAM location must wait for the corresponding
 read to travel back. Both simulators check this prediction for all seven
 clock and depth combinations. See the [run record](tests/runs/clock-domains.json).
+
+The [shared memory example](LeanVHDLTest/Examples/LeanFiles/SharedMemory/Contention.lean)
+starts two requests at once. Follow `owner`, `ack_a`, `ack_b` and `q_a`
+in Infoview. The [arbiter](LeanVHDLTest/Examples/LeanFiles/SharedMemory/Design.lean)
+keeps the winner through a stall. On the next tie it grants the other
+master. The controller stores eight 32-bit words. Its service time after a
+grant is one plus the word address modulo four, counting only unstalled
+edges. A reset on the completion edge cancels the write. Previously
+committed memory survives.
+
+For the [four generated schedules](LeanVHDLTest/Simulation/SharedMemory/Bench.lean),
+a [Lean model](LeanVHDLTest/Simulation/SharedMemory/Model.lean) predicts
+the absolute completion edge by skipping paused edges. It uses integer
+masks to calculate byte writes. The VHDL implementation counts down and
+assigns individual slices. The bench drives requests on the falling edge
+and checks bus ownership, both acknowledgements and both output words
+1 ns after every rising edge. This checks 359 edges, 90 completions and
+two cancellations. The [five results](tests/GHDL/SharedMemory.md) include
+the interactive example separately. Use the same `scheduling --verify`
+command above to reproduce them.
 
 For a focused check after changes to generic maps, run the following
 with the [pinned GHDL sources](tests/README.md#rerun-the-tests).

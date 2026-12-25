@@ -77,6 +77,8 @@ import LeanVHDLTest.Examples.LeanFiles.SharedBus.Bench
 import LeanVHDLTest.Examples.LeanFiles.SharedBus.Export
 import LeanVHDLTest.Examples.LeanFiles.SharedBus.Resolution
 import LeanVHDLTest.Examples.LeanFiles.SharedBus.Transceiver
+import LeanVHDLTest.Examples.LeanFiles.SharedMemory.Contention
+import LeanVHDLTest.Examples.LeanFiles.SharedMemory.Design
 import LeanVHDLTest.Examples.LeanFiles.Synthesis
 import LeanVHDLTest.Examples.LeanFiles.Verification.AndGate
 import LeanVHDLTest.Examples.LeanFiles.Verification.Finish
@@ -123,6 +125,8 @@ import LeanVHDLTest.Simulation.Scalar
 import LeanVHDLTest.Simulation.ScalarText
 import LeanVHDLTest.Simulation.Scheduling
 import LeanVHDLTest.Simulation.Sequential
+import LeanVHDLTest.Simulation.SharedMemory.Bench
+import LeanVHDLTest.Simulation.SharedMemory.Model
 import LeanVHDLTest.Simulation.Signals
 import LeanVHDLTest.Simulation.Storage
 import LeanVHDLTest.Simulation.Subprograms

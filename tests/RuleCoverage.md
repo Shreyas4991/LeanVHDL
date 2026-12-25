@@ -151,6 +151,7 @@ for nested declarations, protected input and external data.
 | 10.2 | Do not test the wait condition on entry. Observe the explicit sensitivity set. | [`Clocked.waits`](../LeanVHDLTest/Simulation/Clocked.lean#L114) |
 | 10.3 | Skip report and severity expressions for a true assertion. | [`Messages.defaults`](../LeanVHDLTest/Simulation/Messages.lean#L56) |
 | 10.4 | Preserve the originating statement and the caller's process identity. | [`Messages.examples`](../LeanVHDLTest/Simulation/Messages.lean#L29) |
+| 10.5 | Update multiple disjoint byte slices of the same RAM word in one process activation. Preserve every unselected byte. | [`Bench.masks`](../LeanVHDLTest/Simulation/SharedMemory/Bench.lean#L108) |
 | 10.5 | Filter or preserve pulses as requested by the delay mechanism. | [`Delay.pulses`](../LeanVHDLTest/Simulation/Delay.lean#L37) · [`Delay.marking`](../LeanVHDLTest/Simulation/Delay.lean#L53) |
 | 10.5 | Apply selected and conditional force assignments and release the specified side. | [`Force.checkSelected`](../LeanVHDLTest/Simulation/Force.lean#L121) · [`Force.checkConditional`](../LeanVHDLTest/Simulation/Force.lean#L106) · [`Force.checkReleaseOut`](../LeanVHDLTest/Simulation/Force.lean#L470) |
 | 10.5 | Reject an aggregate target for FORCE and an out-of-range value. | [`Force.checkAggregate`](../LeanVHDLTest/Simulation/Force.lean#L348) · [`Force.checkBounds`](../LeanVHDLTest/Simulation/Force.lean#L389) |
@@ -175,7 +176,7 @@ for nested declarations, protected input and external data.
 | 11.1 | Determine which input signals the equivalent process reads. | [`Concurrent.sensitivity`](../LeanVHDLTest/ResolvedCore/Concurrent.lean#L294) |
 | 11.2 | Select each guard by block instance and validate scalar disconnection delays. | [`Concurrent.guardInvariants`](../LeanVHDLTest/ResolvedCore/Concurrent.lean#L351) |
 | 11.3 | Include signals read only by messages in PROCESS(ALL) sensitivity. | [`Messages.sensitivity`](../LeanVHDLTest/Simulation/Messages.lean#L196) |
-| 11.3 | Wake a postponed observer once for several deltas at the same time. | [`Scheduling.coalescing`](../LeanVHDLTest/Simulation/Scheduling.lean#L172) |
+| 11.3 | Wake a postponed observer once for several deltas at the same time. | [`Scheduling.coalescing`](../LeanVHDLTest/Simulation/Scheduling.lean#L175) |
 | 11.4 | Wake a concurrent procedure on its input signal. | [`LanguageCalls.concurrentCall`](../LeanVHDLTest/Simulation/LanguageCalls.lean#L146) |
 | 11.5 | Wake a concurrent assertion on its condition and sample a postponed assertion after settlement. | [`Messages.sensitivity`](../LeanVHDLTest/Simulation/Messages.lean#L196) · [`Messages.observers`](../LeanVHDLTest/Simulation/Messages.lean#L161) |
 | 11.6 | Execute a concurrent matching selection with a delayed transport waveform. | [`Language.matching`](../LeanVHDLTest/Simulation/Language.lean#L60) |
@@ -221,13 +222,14 @@ for nested declarations, protected input and external data.
 | 14.4 | Replay a completed design with different stopping settings and file snapshots. | [`Language.fileCutoff`](../LeanVHDLTest/Simulation/Language.lean#L562) |
 | 14.5 | Expand the selected generate alternatives and check the resulting drivers. | [`Concurrent.genericsAndGenerates`](../LeanVHDLTest/ResolvedCore/Concurrent.lean#L59) · [`Concurrent.mutations`](../LeanVHDLTest/ResolvedCore/Concurrent.lean#L375) |
 | 14.6 | Keep recursive frames separate and allocate fresh storage for local protected objects. | [`Generics.recCase`](../LeanVHDLTest/Simulation/Generics.lean#L101) · [`Storage.localCounter`](../LeanVHDLTest/Simulation/Storage.lean#L183) |
+| 14.7 | Sample simultaneous requests and a completion in separate clocked processes. Check both responses after the updates settle. | [`Bench.contention`](../LeanVHDLTest/Simulation/SharedMemory/Bench.lean#L116) · [`Bench.cancellations`](../LeanVHDLTest/Simulation/SharedMemory/Bench.lean#L132) |
 | 14.7 | Sample the old pointer on simultaneous edges. Check the last accepted read against an independent clock calculation. | [`ClockDomains.stream`](../LeanVHDLTest/Simulation/ClockDomains.lean#L253) · [`ClockDomains.lastReadPs`](../LeanVHDLTest/Simulation/ClockDomains.lean#L237) |
 | 14.7 | Observe the old RAM value at coincident read and write edges and the new value one delta later. | [`ClockDomains.cases`](../LeanVHDLTest/Simulation/ClockDomains.lean#L270) |
 | 14.7 | Resolve simultaneous changes before sampling a shared bus, in both instance orders. | [`Collisions.handoff`](../LeanVHDLTest/Simulation/Collisions.lean#L22) |
 | 14.7 | Sample reset one delta before, on and after a rising edge. Read the previous register value in the next stage. | [`Collisions.resets`](../LeanVHDLTest/Simulation/Collisions.lean#L119) |
 | 14.7 | Resolve the initial value and subsequent driver updates separately. | [`Language.resolution`](../LeanVHDLTest/Simulation/Language.lean#L327) |
-| 14.7 | Count transactions that leave the effective value unchanged. | [`Clocked.handoff`](../LeanVHDLTest/Simulation/Clocked.lean#L148) · [`Scheduling.attributes`](../LeanVHDLTest/Simulation/Scheduling.lean#L36) |
-| 14.7 | Reject a postponed continuation that introduces a new delta. | [`Scheduling.diagnostics`](../LeanVHDLTest/Simulation/Scheduling.lean#L228) |
+| 14.7 | Count transactions that leave the effective value unchanged. | [`Clocked.handoff`](../LeanVHDLTest/Simulation/Clocked.lean#L148) · [`Scheduling.attributes`](../LeanVHDLTest/Simulation/Scheduling.lean#L39) |
+| 14.7 | Reject a postponed continuation that introduces a new delta. | [`Scheduling.diagnostics`](../LeanVHDLTest/Simulation/Scheduling.lean#L231) |
 
 ## 15. Lexical elements
 
@@ -253,7 +255,7 @@ for nested declarations, protected input and external data.
 | 16.1 | Index all embedded library units with their original prerequisites. | [`Index.checkCatalog`](../LeanVHDLTest/Standard/Index.lean#L175) |
 | 16.2 | Distinguish a whole delayed transaction from an event on one selected bit. | [`Delayed.delayedBit`](../LeanVHDLTest/Simulation/Delayed.lean#L22) · [`Delayed.delayedActivity`](../LeanVHDLTest/Simulation/Delayed.lean#L50) · [`Delayed.delayedActivityControl`](../LeanVHDLTest/Simulation/Delayed.lean#L65) |
 | 16.2 | Preserve the selected bounds through empty arrays and nested signal parameters. | [`Delayed.delayedBounds`](../LeanVHDLTest/Simulation/Delayed.lean#L170) · [`Delayed.delayedParameter`](../LeanVHDLTest/Simulation/Delayed.lean#L150) |
-| 16.2 | Update nested signal attributes in dependency order. Restart a timer on its expiry boundary. | [`Scheduling.nested`](../LeanVHDLTest/Simulation/Scheduling.lean#L104) · [`Scheduling.expiry`](../LeanVHDLTest/Simulation/Scheduling.lean#L47) |
+| 16.2 | Update nested signal attributes in dependency order. Restart a timer on its expiry boundary. | [`Scheduling.nested`](../LeanVHDLTest/Simulation/Scheduling.lean#L107) · [`Scheduling.expiry`](../LeanVHDLTest/Simulation/Scheduling.lean#L50) |
 | 16.2 | Preserve subtype marks in function and procedure paths. | [`LanguageCalls.functionPath`](../LeanVHDLTest/Simulation/LanguageCalls.lean#L74) · [`LanguageCalls.procedurePath`](../LeanVHDLTest/Simulation/LanguageCalls.lean#L52) |
 | 16.3 | Validate the predefined types, bounds and service profiles. | [`Bootstrap.bounds`](../LeanVHDLTest/Standard/Bootstrap.lean#L46) · [`Bootstrap.services`](../LeanVHDLTest/Standard/Bootstrap.lean#L175) |
 | 16.4 | Keep the caller's input cursor and test failed field reads during initialization. | [`Language.suppliedFile`](../LeanVHDLTest/Simulation/Language.lean#L535) · [`Initialization.failedField`](../LeanVHDLTest/Simulation/Initialization.lean#L593) |

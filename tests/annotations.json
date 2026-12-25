@@ -139,6 +139,11 @@
     "Conformance/remWide": "The NUMERIC_STD A.30 body stores four bits in a five-bit temporary. GHDL detects the length mismatch. LeanVHDL returns the specified width."
   },
   "comments": {
+    "SharedMemory/partialWrite": "A writes 11223344. B replaces lanes zero and two. A must read 11BB33DD at 115 ns.",
+    "SharedMemory/byteMasks": "All 16 masks, including zero, with a full initialization and readback for each. 48 responses in 170 edges.",
+    "SharedMemory/contention": "Both requesters remain active. Each completes 16 operations. Reads traverse the eight words in opposite orders. 125 edges.",
+    "SharedMemory/lateArrival": "A requests the bus while B is stalled. Both request it again after an idle gap. Five responses in 43 edges.",
+    "SharedMemory/resetDuringWrite": "Cancel one write on its completion edge and another while stalled. Five other requests complete in 21 edges. Previously committed data survives.",
     "Powers/changingExponent": "Recompute the power when the signal exponent changes from 2 to 3. Check a negative exponent on a real base.",
     "Powers/overloadedExponent": "A user-defined operator accepts the distinct exponent type and gives a five-element array.",
     "ClockDomains/fastWriter": "Four words. Write every 2 ns and read every 6 ns. Last read at 549 ns.",

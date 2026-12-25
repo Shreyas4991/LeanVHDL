@@ -53,6 +53,7 @@ SYNTAX = "source\tlean\tghdl\tleanDiagnostic\tghdlDiagnostic\tunits"
 EXECUTION = "source\ttest\tlean\tghdl\tleanDiagnostic\tghdlDiagnostic"
 VESTS = ("vests", "vests-config", "vests-files")
 TITLES = {
+    "SharedMemory": "Bus arbitration and byte writes",
     "ClockDomains": "Independent clocks and FIFO backpressure",
     "Powers": "Exponent types in memory bounds",
     "Scheduling": "Simultaneous updates and delayed signals",
@@ -353,6 +354,13 @@ def context(name, suite):
     """Identify what a completed check establishes and what the runner changed."""
     if name == "native":
         return "Each row links to one suite invoked by `lake test`. All checks in the suite must succeed."
+    if suite == "SharedMemory":
+        return ("The [waveform example](../../LeanVHDLTest/Examples/LeanFiles/SharedMemory/Contention.lean) "
+                "runs two requesters against an eight-word memory. The other four "
+                "[tests](../../LeanVHDLTest/Simulation/SharedMemory/Bench.lean) check 359 rising edges. "
+                "A [Lean model](../../LeanVHDLTest/Simulation/SharedMemory/Model.lean) predicts ownership, "
+                "acknowledgements and both read outputs before either simulator runs. "
+                "The controller takes one to four unstalled cycles after a grant.")
     if suite == "ClockDomains":
         return ("[Seven FIFO runs](../../LeanVHDLTest/Simulation/ClockDomains.lean) transfer 48 bytes each. "
                 "The writer holds its byte while full. The reader requests seven of every thirteen cycles. "

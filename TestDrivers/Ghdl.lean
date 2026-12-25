@@ -12,6 +12,7 @@ import LeanVHDLTest.Differential.Upstream.Vests
 import LeanVHDLTest.Simulation.ClockDomains
 import LeanVHDLTest.Simulation.Collisions
 import LeanVHDLTest.Simulation.Powers
+import LeanVHDLTest.Simulation.SharedMemory.Bench
 
 /-!
 # Optional GHDL test driver
@@ -47,6 +48,7 @@ private def selectSuite : List String → Except String (String → IO Unit)
     CompositeChecks.run version "Scheduling" LeanVHDLTest.Collisions.cases
     CompositeChecks.run version "Powers" LeanVHDLTest.Powers.cases
     CompositeChecks.run version "ClockDomains" LeanVHDLTest.ClockDomains.cases
+    CompositeChecks.run version "SharedMemory" (← LeanVHDLTest.SharedMemory.cases)
   | ["upstream", "rtl", root] => .ok fun version => do
     CompositeChecks.run version "GenericTypes" LeanVHDLTest.GenericTypes.cases
     Upstream.RTL.run version root

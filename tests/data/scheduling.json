@@ -31,6 +31,11 @@
     {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "ClockDomains", "test": "lockstep"},
     {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "ClockDomains", "test": "twoWords"},
     {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "ClockDomains", "test": "resetFull"},
-    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "ClockDomains", "test": "ramCollision"}
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "ClockDomains", "test": "ramCollision"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "SharedMemory", "test": "partialWrite"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "SharedMemory", "test": "byteMasks"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "SharedMemory", "test": "contention"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "SharedMemory", "test": "lateArrival"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "SharedMemory", "test": "resetDuringWrite"}
   ]
 }

@@ -1,0 +1,49 @@
+{
+  "system": "Darwin",
+  "machine": "arm64",
+  "python": "3.9.6",
+  "lean": "Lean (version 4.37.1, arm64-apple-darwin24.6.0, commit 6be762c4573d467cf3159beda61a8e74cc269a36, Release)",
+  "lean_num_threads": 2,
+  "ghdl": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
+  "date": "2026-12-25",
+  "base": "3e3f104",
+  "command": "LEAN_NUM_THREADS=2 python3 tools/test_reports.py scheduling --verify",
+  "scheduling": {
+    "rows": 36,
+    "same": 29,
+    "different": 7,
+    "ghdl_crash": 5,
+    "sha256": "6a84822ae6cc911ff00143f3df3eabb586b5098849ecde6d61e84aab1d9142d7"
+  },
+  "shared_memory": {
+    "different": 0,
+    "ghdl_crash": 0,
+    "rows": 5,
+    "same": 5,
+    "shared_witness": 0,
+    "unsupported": 0
+  },
+  "schedules": {
+    "byteMasks": {
+      "rising_edges": 170,
+      "responses_a": 48,
+      "responses_b": 0
+    },
+    "contention": {
+      "rising_edges": 125,
+      "responses_a": 16,
+      "responses_b": 16
+    },
+    "lateArrival": {
+      "rising_edges": 43,
+      "responses_a": 3,
+      "responses_b": 2
+    },
+    "resetDuringWrite": {
+      "rising_edges": 21,
+      "responses_a": 3,
+      "responses_b": 2
+    }
+  },
+  "method": "The five new cases include one interactive example. Only the four generated schedules contribute to the edge and response counts. The Lean harness checks each count before invoking either simulator. The GHDL driver also runs every native check in this group. The full native executable was built without repeating the full test suite. Other snapshots retain their earlier results."
+}

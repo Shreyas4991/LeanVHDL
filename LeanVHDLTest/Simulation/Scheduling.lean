@@ -9,6 +9,7 @@ import LeanVHDLTest.Examples.LeanFiles.Scheduling.Postponed
 import LeanVHDLTest.Simulation.ClockDomains
 import LeanVHDLTest.Simulation.Collisions
 import LeanVHDLTest.Simulation.Powers
+import LeanVHDLTest.Simulation.SharedMemory.Bench
 
 /-!
 # Postponed execution and implicit signal regressions
@@ -16,6 +17,8 @@ import LeanVHDLTest.Simulation.Powers
 The tests use observable assignments to identify the exact delta in which
 each observer woke. They also check timer replacement, illegal postponed
 updates, quiescence and limits when only attribute timers remain.
+The system tests exercise simultaneous clock edges, bus arbitration
+and memory updates through several levels of hierarchy.
 -/
 
 namespace LeanVHDLTest.SchedulingTests
@@ -294,6 +297,7 @@ def run : IO Unit := do
   Collisions.cases.forM Composite.check
   Powers.cases.forM Composite.check
   ClockDomains.cases.forM Composite.check
+  (← SharedMemory.cases).forM Composite.check
   IO.println "Scheduling tests passed for implicit signals, independent clocks and postponed execution."
 
 end LeanVHDLTest.SchedulingTests

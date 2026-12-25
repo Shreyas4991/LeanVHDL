@@ -19,6 +19,13 @@ marked **Tested** would give a misleading conformance percentage.
 
 ## Results after the fixes
 
+The [shared memory tests](GHDL/SharedMemory.md) added five comparisons.
+Both simulators met the expected results for a short example and four
+longer schedules covering 359 rising edges. The [run record](runs/shared-memory.json)
+keeps the new cases separate from the earlier scheduling comparisons.
+The arbitration policy belongs to this design. The VHDL rules under test
+include delayed signal updates, slice assignments and procedure suspension.
+
 The [independent clock tests](GHDL/ClockDomains.md) and [exponent tests](GHDL/Powers.md)
 added 12 cases to the scheduling group. Both simulators agreed on all 12.
 Seven runs transferred 336 bytes in total. The [run record](runs/clock-domains.json)
@@ -71,8 +78,8 @@ explain the alias rule and the [33 historical negatives](../VHDL2008StandardVsGH
 
 ## Follow-up checks
 
-The [rule table](RuleCoverage.md) links 189 observations to executable cases
-for the 109 topics with code in the inventory. The first 187 use the native
+The [rule table](RuleCoverage.md) links 191 observations to executable cases
+for the 109 topics with code in the inventory. The first 189 use the native
 test library. The last two use a separate OpenSSL host. The clause numbers
 refer to the [2008 edition](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=9).
 
