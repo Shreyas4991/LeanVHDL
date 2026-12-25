@@ -87,7 +87,7 @@ Both analyzers use strict bounds checks. Some VHDL-93 negatives are legal in VHD
 | tc142.vhd | analysis | analysis | no compatible subprogram overload | — |
 | tc144.vhd | analysis | analysis | expected one matching formal conversion | — |
 | tc145.vhd | analysis | analysis | expected one converted formal | — |
-| tc151.vhd | analysis | analysis | signal/variable declaration requires a constrained array subtype | — |
+| tc151.vhd | analysis | analysis | signal or variable requires a fully constrained subtype | — |
 | tc152.vhd | analysis | analysis | name does not denote a value of the expected type | — |
 | tc153.vhd | analysis | analysis | end name 'ch04030202_p01601_03_pkg' does not match 'c04s03b02x02p16n01i00153pkg' | — |
 | tc155.vhd | analysis | analysis | name does not denote a value of the expected type | — |
@@ -204,8 +204,8 @@ Both analyzers use strict bounds checks. Some VHDL-93 negatives are legal in VHD
 | tc383.vhd | analysis | analysis | array constraint exceeds its index subtype | — |
 | tc384.vhd | input | analysis | newline inside a quoted token | — |
 | tc389.vhd | analysis | analysis | array aggregate length differs from its constraint | — |
-| tc390.vhd | analysis | analysis | signal/variable declaration requires a constrained array subtype | — |
-| tc391.vhd | analysis | analysis | signal/variable declaration requires a constrained array subtype | — |
+| tc390.vhd | analysis | analysis | signal or variable requires a fully constrained subtype | — |
+| tc391.vhd | analysis | analysis | signal or variable requires a fully constrained subtype | — |
 | tc394.vhd | accepted | accepted | Historical negative accepted under VHDL-2008. §5.3 permits unconstrained array elements. | — |
 | tc396.vhd | accepted | accepted | Historical negative accepted under VHDL-2008. §5.3 permits unconstrained array elements. | — |
 | tc405.vhd | analysis | analysis | array aggregate length differs from its constraint | — |
@@ -1126,7 +1126,7 @@ Both analyzers use strict bounds checks. Some VHDL-93 negatives are legal in VHD
 | tc2555.vhd | analysis | analysis | allocator expected type is not access | — |
 | tc2556.vhd | analysis | analysis | allocator expected type is not access | — |
 | tc2557.vhd | analysis | analysis | allocator expected type is not access | — |
-| tc2560.vhd | analysis | analysis | allocator requires a constrained array subtype | — |
+| tc2560.vhd | analysis | analysis | allocator requires a fully constrained subtype or an initial value | — |
 | tc2561.vhd | input | analysis | expected ';'; found 'ONETWO' | — |
 | tc2571.vhd | analysis | analysis | universal integer exceeds the supported range | — |
 | tc2574.vhd | analysis | analysis | incomplete type requires a full declaration | — |

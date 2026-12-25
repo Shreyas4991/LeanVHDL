@@ -53,6 +53,8 @@ SYNTAX = "source\tlean\tghdl\tleanDiagnostic\tghdlDiagnostic\tunits"
 EXECUTION = "source\ttest\tlean\tghdl\tleanDiagnostic\tghdlDiagnostic"
 VESTS = ("vests", "vests-config", "vests-files")
 TITLES = {
+    "FIFOChain": "Chained FIFOs with stopped clocks",
+    "UART": "UART sampling and framing",
     "Pipeline": "Pipeline forwarding, stalls and branch flushes",
     "SharedMemory": "Bus arbitration and byte writes",
     "ClockDomains": "Independent clocks and FIFO backpressure",
@@ -355,6 +357,19 @@ def context(name, suite):
     """Identify what a completed check establishes and what the runner changed."""
     if name == "native":
         return "Each row links to one suite invoked by `lake test`. All checks in the suite must succeed."
+    if suite == "FIFOChain":
+        return ("The [waveform](../../LeanVHDLTest/Examples/LeanFiles/AsyncFIFO/Pause.lean) connects two "
+                "four-byte queues through a one-byte register. A separate reset test interrupts the bridge. "
+                "Five [streams](../../LeanVHDLTest/Simulation/FIFOChain/Bench.lean) transfer 24 bytes each. "
+                "A [Lean model](../../LeanVHDLTest/Simulation/FIFOChain/Model.lean) predicts when each byte "
+                "enters the first queue, reaches the bridge, enters the second queue and leaves the chain. "
+                "The tests check digital timing only.")
+    if suite == "UART":
+        return ("The [waveform](../../LeanVHDLTest/Examples/LeanFiles/UART/Loopback.lean) sends two bytes. "
+                "Five [streams](../../LeanVHDLTest/Simulation/UART/Frames.lean) send six consecutive frames each. "
+                "The bench checks every transmitted bit and every receiver pulse. Each bit lasts 16 ns. "
+                "The nominal receiver period is 2 ns. A separate receiver test injects a short start pulse, "
+                "a low stop bit and a reset during a frame.")
     if suite == "Pipeline":
         return ("The [waveform](../../LeanVHDLTest/Examples/LeanFiles/Pipeline/Hazards.lean) checks a "
                 "load-dependent branch at fixed times. The other eight [runs](../../LeanVHDLTest/Simulation/Pipeline/Programs.lean) "

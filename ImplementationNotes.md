@@ -1425,7 +1425,7 @@ uses only the Python standard library.
 | `python3 tools/test_reports.py language` | Run just the language comparisons and write a separate table to `.lake/test-results/language.md`. Append `--reuse` to render the latest focused JSON without running either simulator. |
 | `lake exe ghdl_tests language` | Run self-checking language designs and write the observed outcomes to `.lake/test-results/language.json`. The combined comparison snapshot stays intact. |
 | `python3 tools/test_reports.py local` | The combined local GHDL comparison driver |
-| `python3 tools/test_reports.py scheduling` | [Simultaneous updates and delays](tests/GHDL/Scheduling.md), [independent clocks](tests/GHDL/ClockDomains.md), [exponent types](tests/GHDL/Powers.md), [shared memory](tests/GHDL/SharedMemory.md) and [processor hazards](tests/GHDL/Pipeline.md) |
+| `python3 tools/test_reports.py scheduling` | [Simultaneous updates and delays](tests/GHDL/Scheduling.md), [independent clocks](tests/GHDL/ClockDomains.md), [exponent types](tests/GHDL/Powers.md), [shared memory](tests/GHDL/SharedMemory.md), [processor hazards](tests/GHDL/Pipeline.md), [chained FIFOs](tests/GHDL/FIFOChain.md) and [UART](tests/GHDL/UART.md) |
 | `python3 tools/test_reports.py rtl` | [Generic type constraints](tests/GHDL/GenericTypes.md) and [upstream RTL simulations](tests/GHDL/RTL.md) |
 | `python3 tools/test_reports.py ghdl` | The RTL group, syntax checks across the GHDL testsuite and the enabled Billowitch VESTs |
 | `python3 tools/test_reports.py ieee` | IEEE package file listing, numeric configurations, separate length probes and adapted worker tests |
@@ -1516,6 +1516,38 @@ and the control signals. Each program runs for five more edges after halt
 to catch stray writes. Use `scheduling --verify` above to reproduce the
 [results](tests/runs/pipeline.json). The 261 checked edges include the
 interrupted prefix of `resetStore` and exclude the reset edges.
+
+Open [AsyncFIFO/Pause.lean](LeanVHDLTest/Examples/LeanFiles/AsyncFIFO/Pause.lean)
+to see the producer fill a queue before the middle clock starts. The
+[bridge](LeanVHDLTest/Examples/LeanFiles/AsyncFIFO/Chain.lean) uses the first
+FIFO’s registered read output to hold one byte. When the second FIFO accepts
+it, the bridge can fetch the next byte on the same edge. If the sink stops,
+both four-byte queues and the bridge can hold nine bytes together.
+
+The [timing model](LeanVHDLTest/Simulation/FIFOChain/Model.lean) calculates
+the earliest edge for each transfer from clock periods, pauses and capacity.
+For example, the fifth write has to wait until the first read has crossed
+back through two sampling edges. A simultaneous edge samples the old
+pointer. The [bench](LeanVHDLTest/Simulation/FIFOChain/Bench.lean) checks
+the write, fetch, send and read times for each of 120 bytes, then checks
+the settled bridge occupancy and data. A separate reset test discards
+a pending byte with the bridge clock stopped. See the [FIFO results](tests/GHDL/FIFOChain.md).
+
+In [UART/Loopback.lean](LeanVHDLTest/Examples/LeanFiles/UART/Loopback.lean),
+the first start bit falls at 8 ns. The transmitter sends eight data bits
+least significant first, followed by one high stop bit. The receiver
+first samples low at 9 ns. Its stop-bit check takes 76 sample periods
+plus two for synchronization, so `valid` rises at 165 ns.
+
+The [UART checks](LeanVHDLTest/Simulation/UART/Frames.lean) compare each
+wire bit with the original byte. This catches a reversed bit order even
+if the receiver makes the same mistake. Five streams cover coincident
+edges, offsets of 10 ps in either direction and receiver periods 3% above
+and below nominal. A receiver-only test covers a short low pulse, a bad
+stop bit, recovery and mid-frame reset. The [results](tests/GHDL/UART.md)
+apply to these digital waveforms. The chosen offsets give no guarantee
+about physical clock tolerance or metastability. Use `scheduling --verify`
+above to rerun both designs.
 
 For a focused check after changes to generic maps, run the following
 with the [pinned GHDL sources](tests/README.md#rerun-the-tests).

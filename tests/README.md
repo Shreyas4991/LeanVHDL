@@ -37,6 +37,7 @@ Rows represent fixtures, vectors, records or named sweeps.
 | [Audit](GHDL/Audit.md) | 56 | 55 Completed, 1 Completed / Rejected | 1 |
 | [Behavior](GHDL/Behavior.md) | 33 | 18 Rejected, 15 Accepted | — |
 | [Bus arbitration and byte writes](GHDL/SharedMemory.md) | 5 | 5 Completed | — |
+| [Chained FIFOs with stopped clocks](GHDL/FIFOChain.md) | 7 | 7 Completed | — |
 | [Conformance](GHDL/Conformance.md) | 55 | 26 matches, 29 differences | 27 |
 | [Declarations](GHDL/Declarations.md) | 23 | 13 Accepted, 10 Rejected | — |
 | [Exponent types in memory bounds](GHDL/Powers.md) | 3 | 2 Completed, 1 Rejected | — |
@@ -59,6 +60,7 @@ Rows represent fixtures, vectors, records or named sweeps.
 | [Storage](GHDL/Storage.md) | 16 | 10 Completed, 3 Rejected, 1 Bounds error / Completed, 1 Completed / Returned length 3, 1 Rejected / Accepted | 3 |
 | [Subprograms](GHDL/Subprograms.md) | 40 | 28 matches, 12 differences | 12 |
 | [Timed](GHDL/Timed.md) | 19 | 17 Matched, 1 Matched / Inverted polarity, 1 Resumed / Missed wakeup | 1 |
+| [UART sampling and framing](GHDL/UART.md) | 7 | 7 Completed | — |
 
 ## GHDL testsuite
 

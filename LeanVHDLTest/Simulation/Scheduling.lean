@@ -8,9 +8,11 @@ import LeanVHDLTest.Examples.LeanFiles.Scheduling.Attributes
 import LeanVHDLTest.Examples.LeanFiles.Scheduling.Postponed
 import LeanVHDLTest.Simulation.ClockDomains
 import LeanVHDLTest.Simulation.Collisions
+import LeanVHDLTest.Simulation.FIFOChain.Bench
 import LeanVHDLTest.Simulation.Pipeline.Programs
 import LeanVHDLTest.Simulation.Powers
 import LeanVHDLTest.Simulation.SharedMemory.Bench
+import LeanVHDLTest.Simulation.UART.Frames
 
 /-!
 # Postponed execution and implicit signal regressions
@@ -18,7 +20,7 @@ import LeanVHDLTest.Simulation.SharedMemory.Bench
 The tests use observable assignments to identify the exact delta in which
 each observer woke. They also check timer replacement, illegal postponed
 updates, quiescence and limits when only attribute timers remain.
-The system tests exercise simultaneous clock edges, bus arbitration
+System tests cover paused clocks, UART framing, shared memory
 and instruction retirement through several levels of hierarchy.
 -/
 
@@ -300,6 +302,8 @@ def run : IO Unit := do
   ClockDomains.cases.forM Composite.check
   (← SharedMemory.cases).forM Composite.check
   (← Pipeline.cases).forM Composite.check
+  FIFOChain.cases.forM Composite.check
+  UART.cases.forM Composite.check
   IO.println "Scheduling tests passed for implicit signals, independent clocks and postponed execution."
 
 end LeanVHDLTest.SchedulingTests

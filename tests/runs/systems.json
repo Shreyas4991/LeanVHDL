@@ -1,0 +1,184 @@
+{
+  "system": "Darwin",
+  "machine": "arm64",
+  "python": "3.9.6",
+  "lean": "Lean (version 4.37.1, arm64-apple-darwin24.6.0, commit 6be762c4573d467cf3159beda61a8e74cc269a36, Release)",
+  "lean_num_threads": 2,
+  "ghdl": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
+  "date": "2026-12-25",
+  "base": "f63c7dd",
+  "command": "LEAN_NUM_THREADS=2 python3 tools/test_reports.py all",
+  "reproduce": "LEAN_NUM_THREADS=2 python3 tools/test_reports.py all --verify",
+  "inputs": {
+    "ghdl": {
+      "revision": "v6.0.0",
+      "inputs": {
+        "files": 9671,
+        "sha256": "e2ef4580fd5e6238885a1a2d9b3f401f0c3534d8ba04c6043bbc1f04b76f8ca7"
+      }
+    },
+    "ieee": {
+      "revision": "586ebeb9c3fcefd1ac9a07ce749d0e01e678503e",
+      "inputs": {
+        "files": 39,
+        "sha256": "d2ecdfa696cfdc68174a57e2a7cbbee49d2552ead50e6a2ad7762cb163726c26"
+      }
+    }
+  },
+  "statistics_sha256": "6c0be590f87eaa753cd9513506577aef1b620e20d591d3ca8a75e08952d85189",
+  "wall_seconds": {
+    "native": 263.859,
+    "build": 3.102,
+    "local": 393.611,
+    "scheduling": 50.781,
+    "rtl": 9.149,
+    "syntax": 47.36,
+    "vests": 653.37,
+    "vests-config": 2.572,
+    "vests-files": 32.485,
+    "ieee-syntax": 0.594,
+    "ieee": 129.758,
+    "ieee-length": 135.038,
+    "ieee-bit": 61.184,
+    "ieee-bit-length": 46.861,
+    "ieee-unsigned": 28.063,
+    "ieee-fixed": 58.642,
+    "ieee-float": 116.878,
+    "ieee-math": 18.952,
+    "exploratory": 129.172
+  },
+  "scheduling": {
+    "rows": 59,
+    "same": 52,
+    "different": 7,
+    "ghdl_crash": 5,
+    "sha256": "28af19ff18116e2d94d2e5a5c581b2c16e0e35622ff2e72aebf9eb57dfd13428"
+  },
+  "systems": {
+    "SharedMemory": {
+      "different": 0,
+      "ghdl_crash": 0,
+      "rows": 5,
+      "same": 5,
+      "shared_witness": 0,
+      "unsupported": 0
+    },
+    "Pipeline": {
+      "different": 0,
+      "ghdl_crash": 0,
+      "rows": 9,
+      "same": 9,
+      "shared_witness": 0,
+      "unsupported": 0
+    },
+    "FIFOChain": {
+      "different": 0,
+      "ghdl_crash": 0,
+      "rows": 7,
+      "same": 7,
+      "shared_witness": 0,
+      "unsupported": 0
+    },
+    "UART": {
+      "different": 0,
+      "ghdl_crash": 0,
+      "rows": 7,
+      "same": 7,
+      "shared_witness": 0,
+      "unsupported": 0
+    }
+  },
+  "comparison": {
+    "changed_outcomes": 0,
+    "added_rows": 14,
+    "removed_rows": 0,
+    "updated_diagnostic_text": {
+      "vests": [
+        "tc151.vhd",
+        "tc390.vhd",
+        "tc391.vhd",
+        "tc2560.vhd"
+      ]
+    }
+  },
+  "chains": {
+    "sourceStop": {
+      "last_ns": 299,
+      "max_in_flight": 4,
+      "simultaneous_send_and_fetch": 11
+    },
+    "linkStop": {
+      "last_ns": 365,
+      "max_in_flight": 8,
+      "simultaneous_send_and_fetch": 23
+    },
+    "sinkStop": {
+      "last_ns": 291,
+      "max_in_flight": 9,
+      "simultaneous_send_and_fetch": 23
+    },
+    "restartTogether": {
+      "last_ns": 335,
+      "max_in_flight": 8,
+      "simultaneous_send_and_fetch": 23
+    },
+    "lockstepChain": {
+      "last_ns": 162,
+      "max_in_flight": 5,
+      "simultaneous_send_and_fetch": 18
+    }
+  },
+  "serial": {
+    "coincident": {
+      "delivery_ps": [
+        166000,
+        326000,
+        486000,
+        646000,
+        806000,
+        966000
+      ]
+    },
+    "earlySample": {
+      "delivery_ps": [
+        165990,
+        325990,
+        485990,
+        645990,
+        805990,
+        965990
+      ]
+    },
+    "lateSample": {
+      "delivery_ps": [
+        164010,
+        324010,
+        484010,
+        644010,
+        804010,
+        964010
+      ]
+    },
+    "fastReceiver": {
+      "delivery_ps": [
+        160050,
+        321070,
+        480150,
+        641170,
+        800250,
+        959330
+      ]
+    },
+    "slowReceiver": {
+      "delivery_ps": [
+        169950,
+        330630,
+        489250,
+        649930,
+        810610,
+        969230
+      ]
+    }
+  },
+  "method": "Each command in the all group ran once in sequence. All pre-existing rows were compared by snapshot, suite and test with the base commit. The fourteen new rows are in scheduling. Transfer times cover only the five 24-byte FIFO streams and the five six-frame UART streams. Interactive examples, reset while stopped and the UART fault case are counted separately in their suite results."
+}

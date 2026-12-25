@@ -519,9 +519,9 @@
     "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
     "different": 7,
     "ghdl_crash": 5,
-    "rows": 45,
-    "same": 38,
-    "sha256": "a75017d03f07a110d376aa29946f0f6560d625caafd16b1543dd65ffe558df96",
+    "rows": 59,
+    "same": 52,
+    "sha256": "28af19ff18116e2d94d2e5a5c581b2c16e0e35622ff2e72aebf9eb57dfd13428",
     "shared_witness": 0,
     "suites": {
       "ClockDomains": {
@@ -529,6 +529,14 @@
         "ghdl_crash": 0,
         "rows": 9,
         "same": 9,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "FIFOChain": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 7,
+        "same": 7,
         "shared_witness": 0,
         "unsupported": 0
       },
@@ -561,6 +569,14 @@
         "ghdl_crash": 0,
         "rows": 5,
         "same": 5,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "UART": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 7,
+        "same": 7,
         "shared_witness": 0,
         "unsupported": 0
       }
@@ -641,7 +657,7 @@
     "ghdl_crash": 1,
     "rows": 3096,
     "same": 2537,
-    "sha256": "87ec80e822dd00eb31b7c98292d4684d81eebbd5778af52d7ded1daedf358318",
+    "sha256": "052670278528f428d1f3d4b0437ad5a004ec017e1b951d6975ca1fb00095ae7d",
     "shared_witness": 1394,
     "suites": {
       "analysis-error": {

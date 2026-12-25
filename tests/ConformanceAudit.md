@@ -19,6 +19,32 @@ marked **Tested** would give a misleading conformance percentage.
 
 ## Results after the fixes
 
+The [full regression run](runs/systems.json) repeated the native, local,
+scheduling, upstream RTL, syntax, VESTs and IEEE tests. Compared with
+`f63c7dd`, no existing outcome changed. Four [VESTs diagnostics](VESTs/analysis-error.md)
+still had the wording from before `61137a9` in the saved results. The
+updated messages identify incomplete subtype constraints in `tc151`,
+`tc390` and `tc391` and an allocation without bounds or a value in
+`tc2560`. Both tools still reject all four during analysis.
+
+All 14 new cases completed in both simulators. The [chained FIFO tests](GHDL/FIFOChain.md)
+check 120 bytes across five schedules, a short waveform and a reset while
+the bridge clock is stopped. The [UART tests](GHDL/UART.md) check 30
+back-to-back frames across five clock settings, a two-frame waveform
+and a receiver handling invalid input. The two sets exercise digital
+simulation. They cannot establish the safety of a physical clock crossing.
+
+| System | LeanVHDL and GHDL both completed |
+| --- | ---: |
+| [Multi-master bus and memory](GHDL/SharedMemory.md) | 5 of 5 |
+| [Pipelined processor](GHDL/Pipeline.md) | 9 of 9 |
+| [Chained FIFOs](GHDL/FIFOChain.md) | 7 of 7 |
+| [UART](GHDL/UART.md) | 7 of 7 |
+
+These 28 cases are part of the 59 [scheduling comparisons](Statistics.md).
+Of the remaining 31 cases, 24 had the same outcome. The seven previously
+documented [differences](GHDL/Scheduling.md) include five GHDL internal errors.
+
 Both simulators passed all nine [processor tests](GHDL/Pipeline.md).
 Eight generated runs checked 149 completed instructions over 261 rising
 edges outside reset. Each run checked which registers and memory elements
@@ -86,8 +112,8 @@ explain the alias rule and the [33 historical negatives](../VHDL2008StandardVsGH
 
 ## Follow-up checks
 
-The [rule table](RuleCoverage.md) links 194 observations to executable cases
-for the 109 topics with code in the inventory. The first 192 use the native
+The [rule table](RuleCoverage.md) links 198 observations to executable cases
+for the 109 topics with code in the inventory. The first 196 use the native
 test library. The last two use a separate OpenSSL host. The clause numbers
 refer to the [2008 edition](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=9).
 
@@ -188,6 +214,6 @@ slice, a record choice expression and an incomplete type without a completion.
   exposes no objects to a debugger. The OpenSSL tests
   do not cover third-party key stores, license servers or other vendors'
   encrypted designs.
-- The [latest run record](runs/generic-rtl.json) identifies the
-  groups refreshed after follow-up fixes. A fresh `all --verify` checks the
-  combined published results in one pass. PSL and VHPI remain outside scope.
+- The [latest run record](runs/systems.json) covers the groups listed in
+  [Statistics](Statistics.md). A fresh `all --verify` compares their outcomes
+  and diagnostic text with the published snapshots. PSL and VHPI remain outside scope.

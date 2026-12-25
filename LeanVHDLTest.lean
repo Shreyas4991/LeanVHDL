@@ -42,7 +42,9 @@ import LeanVHDLTest.Examples.LeanFiles.Arithmetic.MultiplyAccumulate
 import LeanVHDLTest.Examples.LeanFiles.Arithmetic.Quadrature
 import LeanVHDLTest.Examples.LeanFiles.Arrays.GrayCode
 import LeanVHDLTest.Examples.LeanFiles.Arrays.Scratchpad
+import LeanVHDLTest.Examples.LeanFiles.AsyncFIFO.Chain
 import LeanVHDLTest.Examples.LeanFiles.AsyncFIFO.Design
+import LeanVHDLTest.Examples.LeanFiles.AsyncFIFO.Pause
 import LeanVHDLTest.Examples.LeanFiles.AsyncFIFO.Restart
 import LeanVHDLTest.Examples.LeanFiles.Clock
 import LeanVHDLTest.Examples.LeanFiles.Contention
@@ -82,6 +84,8 @@ import LeanVHDLTest.Examples.LeanFiles.SharedBus.Transceiver
 import LeanVHDLTest.Examples.LeanFiles.SharedMemory.Contention
 import LeanVHDLTest.Examples.LeanFiles.SharedMemory.Design
 import LeanVHDLTest.Examples.LeanFiles.Synthesis
+import LeanVHDLTest.Examples.LeanFiles.UART.Design
+import LeanVHDLTest.Examples.LeanFiles.UART.Loopback
 import LeanVHDLTest.Examples.LeanFiles.Verification.AndGate
 import LeanVHDLTest.Examples.LeanFiles.Verification.Finish
 import LeanVHDLTest.Examples.LeanFiles.Verification.Sampling
@@ -112,6 +116,8 @@ import LeanVHDLTest.Simulation.Declarations
 import LeanVHDLTest.Simulation.Delay
 import LeanVHDLTest.Simulation.Delayed
 import LeanVHDLTest.Simulation.Export
+import LeanVHDLTest.Simulation.FIFOChain.Bench
+import LeanVHDLTest.Simulation.FIFOChain.Model
 import LeanVHDLTest.Simulation.Force
 import LeanVHDLTest.Simulation.GenericTypes
 import LeanVHDLTest.Simulation.Generics
@@ -137,6 +143,7 @@ import LeanVHDLTest.Simulation.Storage
 import LeanVHDLTest.Simulation.Subprograms
 import LeanVHDLTest.Simulation.Termination
 import LeanVHDLTest.Simulation.Time
+import LeanVHDLTest.Simulation.UART.Frames
 import LeanVHDLTest.Simulation.Viewer
 import LeanVHDLTest.Standard.Bootstrap
 import LeanVHDLTest.Standard.Conformance

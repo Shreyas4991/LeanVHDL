@@ -45,6 +45,20 @@
     {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "Pipeline", "test": "fallThrough"},
     {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "Pipeline", "test": "wraparound"},
     {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "Pipeline", "test": "sweep"},
-    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "Pipeline", "test": "resetStore"}
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "Pipeline", "test": "resetStore"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "FIFOChain", "test": "pauseWaveform"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "FIFOChain", "test": "resetStopped"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "FIFOChain", "test": "sourceStop"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "FIFOChain", "test": "linkStop"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "FIFOChain", "test": "sinkStop"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "FIFOChain", "test": "restartTogether"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "FIFOChain", "test": "lockstepChain"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "UART", "test": "loopback"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "UART", "test": "coincident"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "UART", "test": "earlySample"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "UART", "test": "lateSample"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "UART", "test": "fastReceiver"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "UART", "test": "slowReceiver"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "UART", "test": "lineFaults"}
   ]
 }
