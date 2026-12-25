@@ -12,6 +12,8 @@
     "GenericTypes/namedRange": "After => the parser reads an expression and stops before RANGE. Positional and declared subtype controls pass.",
     "GenericTypes/literalAsType": "An invalid literal triggers a Subtype_Type_Mark assertion in semantic analysis.",
     "GenericTypes/typeAsValue": "A subtype in a value position reaches sem_expression_ov and raises an internal error.",
+    "Language/shadowedPortIndex": "GHDL resolves both occurrences in q(q) to the child signal and crashes in eval_pos on an interface signal. Renaming only the parent constant to low works.",
+    "Language/nonstaticPortIndex": "GHDL correctly diagnoses a nonstatic formal index under §6.5.7.1, then crashes in eval_pos on the generic constant.",
     "Language/genericIndex": "GHDL requires a locally static left bound in the string literal path at vhdl-evaluation.adb:505. An equivalent positional aggregate and the fixed-bound version both pass.",
     "Language/dynamicChoice": "GHDL asserts that a range choice is locally static in trans-chap7.adb:3527. Section 9.3.3.3 permits a single association with a single nonstatic choice.",
     "Language/dynamicTarget": "A runtime-sized destination triggers a comparison against a static length that omits the variable-length vector. The same aggregate works with a fixed destination or an open result.",

@@ -276,6 +276,10 @@ subtypes before mapping them to individual scalar routes. -/
 structure ConvertedConnection where
   /-- Port object in the child instance. -/
   formal : ObjectId
+  /-- Part of the child port covered by this association, including null slices. -/
+  formalView : Selected
+  /-- Actual name in the caller, used to validate the elaborated selection. -/
+  actualName : Expr
   /-- Signal object in the enclosing instance. -/
   actual : ObjectId
   /-- Selected actual leaves and their bounds, in VHDL element order. -/

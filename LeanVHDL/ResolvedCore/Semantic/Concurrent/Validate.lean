@@ -528,11 +528,19 @@ private def validateConnections (design : Design) : Result Unit := do
     require (connection.actual.index < connection.formal.index && formal.class_ == .signal &&
       actual.class_ == .signal && connection.caller.index < design.instances.size)
       "invalid converted port connection"
-    let some binding := formal.actual | errorAt {} .invalidCore "missing converted port association"
-    let (root, selection) ← convertedActual design connection.caller binding.expression
-    require (binding.owner == connection.caller && selection == connection.selection &&
-      root == connection.actual)
+    validateExpression library 1024 connection.actualName
+    let (root, selection) ← convertedActual design connection.caller connection.actualName
+    require (selection == connection.selection && root == connection.actual)
       "invalid converted actual selection"
+    let input ← match connection.conversion.outward.term with
+      | .call _ [arg] | .convert _ arg => pure arg
+      | _ => errorAt {} .invalidCore "expected a unary output conversion"
+    require (denotedObject input == some formal.declaration &&
+      (← selectFormal design formal.owner input) == connection.formalView)
+      "invalid converted formal selection"
+    if let some inward := connection.conversion.inward then
+      validateExpression library 1024 inward
+      require (inward.type == input.type) "invalid inverse conversion result"
     validateExpression library 1024 connection.conversion.outward
     require (connection.conversion.outward.type == selection.subtype.type.template)
       "invalid converted port result"
@@ -541,7 +549,9 @@ private def validateConnections (design : Design) : Result Unit := do
     validLeaf design connection.actual
     require (connection.formal != connection.actual) "self-referential port connection"
     require ((scalarSubtype design connection.formal).map (·.type) == (scalarSubtype design connection.actual).map (·.type)) "connected scalar nominal types differ"
-  require ((design.connections.toList.map (·.formal)).eraseDups.length == design.connections.size) "one formal leaf has multiple bindings"
+  let leaves := design.connections.toList.map (·.formal) ++
+    design.converted.toList.flatMap (·.formalView.leaves)
+  require (leaves.eraseDups.length == leaves.length) "one formal leaf has multiple bindings"
   for connection in design.connections do
     let mut current := connection.actual
     let mut visited := [connection.formal]

@@ -35,6 +35,9 @@ private structure State where
   bindingsComplete : Bool := false
   /-- Association syntax can name LINKAGE ports without reading them. -/
   linkageName : Bool := false
+  /-- Only this occurrence names an object in the child interface. Index
+  expressions, even a repeated spelling, use the caller's visibility. -/
+  formalRoot : Option (CST.Token × DeclId) := none
   /-- During aggregate overload resolution, hold the first bounds error
   until we know which nominal type the association denotes. -/
   pendingBounds : Option Diagnostics := none
@@ -246,15 +249,8 @@ private def bindProfile (id : DeclId) (signature : Callable) : AnalyzeM Unit := 
   if let some (owner, _) := library.index.protectedBodies.find? (·.2 == d.scope) then
     if let some members := library.names.declarations[owner.index]!.memberScope then
       originals := originals ++ library.names.scopes[members.index]!.declarations
-  if (library.names.scopes[d.scope.index]!).kind == .packageBody then
-    let mut ancestor := (library.names.scopes[d.scope.index]!).parent
-    for _ in [:library.names.scopes.size] do
-      if let some parent := ancestor then
-        let region := library.names.scopes[parent.index]!
-        if region.kind == .package_ then
-          originals := originals ++ region.declarations
-          break
-        ancestor := region.parent
+  if let some spec := library.index.packageSpecification? d.scope then
+    originals := originals ++ library.names.scopes[spec.index]!.declarations
 
   let candidate := originals.find? fun other =>
     (library.names.declarations[other.index]?).any (fun old => old.name.key == d.name.key && old.kind == d.kind &&
@@ -422,7 +418,9 @@ private partial def resolvedNames (point : Names.Point) (tree : CST.Tree) : Anal
     fail (← originAt point tree) .unsupported "expected a simple or package-selected name"
   let parts := tree.tokens.filterMap fun t => if t.text == "." then none else some (Names.Designator.ofToken t)
   let firstName :: rest := parts | fail (← originAt point tree) .unresolvedName "empty name"
-  let mut candidates ← visibleNames point firstName
+  let mut candidates ← match (← get).formalRoot with
+    | some (token, id) => if tree.tokens.head? == some token then pure [id] else visibleNames point firstName
+    | none => visibleNames point firstName
   for name in rest do
     let headId ← match candidates with
       | [id] => pure id
@@ -526,7 +524,15 @@ private partial def resolveDecl (id : DeclId) (allowIncomplete : Bool := false) 
         else resolveSubtype source.visibleAt (← View.required d.origin.source .subtypeIndication source.tree)
       let value ← subtype sid
       let inherited := if value.declaration.isSome then some sid else none
-      pure (Binding.subtype (← addSubtype {value with declaration := some id, mark := none, inherited}))
+      let result ← addSubtype {value with declaration := some id, mark := none, inherited}
+      -- Bootstrap knows the base type TIME. Bind the exact result subtype once
+      -- the declaration in the embedded STANDARD package has been analyzed.
+      if stdMember state.library id "standard" "delay_length" then
+        for pkg in state.library.index.externalPackages do
+          for member in ← state.library.names.selectMember pkg (.identifier (.basic "resolution_limit")) do
+            if let some (.callable fn) := state.library.bindings[member.index]?.join then
+              setBinding member (.callable {fn with result := some result})
+      pure (Binding.subtype result)
     | .enumerationLiteral | .physicalUnit | .field =>
       let source ← site id
       let library ← lib
@@ -1282,11 +1288,7 @@ private partial def deferredValue (d : Names.Declaration) (source : Units.Declar
     fail d.origin .typeMismatch "a deferred constant must be declared in a package"
   for region in library.index.regions do
     let body := env.scopes[region.scope.index]!
-    if body.kind != .packageBody then continue
-    let some parent := body.parent | continue
-    let context := env.scopes[parent.index]!
-    if parent != d.scope && !(context.kind == .context_ && context.parent == some d.scope) then
-      continue
+    if library.index.packageSpecification? region.scope != some d.scope then continue
     for candidate in body.declarations do
       let full ← declaration candidate
       if full.name.key != d.name.key || full.kind != .constant then continue
@@ -2958,8 +2960,23 @@ def analyzeExpression (library : Library) (point : Names.Point) (tree : CST.Tree
     (expected : Option SubtypeId := none) : Result (Expr × Library) :=
   checkedExpression library (resolveExpr point tree expected)
 
-/-- Analyze the formal side of an association or an actual supplied
-to a linkage port. Association-only access requires a static signal name. -/
+/-- Bind only the root of the designator to the interface. Analyze selectors
+at the association site, where the caller's constants and subtypes are visible. -/
+def analyzeFormalName (library : Library) (point : Names.Point) (tree : CST.Tree)
+    (formals : List DeclId) : Result (Expr × Library) :=
+  checkedExpression library do
+    let origin ← originAt point tree
+    let some token := tree.tokens.head? | fail origin .invalidPortMap "missing formal designator"
+    let key := (Names.Designator.ofToken token).key
+    let some id := formals.find? (fun id => library.names.declarations[id.index]!.name.key == key)
+      | fail origin .invalidPortMap "formal does not belong to the selected interface"
+    modify fun s => {s with linkageName := true, formalRoot := some (token, id)}
+    let selection ← resolveExpr point tree
+    unless denotedObject selection == some id && locallyStaticName 1024 selection do
+      fail origin .invalidPortMap "individual formal must be a locally static name"
+    return selection
+
+/-- A linkage actual permits association-only access to a static signal name. -/
 def analyzePortName (library : Library) (point : Names.Point) (tree : CST.Tree)
     (expected : Option SubtypeId) : Result (Expr × Library) :=
   checkedExpression library do

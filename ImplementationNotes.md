@@ -118,9 +118,10 @@ TIME in femtoseconds. The native suite checks their bounds, the finite binary64
 limits of REAL, the index subtypes of STRING and BIT_VECTOR,
 and all eight unit scales. The [standard library guide](LeanVHDL/Standard/README.md)
 identifies the operations implemented in Lean and those running quoted
-VHDL bodies. One [verified gap](tests/ConformanceAudit.md#verified-language-gaps)
-is `STD.ENV.RESOLUTION_LIMIT`. The embedded source declares it, but the
-ordinary simulator interface exposes only `STOP` and `FINISH` from `STD.ENV`.
+VHDL bodies. The [resolution test](LeanVHDLTest/Simulation/Declarations.lean#L244)
+checks `STD.ENV.RESOLUTION_LIMIT` in an initializer and two timed waits.
+It returns 1 fs, the smallest step in the scheduler. Changing the waveform
+unit affects only the display.
 
 ### Files during elaboration
 
@@ -743,10 +744,18 @@ For a generic component, a separate configuration can select a different
 entity for one instance. The [rebinding test](LeanVHDLTest/Simulation/Declarations.lean#L88)
 checks that its sibling keeps the default binding.
 
-A pure conversion on a whole output formal can drive a selected actual,
-as in `invert(q) => bits(1)`. Converting a selected formal such as
-`high(q(0)) => a` and using an impure output conversion function both
-fail analysis. See the [examples and controls](tests/ConformanceAudit.md#verified-language-gaps).
+In `invert(q) => bits(1)` the child drives one element of a parent signal.
+In `high(q(0)) => a` the conversion reads one element of the child port.
+The [port tests](LeanVHDLTest/Simulation/PortConversions.lean#L162) also
+check field slices, descending vectors and conversions in both directions.
+An impure conversion can update a protected object. The simulator calls
+it once during initialization and again on each active update of its source,
+including a transaction that stores the previous value.
+
+The [nested package test](LeanVHDLTest/Simulation/Declarations.lean#L270)
+creates two instances with different word widths. The inner package body
+uses an earlier private constant from the enclosing body. A client sees
+only the public declarations of that instance.
 
 ### Force and release in simulation
 

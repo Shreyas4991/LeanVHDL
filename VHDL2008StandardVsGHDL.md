@@ -18,16 +18,20 @@ The [test index](tests/README.md) lists both tools’ observations and
 links to the [reproduction commands](ImplementationNotes.md#test-reports).
 The tables below explain the language rules behind those results.
 
-## Open LeanVHDL differences
+## Port conversions and time resolution
 
-GHDL follows the standard in these [reproducible examples](tests/ConformanceAudit.md#verified-language-gaps).
-The last column describes the failures observed at `e7f9fad`.
+The [small examples](tests/ConformanceAudit.md#port-conversions-package-bodies-and-time-resolution)
+failed in LeanVHDL at `e7f9fad`. They now pass in both simulators. Two
+additional [index tests](LeanVHDLTest/Simulation/PortConversions.lean#L366)
+trigger internal errors in the pinned GHDL analyzer.
 
-| Design | VHDL-2008 rule | GHDL 6.0.0 LLVM | LeanVHDL |
+| Design | VHDL-2008 rule | GHDL 6.0.0 LLVM | LeanVHDL decision |
 | --- | --- | --- | --- |
-| [Conversion on a port element](tests/ConformanceAudit.md#output-conversions) | [§6.5.7.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=97) permits the individually associated element of this one-bit port. | Converts `q(0)` to `true`. | Rejects the indexed formal inside the conversion. |
-| [Impure output conversion](tests/ConformanceAudit.md#output-conversions) | [§6.5.7.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=96) permits this unary function with matching types. | Converts `q` to `true`. | Requires the function to be pure. |
-| [Time resolution](tests/ConformanceAudit.md#time-resolution) | [§16.5](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=289) exposes the current resolution through `STD.ENV.RESOLUTION_LIMIT`. | Returns 1 fs for this run. | Cannot resolve the function name. |
+| [Conversion on a port element](tests/ConformanceAudit.md#output-conversions) | [§6.5.7.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=97) allows individual named associations with complete, nonoverlapping coverage. | Converts `q(0)` to `true`. | ✓ Convert only the selected part. |
+| [Impure output conversion](LeanVHDLTest/Simulation/PortConversions.lean#L253) | [§6.5.7.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=96) requires a matching unary function. [§14.7.3](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=231) defines the driving value. | Calls at 0, 2 and 4 ns, including a same-value transaction. | ✓ Preserve all three calls and skip unrelated updates at 1 and 3 ns. |
+| [Time resolution](tests/ConformanceAudit.md#time-resolution) | [§16.5](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=289) exposes the current resolution through `STD.ENV.RESOLUTION_LIMIT`. | Returns 1 fs for this run. | ✓ Return the simulator's 1 fs time step independently of waveform display units. |
+| [Same spelling in `high(q(q))`](LeanVHDLTest/Simulation/PortConversions.lean#L366) | Under [§12.3(n)](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=202) the child port is visible by selection in the formal part. We interpret the index expression as a use of the caller's directly visible constant. | Treats the second `q` as a signal, diagnoses a type mismatch and crashes in `eval_pos` on `IIR_KIND_INTERFACE_SIGNAL_DECLARATION`. Renaming only the constant to `low` works. | ✓ Bind the root to the port and the selector to the caller's constant. The crash establishes a compiler defect independently of the visibility interpretation. |
+| [Generic index](LeanVHDLTest/Simulation/PortConversions.lean#L370) | [§6.5.7.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=97) requires a locally static formal name. A generic constant is globally static. | Correctly diagnoses the index, then crashes in `eval_pos` on `IIR_KIND_INTERFACE_CONSTANT_DECLARATION`. | ✓ Reject during analysis with a diagnostic at the formal. |
 
 ## Declaration effects and source directives
 

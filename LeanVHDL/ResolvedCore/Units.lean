@@ -193,6 +193,17 @@ structure RootMap where
   actuals : String
   deriving Repr, Inhabited
 
+/-- A package declared in an outer specification can have its body in
+the outer body. The latter supplies the lexical context and execution order. -/
+structure NestedBody where
+  /-- Declaration owning the public members. -/
+  declaration : DeclId
+  /-- Lexical point just before the nested body. -/
+  site : Names.Point
+  /-- Private scope opened for the completion. -/
+  scope : ScopeId
+  deriving Repr, Inhabited
+
 structure Index where
   /-- Synthetic caller and source index for an explicit top-level map. -/
   rootSite : Option (ScopeId × Nat) := none
@@ -213,6 +224,8 @@ structure Index where
   units : Array IndexedUnit := #[]
   declarations : Array DeclarationSite := #[]
   regions : Array Region := #[]
+  /-- Completions whose declaration and body occur in separate enclosing scopes. -/
+  nestedBodies : Array NestedBody := #[]
   /-- Each protected type has exactly one private implementation scope. -/
   protectedBodies : List (DeclId × ScopeId) := []
   implicitOperators : Array ImplicitOperator := #[]
@@ -226,6 +239,18 @@ structure Index where
   /-- Interfaces supplied by the initial prelude; no source bodies are implied. -/
   externalPackages : List DeclId := []
   deriving Repr, Inhabited
+
+/-- Find the specification belonging to a body. Ordinary bodies have their
+specification as an ancestor, possibly across a context clause. A nested
+completion instead records the link separately from lexical visibility. -/
+def Index.packageSpecification? (index : Index) (scope : ScopeId) : Option ScopeId := do
+  let body ← index.names.scopes[scope.index]?
+  guard (body.kind == .packageBody)
+  if let some nested := index.nestedBodies.find? (·.scope == scope) then
+    return ← (← index.names.declarations[nested.declaration.index]?).memberScope
+  let parent ← body.parent
+  let region ← index.names.scopes[parent.index]?
+  if region.kind == .context_ then region.parent else some parent
 
 /-- A generic package template has a scope for checking its own declarations.
 Only instances or formal package views export those declarations to clients. -/
@@ -275,6 +300,15 @@ def Index.validate (index : Index) : Result Unit := do
     | some scope => .ok scope
     | none => .error [{code := .invalidCore, message := "invalid indexed region", origin := {}}]
   require ((index.units.toList.map (·.declaration)).eraseDups.length == index.units.size) "duplicate indexed units"
+  for nested in index.nestedBodies do
+    let decl ← index.names.getDeclaration nested.declaration
+    let body ← getScope nested.scope
+    let context ← getScope (body.parent.getD ⟨0⟩)
+    require (decl.kind == .package_ && decl.memberScope.isSome && body.kind == .packageBody &&
+      context.kind == .context_ && context.parent == some nested.site.scope &&
+      context.parentBefore == nested.site.before && decl.ordinal < nested.site.before &&
+      index.packageSpecification? nested.site.scope == some decl.scope)
+      "invalid nested package completion"
   for attr in index.attributeSites do
     discard (getScope attr.visibleAt.scope)
     require (attr.tree.kind? == some .attributeDecl && attr.visibleAt.before ≤ index.names.nextOrdinal)

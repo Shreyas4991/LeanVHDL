@@ -21,6 +21,10 @@ namespace LeanVHDLTest.Differential.Language
 /-- Recognize only the diagnostics observed for each design. -/
 private def analysisFailure (label log : String) : Option String := do
   match label with
+  | "shadowedPortIndex" =>
+    guard (log.contains "GHDL Bug occurred" && log.contains "can't match \"q\" with type integer" &&
+      log.contains "eval_pos: cannot handle IIR_KIND_INTERFACE_SIGNAL_DECLARATION")
+    return "Compiler crash"
   | "genericIndex" =>
     guard (log.contains "GHDL Bug occurred" && log.contains "ghdl1-llvm" &&
       log.contains "ADA.ASSERTIONS.ASSERTION_ERROR : vhdl-evaluation.adb:505")
@@ -127,6 +131,19 @@ private def compareResultMark (dir : System.FilePath) (version : String) : IO St
     return "Accepted"
   throw (IO.userError (describe result))
 
+/-- GHDL diagnoses the nonstatic selector before attempting to fold it.
+Preserve the compiler crash separately from an ordinary rejection. -/
+private def compareNonstaticPort (dir : System.FilePath) (version : String) : IO String := do
+  let result ← analyze dir
+  let log := result.stdout ++ result.stderr
+  unless result.exitCode == 1 && log.contains "index expression must be locally static" do
+    throw (IO.userError (describe result))
+  if !log.contains "GHDL Bug occurred" then return "Rejected"
+  if version.startsWith "GHDL 6.0.0 " && version.contains "llvm" &&
+      log.contains "eval_pos: cannot handle IIR_KIND_INTERFACE_CONSTANT_DECLARATION" then
+    return "Compiler crash"
+  throw (IO.userError (describe result))
+
 /-- Record outcomes only after every native assertion and diagnostic passes. -/
 def run (version : String) : IO Unit := do
   LanguageTests.run
@@ -134,6 +151,10 @@ def run (version : String) : IO Unit := do
     let stage ← withDesign label source fun dir => compareBench dir label version
     Results.record "Language" label "Completed" stage
     IO.println s!"Language {label}  LeanVHDL completed  GHDL {stage}"
+  let indexStage ← withDesign "nonstaticPortIndex" LanguageTests.nonstaticPortIndex fun dir =>
+    compareNonstaticPort dir version
+  Results.record "Language" "nonstaticPortIndex" "Rejected" indexStage
+  IO.println s!"Language nonstaticPortIndex  LeanVHDL rejected  GHDL {indexStage}"
   for (label, source) in LanguageTests.invalidScalarRanges ++ LanguageTests.invalidCallRanges do
     let stage ← withDesign label source fun dir => compareRange dir label version
     Results.record "Language" label "Bound check failure" stage

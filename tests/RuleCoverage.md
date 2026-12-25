@@ -12,7 +12,7 @@ Use the [inventory](VHDL2008Conformance.md) to find implementation code.
 The tables below link each in-scope topic to examples that exercise specific
 rules. Each row says what to look for in the linked fixture or check. Several
 rows can refer to the same test. Counting rows gives neither a test total nor
-a conformance percentage. See also the [verified language gaps](ConformanceAudit.md#verified-language-gaps).
+a conformance percentage. See the [audit findings](ConformanceAudit.md#port-conversions-package-bodies-and-time-resolution) for recent fixes.
 
 `lake test` runs the native checks, including tests inside imported modules.
 The last two rows use the separate [OpenSSL tests](../tools/protect/test.sh).
@@ -36,6 +36,7 @@ for nested declarations, protected input and external data.
 | --- | --- | --- |
 | 4.1 | Resolve calls through aliases to their original bodies. | [`Concurrent.aliasBodies`](../LeanVHDLTest/ResolvedCore/Concurrent.lean#L107) |
 | 4.2 | Match a declaration's expanded default even after its simple name is hidden. | [`LanguageCalls.expandedDefault`](../LeanVHDLTest/Simulation/LanguageCalls.lean#L19) |
+| 4.3 | Preserve the bounds of an open record field across nested returns. | [`Declarations.openRecordResult`](../LeanVHDLTest/Simulation/Declarations.lean#L339) |
 | 4.3 | Keep separate parameter values in recursive calls. | [`Generics.recCase`](../LeanVHDLTest/Simulation/Generics.lean#L101) |
 | 4.3 | Copy results back through procedure frames suspended by a wait. | [`Generics.procedureCase`](../LeanVHDLTest/Simulation/Generics.lean#L200) |
 | 4.3 | A suspended procedure retains the bounds of an array of words until copy-back. | [`CompositeBounds.procedures`](../LeanVHDLTest/Simulation/CompositeBounds.lean#L108) |
@@ -46,6 +47,7 @@ for nested declarations, protected input and external data.
 | 4.6 | Resolve a whole composite and reject a partial override of a single member. | [`Force.checkWhole`](../LeanVHDLTest/Simulation/Force.lean#L377) · [`Force.checkMember`](../LeanVHDLTest/Simulation/Force.lean#L369) |
 | 4.7 | Make a package's public declarations visible in a consumer. | [`Index.checkConsumer`](../LeanVHDLTest/Standard/Index.lean#L80) |
 | 4.7 | Keep a function body in the package body and reject it in the package declaration. | [`Parser.designGrammar`](../LeanVHDLTest/Frontend/Parser.lean#L92) |
+| 4.8 | Resolve a nested package body in each specialization and exclude later and private declarations from invalid uses. | [`Declarations.nestedPackageBody`](../LeanVHDLTest/Simulation/Declarations.lean#L270) · [`Language.packageVisibility`](../LeanVHDLTest/Simulation/Language.lean#L706) |
 | 4.8 | Complete a deferred constant in a nested body. | [`Generics.deferredCase`](../LeanVHDLTest/Simulation/Generics.lean#L294) |
 | 4.9 | Retain separate constants in two instances of one package. | [`Generics.pkgCase`](../LeanVHDLTest/Simulation/Generics.lean#L22) |
 | 4.9 | Reject a formal package actual from the wrong template. | [`Generics.mismatchpkgCase`](../LeanVHDLTest/Simulation/Generics.lean#L414) |
@@ -89,6 +91,9 @@ for nested declarations, protected input and external data.
 | 6.5 | Preserve a field constraint and the low and high bounds of a scalar passed by name or by position. | [`GenericTypes.fieldConstraint`](../LeanVHDLTest/Simulation/GenericTypes.lean#L66) · [`GenericTypes.namedRange`](../LeanVHDLTest/Simulation/GenericTypes.lean#L87) · [`GenericTypes.positionalRange`](../LeanVHDLTest/Simulation/GenericTypes.lean#L94) |
 | 6.5 | Reject values passed to a type formal and subtypes passed to a constant formal. | [`GenericTypes.literalAsType`](../LeanVHDLTest/Simulation/GenericTypes.lean#L116) · [`GenericTypes.typeAsValue`](../LeanVHDLTest/Simulation/GenericTypes.lean#L123) |
 | 6.5 | Convert a whole formal in both directions and retain empty actual selections. | [`PortConversions.convertedInout`](../LeanVHDLTest/Simulation/PortConversions.lean#L55) · [`PortConversions.nullSlice`](../LeanVHDLTest/Simulation/PortConversions.lean#L124) |
+| 6.5 | Convert a formal element or record slice while checking bounds and full coverage. | [`PortConversions.selectedOutputs`](../LeanVHDLTest/Simulation/PortConversions.lean#L162) · [`PortConversions.selectedSlices`](../LeanVHDLTest/Simulation/PortConversions.lean#L203) · [`Language.invalidPortMaps`](../LeanVHDLTest/Simulation/Language.lean#L676) |
+| 6.5 | Read and drive the same selected element across both conversion directions. | [`PortConversions.selectedInout`](../LeanVHDLTest/Simulation/PortConversions.lean#L317) |
+| 6.5 | Resolve a caller constant in an index and reject a generic selector. | [`PortConversions.shadowedPortIndex`](../LeanVHDLTest/Simulation/PortConversions.lean#L366) · [`PortConversions.nonstaticPortIndex`](../LeanVHDLTest/Simulation/PortConversions.lean#L370) |
 | 6.5 | Capture the destination index at procedure entry. | [`Initialization.initializerCall`](../LeanVHDLTest/Simulation/Initialization.lean#L102) |
 | 6.5 | Evaluate the index of a directly associated `inout` variable once, even when the index function changes state. | [`CompositeBounds.procedures`](../LeanVHDLTest/Simulation/CompositeBounds.lean#L108) |
 | 6.5 | Read and write the same element across an inward conversion, a wait and an outward conversion. | [`CompositeBounds.convertedParameter`](../LeanVHDLTest/Simulation/CompositeBounds.lean#L186) |
@@ -234,6 +239,8 @@ for nested declarations, protected input and external data.
 | 14.7 | Resolve simultaneous changes before sampling a shared bus, in both instance orders. | [`Collisions.handoff`](../LeanVHDLTest/Simulation/Collisions.lean#L22) |
 | 14.7 | Sample reset one delta before, on and after a rising edge. Read the previous register value in the next stage. | [`Collisions.resets`](../LeanVHDLTest/Simulation/Collisions.lean#L119) |
 | 14.7 | Resolve the initial value and subsequent driver updates separately. | [`Language.resolution`](../LeanVHDLTest/Simulation/Language.lean#L327) |
+| 14.7 | Run an impure output conversion on source activity, preserve shared state and respect assertion cutoffs. | [`PortConversions.conversionEffects`](../LeanVHDLTest/Simulation/PortConversions.lean#L253) · [`Language.conversionCutoff`](../LeanVHDLTest/Simulation/Language.lean#L694) |
+| 14.7 | Read the same enclosing signal's STABLE timer at successive recursion depths before, during and after its interval. | [`Declarations.recursiveTimer`](../LeanVHDLTest/Simulation/Declarations.lean#L310) |
 | 14.7 | Count transactions that leave the effective value unchanged. | [`Clocked.handoff`](../LeanVHDLTest/Simulation/Clocked.lean#L148) · [`Scheduling.attributes`](../LeanVHDLTest/Simulation/Scheduling.lean#L42) |
 | 14.7 | Reject a postponed continuation that introduces a new delta. | [`Scheduling.diagnostics`](../LeanVHDLTest/Simulation/Scheduling.lean#L234) |
 
@@ -266,6 +273,7 @@ for nested declarations, protected input and external data.
 | 16.2 | Preserve subtype marks in function and procedure paths. | [`LanguageCalls.functionPath`](../LeanVHDLTest/Simulation/LanguageCalls.lean#L74) · [`LanguageCalls.procedurePath`](../LeanVHDLTest/Simulation/LanguageCalls.lean#L52) |
 | 16.3 | Validate the predefined types, bounds and service profiles. | [`Bootstrap.bounds`](../LeanVHDLTest/Standard/Bootstrap.lean#L46) · [`Bootstrap.services`](../LeanVHDLTest/Standard/Bootstrap.lean#L175) |
 | 16.4 | Keep the caller's input cursor and test failed field reads during initialization. | [`Language.suppliedFile`](../LeanVHDLTest/Simulation/Language.lean#L535) · [`Initialization.failedField`](../LeanVHDLTest/Simulation/Initialization.lean#L593) |
+| 16.5 | Check the DELAY_LENGTH result type and evaluate the resolution during initialization and simulation, even with a local homonym. | [`Bootstrap.resolutionProfile`](../LeanVHDLTest/Standard/Bootstrap.lean#L189) · [`Declarations.resolutionLimit`](../LeanVHDLTest/Simulation/Declarations.lean#L244) |
 | 16.5 | Honor STOP inside a nested call and FINISH on a clock edge. | [`Termination.nestedStop`](../LeanVHDLTest/Simulation/Termination.lean#L29) · [`Termination.clockedFinish`](../LeanVHDLTest/Simulation/Termination.lean#L46) |
 | 16.6 | Check binary64 math and the complex arithmetic examples. | [`Math.checkBinary64`](../LeanVHDLTest/Standard/Math.lean#L234) · [`Math.cases`](../LeanVHDLTest/Standard/Math.lean#L226) |
 | 16.7 | Check all scalar logic combinations and resolution. | [`Logic.checkPairs`](../LeanVHDLTest/Standard/Logic.lean#L105) · [`Logic.resolution`](../LeanVHDLTest/Standard/Logic.lean#L71) |

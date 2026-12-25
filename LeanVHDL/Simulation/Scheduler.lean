@@ -145,14 +145,14 @@ private def resolutionLog (trace : Trace) (updates : Array Update) (now : Instan
 /-- Each run chooses its severity cutoff after elaboration. Keep the triggering
 message and the file state at that point, excluding later initializer writes. -/
 private def initializationLog (design : Concurrent.Design) (trace : Trace)
-    (updates : Array Update) (cutoff : Option Severity) : Result (Trace × Option FileStore) := do
+    (cutoff : Option Severity) : Result (Trace × Option FileStore) := do
   let mut messages := #[]
   for (path, notice) in design.initialNotices do
     let message ← evaluationMessage path notice
     messages := messages.push message
     if cutoff.any (fun level => compare message.severity level != .lt) then
       return ({trace with messages, completion := .severityLimit}, notice.files)
-  return (resolutionLog {trace with messages} updates {} cutoff true, design.initialFiles)
+  return ({trace with messages}, design.initialFiles)
 
 /-- Preserve addresses held by protected objects, including holes left
 by deallocation. File handles and private members occupy separate maps. -/
@@ -180,18 +180,50 @@ private def initialStorage (design : Concurrent.Design) (limits : Limits) : Resu
     next := max (Concurrent.objectHandle slots) design.initialHeap.size
     heap := initialHeap design}
 
+/-- A port conversion has an execution budget and shares the current run's
+storage. Its reports belong to the caller instance, outside any process. -/
+private def networkActivation (kernel : Kernel) (storage : Storage) : Activation :=
+  {limits := kernel.limits, storage, remaining := kernel.limits.maxStatements
+   process := ⟨0⟩, inConversion := true
+   path := kernel.design.instances[kernel.design.root.index]!.path
+   implicitSignals := kernel.implicitSignals, stopSeverity := kernel.stopSeverity}
+
+/-- Keep observable effects when a conversion stops simulation. A stopped
+update has no complete network value to commit. -/
+private def networkLog (trace : Trace) (log : Activation) (result : Except Completion α) : Trace :=
+  {trace with messages := trace.messages ++ log.messages
+              completion := match result with | .error reason => reason | .ok _ => trace.completion
+              files := log.storage.files, outputLines := log.storage.written}
+
+/-- Recover files and protected receivers before converting any port.
+Process variable initializers subsequently see the settled signal values. -/
+private def initialNetwork (kernel : Kernel) (channels : Array Signal)
+    (drivers : Array (Option Value)) (processes : Array ProcessState) (resources : Initialize) :
+    Result (Trace × Storage × Array History) := do
+  let design := kernel.design
+  let (reports, files) ← initializationLog design {signals := channels} kernel.stopSeverity
+  let storage ← initialStorage {design with initialFiles := files} kernel.limits
+  let initial : Array History := kernel.routes.map fun r => {current := r.initial, previous := r.initial}
+  if reports.completion.interrupted then return (reports, storage, initial)
+  let snapshot : Snapshot := {now := {}, history := initial, drivers}
+  let prepare : Runtime (Array Update) := do
+    discard <| resources snapshot processes
+    kernel.propagate snapshot {}
+  let (result, log) ← prepare.run.run (networkActivation kernel storage)
+  let trace := networkLog reports log result
+  let .ok updates := result | return (trace, log.storage, initial)
+  let history : Array History := updates.map fun u =>
+    {current := u.value, previous := u.value, registerValue := u.registerValue}
+  return (resolutionLog trace updates {} kernel.stopSeverity true, log.storage, history)
+
 /-- Initialize drivers and execute all processes once. Scheduled transactions
 take effect only in subsequent updates, including those due at time zero. -/
 def start (checked : Concurrent.CheckedDesign) (limits : Limits := {}) : Result State := do
   let design := checked.design
   let (kernel, channels) ← prepareNetwork design limits
-  let (kernel, processes, setup) ← prepareProcesses {kernel with stopSeverity := limits.stopSeverity}
+  let (kernel, processes, resources, setup) ← prepareProcesses {kernel with stopSeverity := limits.stopSeverity}
   let drivers := design.drivers.map fun d => some kernel.routes[kernel.slot d.target]!.initial
-  let updates ← kernel.propagate drivers {}
-  let (reports, files) ← initializationLog design {signals := channels} updates limits.stopSeverity
-  let history : Array History := updates.map fun u =>
-    {current := u.value, previous := u.value, registerValue := u.registerValue}
-  let storage ← initialStorage {design with initialFiles := files} limits
+  let (reports, storage, history) ← initialNetwork kernel channels drivers processes resources
   let activation : Activation := {
     limits, storage, remaining := limits.maxStatements, process := ⟨0⟩, path := design.instances[design.root.index]!.path
     implicitSignals := kernel.implicitSignals, stopSeverity := kernel.stopSeverity}
@@ -235,16 +267,21 @@ def step (state : State) : Result State := do
   let forces := state.forces.commit state.requests
   let changed := !active.isEmpty || !state.requests.isEmpty
   let mut history := state.history
+  let mut storage := state.storage
   let mut trace := {state.trace with instants := state.trace.instants.push now}
   if changed then
-    let updates ← state.kernel.propagate drivers active history forces state.requests
+    let propagate := state.kernel.propagate {now, history, drivers} active forces state.requests
+    let (result, log) ← propagate.run.run (networkActivation state.kernel storage)
+    storage := log.storage
+    trace := networkLog trace log result
+    let .ok updates := result | return {state with trace, storage, pending, drivers, forces, requests := {}}
     trace := resolutionLog trace updates now state.kernel.stopSeverity
     for update in updates, i in [:updates.size] do
       if !update.active then continue
       history := history.modify i fun h =>
         {h.record now update.value with registerValue := update.registerValue}
   let updated ← State.updateImplicit
-    {state with drivers, history, pending, trace, forces, requests := {}} now false
+    {state with drivers, history, pending, trace, storage, forces, requests := {}} now false
   if changed || !state.kernel.implicitUpdates.isEmpty then
     for signal in state.trace.signals do
       let value ← state.kernel.effective updated.history signal

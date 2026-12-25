@@ -112,6 +112,15 @@ private def inputValue (caller : InstanceId) (expression : Expr) (inertial : Boo
     return (evaluate (← get) caller expression).toOption
   return some (← interfaceValue caller expression)
 
+/-- Store both endpoint views. A conversion can connect different shapes
+and can cover only part of either object, so zipping scalar leaves would
+lose the function's argument bounds. -/
+private def connectConversion (caller : InstanceId) (formal : ObjectId)
+    (formalView : Selected) (actualName : Expr) (conversion : PortConversion) : Build Unit := do
+  let (actual, selection) ← convertedActual (← get) caller actualName
+  modify fun d => {d with converted := d.converted.push {
+    formal, formalView, actualName, actual, selection, caller, conversion}}
+
 /-- Assemble individual associations by scalar leaf, preserving each output default.
 Reject overlapping selections and gaps in coverage. -/
 private def partialInterface (owner scopeCaller : InstanceId) (id : DeclId) (kind : Names.DeclKind)
@@ -154,7 +163,9 @@ private def partialInterface (owner scopeCaller : InstanceId) (id : DeclId) (kin
       if covered.contains leaf then fail entry.origin .invalidPortMap "overlapping individual formal associations"
       covered := leaf :: covered
     let .expression expression := entry.actual | fail entry.origin .invalidPortMap "individual formal cannot be open or defaulted"
-    if kind == .generic_ then
+    if let some conversion := entry.conversion then
+      connectConversion scopeCaller oid formal expression conversion
+    else if kind == .generic_ then
       let value ← interfaceValue scopeCaller expression
       if !valueInSubtype library 1024 formal.subtype value then fail entry.origin .typeMismatch "individual generic value violates formal subtype"
       let updated ← updateSelection (← get) oid formal value
@@ -226,9 +237,8 @@ private def newInterface (owner : InstanceId) (scope : ScopeId) (caller : Instan
       if let some bound := bound then
         let design ← get
         if let some conversion := entries.head?.bind (·.conversion) then
-          let (actual, selection) ← convertedActual design caller bound.expression
-          modify fun d => {d with converted := d.converted.push {
-            formal := oid, actual, selection, caller, conversion}}
+          let formalView := {subtype, leaves := ← objectLeaves design oid : Selected}
+          connectConversion caller oid formalView bound.expression conversion
           continue
         let inertial := entries.head?.any (·.inertial)
         let selection := if inertial then errorAt bound.expression.origin .invalidPortMap "inertial actual introduces an anonymous signal" else selectSignal design bound.owner bound.expression
@@ -273,26 +283,30 @@ private def checkPackageMaps (owner : InstanceId) (scope : ScopeId) : Build Unit
       | _, _ => fail origin .invalidCore "invalid deferred package comparison"
     unless same do fail origin .typeMismatch "actual does not match the interface package generic map"
 
-/-- Find the private part of a library or nested package. A package
-instance can have an intervening context scope for its body imports. -/
+/-- Bodies completed inside another package body are scheduled at their
+own lexical site. All other bodies follow their specification directly. -/
 private def packageBodies (lib : Library) (scope : ScopeId) : List ScopeId :=
   lib.index.regions.toList.filterMap fun region => do
-    let body ← lib.names.scopes[region.scope.index]?
-    guard (body.kind == .packageBody)
-    let parent ← body.parent
-    let context ← lib.names.scopes[parent.index]?
-    guard (parent == scope || (context.kind == .context_ && context.parent == some scope))
+    guard (lib.index.packageSpecification? region.scope == some scope)
+    guard (!lib.index.nestedBodies.any (·.scope == region.scope))
     return region.scope
 
 /-- Merge implicit declarations with the source order. Alias pathnames
 must resolve before their aliases, including unused declarations. -/
-private def orderedLocals (lib : Library) (scope : ScopeId) : List DeclId := Id.run do
+private def orderedLocals (lib : Library) (scope : ScopeId) :
+    List (DeclId × Option ScopeId) := Id.run do
   let ids := lib.names.scopes[scope.index]!.declarations
-  if lib.externals.isEmpty && lib.captures.isEmpty then return ids
+  let bodies := lib.index.nestedBodies.toList.filter (·.site.scope == scope)
+  if lib.externals.isEmpty && lib.captures.isEmpty && bodies.isEmpty then
+    return ids.map (·, none)
   let order := fun id =>
     let before := (lib.externals.find? (·.proxy == id)).map (·.point.before)
     (before.orElse fun _ => lib.captures.lookup id).getD lib.names.declarations[id.index]!.ordinal
-  return ids.mergeSort fun a b => order a < order b || (order a == order b && a.index ≥ b.index)
+  let entries := ids.map fun id => (order id, id, none)
+  let nested := bodies.map fun b => (b.site.before, b.declaration, some b.scope)
+  let sorted := (entries ++ nested).mergeSort fun a b =>
+    a.1 < b.1 || (a.1 == b.1 && a.2.1.index ≥ b.2.1.index)
+  return sorted.map Prod.snd
 
 /-- Resolve references in statements once all concurrent regions exist.
 Declarations and initializers instead resolve as each region is elaborated. -/
@@ -366,7 +380,7 @@ private partial def locals (owner : InstanceId) (scope : ScopeId)
     modify fun design => {design with instances := design.instances.modify owner.index fun node =>
       if shared then {node with libraryPackages := entries} else {node with packages := entries}}
   let lib ← library
-  for id in orderedLocals lib scope do
+  for (id, completion) in orderedLocals lib scope do
     if let some ext := lib.externals.find? (·.proxy == id) then
       unless ext.deferred do set (← External.bind (← get) owner ext)
       continue
@@ -377,6 +391,9 @@ private partial def locals (owner : InstanceId) (scope : ScopeId)
       if site.tree.kind? == some .interfacePackage || Generics.uninstantiated site.tree then
         continue
       let path := packagePath.getD inst.path ++ "." ++ decl.name.spelling
+      if let some body := completion then
+        locals owner body (some path) shared
+        continue
       locals owner members (some path) shared
       for body in packageBodies lib members do locals owner body (some path) shared
       continue

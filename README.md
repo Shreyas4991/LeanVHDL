@@ -152,8 +152,8 @@ and try the clock example there.
 
 The [test index](tests/README.md) lists the results for each suite and
 links to the full Markdown reports. The [clause inventory](tests/VHDL2008Conformance.md)
-shows which language topics have examples. The [audit](tests/ConformanceAudit.md#verified-language-gaps)
-lists confirmed gaps and how to reproduce them. The [counts and reproduction instructions](tests/Statistics.md)
+shows which language topics have examples. The [audit](tests/ConformanceAudit.md)
+explains what the tests establish and how to reproduce the findings. The [counts and reproduction instructions](tests/Statistics.md)
 show how to check those results. The [GHDL crash report](tests/GHDL/Crashes.md)
 lists the affected tests and what LeanVHDL did in each case.
 

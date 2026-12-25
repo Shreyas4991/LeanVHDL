@@ -33,6 +33,9 @@ def Standard.install (index : Units.Index) : Result Units.Index := do
   let (environmentScope, env) ← env.openScope .package_ ⟨0⟩
   names ← env.setMemberScope id environmentScope
   external := external ++ [id]
+  let (_, env) ← names.declare environmentScope (.identifier (.basic "resolution_limit"))
+    .function_ {} (.resolved {parameters := [], result := some Standard.time})
+  names := env
   for name in ["finish","stop"] do
     for parameters in [[],[Standard.integer]] do
       let (_, env) ← names.declare environmentScope (.identifier (.basic name)) .procedure {} (.resolved {parameters,result := none})

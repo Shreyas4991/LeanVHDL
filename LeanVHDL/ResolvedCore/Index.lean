@@ -841,6 +841,25 @@ private partial def indexRegion (scope : ScopeId) (library : DeclId) (source : N
   modify fun state => {state with index := {state.index with regions := state.index.regions.push {scope, tree, statementsAt}}}
   return dependencies
 
+/-- A nested body sees the preceding declarations of the enclosing body
+and the members of its own specification. The overlay binds the original
+declaration IDs without exposing any private names to clients. -/
+private partial def nestedBodyScope (outer : ScopeId) (id : DeclId) (members : ScopeId) :
+    Build ScopeId := do
+  let env ← names
+  let site := env.point outer
+  let spec := env.scopes[members.index]!
+  let context ← openRegion .context_ outer
+  for member in spec.declarations do
+    setNames (← (← names).bindDirect context env.declarations[member.index]!.name member)
+  for binding in spec.directBindings do
+    setNames (← (← names).bindDirect context binding.name binding.target)
+  for clause in spec.uses do
+    setNames (← (← names).use context clause.target clause.origin)
+  let scope ← openRegion .packageBody context
+  modify fun s => {s with index.nestedBodies := s.index.nestedBodies.push {declaration := id, site, scope}}
+  return scope
+
 /-- Open a nested package or attach its body to the existing member scope. -/
 private partial def indexLocalPackage (scope : ScopeId) (library : DeclId) (source : Nat)
     (tree : CST.Tree) (stack : List DeclId) : Build (List DeclId) := do
@@ -857,7 +876,8 @@ private partial def indexLocalPackage (scope : ScopeId) (library : DeclId) (sour
   let [id] ← (← names).lookup ((← names).point scope) (← declaredName source tree)
     | raise origin .unresolvedName "missing nested package declaration"
   let pkg ← (← names).getDeclaration id
-  unless pkg.kind == .package_ && pkg.scope == scope do
+  let owner := (← get).index.packageSpecification? scope
+  unless pkg.kind == .package_ && (pkg.scope == scope || owner == some pkg.scope) do
     raise origin .invalidBinding "expected a local package declaration"
   if (← get).localPackages.any (·.1.declaration == id) then
     if (← get).localPackages.any (·.1.primary == some id) then
@@ -867,7 +887,11 @@ private partial def indexLocalPackage (scope : ScopeId) (library : DeclId) (sour
       context := .node .contextClause []}
     modify fun s => {s with localPackages := s.localPackages ++ [(header, scope)]}
   let some parent := pkg.memberScope | raise origin .invalidBinding "missing package scope"
-  return ← indexRegion (← openRegion .packageBody parent) library source tree stack
+  let body ← if pkg.scope == scope then openRegion .packageBody parent else do
+    if (← get).index.nestedBodies.any (·.declaration == id) then
+      raise origin .duplicate "duplicate nested package body"
+    nestedBodyScope scope id parent
+  return ← indexRegion body library source tree stack
 
 /-- Register a generic subprogram and keep completion parameters private. -/
 private partial def indexSubprogramTemplate (scope : ScopeId) (library : DeclId) (source : Nat)

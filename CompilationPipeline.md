@@ -431,7 +431,12 @@ needed by the corresponding quoted context. The empty VHDL-2008
 A reference to `FIXED_GENERIC_PKG` adds `FIXED_FLOAT_TYPES`, the numeric
 logic dependency chain and the quoted generic declaration and body.
 A reference to `FIXED_PKG` also adds the quoted default instantiation.
-STD.ENV still comes from Lean declarations.
+[STD.ENV](LeanVHDL/Standard/Declarations.lean#L27) supplies the termination
+procedures and the parameterless function `RESOLUTION_LIMIT`. Its profile
+initially names the base type `TIME`. Once the analyzer has resolved the
+quoted `STANDARD.DELAY_LENGTH` declaration, it attaches that exact subtype
+to the result. The [evaluator](LeanVHDL/Standard/Operations.lean#L200)
+uses the scheduler's one-femtosecond resolution.
 
 For a custom set of packages, `indexStandardFiles` takes the quoted STANDARD
 declaration in STD and any other required packages explicitly. Both paths feed
@@ -474,6 +479,14 @@ parameter types and different meanings for `combine`.
    `combine` by parameter and result base types. The formal keeps its own
    spelling and refers to the selected declaration. A fresh type declared
    *inside* the template has a different identity in every instance.
+   A [nested package body](LeanVHDL/ResolvedCore/Index.lean#L847)
+   can occur inside the body of the enclosing package. Its lexical parent
+   supplies private declarations visible at that point. A separate
+   [link to the specification](LeanVHDL/ResolvedCore/Units.lean) keeps
+   public members and subprogram completions tied to the correct
+   instance. The [example](LeanVHDLTest/Simulation/Declarations.lean#L270)
+   constructs a two-bit and a five-bit result. The private mask is visible
+   inside each nested body and inaccessible from the testbench.
 5. A formal package shares the member scope of the supplied instance.
    The compiler first checks the template identity. A boxed package map
    permits any actuals of that template. Explicit and default maps
@@ -490,8 +503,8 @@ parameter types and different meanings for `combine`.
    binding maps. With no explicit map, each entity generic looks up its
    corresponding component generic by name. The component and its bound
    entity remain separate hierarchy nodes. The index prepares
-   [separate candidates](LeanVHDL/ResolvedCore/Index.lean#L1067) for
-   configuration bindings. During [elaboration](LeanVHDL/ResolvedCore/Semantic/Concurrent/Elaborate.lean#L597),
+   [separate candidates](LeanVHDL/ResolvedCore/Index.lean#L1091) for
+   configuration bindings. During [elaboration](LeanVHDL/ResolvedCore/Semantic/Concurrent/Elaborate.lean#L614),
    the selected rule chooses the candidate at its source site. In the
    [rebinding test](LeanVHDLTest/Simulation/Declarations.lean#L88) only
    instance `v` changes entity. The sibling keeps its default binding.
@@ -1534,11 +1547,25 @@ element in either array direction.
   its result to the captured positions. An inverse conversion on an
   `inout` reads only those positions. In [convertedBit](LeanVHDLTest/Simulation/PortConversions.lean)
   the child drives bit 1. The caller remains the sole driver of bits 0 and 2.
-  Here the selected bit is on the **actual** side. Applying a conversion
-  to a selected **formal** still fails during [analysis](tests/ConformanceAudit.md#verified-language-gaps).
+  In [selectedOutputs](LeanVHDLTest/Simulation/PortConversions.lean#L162)
+  the selected bit belongs to the **formal**. In `high(q(low)) => a`,
+  [name resolution](LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L2965)
+  binds the first occurrence of `q` to the child port. The converter,
+  index constant and actual signal use the caller's scope. The
+  [elaborator](LeanVHDL/ResolvedCore/Semantic/Concurrent/Elaborate.lean#L118)
+  saves each endpoint's subtype and ordered scalar positions.
   The actual's declaration identifies its owner even for a null slice.
   An empty destination adds no driver. An empty source still supplies
   a value to a conversion with a nonempty destination.
+- [Conversion compilation](LeanVHDL/Simulation/PortConversions.lean)
+  gives each direction a separate entry. The source value is passed
+  through a temporary local so a read of the formal cannot pick up the
+  previous cycle's effective value. The [scheduler](LeanVHDL/Simulation/Scheduler.lean#L200)
+  restores files and protected objects before the first conversion.
+  The [network](LeanVHDL/Simulation/Network.lean#L202) caches each result
+  for reuse during unrelated updates. A transaction with an unchanged
+  source value still calls the function. The [counter test](LeanVHDLTest/Simulation/PortConversions.lean#L253)
+  checks the exact call times and the activity and event attributes.
 - A component's actuals undergo static checks even when the component
   remains unbound. The [elaborator](LeanVHDL/ResolvedCore/Semantic/Concurrent/Elaborate.lean)
   resolves the binding before evaluating any interface expressions.

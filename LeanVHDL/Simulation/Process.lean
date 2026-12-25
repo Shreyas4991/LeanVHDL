@@ -5,6 +5,7 @@ Authors: LeanVHDL Contributors
 -/
 
 import LeanVHDL.Simulation.Access
+import LeanVHDL.Simulation.PortConversions
 import LeanVHDL.Simulation.Subprogram
 import LeanVHDL.Simulation.Execute
 import LeanVHDL.Simulation.Force
@@ -794,7 +795,7 @@ abbrev Initialize := Snapshot → Array ProcessState → Runtime (Array ProcessS
 
 /-- Process locals have a persistent frame. Files and protected objects also
 exist outside processes, including in packages and empty architectures. -/
-private def initializers (kernel : Kernel) : Compile Initialize := do
+private def initializers (kernel : Kernel) (resources : Bool) : Compile Initialize := do
   let design := kernel.design
   let library := design.program.behavior.library
   let compile : CompileOperand := fun c => expression c 1024
@@ -805,6 +806,7 @@ private def initializers (kernel : Kernel) : Compile Initialize := do
     let id := obj.declaration
     if (textIOName? library id).isSome then continue
     let .object source ← Behavior.binding library id | continue
+    if source.initial.isNone != resources then continue
     let pid := design.processes.findIdx (·.owner == obj.owner)
     let (ctx, _) ← processLocals {kernel, pid := ⟨pid⟩, owner := obj.owner}
     if let some e := source.initial then
@@ -829,14 +831,17 @@ private def initializers (kernel : Kernel) : Compile Initialize := do
 
 /-- Compile every process in elaboration order, then freeze the shared
 attribute registry for initialization and subsequent simulation cycles. -/
-def prepareProcesses (kernel : Kernel) : Result (Kernel × Array ProcessState × Initialize) := do
+def prepareProcesses (kernel : Kernel) :
+    Result (Kernel × Array ProcessState × Initialize × Initialize) := do
   let (guards, registry) ← (compileGuards kernel).run #[]
   let ids := Array.range kernel.design.processes.size
-  let (setup, initialRegistry) ← (initializers kernel).run registry
+  let (resources, files) ← (initializers kernel true).run registry
+  let (setup, locals) ← (initializers kernel false).run files
+  let (kernel, initialRegistry) ← (compileTransfers (fun c => expression c 1024) kernel).run locals
   let (processes, implicitSignals) ← (ids.mapM fun i => compileProcess kernel ⟨i⟩).run initialRegistry
   let mut implicitUpdates := guards
   for i in [registry.size:implicitSignals.size] do
     implicitUpdates := implicitUpdates.push (.attribute_ i)
-  return ({kernel with implicitSignals, implicitUpdates}, processes, setup)
+  return ({kernel with implicitSignals, implicitUpdates}, processes, resources, setup)
 
 end LeanVHDL.Simulation

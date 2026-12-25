@@ -48,7 +48,7 @@ def recordMessage (instant : Instant) (kind : MessageKind) (severity : Severity)
   let state ← get
   let entry : Message := {
     instant, kind, severity, text, origin
-    process := state.process, path := state.path }
+    process := if state.inConversion then none else some state.process, path := state.path }
   set {state with messages := state.messages.push entry}
   if state.stopSeverity.any (fun cutoff => compare severity cutoff != .lt) then
     throw Completion.severityLimit

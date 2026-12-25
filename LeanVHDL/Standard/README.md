@@ -31,9 +31,11 @@ clients use the same type IDs, values and operators as the analyzer.
 
 The timed simulator implements both overloads of `std.env.stop` and `std.env.finish`
 [in Lean](../../ImplementationNotes.md#explicit-termination).
-The [embedded ENV source](VHDL2008/STD/Env.lean#L48) also declares
-`RESOLUTION_LIMIT`. The [ordinary environment](Declarations.lean#L27)
-does not yet register that function. See the [reproduction](../../tests/ConformanceAudit.md#verified-language-gaps).
+The [embedded ENV source](VHDL2008/STD/Env.lean#L48) declares
+`RESOLUTION_LIMIT` with result subtype `DELAY_LENGTH`. The
+[built-in interface](Declarations.lean#L36) makes it available during
+analysis. The [evaluator](Operations.lean#L200) returns one femtosecond
+during elaboration and simulation.
 
 The [numeric example](../../LeanVHDLTest/Examples/LeanFiles/Arithmetic/MultiplyAccumulate.lean)
 uses `ieee.numeric_std` to accumulate signed products.

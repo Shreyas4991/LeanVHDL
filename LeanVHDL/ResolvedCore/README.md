@@ -14,8 +14,8 @@ or `LeanVHDL.trace`. Both use the general semantic pipeline. The separate
 [scalar API](#current-scalar-elaboration-subset) accepts a narrower set of
 designs. Its restrictions apply only to callers of that API. The
 [clause inventory](../../tests/VHDL2008Conformance.md) links to implementation
-code and the [audit](../../tests/ConformanceAudit.md#verified-language-gaps)
-records reproduced failures.
+code and the [audit](../../tests/ConformanceAudit.md#port-conversions-package-bodies-and-time-resolution)
+records the examples behind recent fixes.
 
 ## General concurrent analysis and elaboration
 

@@ -671,6 +671,45 @@ end architecture;"#)
     let y ← IO.ofExcept (LeanVHDL.evaluate file.tree x)
     unless y == (x.take 1).toString do throw (IO.userError s!"decoder {x} produced {y}")
 
+/-- A conversion must preserve the same coverage, source and static-name
+checks as a direct association. -/
+private def invalidPortMaps : IO Unit := do
+  check "nonstaticPortIndex" nonstaticPortIndex (some "locally static name")
+  check "duplicateConverted" (selectedOutputs.replace "q(low)" "q(3)")
+    (some "overlapping")
+  check "missingConverted" (selectedOutputs.replace "      q(2) => middle,\n" "")
+    (some "cover the complete formal")
+  check "twoConvertedDrivers" (selectedOutputs.replace "high(q(3)) => b" "high(q(3)) => a")
+    (some "multiple sources")
+  let dynamic := selectedOutputs.replace "signal a, b : boolean;"
+    "signal a, b : boolean; signal i : natural := 0; signal flags : boolean_vector(0 to 1);"
+  check "dynamicConverted" (dynamic.replace "high(q(3)) => b" "high(q(3)) => flags(i)")
+    (some "static signal name")
+  let split := selectedInout.replace "      feedback => copy\n" ""
+    |>.replace "      high(q(2)) => encode(flags(1))," "      feedback => copy,\n      high(q(2)) => encode(flags(1))"
+  check "splitConverted" split (some "consecutive")
+
+/-- A conversion can interrupt an update. Its report belongs to the caller
+instance and the simulator must not execute a second invocation after failure. -/
+private def conversionCutoff : IO Unit := do
+  let source := conversionEffects.replace "calls.increment;"
+    "calls.increment; assert calls.count < 2 report \"conversion stopped\" severity failure;"
+  let file ← IO.ofExcept (SourceFile.ofText "conversionCutoff.vhd" source)
+  let trace ← IO.ofExcept ((Simulation.runFiles [file] {entity := "bench"}).mapError reprStr)
+  let [message] := trace.messages.toList | throw (IO.userError "expected one conversion assertion")
+  unless trace.completion == .severityLimit && message.process.isNone && message.path == "bench" &&
+      message.text == "conversion stopped" && message.instant.timeFs == 2000000 do
+    throw (IO.userError s!"incorrect conversion cutoff {repr trace.messages}")
+
+/-- Private declarations are visible at the nested body only after their
+declaration. They never become members of the public package instance. -/
+private def packageVisibility : IO Unit := do
+  let leaked := nestedPackageBody.replace "assert a =" "assert small.mask = '1' and a ="
+  check "privateMask" leaked (some "unknown source declaration")
+  let late := nestedPackageBody.replace "  constant mask : bit := '1';\n" ""
+    |>.replace "  end package body;" "  end package body;\n  constant mask : bit := '1';"
+  check "lateMask" late (some "unknown source declaration")
+
 /-- Run all language probes as part of the native sequential suite. -/
 def run : IO Unit := do
   for (label, source) in designs do check label source
@@ -681,6 +720,9 @@ def run : IO Unit := do
   invalidFormats
   checkScalarRanges
   invalidHeapReads
+  invalidPortMaps
+  packageVisibility
+  conversionCutoff
   replayProtected
   suppliedFile
   initialCutoff

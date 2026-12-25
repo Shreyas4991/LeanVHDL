@@ -17,19 +17,31 @@ reference material and excluded PSL and VHPI entries. Each row covers a topic.
 The standard contains further rules within those topics, so counting rows
 marked **Tested** would give a misleading conformance percentage.
 
-## Verified language gaps
+## Port conversions, package bodies and time resolution
 
-At `e7f9fad` the following examples fail during LeanVHDL analysis. GHDL
-6.0.0 (`e589c698c`, LLVM, `--std=08`) runs each to the `completed` report.
-These checks are separate from the [published regression results](#results-after-the-fixes).
-The zero counts in the “LeanVHDL unsupported” column of the [statistics](Statistics.md)
-apply only to the inputs and diagnostics recorded in those snapshots.
+At `e7f9fad` LeanVHDL rejected the three examples below during analysis.
+All three now reach the `completed` report in LeanVHDL and GHDL 6.0.0
+(`e589c698c`, LLVM, `--std=08`). The [language tests](GHDL/Language.md)
+also check the related cases in this table.
 
-| Rule | Failing example | Cause in LeanVHDL |
+| Rule | What changed | Regression |
 | --- | --- | --- |
-| [§6.5.7.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=97) allows a named association for each element of a port. | `high(q(0)) => a` | [Conversion recognition](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Analyze.lean#L65) expects a single token inside the conversion. The indexed name falls through to ordinary lookup, which reports `unknown source declaration`. |
-| [§6.5.7.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=96) specifies the conversion function's parameter and result types without requiring purity. | `high(q) => a` with `impure function high` | [Overload selection](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Analyze.lean#L105) rejects the declaration with `impure port conversion`, even when the body has no side effects. |
-| [§16.5](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=289) defines a function returning the simulator's time resolution. | `std.env.resolution_limit` | The [quoted package](../LeanVHDL/Standard/VHDL2008/STD/Env.lean#L48) declares it. The [built-in interface](../LeanVHDL/Standard/Declarations.lean#L27) registers only `stop` and `finish`, so lookup reports `unknown source declaration`. |
+| [§6.5.7.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=97) | A conversion can consume a port element, record field or slice. Both directions retain their selected bounds. | [Mixed direct and converted bits](../LeanVHDLTest/Simulation/PortConversions.lean#L162), [slices](../LeanVHDLTest/Simulation/PortConversions.lean#L203) and [bidirectional elements](../LeanVHDLTest/Simulation/PortConversions.lean#L317) |
+| [§14.7.3](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=231) | A conversion runs at initialization and when its source is active. The simulator preserves effects on shared state. | [Count calls and check their times](../LeanVHDLTest/Simulation/PortConversions.lean#L253), [interrupt a call](../LeanVHDLTest/Simulation/Language.lean#L694) |
+| [§16.5](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=289) | `std.env.resolution_limit` returns the scheduler's time resolution as `DELAY_LENGTH`. | [Result type](../LeanVHDLTest/Standard/Bootstrap.lean#L189) and [imported, selected and hidden names](../LeanVHDLTest/Simulation/Declarations.lean#L244) |
+| [§§4.8–4.9](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=45) | Each generic instance links the nested body to its own declaration and enclosing private scope. | [Two widths and private state](../LeanVHDLTest/Simulation/Declarations.lean#L270), [visibility failures](../LeanVHDLTest/Simulation/Language.lean#L706) |
+
+Both tools also passed the [recursive timer](../LeanVHDLTest/Simulation/Declarations.lean#L310)
+and [unconstrained record result](../LeanVHDLTest/Simulation/Declarations.lean#L339).
+The timer belongs to a signal in the enclosing architecture. A signal
+parameter has [different restrictions](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=36).
+
+The [comparison notes](../VHDL2008StandardVsGHDL.md#port-conversions-and-time-resolution)
+explain two GHDL analysis crashes involving indices. To rerun this group
+use `LEAN_NUM_THREADS=2 python3 tools/test_reports.py language`.
+The [earlier full run](#results-after-the-fixes) predates these fixes.
+An “unsupported” count of zero in the [statistics](Statistics.md) describes
+only the inputs and diagnostics in the saved snapshots.
 
 ### Reproduce a case
 
@@ -87,11 +99,12 @@ begin
 end architecture;
 ```
 
-For the passing control, change `bit_vector(0 to 0)` to `bit`, `"1"` to
+For the whole-port control, change `bit_vector(0 to 0)` to `bit`, `"1"` to
 `'1'` and `high(q(0))` to `high(q)`. Both tools complete at 1 ns.
 Starting with that scalar control, change only `function high` to
-`impure function high` to reproduce the second failure. A fix also needs
-tests with observable side effects to check when the simulator calls the function.
+`impure function high` to exercise the impure call. Both variants now pass. The
+[protected counter](../LeanVHDLTest/Simulation/PortConversions.lean#L253)
+distinguishes a repeated transaction from an unrelated signal update.
 
 ### Time resolution
 
@@ -194,7 +207,7 @@ The [statistics](data/statistics.json) combine the latest results for each suite
 | Test set | What happened |
 | --- | --- |
 | [Native](Native.md) | All 42 modules passed. |
-| [Local comparisons](README.md#local-comparisons-with-ghdl) | Of 892 comparisons, 770 had the same outcome. The 122 differences include 30 [GHDL crashes](GHDL/Crashes.md). |
+| [Local comparisons](README.md#local-comparisons-with-ghdl) | The [statistics](Statistics.md) track matching outcomes and differences across all local suites. The [crash report](GHDL/Crashes.md) identifies internal GHDL errors separately. |
 | [GHDL syntax](README.md#ghdl-testsuite) | Out of 9,668 files, both parsers accepted 8,514 and rejected 838. GHDL alone accepted 113, LeanVHDL alone accepted 96 and GHDL crashed on 107. |
 | [VESTs compliant designs](VESTs/compliant.md) | Both tools reached the expected success report in 1,394 of 1,427 designs. |
 | [VESTs analysis errors](VESTs/analysis-error.md) | Both rejected 1,438 of 1,472 designs. Both accepted 33 historical negatives under 2008 rules. Only LeanVHDL accepted the multidimensional alias in `tc177`. |
@@ -211,9 +224,9 @@ explain the alias rule and the [33 historical negatives](../VHDL2008StandardVsGH
 
 ## Follow-up checks
 
-The [rule table](RuleCoverage.md) links 198 observations to executable cases
-for the 109 topics with code in the inventory. The first 196 use the native
-test library. The last two use a separate OpenSSL host. The clause numbers
+The [rule table](RuleCoverage.md) links the 109 topics with code in the
+inventory to executable cases. All except the final two rows use the
+native test library. Those two use a separate OpenSSL host. The clause numbers
 refer to the [2008 edition](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=9).
 
 | Clause | Failure or question | What the regression establishes |

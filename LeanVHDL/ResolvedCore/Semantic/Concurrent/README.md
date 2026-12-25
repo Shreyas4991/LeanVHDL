@@ -33,7 +33,9 @@ instance. Null and descending ranges, enumeration parameters, opposite array
 directions, scalar/record/array connections, individual formal associations,
 input expressions, defaults, and open outputs are represented and checked.
 [Output conversions](../../../../tests/ConformanceAudit.md#output-conversions)
-currently require a whole formal and, for functions, a pure declaration.
+retain the selected leaves and bounds at both ends of a connection.
+The [simulator](../../../Simulation/PortConversions.lean) compiles both
+pure and impure conversions in the caller's scope.
 Explicit `inertial` input actuals create anonymous-signal processes even for a
 constant actual. Concurrent process sensitivities retain the standard's inputs,
 excluding transaction times and assertion report/severity expressions.
@@ -89,8 +91,8 @@ There are two ways to finish elaboration. [`elaborateProgram`](API.lean)
 must produce a complete checked hierarchy for reuse. An active
 [simulation](../../../Simulation.lean) can stop during initialization
 and return the notices produced up to that point. The
-[conformance audit](../../../../tests/ConformanceAudit.md#verified-language-gaps)
-lists specific language cases that still fail.
+[conformance audit](../../../../tests/ConformanceAudit.md#port-conversions-package-bodies-and-time-resolution)
+links each finding to a reproducible example.
 
 The [simulator](../../../Simulation/Scheduler.lean) consumes the checked
 hierarchy. Block guards update before processes resume. An ordinary

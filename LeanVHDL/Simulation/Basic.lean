@@ -408,6 +408,9 @@ abbrev FileHandle := Semantic.FileHandle
 /-- Mutable VHDL objects are local to a run. Changes are visible to the
 next statement, including calls and processes within the same delta. -/
 structure Storage extends FileStore where
+  /-- Last result of each directional conversion. Inactive sources retain
+  their contribution without repeating a function's side effects. -/
+  conversions : Std.TreeMap Nat Value := {}
   /-- Addresses are never reused, so an invalid alias cannot designate a later allocation. -/
   next : Nat := 0
   /-- Designated variables with their bounds at allocation time. -/
@@ -462,6 +465,8 @@ structure Activation where
   effects : Option Locals := none
   /-- Number of instructions still allowed before suspension. -/
   remaining : Nat
+  /-- A port conversion runs during signal update, outside a process. -/
+  inConversion : Bool := false
   /-- Index of the process that owns the activation. -/
   process : ProcessId
   /-- Instance-qualified name of that process. -/
@@ -594,6 +599,20 @@ def messageSeverity (value : Value) (origin : Origin) : Result Severity := do
 The scheduler timestamps them during the signal update phase. -/
 abbrev Resolver := List Value → Result (Value × Array Message)
 
+/-- A conversion compiled in the caller's scope. Each direction has its
+own source bounds, destination slots and entry in the simulation's cache. -/
+structure PortTransfer where
+  /-- Driving or effective value consumed by this conversion. -/
+  source : Concurrent.Selected
+  /-- Selected signal that receives the result. -/
+  target : Concurrent.Selected
+  /-- Evaluate the unary conversion with the sampled value. -/
+  apply : Snapshot → Value → Runtime Value
+  /-- Location of the conversion for runtime diagnostics. -/
+  origin : Origin
+  /-- Enclosing instance in which the association was written. -/
+  path : String
+
 /-- Sources of a scalar signal or one element of a vector. Direct port mappings
 carry driving values out of the instance and effective values into it. -/
 structure Route where
@@ -616,10 +635,10 @@ structure Route where
   outputs : List Nat := []
   /-- Actual supplying the effective value of an input or bidirectional port. -/
   input : Option Nat := none
-  /-- Whole-port drivers evaluated on the last leaf of the actual. -/
-  outward : List Concurrent.ConvertedConnection := []
+  /-- Conversion indices evaluated at the end of the actual's resolution group. -/
+  outward : List Nat := []
   /-- Reverse conversion evaluated on the first leaf of an inout port. -/
-  inward : Option Concurrent.ConvertedConnection := none
+  inward : Option Nat := none
   deriving Inhabited
 
 /-- A same-cycle update in dependency order. A block guard reads its
@@ -643,6 +662,8 @@ structure Kernel where
   slots : Std.HashMap (Nat × List Nat) Nat
   /-- Scalar signal routes in parent-before-child order. -/
   routes : Array Route
+  /-- Each forward and reverse conversion has a distinct index. -/
+  transfers : Array PortTransfer := #[]
   /-- Shared implicit signals allocated while compiling processes. -/
   implicitSignals : Array ImplicitSignal := #[]
   /-- Same-cycle propagation order for guards, their ports and signal attributes. -/

@@ -184,6 +184,22 @@ private def services : IO Unit := do
   ensure (!result.hasErrors && result.timeFs == 5000000 && result.lastDelta == 1)
     s!"unexpected NOW or edge result: {repr result.messages}"
 
+/-- The base type TIME alone would allow negative results. Check the
+identity of the subtype selected from the embedded STANDARD package. -/
+private def resolutionProfile : IO Unit := do
+  let library ← must (Semantic.analyzeFiles [])
+  let (std, standard) ← must library.index.standardDeclarations
+  let [env] ← must (library.names.selectMember std (.identifier (.basic "env")))
+    | throw (IO.userError "missing STD.ENV")
+  let [id] ← must (library.names.selectMember env (.identifier (.basic "resolution_limit")))
+    | throw (IO.userError "missing STD.ENV.RESOLUTION_LIMIT")
+  let some (.callable fn) := library.bindings[id.index]?.join
+    | throw (IO.userError "unbound STD.ENV.RESOLUTION_LIMIT")
+  let delay ← member library standard "delay_length"
+  let result := fn.result.bind fun sid => library.subtypes[sid.index]?
+  ensure (fn.pure_ && fn.parameters.isEmpty && result == some delay)
+    "RESOLUTION_LIMIT must be a pure parameterless function returning DELAY_LENGTH"
+
 /-- Check the quoted STANDARD profile, nominal typing and clock waveform. -/
 def run : IO Unit := do
   ensure (numericRatio? "1E+3" == some (1000, 1) && numericRatio? "2#11#e+2" == some (12, 1) &&
@@ -193,6 +209,7 @@ def run : IO Unit := do
   shadowing
   rejectMismatch
   services
+  resolutionProfile
   IO.println "Quoted STANDARD passed type, scope, physical unit and clock checks."
 
 end LeanVHDLTest.StandardBootstrap

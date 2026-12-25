@@ -196,6 +196,9 @@ private def reduction (op : String) (xs : List Value) : Value :=
 /-- Pure predefined operations; history-dependent operations intentionally have no static value. -/
 def evalOperation (library : Library) (operator : String) (domain result : TypeId)
     (values : List Value) : Option Value := do
+  -- The scheduler stores integral femtoseconds independently of the display unit.
+  if operator == "resolution_limit" && result == Builtin.time && values.isEmpty then
+    return .number (TimeUnit.scaleFs .fs)
   if domain == Builtin.boolean && operator == "to_string" then
     let [.enumeration n] := values | none
     let text := if n == 0 then "false" else "true"
@@ -337,6 +340,7 @@ def nativeProcedure (library : Library) (id : DeclId) : Bool :=
       (textIOName? library id).isSome)
 
 def primitiveSignature (library : Library) (op : String) (args : List TypeId) (result : TypeId) : Bool := Id.run do
+  if op == "resolution_limit" then return args.isEmpty && result == Builtin.time
   if op == "??" && args == [Builtin.bit] && result == Builtin.boolean then return true
   if result == Builtin.string then
     if op == "to_string" then

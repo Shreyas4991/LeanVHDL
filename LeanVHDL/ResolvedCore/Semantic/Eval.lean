@@ -97,15 +97,23 @@ def scalarAttribute (library : Library) (type : TypeId) (range : Option ScalarIn
   guard (allowed result)
   return result
 
-/-- A name whose selected leaves can be fixed before simulation begins. -/
-def staticName : Nat → Expr → Bool
+/-- All indices and slice endpoints must meet the staticness required
+by their use site. A field selection adds no expression of its own. -/
+private def staticSelection (accept : Staticness → Bool) : Nat → Expr → Bool
   | 0, _ => false
   | fuel+1, expression => match expression.term with
     | .reference _ => true
-    | .arrayView _ value | .checkSubtype _ value | .field value _ => staticName fuel value
-    | .index value indices => staticName fuel value && indices.all (·.staticness != .dynamic)
-    | .slice value range => staticName fuel value && range.left.staticness != .dynamic && range.right.staticness != .dynamic
+    | .arrayView _ value | .checkSubtype _ value | .field value _ => staticSelection accept fuel value
+    | .index value indices => staticSelection accept fuel value && indices.all (accept ·.staticness)
+    | .slice value range => staticSelection accept fuel value &&
+        accept range.left.staticness && accept range.right.staticness
     | _ => false
+
+/-- A name whose selected leaves can be fixed before simulation begins. -/
+def staticName : Nat → Expr → Bool := staticSelection (· != .dynamic)
+
+/-- Individual formal designators require locally static selectors (§6.5.7.1). -/
+def locallyStaticName : Nat → Expr → Bool := staticSelection (· == .local)
 
 /-- Flatten nested groups of individual actuals in formal position order.
 An array slice remains one name, regardless of its width. -/

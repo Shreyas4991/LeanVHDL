@@ -94,6 +94,7 @@ import LeanVHDL.Simulation.Implicit
 import LeanVHDL.Simulation.Json
 import LeanVHDL.Simulation.Network
 import LeanVHDL.Simulation.Objects
+import LeanVHDL.Simulation.PortConversions
 import LeanVHDL.Simulation.Process
 import LeanVHDL.Simulation.Projection
 import LeanVHDL.Simulation.Protected

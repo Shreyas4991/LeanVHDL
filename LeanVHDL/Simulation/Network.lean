@@ -101,16 +101,6 @@ private def connect (kernel : Kernel) : Result Kernel := do
       routes := routes.modify formal fun r => {r with input := some actual}
     if ![.in_, .linkage].contains port.mode then
       routes := routes.modify actual fun r => {r with outputs := formal :: r.outputs}
-  -- Each pass needs an anchor only on the receiving side. A conversion
-  -- can read an empty array and still produce a nonempty result.
-  for connection in design.converted do
-    if let some last := connection.selection.leaves.getLast? then
-      routes := routes.modify (kernel.slot last) fun route =>
-        {route with outward := connection :: route.outward}
-    if connection.conversion.inward.isSome then
-      if let some first := (← Concurrent.objectLeaves design connection.formal).head? then
-        routes := routes.modify (kernel.slot first) fun route =>
-          {route with inward := some connection}
   return {kernel with routes}
 
 /-- Implicit input assignments start at the formal's default before the
@@ -206,24 +196,36 @@ structure Update where
   messages : Array Message := #[]
   deriving Inhabited
 
-/-- Reassemble one driving or effective value, evaluate the conversion once,
-then distribute its result to the destination leaves in declaration order. -/
-private def convertPort (kernel : Kernel) (updates : Array Update) (owner : InstanceId)
-    (source : Concurrent.Selected) (result : Concurrent.SubtypeInstance)
-    (expression : Semantic.Expr) : Result (List Update) := do
-  let design := kernel.design
-  let inputs := source.leaves.map (updates[kernel.slot ·]!)
-  let value ← selectionValue (some source.subtype) (inputs.map (·.value)) expression.origin
-  let term ← match expression.term with
-    | .call callee [arg] => pure (Semantic.Term.call callee [{arg with term := .literal value}])
-    | .convert type arg => pure (.convert type {arg with term := .literal value})
-    | _ => errorAt expression.origin .invalidCore "expected a unary port conversion"
-  let output ← Concurrent.evaluate design owner {expression with term}
-  unless Concurrent.valueInSubtype design.program.behavior.library 1024 result output do
-    errorAt expression.origin .typeMismatch "converted port value violates destination subtype"
+/-- Evaluate at initialization and on source activity, including same-value
+transactions. An unrelated update must reuse the previous contribution,
+especially when the conversion has observable effects. -/
+private def conversionValue (snapshot : Snapshot) (index : Nat) (transfer : PortTransfer)
+    (inputs : List Update) (active : Bool) : Runtime Value := do
+  if !active then
+    if let some previous := (← get).storage.conversions.get? index then return previous
+  let value ← selectionValue (some transfer.source.subtype) (inputs.map (·.value)) transfer.origin
+  modify fun s => {s with path := transfer.path, remaining := s.limits.maxStatements, effects := none}
+  let output ← transfer.apply snapshot value
+  modify fun s => {s with storage.conversions := s.storage.conversions.insert index output}
+  return output
+
+/-- Sample the entire source, then distribute the checked result in the
+destination's own index order. There is one invocation per association. -/
+private def convertPort (kernel : Kernel) (snapshot : Snapshot) (updates : Array Update)
+    (index : Nat) : Runtime (List (Nat × Update)) := do
+  let some transfer := kernel.transfers[index]?
+    | errorAt {} .invalidCore "missing port conversion"
+  let inputs := transfer.source.leaves.map (updates[kernel.slot ·]!)
   let active := inputs.any (·.active)
-  return (← Concurrent.flattenValue design.limits.maxDepth result output).map fun v =>
-    {value := v, active}
+  let output ← conversionValue snapshot index transfer inputs active
+  let subtype := transfer.target.subtype
+  unless Concurrent.valueInSubtype kernel.design.program.behavior.library 1024 subtype output do
+    errorAt transfer.origin .typeMismatch "converted port value violates destination subtype"
+  let values ← Concurrent.flattenValue kernel.design.limits.maxDepth subtype output
+  unless values.length == transfer.target.leaves.length do
+    errorAt transfer.origin .invalidCore "converted port length mismatch"
+  return (transfer.target.leaves.zip values).map fun (leaf, value) =>
+    (kernel.slot leaf, {value, active})
 
 /-- Resolution omits a fully disconnected source. A partially disconnected
 source cannot supply a whole composite value (§14.7.3.2). -/
@@ -313,7 +315,7 @@ private def groupValues (kernel : Kernel) (cycle : Cycle) (updates : Array Updat
 
 /-- Pass driving values from each child towards its parent before applying
 effective forces. All members of one resolved composite share activity. -/
-private def drive (kernel : Kernel) (cycle : Cycle) : Result (Array Update) := do
+private def drive (kernel : Kernel) (cycle : Cycle) (snapshot : Snapshot) : Runtime (Array Update) := do
   let mut updates : Array Update := kernel.routes.map fun r => {value := r.initial}
   let mut extra : Array (List Update) :=
     if kernel.design.converted.isEmpty then #[] else Array.replicate kernel.routes.size []
@@ -322,15 +324,9 @@ private def drive (kernel : Kernel) (cycle : Cycle) : Result (Array Update) := d
     let i := kernel.routes.size - 1 - n
     if i ≥ stop then continue
     let route := kernel.routes[i]!
-    for c in route.outward do
-      let formal : Concurrent.Selected := {
-        subtype := kernel.design.objects[c.formal.index]!.subtype
-        leaves := ← Concurrent.objectLeaves kernel.design c.formal}
-      let values ← convertPort kernel updates c.caller formal c.selection.subtype c.conversion.outward
-      unless values.length == c.selection.leaves.length do
-        errorAt c.conversion.outward.origin .invalidCore "converted output length mismatch"
-      for value in values, leaf in c.selection.leaves do
-        extra := extra.modify (kernel.slot leaf) (value :: ·)
+    for index in route.outward do
+      for (slot, value) in ← convertPort kernel snapshot updates index do
+        extra := extra.modify slot (value :: ·)
     if let some (subtype, width) := route.group then
       let some resolve := route.resolve | errorAt {} .invalidCore "missing composite resolver"
       stop := i + 1 - width
@@ -346,20 +342,14 @@ private def drive (kernel : Kernel) (cycle : Cycle) : Result (Array Update) := d
 
 /-- Resolve driving values outward, then distribute effective values inward.
 A forced input affects its own subtree without changing the enclosing actual. -/
-def Kernel.propagate (kernel : Kernel) (drivers : Array (Option Value)) (active : Std.TreeSet Nat)
-    (previous : Array History := #[]) (forces : Forces := {}) (requests : ForceBatch := {}) :
-    Result (Array Update) := do
-  let mut updates ← drive kernel {drivers, active, previous, forces, requests}
+def Kernel.propagate (kernel : Kernel) (snapshot : Snapshot) (active : Std.TreeSet Nat)
+    (forces : Forces := {}) (requests : ForceBatch := {}) : Runtime (Array Update) := do
+  let cycle : Cycle := {drivers := snapshot.drivers, active, previous := snapshot.history, forces, requests}
+  let mut updates ← drive kernel cycle snapshot
   for route in kernel.routes, i in [:kernel.routes.size] do
-    if let some c := route.inward then
-      let some expression := c.conversion.inward | errorAt {} .invalidCore "missing inverse conversion"
-      let formal := kernel.design.objects[c.formal.index]!.subtype
-      let values ← convertPort kernel updates c.caller c.selection formal expression
-      let leaves ← Concurrent.objectLeaves kernel.design c.formal
-      unless values.length == leaves.length do
-        errorAt expression.origin .invalidCore "converted input length mismatch"
-      for value in values, leaf in leaves do
-        updates := updates.set! (kernel.slot leaf) value
+    if let some index := route.inward then
+      for (slot, value) in ← convertPort kernel snapshot updates index do
+        updates := updates.set! slot value
     let current := updates[i]!
     let source := (route.input.map (updates[·]!)).getD current
     let value := if route.isGuard then source.value else forces.effective.getD i source.value

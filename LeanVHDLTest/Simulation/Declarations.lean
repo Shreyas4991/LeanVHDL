@@ -239,6 +239,130 @@ begin
   end process;
 end architecture;"#
 
+/-- Both selected and imported names denote the scheduler resolution.
+A local function with the same spelling retains its own implementation. -/
+def resolutionLimit := r#"use std.env.all;
+
+entity bench is
+end entity;
+
+architecture rtl of bench is
+  constant tick : delay_length := resolution_limit;
+begin
+  process
+    function resolution_limit return delay_length is
+    begin
+      return 3 ps;
+    end function;
+  begin
+    assert tick = 1 fs and resolution_limit = 3 ps severity failure;
+    wait for std.env.resolution_limit;
+    assert now = tick severity failure;
+    wait for tick;
+    assert now = 2 fs and std.env.resolution_limit = tick severity failure;
+    report "completed";
+    wait;
+  end process;
+end architecture;"#
+
+/-- The body of a nested package completes the specification in each
+specialization of its enclosing generic package. -/
+def nestedPackageBody := r#"package outer is
+  generic (n : positive);
+  package inner is
+    subtype word is bit_vector(n - 1 downto 0);
+    function fill(b : bit) return word;
+  end package;
+end package;
+
+package body outer is
+  constant mask : bit := '1';
+  package body inner is
+    constant local_mask : bit := mask;
+    function fill(b : bit) return word is
+    begin
+      return (others => b xor local_mask);
+    end function;
+  end package body;
+end package body;
+
+entity bench is
+end entity;
+
+architecture rtl of bench is
+  package small is new work.outer generic map (n => 2);
+  package large is new work.outer generic map (n => 5);
+begin
+  process
+    variable a : small.inner.word := small.inner.fill('1');
+    variable b : large.inner.word := large.inner.fill('0');
+  begin
+    assert a = "00" and b = "11111" severity failure;
+    b := large.inner.fill('1');
+    assert b = "00000" severity failure;
+    report "completed";
+    wait;
+  end process;
+end architecture;"#
+
+/-- Recursive calls share the implicit timer of a signal declared in
+the enclosing architecture, including its activity after time zero. -/
+def recursiveTimer := r#"entity bench is
+end entity;
+
+architecture rtl of bench is
+  signal a : bit;
+begin
+  a <= '1' after 1 ns;
+
+  process
+    impure function ready(n : natural) return boolean is
+    begin
+      if n = 0 then
+        return a'stable(2 ns);
+      end if;
+      return ready(n - 1);
+    end function;
+  begin
+    assert ready(3) severity failure;
+    wait for 2 ns;
+    assert not ready(2) severity failure;
+    wait for 2 ns;
+    assert ready(1) severity failure;
+    report "completed";
+    wait;
+  end process;
+end architecture;"#
+
+/-- The bounds of a record field must survive two function returns
+and initialization of an unconstrained object. -/
+def openRecordResult := r#"entity bench is
+end entity;
+
+architecture rtl of bench is
+  type packet is record
+    data : bit_vector;
+  end record;
+  function make(x : bit_vector) return packet is
+  begin
+    return (data => x);
+  end function;
+  function echo(x : packet) return packet is
+  begin
+    return make(x.data);
+  end function;
+begin
+  process
+    constant a : bit_vector(7 downto 4) := "1101";
+    constant b : packet := echo(make(a));
+  begin
+    assert b.data'left = 7 and b.data'right = 4 severity failure;
+    assert b.data = a severity failure;
+    report "completed";
+    wait;
+  end process;
+end architecture;"#
+
 /-- Paired regression inputs and identifiers for the optional comparison suite. -/
 def declarationDesigns : List (String × String) :=
   [("replacement", replacement), ("groups", groups), ("emptyTail", emptyTail),
@@ -254,6 +378,11 @@ def declarationDesigns : List (String × String) :=
    ("protectedInitial", protectedInitial), ("protectedHeap", protectedHeap),
    ("fileInitial", fileInitial), ("privateFile", privateFile),
    ("textInitial", textInitial), ("failedField", failedField),
+   ("resolutionLimit", resolutionLimit), ("nestedPackageBody", nestedPackageBody),
+   ("recursiveTimer", recursiveTimer), ("openRecordResult", openRecordResult),
+   ("selectedOutputs", selectedOutputs), ("shadowedPortIndex", shadowedPortIndex),
+   ("selectedSlices", selectedSlices),
+   ("selectedInout", selectedInout), ("conversionEffects", conversionEffects),
    ("convertedBit", convertedBit), ("convertedInout", convertedInout),
    ("nullActual", nullActual), ("nullSlice", nullSlice), ("nullFormal", nullFormal)]
 
