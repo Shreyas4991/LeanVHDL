@@ -283,9 +283,9 @@
     "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
     "different": 122,
     "ghdl_crash": 30,
-    "rows": 870,
-    "same": 748,
-    "sha256": "d884d117ebfb738d4fec4fb7ad5e91211aaacc586bf0d4f10fa10046d2494645",
+    "rows": 892,
+    "same": 770,
+    "sha256": "1c889162ed1b3e6eab4239902bb3b42ea7ce4a720cc7db5e71c2dff9be14aa30",
     "shared_witness": 0,
     "suites": {
       "Aggregates": {
@@ -403,8 +403,8 @@
       "Records": {
         "different": 0,
         "ghdl_crash": 0,
-        "rows": 24,
-        "same": 24,
+        "rows": 46,
+        "same": 46,
         "shared_witness": 0,
         "unsupported": 0
       },

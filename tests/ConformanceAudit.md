@@ -19,15 +19,19 @@ marked **Tested** would give a misleading conformance percentage.
 
 ## Results after the fixes
 
-The [current run record](runs/initialization-and-directives.json) and
-[previous run record](runs/conformance-audit.json) give the tool versions, times
-and checksums. The current checksum covers the [statistics](data/statistics.json). The rows below
-answer different questions and some use the same inputs.
+The [composite comparison](runs/composite-bounds.json) refreshed the
+[Arrays](GHDL/Arrays.md), [Records](GHDL/Records.md),
+[Aggregates](GHDL/Aggregates.md) and [Subprograms](GHDL/Subprograms.md)
+reports. Of 144 comparisons, 126 matched, including all 22 new cases.
+The other 18 differences were already recorded, including 11 GHDL crashes.
+The [earlier audit](runs/initialization-and-directives.json) and
+[original run](runs/conformance-audit.json) describe the other inputs.
+The [statistics](data/statistics.json) combine the latest results for each suite.
 
 | Test set | What happened |
 | --- | --- |
 | [Native](Native.md) | All 42 modules passed. |
-| [Local comparisons](README.md#local-comparisons-with-ghdl) | Of 870 comparisons, 748 had the same outcome. The 122 differences include 30 [GHDL crashes](GHDL/Crashes.md). |
+| [Local comparisons](README.md#local-comparisons-with-ghdl) | Of 892 comparisons, 770 had the same outcome. The 122 differences include 30 [GHDL crashes](GHDL/Crashes.md). |
 | [GHDL syntax](README.md#ghdl-testsuite) | Out of 9,668 files, both parsers accepted 8,514 and rejected 838. GHDL alone accepted 113, LeanVHDL alone accepted 96 and GHDL crashed on 107. |
 | [VESTs compliant designs](VESTs/compliant.md) | Both tools reached the expected success report in 1,394 of 1,427 designs. |
 | [VESTs analysis errors](VESTs/analysis-error.md) | Both rejected 1,438 of 1,472 designs. Both accepted 33 historical negatives under 2008 rules. Only LeanVHDL accepted the multidimensional alias in `tc177`. |
@@ -44,16 +48,19 @@ explain the alias rule and the [33 historical negatives](../VHDL2008StandardVsGH
 
 ## Follow-up checks
 
-The [rule table](RuleCoverage.md) links 165 observations to executable cases
-for the 109 topics with code in the inventory. The first 163 use the native
+The [rule table](RuleCoverage.md) links 177 observations to executable cases
+for the 109 topics with code in the inventory. The first 175 use the native
 test library. The last two use a separate OpenSSL host. The clause numbers
 refer to the [2008 edition](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=9).
 
 | Clause | Failure or question | What the regression establishes |
 | --- | --- | --- |
 | [4.7](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=44) | The frontend accepted a function body in the declaration of a package. | [`designGrammar`](../LeanVHDLTest/Frontend/Parser.lean) rejects that placement and accepts the declaration and body in their separate regions. |
+| 5.3, 10.6 | A field could lose its index labels or accept a matrix of the wrong shape. | [Composite bounds](../LeanVHDLTest/Simulation/CompositeBounds.lean) checks nonzero ranges, nested words, records and equal-sized matrices with distinct dimensions. |
 | [5.5.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=69) | The parser allowed `file of real_vector(0 to 3)`. | [Use a named subtype](../LeanVHDLTest/Frontend/Parser.lean) for a constrained element. |
 | [6.4.2.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=81), 14.4 | Reports from a bound function disappeared, or the function ran again at each use of a named constraint. | [`boundEffects`](../LeanVHDLTest/Simulation/Language.lean) distinguishes aliases, array types, inline constraints and separate declarations. [GHDL differs on the grouped form](../VHDL2008StandardVsGHDL.md#declaration-effects-and-source-directives). |
+| 6.5, 10.7 | A procedure could evaluate an actual’s index twice. | [Procedure tests](../LeanVHDLTest/Simulation/CompositeBounds.lean) count index evaluations and verify the element changed after a wait. |
+| 9.2, 10.13 | Function results could lose their bounds or skip a length check before comparison. | [Function tests](../LeanVHDLTest/Simulation/CompositeBounds.lean) slice the result and check that an invalid return fails at initialization. |
 | [13.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=209) | A file containing only trivia passed as a design. | [Empty, comment-only and directive-only files](../LeanVHDLTest/Frontend/Parser.lean) fail. Lexing still preserves the trailing trivia. |
 | 14.4 | A failed file operation hid an earlier stopping report in the same function. | [`initializerInterruption`](../LeanVHDLTest/Simulation/Language.lean) stops at the report and keeps the first file record. With stopping disabled the missing file produces NAME_ERROR. The cutoff is a simulator setting. |
 | 14.4, 14.6 | A record field bound ran once per object. A local range ran once per use in a call. | [`activationBounds`](../LeanVHDLTest/Simulation/Language.lean) checks a single field evaluation, a fresh range per recursive frame and the lengths after each return. Both tools report `3, 2, 1, 0, 1, 0`. |
@@ -140,6 +147,6 @@ slice, a record choice expression and an incomplete type without a completion.
   exposes no objects to a debugger. The OpenSSL tests
   do not cover third-party key stores, license servers or other vendors'
   encrypted designs.
-- The [run record](runs/initialization-and-directives.json) identifies the
+- The [latest run record](runs/composite-bounds.json) identifies the
   groups refreshed after follow-up fixes. A fresh `all --verify` checks the
   combined published results in one pass. PSL and VHPI remain outside scope.

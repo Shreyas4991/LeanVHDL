@@ -508,6 +508,44 @@ interpretation. The analyzer restores the same state before each attempt,
 checks all trailing selections and the expected type, then retains just
 the unique successful state. The `chained` bench checks both statements.
 
+### Carry bounds through composite values
+
+Consider `type words is array (natural range <>) of bit_vector`. A declaration
+of `words(0 to 1)(7 downto 0)` fixes two independent ranges. Selecting
+`rom(1)` consumes the first and leaves the second. The expression
+`rom(1)(rom(1)'left)` must read bit 7, even inside a function whose
+parameter is declared simply as `words`.
+
+1. [Analysis](LeanVHDL/ResolvedCore/Semantic/Analyze.lean) checks the nominal
+   type and the constraints separately. A signal or variable needs bounds
+   for every component. A constant can obtain missing bounds from its
+   initializer. A designated object obtains its own bounds at allocation.
+2. [Elaboration](LeanVHDL/ResolvedCore/Semantic/Concurrent/Evaluate.lean)
+   records one child subtype for an array and one per field for a record.
+   A matrix has multiple index ranges and a single element subtype. Its
+   row associations do not introduce another dimension. A call frame
+   binds the original parameter declaration before initializing locals.
+   During a speculative bounds query only the fuel cost survives. Reports,
+   heap updates and file operations belong to the actual evaluation.
+3. [Constraint binding](LeanVHDL/ResolvedCore/Semantic/Concurrent/Constraints.lean)
+   fills each open range from the corresponding component. Declared ranges,
+   including null ranges, retain their labels and direction. The destination
+   keeps its type identity, resolution function and scalar restrictions.
+   Equal total element counts are insufficient for a matrix. A `2 × 3`
+   field cannot receive a `3 × 2` value.
+4. The [process interpreter](LeanVHDL/Simulation/Process.lean) keeps a
+   value and its ranges together in an `Operand`. A field selection takes
+   the matching child, an index takes the element subtype and a slice
+   replaces just the outer range. A procedure's [saved destination](LeanVHDL/Simulation/Bindings.lean)
+   includes the selected subtype and the path back to the variable.
+   In `flip(buf(next_index))` the index function runs once. The input
+   and copy-back use that path even if the procedure waits. Copy-back
+   updates the latest enclosing value so adjacent changes survive.
+
+The [composite bounds tests](LeanVHDLTest/Simulation/CompositeBounds.lean)
+check both evaluators. They use nonzero, descending and changing ranges
+because two words with different index labels can compare equal.
+
 ### Associate individual parameters
 
 An association such as `m(1, 2) => v(2, 1)` has two different environments.

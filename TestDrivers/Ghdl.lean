@@ -21,7 +21,7 @@ open LeanVHDLTest.Differential
 
 /-- Command syntax printed for help and invalid invocations. -/
 private def usage : String :=
-  "usage: lake exe ghdl_tests [scalar|numeric|fixed|float|math|audit|upstream (ieee-unsigned|ieee-fixed|ieee-float|ieee-math) ROOT|upstream exploratory ROOT [--filter BENCH]|" ++
+  "usage: lake exe ghdl_tests [scalar|numeric|fixed|float|math|audit|composites|upstream (ieee-unsigned|ieee-fixed|ieee-float|ieee-math) ROOT|upstream exploratory ROOT [--filter BENCH]|" ++
   "upstream (syntax|vests|vests-files|vests-config|ieee|ieee-length|ieee-bit|ieee-bit-length) ROOT REPORT|" ++
   "semantic|behavior|language|netlist|synthesis|timed [--filter TEXT]|" ++
   "concurrent [--filter TEXT] [--jobs N]]"
@@ -62,6 +62,9 @@ private def selectSuite : List String → Except String (String → IO Unit)
   | ["math"] => .ok (fun _ => MathPackages.run)
   | ["float"] => .ok (fun _ => FloatingPoint.run)
   | ["audit"] => .ok Audit.run
+  | ["composites"] => .ok fun version => do
+    Audit.composites version
+    CompositeChecks.run version "Subprograms" LeanVHDLTest.SubprogramTests.cases
   | ["semantic"] => .ok (fun _ => Declarations.run)
   | ["language"] => .ok Language.run
   | ["behavior"] => .ok (fun _ => Behavior.run)
@@ -99,6 +102,7 @@ def main (args : List String) : IO UInt32 := do
       match args with
       | [] => LeanVHDLTest.Results.collect "local" compiler (suite compiler)
       | ["language"] => LeanVHDLTest.Results.collect "language" compiler (suite compiler)
+      | ["composites"] => LeanVHDLTest.Results.collect "composites" compiler (suite compiler)
       | ["upstream", name, _] => LeanVHDLTest.Results.collect name compiler (suite compiler)
       | _ => suite compiler
       return 0

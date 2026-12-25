@@ -34,12 +34,12 @@ def allocator (compile : CompileOperand) (ctx : Context) (e : Expr)
     let operand ← if let some load := load then load snapshot locals else do
       let some value ← Concurrent.initialDefault design ctx.owner subtype
         | errorAt e.origin .typeMismatch "allocator requires a definite subtype"
-      pure ({value, indices := subtype.indices} : Operand)
-    let concrete ← withBounds subtype operand.indices e.origin
+      pure (Operand.ofSubtype value subtype)
+    let concrete ← bindOperand subtype operand e.origin
     checkValue ctx concrete e.origin operand.value
-    let expected ← withBounds (← required snapshot locals) concrete.indices e.origin
+    let expected := (← required snapshot locals).fromActual concrete
     checkValue ctx expected e.origin operand.value
-    return {value := ← allocate {operand with indices := concrete.indices}}
+    return {value := ← allocate (Operand.ofSubtype operand.value concrete)}
 
 /-- Release the designated variable and null only the actual passed to DEALLOCATE. -/
 def dispose (read : CompileRead) (ctx : Context) (arg : Expr) : Compile Instruction := do

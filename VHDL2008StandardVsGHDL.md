@@ -438,9 +438,11 @@ The native suite always requires the standard result.
 
 ## Local records
 
-The [record suite](LeanVHDLTest/Simulation/Records.lean) checks 15
-successful designs, seven analysis errors and two runtime bounds failures.
-Both simulators reached the expected stages for all 24 cases. They also
+The [record suite](LeanVHDLTest/Simulation/Records.lean) includes the
+[composite bounds fixtures](LeanVHDLTest/Simulation/CompositeBounds.lean).
+Both tools reached the expected stages for [all 46 cases](tests/GHDL/Records.md).
+They completed 29 designs, rejected 11 during analysis, stopped three at
+initialization and caught three bounds errors during simulation. They also
 produced identical histories for all eight signals in the
 [packet buffer](LeanVHDLTest/Examples/LeanFiles/Records/PacketBuffer.lean).
 The [comparison runner](LeanVHDLTest/Differential/Audit.lean) uses ordinary
@@ -448,6 +450,10 @@ warning settings. Clause numbers refer to [IEEE Std 1076-2008][lrm].
 
 | Case | VHDL-2008 and GHDL 6.0.0 | LeanVHDL decision |
 | --- | --- | --- |
+| `rom-function`, `record-result`, `activation-word-width` | [§5.3.2.2](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=62) and §5.3.3. GHDL preserves the actual word range across a function call. | ✓ Bind open elements and fields recursively. A folded value previously replaced the formal parameter and reset its field range. |
+| `slice-logical-result`, `concatenated-words` | [§9.2.2](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=133) and [§9.2.5](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=139). GHDL preserves the array range for logical results and the word range inside a concatenation. | ✓ Keep the logical operand’s range. Determine the outer concatenation range separately from the element range. |
+| `matrix-field-initializer`, `matrix-field-assignment` | §§5.3.2 and 10.6. GHDL rejects a 2 × 3 field in place of a 3 × 2 field. | ✓ Compare the length of every axis before accepting the flattened contents. |
+| `single-index-evaluation`, `converted-index` | §§6.5 and 10.7. GHDL evaluates the selected variable’s index once, including when both conversions are present. | ✓ Read through the captured path and reuse it for copy-back after suspension. |
 | `shadow`, `function`, `record-return-array` | §8.3 uses the record type of the prefix to identify its field. GHDL accepts the same names in two record types with opposite field orders and a same-named local variable. | ✓ Bind the field by declaration ID. A function result can also be the prefix of a field selection. |
 | `mixed`, `sameBase`, `choices` | §9.3.3.2 requires the fields covered by a single association to have the same type. GHDL accepts `natural` with `positive` and rejects `integer` with a distinct integer type. | ✓ Check the common base type before resolving the expression. Evaluate it for each associated field and enforce that field's subtype. |
 | `constraint`, `aggregate-constraint` | §§9.3.3.2 and 10.6. GHDL reports a bounds failure for a dynamic tag outside `0 to 7` in both assignment forms. | ✓ Check individual updates and construction of the whole record during execution. |
@@ -456,8 +462,8 @@ warning settings. Clause numbers refer to [IEEE Std 1076-2008][lrm].
 
 ## Array aggregates and assignment targets
 
-The [aggregate suite](LeanVHDLTest/Simulation/Aggregates.lean) checks 34
-designs. GHDL and LeanVHDL agree on 30. Three differences involve
+The [aggregate suite](LeanVHDLTest/Simulation/Aggregates.lean) checks 36
+designs. GHDL and LeanVHDL agree on 32. Three differences involve
 GHDL code generation and one involves alias analysis. The [comparison
 runner](LeanVHDLTest/Differential/Audit.lean) checks the native result
 first and recognizes only the recorded LLVM diagnostic for each case.
@@ -599,10 +605,11 @@ and result types. That pairs the `bit` body with the completed `integer`
 declaration. The `mark` case has only one generic function and reaches
 the same signature failure without the duplicate-body diagnostic.
 
-Of the 38 subprogram fixtures, 16 passed their assertions and reached
+Of the [40 subprogram fixtures](tests/GHDL/Subprograms.md), 16 passed their assertions and reached
 the final report on both tools. Both tools rejected 12 invalid designs.
-The remaining ten encountered the GHDL limitations above. The native
-suite checks all 38, including the mismatched value in `wrongfuncmap`.
+Of the other 12 designs, GHDL crashed on seven, rejected three and drove
+an unbound output to zero in two. The native suite checks all 40, including
+the mismatched value in `wrongfuncmap`.
 
 The [transition example](LeanVHDLTest/Examples/LeanFiles/GenericOperator/Transition.lean)
 also reaches the line 2312 failure in GHDL when a wrapper supplies the

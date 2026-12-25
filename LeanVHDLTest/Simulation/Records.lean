@@ -5,6 +5,7 @@ Authors: LeanVHDL Contributors
 -/
 
 import LeanVHDLTest.Simulation.Composite
+import LeanVHDLTest.Simulation.CompositeBounds
 import LeanVHDLTest.Examples.LeanFiles.Records.PacketBuffer
 
 /-!
@@ -45,7 +46,7 @@ private def packet : String :=
     variable i : integer := -1;"
 
 /-- Examples of successful field accesses and phase-specific failures. -/
-def cases : List Case := [
+def cases : List Case := CompositeBounds.cases ++ [
   bench "simple" pair
     "p := (y => 1, x => n);
     q := p;

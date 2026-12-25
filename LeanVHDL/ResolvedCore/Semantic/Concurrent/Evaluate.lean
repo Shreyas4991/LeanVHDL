@@ -7,6 +7,7 @@ This file is part of LeanVHDL and is licensed under the GNU General Public
 License v3.0. See LICENSE in the project root for the full license text.
 -/
 
+import LeanVHDL.ResolvedCore.Semantic.Concurrent.Constraints
 import LeanVHDL.ResolvedCore.Semantic.Concurrent.NameAttributes
 import LeanVHDL.ResolvedCore.Semantic.Concurrent.Selections
 import LeanVHDL.ResolvedCore.Semantic.Concurrent.Storage
@@ -357,16 +358,16 @@ def assembleArray (type : TypeId) (dimensions : Nat) (items : Array AggregateIte
 /-- Read sequence associations once, including empty sequences. A positional
 aggregate without an enclosing constraint starts at the index subtype's
 left endpoint. The remaining scalar associations run in element order. -/
-def arrayAggregate {m : Type → Type} [Monad m] [MonadLiftT Result m]
+def arrayAssociations {m : Type → Type} [Monad m] [MonadLiftT Result m] {α : Type}
     (library : Library) (expr : Expr) (items : List AggregateItem) (indices : List Bounds)
-    (limit : Nat) (read : Nat → m Value) (indexBounds : SubtypeId → m Bounds) :
-    m (Value × List Bounds) := do
+    (limit : Nat) (read : Nat → m α) (contents : α → Value) (indexBounds : SubtypeId → m Bounds) :
+    m (Array Nat × List α × List Bounds) := do
   let mut saved := #[]
   let mut size := 0
   for item in items, i in [:items.length] do
     if item.value.type == expr.type then
       let value ← read i
-      let .array values := value | errorAt item.value.origin .invalidCore "expected a vector association"
+      let .array values := contents value | errorAt item.value.origin .invalidCore "expected a vector association"
       size := size + values.length
       saved := saved.push (some value)
     else
@@ -378,10 +379,19 @@ def arrayAggregate {m : Type → Type} [Monad m] [MonadLiftT Result m]
       | errorAt expr.origin .invalidCore "missing array aggregate constraint"
     let range ← indexBounds index
     ranges := [← liftM (concatenationBounds range size [] expr.origin)]
-  let order ← liftM (aggregateOrder library expr.type items ranges limit expr.origin saved)
+  let order ← liftM (aggregateOrder library expr.type items ranges limit expr.origin (saved.map (·.map contents)))
   let values ← order.toList.mapM fun i => match saved[i]?.join with
     | some value => pure value
     | none => read i
+  return (order, values, ranges)
+
+/-- Elaboration needs only the values. Simulation also keeps the subtype
+of each evaluated association when inferring open element constraints. -/
+def arrayAggregate {m : Type → Type} [Monad m] [MonadLiftT Result m]
+    (library : Library) (expr : Expr) (items : List AggregateItem) (indices : List Bounds)
+    (limit : Nat) (read : Nat → m Value) (indexBounds : SubtypeId → m Bounds) :
+    m (Value × List Bounds) := do
+  let (order, values, ranges) ← arrayAssociations library expr items indices limit read id indexBounds
   let value ← liftM (assembleArray expr.type ranges.length items.toArray order values expr.origin)
   return (value, ranges)
 
@@ -392,6 +402,18 @@ def matchingDimensions (left right : List Bounds) (compareNull := false) : Bool 
   let a := left.map (·.length)
   let b := right.map (·.length)
   a == b || (compareNull && a.contains (some 0) && b.contains (some 0))
+
+/-- A flat value cannot distinguish a 2 by 3 matrix from a 3 by 2 matrix.
+Check every constrained matrix, including fields nested inside records
+or arrays. Vector lengths are also visible in the values themselves. -/
+partial def SubtypeInstance.checkDimensions (target : SubtypeInstance)
+    (indices : List Bounds) (components : List SubtypeInstance) (origin : Origin) : Result Unit := do
+  if target.indices.length > 1 then
+    if indices.isEmpty then errorAt origin .unsupported "missing source array dimensions"
+    unless matchingDimensions target.indices indices do
+      errorAt origin .typeMismatch "array dimensions do not match target lengths"
+  for child in target.components, actual in components do
+    child.checkDimensions actual.indices actual.components origin
 
 /-- Arithmetic package selected by the callable's declaration scope. -/
 inductive ArithmeticPackage where
@@ -535,22 +557,21 @@ private partial def dereference (context : EvaluationContext) (access : Expr)
   let pointer ← eval context access
   liftM (designatedVariable (← get).heap pointer origin)
 
-/-- A flattened array value loses its dimensions. Compare the source and
-destination bounds before folding a matrix conversion. -/
-private partial def checkDimensions (context : EvaluationContext) (expression : Expr) :
-    EvalM Unit := do
-  let library := valueLibrary context
-  if let .array (_ :: _ :: _) _ := library.types[expression.type.index]!.shape then
-    match expression.term with
-    | .arrayView _ inner | .checkSubtype _ inner | .convert _ inner | .qualify _ inner =>
-      let destination ← concrete context (expression.subtype.getD
-        library.types[expression.type.index]!.firstSubtype) none
-      if !destination.indices.isEmpty then
-        let actual ← expressionSubtype context inner
-        if actual.indices.isEmpty then fail inner.origin "missing source array dimensions"
-        unless matchingDimensions destination.indices actual.indices do
-          errorAt expression.origin .typeMismatch "array dimensions do not match target lengths"
-    | _ => pure ()
+/-- Enforce constraints on intermediate composite values before a caller
+can discard the shape, for example by comparing a function result. -/
+private partial def checkedComposite (context : EvaluationContext) (expression inner : Expr)
+    (sid : SubtypeId) : EvalM Value := do
+  let library := context.design.program.behavior.library
+  let target ← concrete context sid none
+  let source ← previewSubtype context inner
+  target.checkDimensions source.indices source.components expression.origin
+  let value ← eval context inner
+  let value := if expression.term matches .convert .. then
+      convertValue library expression.type value else value
+  let concrete := target.fromActual source
+  unless concrete.needsBounds library || valueInSubtype library 1024 concrete value do
+    errorAt expression.origin .typeMismatch "value violates its declared subtype"
+  return value
 
 /-- Predefined array operations may need index metadata in addition to
 values. Only the search functions use the actual's left index. -/
@@ -666,7 +687,12 @@ private partial def attributeValue (context : EvaluationContext) (expression : E
 before the next one consumes its result. -/
 private partial def evalRaw (context : EvaluationContext) (expression : Expr) : EvalM Value := do
   let library := valueLibrary context
-  checkDimensions context expression
+  if library.types[expression.type.index]!.shape matches .array .. | .record .. then
+    match expression.term with
+    | .arrayView _ inner | .checkSubtype _ inner | .convert _ inner | .qualify _ inner =>
+      let sid := expression.subtype.getD library.types[expression.type.index]!.firstSubtype
+      return ← checkedComposite context expression inner sid
+    | _ => pure ()
   if let some value := staticValue library expression then return value
   match expression.term with
   | .literal v => return v
@@ -938,7 +964,9 @@ object's concrete bounds. Looking up an attribute such as LENGTH must
 not call an impure bound function a second time. -/
 private partial def enterLocal (frame : EvaluationContext) (id : DeclId) :
     EvalM EvaluationContext := do
-  let library := valueLibrary frame
+  -- Value folding presents bound parameters as constants. Inspect the
+  -- original declaration here so we never reinitialize a parameter.
+  let library := frame.design.program.behavior.library
   let binding := library.bindings[id.index]?.join
   if let some (.subtype sid) := binding then
     if declaresBounds library sid then
@@ -951,12 +979,16 @@ private partial def enterLocal (frame : EvaluationContext) (id : DeclId) :
   let base := library.subtypes[object.subtype.index]!.base
   if let .protected_ _ scope := library.types[base.index]!.shape then
     return ← localReceiver frame id scope
-  let subtype ← concrete frame object.subtype none
+  let template ← concrete frame object.subtype none
+  let subtype ← if template.needsBounds library then do
+      let some initial := object.initial | pure template
+      pure (template.fromActual (← previewSubtype frame initial))
+    else pure template
   let value ← if let some initial := object.initial then
       pure (some (← eval frame initial))
     else defaultValue frame subtype
   let some value := value | return frame
-  let arrays := if subtype.indices.isEmpty then frame.arrays else (id, subtype) :: frame.arrays
+  let arrays := if subtype.components.isEmpty then frame.arrays else (id, subtype) :: frame.arrays
   return {frame with locals := (id, value) :: frame.locals, arrays}
 
 /-- Bind the formal declaration IDs from the body and initialize local
@@ -976,9 +1008,12 @@ private partial def callFrame (caller active : EvaluationContext) (body : Behavi
       let .data value := value | fail actual.origin "invalid formal parameter"
       discard (checkedScalar frame formal.subtype value actual.origin)
       frame := {frame with locals := (key, value) :: frame.locals}
-      if let .array _ := value then
-        let inferred ← expressionSubtype caller actual
+      if value matches .array _ | .record _ then
+        let inferred ← previewSubtype caller actual
         let subtype ← concrete frame formal.subtype (some inferred)
+        subtype.checkDimensions inferred.indices inferred.components actual.origin
+        unless subtype.needsBounds library || valueInSubtype library 1024 subtype value do
+          errorAt actual.origin .typeMismatch "argument violates its declared subtype"
         frame := {frame with arrays := (key, subtype) :: frame.arrays}
   for id in library.names.scopes[body.scope.index]!.declarations do
     frame ← enterLocal frame id
@@ -1258,6 +1293,29 @@ private partial def arithmeticCall (context : EvaluationContext) (e : Expr) (id 
     if out.kind != .warning then fail e.origin (out.message.getD "numeric conversion failed")
     return some out
 
+/-- A concatenation may join arrays, individual elements, or both. Its
+first contributing operand determines any open element constraints. If
+both arrays are null the right operand supplies the result (§9.2.5). -/
+private partial def concatenationSubtype (context : EvaluationContext) (expression : Expr)
+    (subtype : SubtypeInstance) (args : List Expr) : EvalM SubtypeInstance := do
+  let library := context.design.program.behavior.library
+  let .array [index] _ := library.types[expression.type.index]!.shape
+    | fail expression.origin "invalid concatenation result"
+  let some range := (← concrete context index none).scalarRange
+    | fail expression.origin "missing concatenation index range"
+  let [left, right] := args | fail expression.origin "missing concatenation operand"
+  let a ← eval context left
+  let b ← eval context right
+  let some (.array xs) := concatenate expression.type args [a, b]
+    | fail expression.origin "invalid concatenation operands"
+  let arg := if left.type == expression.type && a == .array [] then right else left
+  let some child := subtype.components.head? | fail expression.origin "missing array element"
+  let source ← if xs.isEmpty || child.needsBounds library then
+      expressionSubtype context arg else pure subtype
+  let bounds ← concatenationBounds range xs.length source.indices expression.origin
+  let element := if arg.type == expression.type then source.components.headD child else source
+  return {subtype with indices := [bounds], components := [child.fromActual element]}
+
 /-- Recover an open function result's bounds from the operands of an
 implicit operation or from the return expression of a user function. -/
 private partial def callSubtype (context : EvaluationContext) (expression : Expr)
@@ -1265,17 +1323,9 @@ private partial def callSubtype (context : EvaluationContext) (expression : Expr
   let library := valueLibrary context
   let .callable signature ← Behavior.binding library id | fail expression.origin "invalid call"
   if signature.primitive == some "&" then
-    let .array [index] _ := library.types[expression.type.index]!.shape
-      | fail expression.origin "invalid concatenation result"
-    let some range := (← concrete context index none).scalarRange
-      | fail expression.origin "missing concatenation index range"
-    let .array xs ← eval context expression | fail expression.origin "expected concatenation"
-    let right ← if xs.isEmpty then do
-        let some arg := args.getLast? | fail expression.origin "missing right operand"
-        pure (← expressionSubtype context arg).indices
-      else pure []
-    let result ← liftM (concatenationBounds range xs.length right expression.origin)
-    return some {subtype with indices := [result]}
+    return some (← concatenationSubtype context expression subtype args)
+  if let some pos := signature.primitive.bind (logicalRangeSource library id · expression.type args) then
+    return some (subtype.fromActual (← expressionSubtype context args[pos]!))
   if signature.primitive.any isPredefinedShift && library.names.declarations[id.index]!.predefined then
     if let arg :: _ := args then
       return some {subtype with indices := (← expressionSubtype context arg).indices}
@@ -1283,7 +1333,7 @@ private partial def callSubtype (context : EvaluationContext) (expression : Expr
     return some {subtype with indices := arithmeticIndices expression.type out}
   if signature.primitive.isNone then
     let (result, frame) ← functionResult context id args (← args.mapM (eval context)) expression.origin expression.receiver
-    return some {subtype with indices := (← expressionSubtype frame result).indices}
+    return some (subtype.fromActual (← expressionSubtype frame result))
   return none
 
 /-- A resolver receives an anonymous vector in the index subtype's direction.
@@ -1301,6 +1351,63 @@ private partial def resolverSubtype (context : EvaluationContext) (expression : 
     | _ => Value.number (Rat.ofInt last)
   return {subtype with indices := [{range with right}]}
 
+/-- A shape query can execute a function body to reach its return. Retain
+the fuel cost but never commit effects of that speculative execution. -/
+private partial def previewSubtype (context : EvaluationContext) (e : Expr) : EvalM SubtypeInstance := do
+  let saved ← get
+  let (result, state) ← liftM ((expressionSubtype context e).run
+    {saved with cutoff := none, notices := none})
+  set {saved with fuel := state.fuel}
+  return result
+
+/-- Aggregate field expressions are already in declaration order. An array
+has a single element subtype, including when its elements are records. -/
+private partial def aggregateSubtype (ctx : EvaluationContext) (e : Expr)
+    (target : SubtypeInstance) (items : List AggregateItem) : EvalM SubtypeInstance := do
+  let library := valueLibrary ctx
+  match library.types[e.type.index]!.shape with
+  | .record _ =>
+    let mut fields := #[]
+    for field in target.components, item in items do
+      if field.needsBounds library then
+        fields := fields.push (field.fromActual (← expressionSubtype ctx item.value))
+      else fields := fields.push field
+    return {target with components := fields.toList}
+  | .array (index :: rest) _ =>
+    let mut result := target
+    if rest.isEmpty && target.indices.isEmpty then
+      let .array values ← eval ctx e | fail e.origin "expected a vector"
+      result ← resolverSubtype ctx e target index values.length
+    if let some child := target.components.head? then
+      if child.needsBounds library then
+        if let some item := items.head? then
+          let source ← expressionSubtype ctx item.value
+          -- A matrix row and a sequence association each contribute
+          -- their element subtype, not another array dimension.
+          let element := if !rest.isEmpty || item.value.type == e.type then
+              source.components.headD child else source
+          result := {result with components := [child.fromActual element]}
+    return result
+  | _ => return target
+
+/-- A selection of a concrete composite inherits the bounds at the selected
+position, even if its type declaration leaves those bounds open. -/
+private partial def componentSubtype (ctx : EvaluationContext) (e : Expr)
+    (target : SubtypeInstance) : EvalM SubtypeInstance := do
+  match e.term with
+  | .index parent _ =>
+    let source ← expressionSubtype ctx parent
+    return target.fromActual (source.components.headD target)
+  | .field parent id =>
+    let .field pos ← SelectionStep.recordField (valueLibrary ctx) parent.type id e.origin
+      | fail e.origin "expected a field"
+    let source ← expressionSubtype ctx parent
+    return target.fromActual (source.components[pos]?.getD target)
+  | .slice parent _ | .convert _ parent | .qualify _ parent | .arrayView _ parent =>
+    return target.fromActual (← expressionSubtype ctx parent)
+  | .aggregate items => aggregateSubtype ctx e target items
+  | _ => return target
+
 /-- Specialize an expression's result, preserving the bounds of actual
 parameters, designated variables, slices and unconstrained returns. -/
 private partial def expressionSubtype (context : EvaluationContext) (expression : Expr) : EvalM SubtypeInstance := do
@@ -1313,23 +1420,15 @@ private partial def expressionSubtype (context : EvaluationContext) (expression 
     if let some oid := findObject context.design context.owner id then return context.design.objects[oid.index]!.subtype
   let library := context.design.program.behavior.library
   let sid := expression.subtype.getD (library.types[expression.type.index]!).firstSubtype
-  let subtype ← concrete context sid none
-  if subtype.indices.isEmpty then
-    if let .aggregate _ := expression.term then
-      if let .array [index] _ := library.types[expression.type.index]!.shape then
-        let .array values ← eval context expression | fail expression.origin "expected a vector"
-        return ← resolverSubtype context expression subtype index values.length
-    if producesText library expression then
-      let .array xs ← eval context expression | fail expression.origin "expected a STRING result"
-      return {subtype with indices := [textBounds xs.length]}
-    if let .call (.declaration id) args := expression.term then
-      if let .array .. := library.types[expression.type.index]!.shape then
-        if let some result ← callSubtype context expression subtype id args then return result
-    -- A cast without an explicit constraint preserves the operand range.
-    if let .convert _ arg := expression.term then
-      return {subtype with indices := (← expressionSubtype context arg).indices}
-    if let .qualify _ arg := expression.term then
-      return {subtype with indices := (← expressionSubtype context arg).indices}
+  let template ← concrete context sid none
+  unless template.needsBounds library do return template
+  let subtype ← componentSubtype context expression template
+  unless subtype.needsBounds library do return subtype
+  if producesText library expression then
+    let .array xs ← eval context expression | fail expression.origin "expected a STRING result"
+    return {subtype with indices := [textBounds xs.length]}
+  if let .call (.declaration id) args := expression.term then
+    if let some result ← callSubtype context expression subtype id args then return result
   if subtype.indices.isEmpty && Builtin.numericVector expression.type then
     -- Infer bounds for objects declared with an open numeric subtype.
     -- The strength conversions delegate to STD_LOGIC_1164's 1-based arrays.
@@ -1351,9 +1450,12 @@ private partial def concrete (context : EvaluationContext) (sid : SubtypeId) (in
   let library := context.design.program.behavior.library
   let source ← Behavior.subtype library sid
   if !deferIndices && source.declaration.isSome then
-    if let some saved := cachedBounds context sid then return saved
+    if let some saved := cachedBounds context sid then
+      return inferred.map saved.fromActual |>.getD saved
     if let some prior := source.inherited then
-      if let some saved := cachedBounds context prior then return {saved with template := sid}
+      if let some saved := cachedBounds context prior then
+        let resolved := inferred.map saved.fromActual |>.getD saved
+        return {resolved with template := sid}
   let mut result : SubtypeInstance := {template := sid, type := typeIdentity context.design context.owner source.base, resolved := source.resolution.isSome}
   match source.constraint with
   | .scalar range => result := {result with scalarRange := some (← bounds context range)}

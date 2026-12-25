@@ -291,20 +291,23 @@ private def containsAccess (library : Library) (root : SubtypeId) : Bool :=
         | _ => false
   visit library.types.size root
 
-/-- Files can contain open outer arrays. Their elements and the fields
-of record elements must have bounds for every array dimension. -/
-private def definiteFileElement (library : Library) (root : SubtypeId) : Bool :=
+/-- A constrained outer range is insufficient if an array element or
+record field is still open. Stop at an access value, since its designated
+object acquires its own constraints at allocation. File elements have
+additional restrictions on the kinds of subelements they can contain. -/
+private def fullyConstrained (library : Library) (root : SubtypeId)
+    (fileElement := false) : Bool :=
   let rec visit : Nat → SubtypeId → Bool
     | 0, _ => false
     | fuel + 1, sid =>
       let sub := library.subtypes[sid.index]!
       match sub.shape library.types[sub.base.index]!.shape with
-      | .array _ child =>
+      | .array indices child =>
         match sub.constraint with
-        | .array ranges => ranges.all Option.isSome && visit fuel child
+        | .array ranges => ranges.length == indices.length && ranges.all Option.isSome && visit fuel child
         | _ => false
       | .record fields => fields.all fun (_, child) => visit fuel child
-      | .file _ | .access _ | .protected_ .. | .interface_ | .incomplete => false
+      | .file _ | .access _ | .protected_ .. | .interface_ | .incomplete => !fileElement
       | _ => true
   visit library.types.size root
 
@@ -756,10 +759,10 @@ private partial def resolveType (id : DeclId) : AnalyzeM Binding := do
     | .file _ | .access _ | .protected_ .. | .interface_ | .incomplete => fail d.origin .typeMismatch "invalid file element type"
     | .array dimensions child =>
       if dimensions.length != 1 then fail d.origin .typeMismatch "a file element array must be one-dimensional"
-      unless definiteFileElement (← lib) child do
+      unless fullyConstrained (← lib) child (fileElement := true) do
         fail d.origin .typeMismatch "an array file requires a fully constrained element subtype"
     | .record _ =>
-      unless definiteFileElement (← lib) element do
+      unless fullyConstrained (← lib) element (fileElement := true) do
         fail d.origin .typeMismatch "a record file requires fully constrained fields"
     | _ => pure ()
     if containsAccess (← lib) element then
@@ -1409,9 +1412,8 @@ private partial def resolveObject (id : DeclId) :
     | .constant => ObjectClass.constant | .generic_ => .generic_ | .signal | .port => .signal
     | .file => .file | .parameter => .parameter | .loopParameter => .loopParameter | _ => .variable
   if [Names.DeclKind.signal, .variable, .sharedVariable].contains d.kind then
-    if let .array _ _ ← shape (← subtype sid).base then
-      let constrained := match (← subtype sid).constraint with | .array ranges => ranges.all Option.isSome | _ => false
-      if !constrained then fail d.origin .typeMismatch "signal/variable declaration requires a constrained array subtype"
+    unless fullyConstrained (← lib) sid do
+      fail d.origin .typeMismatch "signal or variable requires a fully constrained subtype"
   let mut initial ← objectInitializer id d source sid class_
   if class_ == .constant then
     let expr ← constantValue d source sid initial
@@ -1750,8 +1752,8 @@ private partial def resolveExpr (point : Names.Point) (tree : CST.Tree) (expecte
         pure (sid, some value)
       | none => do
         let sid ← resolveSubtype point (.node .subtypeIndication (View.nodes tree))
-        if let .array ranges := (← subtype sid).constraint then
-          if ranges.any Option.isNone then fail origin .typeMismatch "allocator requires a constrained array subtype"
+        unless fullyConstrained (← lib) sid do
+          fail origin .typeMismatch "allocator requires a fully constrained subtype or an initial value"
         pure (sid, none)
     if (← subtype allocated).base != (← subtype designated).base then fail origin .typeMismatch "allocator designated type mismatch"
     pure {type := (← subtype context).base, subtype := expected, term := .allocate allocated initial, origin}

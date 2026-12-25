@@ -64,10 +64,10 @@ private def localReader (compile : CompileOperand) (ctx : Context) (obj : Object
     let value ← if let some load := init then load snapshot locals else do
       let some value ← Concurrent.initialDefault ctx.kernel.design ctx.owner subtype
         | errorAt site .typeMismatch "local object requires definite bounds or an initializer"
-      pure ({value, indices := subtype.indices} : Operand)
-    let concrete ← withBounds subtype value.indices site
+      pure (Operand.ofSubtype value subtype)
+    let concrete ← bindOperand subtype value site
     checkValue ctx concrete site value.value
-    return {value with indices := concrete.indices})
+    return Operand.ofSubtype value.value concrete)
 
 /-- Construct the private declarations of one protected object, or open a
 file. The supplied key belongs to the elaborated object or the current call. -/
@@ -99,7 +99,7 @@ private def namedArray (compile : CompileOperand) (ctx : Context) (id : DeclId)
   let (_, load) ← compileSubtype (contents compile) fresh sid
   let save : ReadOperand := fun snapshot locals => do
     let subtype ← load snapshot locals
-    return {value := .array [], indices := subtype.indices}
+    return Operand.ofSubtype (.array []) subtype
   return ({fresh with localBounds := (sid, id) :: fresh.localBounds}, save)
 
 /-- Compile a declaration region once. The returned function creates fresh
@@ -153,7 +153,7 @@ private def restoreReceiver (design : Concurrent.Design) :
     let some fields := design.initialMembers.get? receiver
       | errorAt {} .invalidCore "missing protected receiver"
     let mut locals : Locals := fields.map fun (id, field) =>
-      (id, {value := field.value, indices := field.subtype.indices})
+      (id, Operand.ofSubtype field.value field.subtype)
     for id in library.names.scopes[scope.index]!.declarations do
       let some (.object obj) := library.bindings[id.index]?.join | continue
       if let some handle := design.privateFiles.get? (receiver.child id) then

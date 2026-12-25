@@ -202,42 +202,74 @@ def signalTarget (read : CompileRead) (ctx : Context) :
         liftM <| view.region start (some bounds)
     | _ => errorAt e.origin .unsupported "expected a signal name"
 
-/-- Most subtypes are fixed at elaboration. A local declaration or
-slice can instead depend on a parameter or a loop variable. Compile those
-endpoints here and read them only when the declaration or expression runs. -/
-def compileSubtype (read : CompileRead) (ctx : Context) (sid : SubtypeId) :
-    Compile (Concurrent.SubtypeInstance × (Snapshot → Locals → Runtime Concurrent.SubtypeInstance)) := do
-  let design := ctx.kernel.design
-  let source := design.program.behavior.library.subtypes[sid.index]!
-  if let some fixed := Concurrent.instanceSubtype? design ctx.owner sid then
-    return (fixed, fun _ _ => pure fixed)
-  let original := source.inherited.getD sid
-  if let some id := ctx.localBounds.lookup original then
-    let template ← Concurrent.arrayTemplate design ctx.owner sid
-    return (template, fun _ locals => do
-      let some saved := locals.lookup id | errorAt {} .invalidCore "missing local subtype bounds"
-      return {template with indices := saved.indices})
-  if let .array ranges := source.constraint then
-    let ranges := ranges.filterMap id
-    if ranges.any fun r => r.directionOf.isSome || r.left.staticness == .dynamic ||
-        r.right.staticness == .dynamic then
-      let template ← Concurrent.arrayTemplate design ctx.owner sid
-      let loads ← ranges.mapM (readRange read ctx)
-      return (template, fun snapshot locals => do
-        return {template with indices := ← loads.mapM (· snapshot locals)})
-  let subtype ← Concurrent.specialize design ctx.owner sid
-  return (subtype, fun _ _ => pure subtype)
+/-- A subtype can depend on an enclosing formal or a previously
+elaborated local subtype, even several fields below the object name. -/
+private def runtimeBounds (ctx : Context) (library : Library) : Nat → SubtypeId → Bool
+  | 0, _ => false
+  | fuel + 1, sid => Id.run do
+    let source := library.subtypes[sid.index]!
+    if (ctx.localBounds.lookup (source.inherited.getD sid)).isSome then return true
+    if let .array ranges := source.constraint then
+      if ranges.any fun r => r.any fun x => x.directionOf.isSome ||
+          x.left.staticness == .dynamic || x.right.staticness == .dynamic then return true
+    match source.shape library.types[source.base.index]!.shape with
+    | .array _ child => return runtimeBounds ctx library fuel child
+    | .record fields => return fields.any fun f => runtimeBounds ctx library fuel f.2
+    | _ => return false
 
-/-- Return a constrained view of an open formal. A constrained destination
-changes the index labels, never the number of positions per dimension. -/
-def withBounds (subtype : Concurrent.SubtypeInstance) (indices : List Concurrent.Bounds)
-    (origin : Origin) : Result Concurrent.SubtypeInstance := do
-  if subtype.indices.isEmpty then return {subtype with indices}
-  if subtype.indices.length > 1 then
-    if indices.isEmpty then errorAt origin .unsupported "missing source array dimensions"
-    unless Concurrent.matchingDimensions subtype.indices indices do
-      errorAt origin .typeMismatch "array dimensions do not match target lengths"
-  return subtype
+/-- A compiled subtype pairs a template for subsequent name resolution
+with the concrete constraints for the current activation. -/
+private abbrev SubtypeReader := Concurrent.SubtypeInstance ×
+  (Snapshot → Locals → Runtime Concurrent.SubtypeInstance)
+
+/-- Compile open or dynamic constraints recursively. Each array has one
+element subtype even when it contains many elements. Read a named
+constraint from the declaration slot instead of repeating its expressions. -/
+private def subtypeReader (read : CompileRead) (ctx : Context) :
+    Nat → SubtypeId → Compile SubtypeReader
+  | 0, _ => errorAt {} .invalidCore "recursive composite subtype"
+  | fuel + 1, sid => do
+    let design := ctx.kernel.design
+    let library := design.program.behavior.library
+    let source := library.subtypes[sid.index]!
+    if let some fixed := Concurrent.instanceSubtype? design ctx.owner sid then
+      return (fixed, fun _ _ => pure fixed)
+    unless runtimeBounds ctx library (fuel + 1) sid do
+      let fixed ← Concurrent.specialize design ctx.owner sid
+      return (fixed, fun _ _ => pure fixed)
+    let children := match source.shape library.types[source.base.index]!.shape with
+      | .array _ child => [child]
+      | .record fields => fields.map Prod.snd
+      | _ => []
+    let parts ← children.mapM (subtypeReader read ctx fuel)
+    let template : Concurrent.SubtypeInstance := {
+      template := sid, type := Concurrent.typeIdentity design ctx.owner source.base
+      resolved := source.resolution.isSome, components := parts.map Prod.fst}
+    if let some key := ctx.localBounds.lookup (source.inherited.getD sid) then
+      return (template, fun _ locals => do
+        let some saved := locals.lookup key | errorAt {} .invalidCore "missing local subtype bounds"
+        return template.fillOpen saved.indices saved.components)
+    let ranges := match source.constraint with
+      | .array rs => rs.filterMap id
+      | _ => []
+    let loads ← ranges.mapM (readRange read ctx)
+    return (template, fun snapshot locals => do
+      let indices ← loads.mapM (· snapshot locals)
+      let components ← parts.mapM fun (_, load) => load snapshot locals
+      return {template with indices, components})
+
+/-- Most subtypes are fixed at elaboration. A local declaration or
+slice can instead depend on a parameter or a loop variable. -/
+def compileSubtype (read : CompileRead) (ctx : Context) (sid : SubtypeId) :
+    Compile (Concurrent.SubtypeInstance × (Snapshot → Locals → Runtime Concurrent.SubtypeInstance)) :=
+  subtypeReader read ctx ctx.kernel.design.program.behavior.library.types.size sid
+
+/-- At a call or assignment, carry actual ranges through every open
+component. Constrained components keep their own positional labels. -/
+def bindOperand (target : Concurrent.SubtypeInstance) (source : Operand) (origin : Origin) :
+    Result Concurrent.SubtypeInstance := do
+  target.checkDimensions source.indices source.components origin
+  return target.fillOpen source.indices source.components
 
 /-- A target captures the destination once, before a procedure can suspend. -/
 abbrev Target := Snapshot → Locals → Runtime WriteValue
@@ -279,72 +311,58 @@ def valueBounds? (ctx : Context) (base : Expr) : Option Concurrent.SubtypeInstan
     guard ([ObjectClass.constant, .generic_].contains obj.class_)
   (Concurrent.inferExpressionSubtype design ctx.owner base).toOption
 
-/-- Resolve the bounds of a writable name in the current call frame.
-A slice supplies its own endpoints for a subsequent nested selection. -/
-def targetIndices (read : CompileRead) (ctx : Context) (base : Expr) :
-    Compile (Snapshot → Locals → Runtime (List Concurrent.Bounds)) := do
-  match base.term with
-  | .reference id =>
-    return fun _ locals => do
-      return (← ctx.local locals id base.origin).indices
-  | .dereference source =>
-    let load ← read ctx source
-    return fun snapshot locals => do
-      return (← designated (← load snapshot locals) base.origin).2.indices
-  | .arrayView sid _ =>
-    let (_, bounds) ← compileSubtype read ctx sid
-    return fun snapshot locals => do return (← bounds snapshot locals).indices
-  | .slice _ range =>
-    let load ← readRange read ctx range
-    return fun snapshot locals => do return [← load snapshot locals]
-  | _ =>
-    let some source := valueBounds? ctx base
-      | errorAt base.origin .unsupported "array prefix has no concrete bounds"
-    return fun _ _ => pure source.indices
+/-- Each prefix supplies the subtype for the next selector. Keeping the
+path and final subtype together avoids reevaluating slice endpoints and
+indices to determine the bounds of an OUT or INOUT parameter. -/
+private abbrev SelectTarget := Snapshot → Locals → Concurrent.SubtypeInstance →
+  Runtime (List SelectionStep × Concurrent.SubtypeInstance)
 
-/-- Resolve the last step of a writable name. Indices and slice endpoints
-are read before a procedure can suspend. -/
+/-- Resolve one selector against the subtype of its immediate prefix. -/
 private def selectionStep (read : CompileRead) (ctx : Context) (e : Expr) :
-    Compile (Snapshot → Locals → Runtime SelectionStep) := do
+    Compile SelectTarget := do
   match e.term with
   | .field base field =>
     let step ← SelectionStep.recordField ctx.kernel.design.program.behavior.library base.type field e.origin
-    return fun _ _ => pure step
-  | .index base indices =>
-    let source ← targetIndices read ctx base
+    let .field pos := step | errorAt e.origin .invalidCore "expected a record field"
+    return fun _ _ parent => do
+      let some child := parent.components[pos]? | errorAt e.origin .invalidCore "missing field subtype"
+      return ([step], child)
+  | .index _ indices =>
     let readers ← indices.mapM fun index => do return (← read ctx index, index.origin)
-    return fun snapshot locals => do
+    return fun snapshot locals parent => do
       let values ← readers.mapM fun (load, site) => do return (← load snapshot locals, site)
-      liftM <| SelectionStep.index (← source snapshot locals) values e.origin
-  | .slice base range =>
-    let source ← targetIndices read ctx base
+      let step ← SelectionStep.index parent.indices values e.origin
+      let some child := parent.components.head? | errorAt e.origin .invalidCore "missing element subtype"
+      return ([step], child)
+  | .slice _ range =>
     let slice ← readRange read ctx range
-    return fun snapshot locals => do
-      let [bounds] ← source snapshot locals | errorAt e.origin .unsupported "expected a constrained vector"
-      liftM <| SelectionStep.span bounds (← slice snapshot locals) e.origin
-  | _ => errorAt e.origin .invalidCore "expected a field, element or slice"
+    return fun snapshot locals parent => do
+      let [bounds] := parent.indices | errorAt e.origin .typeMismatch "expected a constrained vector"
+      let selected ← slice snapshot locals
+      let step ← SelectionStep.span bounds selected e.origin
+      return ([step], {parent with indices := [selected]})
+  | .arrayView sid _ =>
+    let (_, bounds) ← compileSubtype read ctx sid
+    return fun snapshot locals parent => do
+      let view ← bounds snapshot locals
+      unless Concurrent.matchingDimensions view.indices parent.indices do
+        errorAt e.origin .typeMismatch "array dimensions do not match target lengths"
+      return ([], view.fromActual parent)
+  | _ => errorAt e.origin .invalidCore "expected a field, element, view or slice"
 
-/-- Capture variable indices in prefix order, before a procedure can wait.
-Each step uses its immediate prefix's subtype. -/
-private def targetPath (read : CompileRead) (ctx : Context) :
-    Nat → Expr → Compile (Snapshot → Locals → Runtime (List SelectionStep))
+/-- Capture variable indices in prefix order, before a procedure can wait. -/
+private def targetPath (read : CompileRead) (ctx : Context) : Nat → Expr → Compile SelectTarget
   | 0, e => errorAt e.origin .unsupported "variable selection exceeds depth limit"
   | fuel + 1, e => do
     match e.term with
-    | .reference _ | .dereference _ => return fun _ _ => pure []
-    | .arrayView _ source =>
-      let path ← targetPath read ctx fuel source
-      -- A writable view can depend on two different unconstrained formals.
-      -- Validate their lengths even if the operation only writes one element.
-      let check ← read ctx e
-      return fun snapshot locals => do
-        discard (check snapshot locals)
-        path snapshot locals
-    | .field base _ | .index base _ | .slice base _ =>
+    | .reference _ | .dereference _ => return fun _ _ root => pure ([], root)
+    | .arrayView _ base | .field base _ | .index base _ | .slice base _ =>
       let path ← targetPath read ctx fuel base
       let step ← selectionStep read ctx e
-      return fun snapshot locals => do
-        return (← path snapshot locals) ++ [← step snapshot locals]
+      return fun snapshot locals root => do
+        let (prior, parent) ← path snapshot locals root
+        let (suffix, child) ← step snapshot locals parent
+        return (prior ++ suffix, child)
     | _ => errorAt e.origin .unsupported "expected a variable, field, array element or slice"
 
 /-- Find the last access boundary of a selected target. A field after that
@@ -358,6 +376,8 @@ private partial def accessBase (e : Expr) : Option (Expr × Expr) :=
 /-- A variable selected once at call entry. Its input value is read lazily,
 and copy-back uses the latest enclosing value to preserve adjacent writes. -/
 structure CapturedVariable where
+  /-- Concrete bounds at the selected level, including a slice's endpoints. -/
+  subtype : Concurrent.SubtypeInstance
   /-- Read the selected object without evaluating its selectors again. -/
   load : Runtime Value
   /-- Assign through the captured path or heap address. -/
@@ -378,11 +398,12 @@ private def heapTarget (read : CompileRead) (ctx : Context) (e base root : Expr)
   return fun snapshot locals => do
     let pointer ← load snapshot locals
     let (address, obj) ← designated pointer e.origin
-    let path ← capture snapshot locals
-    return ⟨selectedValue path e.origin obj.value, fun replacement current => do
+    let root := subtype.fillOpen obj.indices obj.components
+    let (path, selected) ← capture snapshot locals root
+    return ⟨selected, selectedValue path e.origin obj.value, fun replacement current => do
       let (_, old) ← designated pointer e.origin
       let value ← SelectionStep.update e.origin replacement path old.value
-      checkValue ctx {subtype with indices := old.indices} e.origin value
+      checkValue ctx root e.origin value
       modify fun state => {state with storage.heap := state.storage.heap.insert address {old with value}}
       return current⟩
 
@@ -401,14 +422,16 @@ def captureVariable (read : CompileRead) (ctx : Context) (e : Expr) :
     | errorAt e.origin .unsupported "assignment requires a local variable"
   let capture ← targetPath read ctx 1024 e
   return fun snapshot locals => do
-    let path ← capture snapshot locals
+    let obj ← ctx.local locals id e.origin
+    let root := subtype.fillOpen obj.indices obj.components
+    let (path, selected) ← capture snapshot locals root
     let receiver ← (ctx.receivers.lookup id).mapM (· locals)
     let load : Runtime Value := do
       selectedValue path e.origin (← ctx.local locals id e.origin).value
-    return ⟨load, fun replacement current => do
+    return ⟨selected, load, fun replacement current => do
       let old ← ctx.local current id e.origin
       let value ← SelectionStep.update e.origin replacement path old.value
-      checkValue ctx {subtype with indices := old.indices} e.origin value
+      checkValue ctx root e.origin value
       if let some key := receiver then
         let members := (← get).storage.members
         let values := replaceLocal (members.getD key []) id value
@@ -433,7 +456,7 @@ def processLocals (ctx : Context) : Result (Context × Locals) := do
     if shape matches .protected_ .. then continue
     let value := obj.initial.getD .null_
     objects := (obj.declaration, obj.subtype) :: objects
-    locals := (obj.declaration, {value, indices := obj.subtype.indices}) :: locals
+    locals := (obj.declaration, Operand.ofSubtype value obj.subtype) :: locals
   return ({ctx with objects}, locals)
 
 end LeanVHDL.Simulation.Compiler

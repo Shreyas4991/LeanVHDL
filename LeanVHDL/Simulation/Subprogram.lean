@@ -35,46 +35,89 @@ private def defaultRead (ctx : Context) (subtype : Concurrent.SubtypeInstance)
     | errorAt origin .unsupported "local object requires definite bounds or an initializer"
   return fun _ _ => pure value
 
-/-- A value formal retains its input reader, destination capture and optional
-outward conversion. Signal and object aliases never enter this path. -/
-private abbrev Parameter := Concurrent.SubtypeInstance × ReadOperand × Option Target × Option ReadValue
+/-- One call-entry action supplies the initial operand and, for a writable
+actual, the writer bound to the same selection. -/
+private abbrev ArgumentReader := Snapshot → Locals → Runtime (Operand × Option WriteValue)
 
-/-- Bind an input expression or the initial value of an OUT formal. -/
+/-- A value parameter combines the formal subtype, call-entry action and
+optional outward conversion. File and signal aliases use separate bindings. -/
+private abbrev Parameter := Concurrent.SubtypeInstance × ArgumentReader × Option ReadValue
+
+/-- An aggregate target has a different writer for each associated part.
+Capture all of them before entering the procedure. -/
+private def aggregateParameter (compile : CompileOperand) (ctx : Context) (actual : Expr)
+    (subtype : Concurrent.SubtypeInstance) (mode : PortMode) : Compile ArgumentReader := do
+  let design := ctx.kernel.design
+  let targets ← (Behavior.destinations actual).mapM (variableTarget (contents compile) ctx)
+  let input ← if mode == .out then do
+      let shape ← Concurrent.specialize design ctx.owner (actual.subtype.getD subtype.template)
+      let concrete := subtype.fromActual shape
+      let load ← defaultRead ctx concrete actual.origin
+      pure fun snapshot locals => do return Operand.ofSubtype (← load snapshot locals) concrete
+    else compile ctx actual
+  return fun snapshot locals => do
+    let value ← input snapshot locals
+    let writers ← targets.mapM (· snapshot locals)
+    return (value, some fun result caller => do
+      let parts ← distribute design.program.behavior.library actual result
+      let mut updated := caller
+      for write in writers, part in parts do updated ← write part updated
+      return updated)
+
+/-- Evaluate an inward conversion on the captured input. The formal's
+slot is temporary here, so neither the conversion nor later copy-back
+must reevaluate a potentially impure index expression in the caller. -/
+private def inwardConversion (compile : CompileOperand) (ctx : Context) (actual destination : Expr)
+    (key : DeclId) : Compile ReadOperand := do
+  let conversion := actualName actual
+  let input := {destination with term := Term.reference key}
+  let term ← match conversion.term with
+    | .convert target _ => pure (Term.convert target input)
+    | .call callee [_] => pure (Term.call callee [input])
+    | _ => errorAt actual.origin .invalidCore "expected an inward conversion"
+  let library := ctx.kernel.design.program.behavior.library
+  let sid := library.types[destination.type.index]!.firstSubtype
+  let template ← Concurrent.specialize ctx.kernel.design ctx.owner sid
+  compile {ctx with objects := (key, template) :: ctx.objects} {conversion with term}
+
+/-- An OUT formal starts at its default, without reading the actual. An
+INOUT formal reads the very same selection that will receive copy-back. -/
+private def argumentReader (compile : CompileOperand) (ctx : Context) (actual destination : Expr)
+    (subtype : Concurrent.SubtypeInstance) (mode : PortMode) (key : DeclId) : Compile ArgumentReader := do
+  if mode == .in_ then
+    let input ← compile ctx actual
+    return fun snapshot locals => do return (← input snapshot locals, none)
+  if actual.term matches .aggregate _ then
+    return ← aggregateParameter compile ctx actual subtype mode
+  let capture ← captureVariable (contents compile) ctx destination
+  let inward ← if mode != .out && actual != destination then
+      some <$> inwardConversion compile ctx actual destination key else pure none
+  return fun snapshot locals => do
+    let target ← capture snapshot locals
+    let value ← if mode == .out then do
+        let concrete := subtype.fromActual target.subtype
+        let load ← defaultRead ctx concrete actual.origin
+        pure (Operand.ofSubtype (← load snapshot locals) concrete)
+      else do
+        let obj := Operand.ofSubtype (← target.load) target.subtype
+        if let some input := inward then input snapshot ((key, obj) :: locals)
+        else pure obj
+    return (value, some target.write)
+
+/-- Resolve a value formal and its optional outward conversion. -/
 private def valueParameter (compile : CompileOperand) (ctx : Context) (formal : Formal)
     (actual : Expr) (key : DeclId) (origin : Origin) : Compile Parameter := do
   let design := ctx.kernel.design
   let library := design.program.behavior.library
-  let read := contents compile
   let subtype ← Concurrent.specialize design ctx.owner formal.subtype
-  let input ← if formal.mode == .out then do
-      let actualBounds ← if actual.term matches .aggregate _ then do
-          let sid := actual.subtype.getD formal.subtype
-          let inferred ← Concurrent.specialize design ctx.owner sid
-          pure (fun _ _ => pure inferred.indices)
-        else targetIndices read ctx (actualName actual)
-      pure fun snapshot locals => do
-        let concrete ← withBounds subtype (← actualBounds snapshot locals) origin
-        let load ← defaultRead ctx concrete origin
-        return ({value := ← load snapshot locals, indices := concrete.indices} : Operand)
-    else compile ctx actual
   let destination := if formal.mode == .out then actual else parameterDestination actual
+  let input ← argumentReader compile ctx actual destination subtype formal.mode key
   let convert ← actual.copyOut.mapM fun id => do
     let operand : Expr := {type := subtype.type.template, subtype := some formal.subtype, term := .reference key, origin}
     let some outward := outputConversion? library id operand destination.type
       | errorAt origin .invalidCore "invalid output conversion"
-    read {ctx with objects := (key, subtype) :: ctx.objects} outward
-  let output ← if formal.mode == .in_ then pure none
-    else if actual.term matches .aggregate _ then do
-      let targets ← (Behavior.destinations actual).mapM (variableTarget read ctx)
-      pure (some fun snapshot locals => do
-        let writers ← targets.mapM (· snapshot locals)
-        return fun value caller => do
-          let parts ← distribute library actual value
-          let mut updated := caller
-          for write in writers, part in parts do updated ← write part updated
-          return updated)
-    else some <$> variableTarget read ctx destination
-  return (subtype, input, output, convert)
+    contents compile {ctx with objects := (key, subtype) :: ctx.objects} outward
+  return (subtype, input, convert)
 
 /-- Resolve all actuals in the caller. Only the body sees the resulting
 bindings. A file or protected parameter captures identity on entry. -/
@@ -103,8 +146,8 @@ private def bindParameters (compile : CompileOperand) (ctx context : Context)
       continue
     unless [.constant, .variable].contains formal.class_ do
       errorAt origin .unsupported "expected a constant, signal or variable parameter"
-    let (subtype, input, output, convert) ← valueParameter compile ctx formal actual key origin
-    parameters := parameters.push (key, subtype, input, output, convert)
+    let (subtype, input, convert) ← valueParameter compile ctx formal actual key origin
+    parameters := parameters.push (key, subtype, input, convert)
     nested := {nested with objects := (key, subtype) :: nested.objects}
   return (nested, borrowed, parameters)
 
@@ -131,13 +174,13 @@ def subprogram (compile : CompileOperand) (ctx : Context) (id : DeclId) (args : 
     let mut outputs := []
     for (key, handle) in borrowed do
       locals := (key, {value := .pointer (← handle caller)}) :: locals
-    for (key, subtype, input, output, convert) in parameters do
-      let value ← input snapshot caller
-      let concrete ← withBounds subtype value.indices origin
+    for (key, subtype, input, convert) in parameters do
+      let (value, output) ← input snapshot caller
+      let concrete ← bindOperand subtype value origin
       checkValue ctx concrete origin value.value
-      locals := (key, {value with indices := concrete.indices}) :: locals
-      if let some target := output then
-        outputs := {formal := key, write := ← target snapshot caller, convert : CopyBack} :: outputs
+      locals := (key, Operand.ofSubtype value.value concrete) :: locals
+      if let some write := output then
+        outputs := {formal := key, write, convert : CopyBack} :: outputs
     return (← enterLocals snapshot (← flushLocals locals), outputs.reverse)
   return {context := frame, enter, body}
 

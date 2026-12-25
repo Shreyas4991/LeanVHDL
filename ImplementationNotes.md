@@ -627,6 +627,22 @@ explicit `on` list. A failed condition leaves the original timeout in place.
 Signal history includes `'event`, `'active`, `'last_value`, `'last_event`,
 `'last_active` and the current process's `'driving_value`.
 
+### Arrays, records and subprogram arguments
+
+The [composite bounds tests](LeanVHDLTest/Simulation/CompositeBounds.lean)
+show how to return a record with an unconstrained field, index a word in
+a ROM and write an array through a procedure that waits. To compare the
+array, record, aggregate and subprogram suites with GHDL, run
+
+```sh
+LEAN_NUM_THREADS=2 lake --wfail exe ghdl_tests composites
+```
+
+The driver saves the checked outcomes in `.lake/test-results/composites.json`.
+The same fixtures run in `lake test` without GHDL. See the
+[compilation pipeline](CompilationPipeline.md#carry-bounds-through-composite-values)
+for the rules on index ranges and copy-back.
+
 ### Generics and subprograms
 
 Open the [generic operator bench](LeanVHDLTest/Examples/LeanFiles/GenericOperator/Bench.lean)

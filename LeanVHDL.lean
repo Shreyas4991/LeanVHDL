@@ -52,6 +52,7 @@ import LeanVHDL.ResolvedCore.Semantic.Behavior.Validate
 import LeanVHDL.ResolvedCore.Semantic.BitString
 import LeanVHDL.ResolvedCore.Semantic.Concurrent.API
 import LeanVHDL.ResolvedCore.Semantic.Concurrent.Analyze
+import LeanVHDL.ResolvedCore.Semantic.Concurrent.Constraints
 import LeanVHDL.ResolvedCore.Semantic.Concurrent.Disconnection
 import LeanVHDL.ResolvedCore.Semantic.Concurrent.Drivers
 import LeanVHDL.ResolvedCore.Semantic.Concurrent.Elaborate

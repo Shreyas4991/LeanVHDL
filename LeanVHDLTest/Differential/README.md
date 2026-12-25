@@ -106,6 +106,12 @@ GHDL command and its published totals.
 
 ## Composite and subprogram comparison rules
 
+Use `lake exe ghdl_tests composites` to run only the array, record,
+aggregate and subprogram cases. The [composite bounds cases](../Simulation/CompositeBounds.lean)
+run with the record suite. The driver writes `.lake/test-results/composites.json`
+after all four suites complete. A focused run leaves the full local
+comparison snapshot untouched.
+
 `lake exe ghdl_tests audit` also checks [arrays](../Simulation/Arrays.lean),
 [records](../Simulation/Records.lean), [aggregates](../Simulation/Aggregates.lean),
 [composite signals](../Simulation/Signals.lean),

@@ -339,13 +339,18 @@ private def scoreboard : IO Unit := do
       throw (IO.userError (describe run))
     Results.record "Storage" "scoreboard" "Completed" "Completed" "TEE wrote 4, 3 and 8 to both destinations."
 
+/-- Run the self-checking designs for array and record bounds, including
+aggregate associations and subprogram calls that carry composite values. -/
+def composites (version : String) : IO Unit := do
+  arrays version
+  CompositeChecks.run version "Records" RecordTests.cases
+  CompositeChecks.run version "Aggregates" AggregateTests.cases
+
 /-- Compare the small regressions, controls on both sides of expiry and the
 full operand sweeps. The native expectations must hold before allowing an exception. -/
 def run (version : String) : IO Unit := do
   Conformance.run
-  arrays version
-  CompositeChecks.run version "Records" RecordTests.cases
-  CompositeChecks.run version "Aggregates" AggregateTests.cases
+  composites version
   CompositeChecks.run version "Signals" SignalTests.cases
   CompositeChecks.run version "Guards" GuardTests.cases
   CompositeChecks.run version "Force" ForceTests.cases

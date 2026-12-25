@@ -58,7 +58,7 @@ def scalarValues (library : Library) (target : Expr) (selected : List Concurrent
     (operand : Operand) : Result (Array Value) := do
   if let [single] := selected then
     unless target.term matches .aggregate .. do
-      discard <| withBounds single.subtype operand.indices target.origin
+      single.subtype.checkDimensions operand.indices operand.components target.origin
   let parts ← distribute library target operand.value
   let mut flat := #[]
   for part in parts, destination in selected do

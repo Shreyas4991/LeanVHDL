@@ -116,14 +116,19 @@ private def prepareCall (ctx : Context) (id : DeclId)
   return fun _ => pure call
 
 /-- Evaluate the right side before storing any parts of an aggregate variable. -/
-private def variableAssignment (read : CompileRead) (ctx : Context) (target value : Expr) : Compile Instruction := do
-  let dest ← (Behavior.destinations target).mapM (variableTarget read ctx)
-  let rhs ← read ctx value
+private def variableAssignment (compile : CompileOperand) (ctx : Context)
+    (target value : Expr) : Compile Instruction := do
+  let dest ← (Behavior.destinations target).mapM (captureVariable (contents compile) ctx)
+  let rhs ← compile ctx value
   return .store fun snapshot locals => do
     let writes ← dest.mapM (· snapshot locals)
-    let parts ← distribute ctx.kernel.design.program.behavior.library target (← rhs snapshot locals)
+    let obj ← rhs snapshot locals
+    if let [single] := writes then
+      unless target.term matches .aggregate .. do
+        single.subtype.checkDimensions obj.indices obj.components target.origin
+    let parts ← distribute ctx.kernel.design.program.behavior.library target obj.value
     let mut next ← flushLocals locals
-    for write in writes, part in parts do next ← write part next
+    for dest in writes, part in parts do next ← dest.write part next
     return next
 
 /-- Compile the implicit sensitivity of a wait until condition and its optional timeout. -/
@@ -222,7 +227,7 @@ private def statements (compile : CompileOperand) (ctx : Context) :
       | .release target mode =>
         code := code.push (← forceAssignment compile ctx target mode none)
       | .assignVariable target value =>
-        code := code.push (← variableAssignment read ctx target value)
+        code := code.push (← variableAssignment compile ctx target value)
       | .assert_ condition message severity =>
         code := code.push (.emit (some (← read ctx condition)) (← message.mapM (read ctx))
           (← severity.mapM (read ctx)) stmt.origin)
@@ -404,37 +409,64 @@ private def plainExpression (compile : CompileOperand) (ctx : Context) (e : Expr
     | .call callee arguments => primitiveCall compile ctx e callee arguments
     | _ => errorAt e.origin .unsupported "unsupported simulation expression"
 
-/-- An array or record association is evaluated once per covered position.
-The order is computed from bounds before running any element readers. -/
-private def aggregate (compile : CompileOperand) (ctx : Context) (e : Expr)
-    (items : List AggregateItem) : Compile ReadOperand := do
+/-- Record associations are already in field order. Bind each field
+independently, as two fields of the same type can have different lengths. -/
+private def recordOperand (subtype : Concurrent.SubtypeInstance) (values : List Operand)
+    (origin : Origin) : Result Operand := do
+  unless values.length == subtype.components.length do
+    errorAt origin .invalidCore "incorrect record association count"
+  let fields ← (subtype.components.zip values).mapM fun (f, v) => bindOperand f v origin
+  return {value := .record (values.map (·.value)), components := fields}
+
+/-- A sequence contributes its element type, while an individual association
+supplies the entire element. Keep their common subtype after assembly. -/
+private def arrayOperand (ctx : Context) (e : Expr) (items : List AggregateItem)
+    (subtype : Concurrent.SubtypeInstance) (read : Nat → Runtime Operand) : Runtime Operand := do
   let design := ctx.kernel.design
   let library := design.program.behavior.library
+  let indexBounds := fun (index : SubtypeId) => do
+    let some range := (← Concurrent.specialize design ctx.owner index).scalarRange
+      | errorAt e.origin .invalidCore "aggregate index subtype has no bounds"
+    pure range
+  let (order, operands, indices) ← Concurrent.arrayAssociations library e items subtype.indices
+    design.limits.maxLeaves read (·.value) (fun index => liftM (indexBounds index))
+  let entries := items.toArray
+  let value ← Concurrent.assembleArray e.type indices.length entries order (operands.map (·.value)) e.origin
+  let some element := subtype.components.head? | errorAt e.origin .invalidCore "missing array element"
+  if element.needsBounds library then
+    let mut child := element
+    for i in order, obj in operands do
+      if entries[i]!.value.type == e.type || indices.length > 1 then
+        if let some component := obj.components.head? then child := child.fromActual component
+      else child ← bindOperand child obj e.origin
+    return {value, indices, components := [child]}
+  return {value, indices, components := subtype.components}
+
+/-- Read each expression once per covered position. Its value and subtype
+remain together through the final element constraint checks. -/
+private def aggregate (compile : CompileOperand) (ctx : Context) (e : Expr)
+    (items : List AggregateItem) : Compile ReadOperand := do
+  let library := ctx.kernel.design.program.behavior.library
   let sid := e.subtype.getD library.types[e.type.index]!.firstSubtype
   let (_, bounds) ← compileSubtype (contents compile) ctx sid
-  let reads ← items.toArray.mapM (fun item => contents compile ctx item.value)
+  let reads ← items.toArray.mapM (fun item => compile ctx item.value)
   return fun snapshot locals => do
     let subtype ← bounds snapshot locals
-    let read := fun (i : Nat) => reads[i]! snapshot locals
-    let indexBounds := fun (index : SubtypeId) => do
-      let some range := (← Concurrent.specialize design ctx.owner index).scalarRange
-        | errorAt e.origin .invalidCore "aggregate index subtype has no bounds"
-      pure range
-    let (value, indices) ← if let .record _ := library.types[e.type.index]!.shape then do
-        pure (Value.record (← reads.toList.mapM (· snapshot locals)), [])
-      else
-        Concurrent.arrayAggregate library e items subtype.indices design.limits.maxLeaves read
-          (fun index => liftM (indexBounds index))
-    checkValue ctx {subtype with indices} e.origin value
-    return {value, indices}
+    let obj ← if let .record _ := library.types[e.type.index]!.shape then do
+        let values ← reads.toList.mapM (· snapshot locals)
+        liftM (recordOperand subtype values e.origin)
+      else arrayOperand ctx e items subtype (fun i => reads[i]! snapshot locals)
+    checkValue ctx (subtype.fillOpen obj.indices obj.components) e.origin obj.value
+    return obj
 
 /-- Preserve the index subtype and the bounds of a null right operand. -/
 private def concatenationReader (compile : CompileOperand) (ctx : Context) (e : Expr)
     (arguments : List Expr) : Compile ReadOperand := do
   let design := ctx.kernel.design
   let library := ctx.kernel.design.program.behavior.library
-  let .array [index] _ := library.types[e.type.index]!.shape
+  let .array [index] element := library.types[e.type.index]!.shape
     | errorAt e.origin .invalidCore "invalid concatenation result"
+  let child ← Concurrent.specialize design ctx.owner element
   let some range := (← liftM (Concurrent.specialize design ctx.owner index)).scalarRange
     | errorAt e.origin .invalidCore "missing concatenation index range"
   let [left, right] ← arguments.mapM (compile ctx)
@@ -445,7 +477,26 @@ private def concatenationReader (compile : CompileOperand) (ctx : Context) (e : 
     let some (.array xs) := concatenate e.type arguments [a.value, b.value]
       | errorAt e.origin .invalidCore "invalid concatenation operands"
     let bounds ← liftM (Concurrent.concatenationBounds range xs.length b.indices e.origin)
-    return {value := .array xs, indices := [bounds]}
+    let source := if arguments.head!.type == e.type && a.value == .array [] then 1 else 0
+    let operand := if source == 0 then a else b
+    let component := if arguments[source]!.type == e.type then
+        child.fromActual (operand.components.headD child)
+      else child.fillOpen operand.indices operand.components
+    if child.needsBounds library then
+      for x in xs do checkValue ctx component e.origin x
+    return {value := .array xs, indices := [bounds], components := [component]}
+
+/-- Logical operations on predefined arrays preserve the array operand's
+bounds. Evaluate the operand once even for an impure function call. -/
+private def logicalReader (compile : CompileOperand) (ctx : Context) (e : Expr)
+    (args : List Expr) (op : String) (position : Nat) : Compile ReadOperand := do
+  let library := ctx.kernel.design.program.behavior.library
+  let readers ← args.mapM (compile ctx)
+  return fun snapshot locals => do
+    let operands ← readers.mapM (· snapshot locals)
+    let some value := evalPredefined library op (operationDomain args e.type) e.type (operands.map (·.value))
+      | errorAt e.origin .typeMismatch "invalid array logical operands"
+    return {operands[position]! with value}
 
 /-- A predefined shift retains the bounds of its left operand. -/
 private def shiftReader (compile : CompileOperand) (ctx : Context) (e : Expr)
@@ -509,9 +560,9 @@ private def functionReader (compile : CompileOperand) (ctx : Context) (e : Expr)
   return fun snapshot locals => do
     let (enter, code) ← prepare (← get).implicitSignals
     let obj ← runFunction enter code e.origin snapshot locals
-    let concrete ← withBounds result obj.indices e.origin
+    let concrete ← bindOperand result obj e.origin
     checkValue ctx concrete e.origin obj.value
-    return {obj with indices := concrete.indices}
+    return Operand.ofSubtype obj.value concrete
 
 /-- Evaluate the prefix and selectors when a dynamic selection executes. -/
 private def selectionReader (compile : CompileOperand) (ctx : Context) (e : Expr) (base : Expr)
@@ -526,7 +577,7 @@ private def selectionReader (compile : CompileOperand) (ctx : Context) (e : Expr
       let [source] := obj.indices | errorAt e.origin .unsupported "expected vector bounds"
       let bounds ← endpoints snapshot locals
       let step ← SelectionStep.span source bounds e.origin
-      return {value := ← step.select obj.value e.origin, indices := [bounds]}
+      return {obj with value := ← step.select obj.value e.origin, indices := [bounds]}
   let (_, bounds) ← compileSubtype read ctx sid
   let step ← match e.term with
     | .field _ field => do
@@ -541,17 +592,25 @@ private def selectionReader (compile : CompileOperand) (ctx : Context) (e : Expr
   return fun snapshot locals => do
     let obj ← load snapshot locals
     let part ← step snapshot locals obj
-    return {value := ← part.select obj.value e.origin, indices := (← bounds snapshot locals).indices}
+    let actual := match part with
+      | .field pos => obj.components[pos]?
+      | .element _ => obj.components.head?
+      | .slice .. => none
+    let subtype ← match actual with
+      | some child => pure child
+      | none => bounds snapshot locals
+    return Operand.ofSubtype (← part.select obj.value e.origin) subtype
 
 /-- Supply bounds for aliases, numeric results and statically constrained expressions. -/
 private def boundedReader (compile : CompileOperand) (ctx : Context) (e : Expr) : Compile ReadOperand := do
   let design := ctx.kernel.design
   let library := ctx.kernel.design.program.behavior.library
-  if let .reference id := e.term then
-    if let some view := ctx.aliases.lookup id then
+  if let some id := denotedObject e then
+    if (ctx.aliases.lookup id).isSome && Concurrent.staticName 1024 e then
+      let view ← selection ctx e
       let get ← readSignal ctx e
       return fun snapshot locals => do
-        return {value := ← get snapshot locals, indices := view.subtype.indices}
+        return Operand.ofSubtype (← get snapshot locals) view.subtype
   let get ← plainExpression compile ctx e
   if Concurrent.producesText library e then
     return fun snapshot locals => do
@@ -566,57 +625,66 @@ private def boundedReader (compile : CompileOperand) (ctx : Context) (e : Expr) 
             let value ← get snapshot locals
             let .array xs := value | errorAt e.origin .invalidCore "expected a numeric vector"
             return {value, indices := [Concurrent.numericBounds op xs.length]}
-  let indices := if library.types[e.type.index]!.shape matches .array .. then
-      ((Concurrent.inferExpressionSubtype design ctx.owner e).toOption.map (·.indices)).getD []
-    else []
-  return fun snapshot locals => do return {value := ← get snapshot locals, indices}
+  if library.types[e.type.index]!.shape matches .array .. | .record .. then
+    if let some subtype := (Concurrent.inferExpressionSubtype design ctx.owner e).toOption then
+      return fun snapshot locals => do return Operand.ofSubtype (← get snapshot locals) subtype
+  return fun snapshot locals => do return {value := ← get snapshot locals}
+
+/-- Choose a reader by the resolved callee. User functions and predefined
+operations with operand-dependent bounds must return the full operand. -/
+private def callReader (compile : CompileOperand) (ctx : Context) (e : Expr)
+    (id : DeclId) (arguments : List Expr) (sid : SubtypeId) : Compile ReadOperand := do
+  let library := ctx.kernel.design.program.behavior.library
+  if let .callable signature ← Behavior.binding library id then
+    if signature.primitive == some "&" then
+      return ← concatenationReader compile ctx e arguments
+    if let some op := signature.primitive then
+      if let some pos := Concurrent.logicalRangeSource library id op e.type arguments then
+        return ← logicalReader compile ctx e arguments op pos
+      if isPredefinedShift op && library.names.declarations[id.index]!.predefined then
+        return ← shiftReader compile ctx e arguments op
+      if MathReal.owns library id then return ← mathReader compile ctx e arguments op
+      if let some (pkg, settings) := Concurrent.arithmeticSettings library id then
+        return ← arithmeticReader compile ctx e arguments op pkg settings
+    if signature.primitive.isNone && !nativeProcedure library id &&
+        (textIOName? library id).isNone && !isNow library id then
+      return ← functionReader compile ctx e arguments id sid
+  boundedReader compile ctx e
 
 /-- Compile a single operation using the typed readers for its children. -/
 private def operationReader (compile : CompileOperand) (ctx : Context) (e : Expr) : Compile ReadOperand := do
-    let read := contents compile
-    let design := ctx.kernel.design
-    let library := design.program.behavior.library
-    let sid := e.subtype.getD library.types[e.type.index]!.firstSubtype
-    match e.term with
-    | .reference id =>
-      if (ctx.objects.lookup id).isSome || ctx.loopParameters.contains id then
-        return fun _ locals => do
-          ctx.local (← currentLocals locals) id e.origin
-    | .allocate sid init => return ← allocator compile ctx e sid init
-    | .dereference base =>
-      let load ← read ctx base
-      return fun snapshot locals => do return (← designated (← load snapshot locals) e.origin).2
-    | .aggregate items => return ← aggregate compile ctx e items
-    | .call (.declaration id) arguments =>
-      if let .callable signature ← Behavior.binding library id then
-        if signature.primitive == some "&" then
-          return ← concatenationReader compile ctx e arguments
-        if let some op := signature.primitive then
-          if isPredefinedShift op && library.names.declarations[id.index]!.predefined then
-            return ← shiftReader compile ctx e arguments op
-          if MathReal.owns library id then return ← mathReader compile ctx e arguments op
-          if let some (pkg, settings) := Concurrent.arithmeticSettings library id then
-            return ← arithmeticReader compile ctx e arguments op pkg settings
-        if signature.primitive.isNone && !nativeProcedure library id &&
-            (textIOName? library id).isNone && !isNow library id then
-          return ← functionReader compile ctx e arguments id sid
-    | .arrayView _ inner | .convert _ inner | .checkSubtype _ inner | .qualify _ inner =>
-      let load ← compile ctx inner
-      let (_, bounds) ← compileSubtype read ctx sid
-      return fun snapshot locals => do
-        let obj ← load snapshot locals
-        let value := if e.term matches .convert .. then convertValue library e.type obj.value else obj.value
-        let subtype ← withBounds (← bounds snapshot locals) obj.indices e.origin
-        checkValue ctx subtype e.origin value
-        return {value, indices := subtype.indices}
-    | .field base _ | .index base _ | .slice base _ =>
-      let signal := (denotedObject base).any fun (id : DeclId) => match library.bindings[id.index]?.join with
-        | some (.object obj) => obj.parameterClass.getD obj.class_ == .signal
-        | _ => false
-      unless signal && Concurrent.staticName 1024 e do
-        return ← selectionReader compile ctx e base sid
-    | _ => pure ()
-    boundedReader compile ctx e
+  let read := contents compile
+  let design := ctx.kernel.design
+  let library := design.program.behavior.library
+  let sid := e.subtype.getD library.types[e.type.index]!.firstSubtype
+  match e.term with
+  | .reference id =>
+    if (ctx.objects.lookup id).isSome || ctx.loopParameters.contains id then
+      return fun _ locals => do
+        ctx.local (← currentLocals locals) id e.origin
+  | .allocate sid init => return ← allocator compile ctx e sid init
+  | .dereference base =>
+    let load ← read ctx base
+    return fun snapshot locals => do return (← designated (← load snapshot locals) e.origin).2
+  | .aggregate items => return ← aggregate compile ctx e items
+  | .call (.declaration id) arguments => return ← callReader compile ctx e id arguments sid
+  | .arrayView _ inner | .convert _ inner | .checkSubtype _ inner | .qualify _ inner =>
+    let load ← compile ctx inner
+    let (_, bounds) ← compileSubtype read ctx sid
+    return fun snapshot locals => do
+      let obj ← load snapshot locals
+      let value := if e.term matches .convert .. then convertValue library e.type obj.value else obj.value
+      let subtype ← bindOperand (← bounds snapshot locals) obj e.origin
+      checkValue ctx subtype e.origin value
+      return Operand.ofSubtype value subtype
+  | .field base _ | .index base _ | .slice base _ =>
+    let signal := (denotedObject base).any fun (id : DeclId) => match library.bindings[id.index]?.join with
+      | some (.object obj) => obj.parameterClass.getD obj.class_ == .signal
+      | _ => false
+    unless signal && Concurrent.staticName 1024 e do
+      return ← selectionReader compile ctx e base sid
+  | _ => pure ()
+  boundedReader compile ctx e
 
 /-- Preserve actual index ranges through calls, selections and casts.
 Each expression runs once, even when both its bounds and contents are used. -/
@@ -741,7 +809,7 @@ private def initializers (kernel : Kernel) : Compile Initialize := do
         checkValue ctx obj.subtype e.origin value.value
         let current ← flushLocals locals
         return current.modify (current.findIdx (·.1 == id)) fun _ =>
-          (id, {value with indices := obj.subtype.indices}))
+          (id, Operand.ofSubtype value.value obj.subtype))
     else
       let setup ← staticObject compile ctx source ⟨index⟩
       steps := steps.push (pid, fun snapshot locals => do

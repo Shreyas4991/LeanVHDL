@@ -314,9 +314,16 @@ structure Operand where
   value : Value
   /-- Actual index ranges, one for each dimension of an array. -/
   indices : List Concurrent.Bounds := []
+  /-- The element subtype of an array or the fields of a record. These
+  carry nested ranges across a call even after the caller has suspended. -/
+  components : List Concurrent.SubtypeInstance := []
   /-- Only declarations own file and protected handles. Formals merely borrow them. -/
   owned : Bool := false
   deriving Inhabited
+
+/-- Attach the complete subtype of an object to its current value. -/
+def Operand.ofSubtype (value : Value) (subtype : Concurrent.SubtypeInstance) : Operand :=
+  {value, indices := subtype.indices, components := subtype.components}
 
 /-- Lexically scoped values, newest first. Process variables form the persistent
 suffix. Each iteration and subprogram call pushes only its own declarations. -/

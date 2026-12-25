@@ -97,6 +97,7 @@ import LeanVHDLTest.Simulation.Clocked
 import LeanVHDLTest.Simulation.CommandLine
 import LeanVHDLTest.Simulation.Comparison
 import LeanVHDLTest.Simulation.Composite
+import LeanVHDLTest.Simulation.CompositeBounds
 import LeanVHDLTest.Simulation.Declarations
 import LeanVHDLTest.Simulation.Delay
 import LeanVHDLTest.Simulation.Export
