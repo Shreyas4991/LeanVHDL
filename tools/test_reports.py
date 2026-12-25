@@ -53,6 +53,7 @@ SYNTAX = "source\tlean\tghdl\tleanDiagnostic\tghdlDiagnostic\tunits"
 EXECUTION = "source\ttest\tlean\tghdl\tleanDiagnostic\tghdlDiagnostic"
 VESTS = ("vests", "vests-config", "vests-files")
 TITLES = {
+    "Pipeline": "Pipeline forwarding, stalls and branch flushes",
     "SharedMemory": "Bus arbitration and byte writes",
     "ClockDomains": "Independent clocks and FIFO backpressure",
     "Powers": "Exponent types in memory bounds",
@@ -354,6 +355,13 @@ def context(name, suite):
     """Identify what a completed check establishes and what the runner changed."""
     if name == "native":
         return "Each row links to one suite invoked by `lake test`. All checks in the suite must succeed."
+    if suite == "Pipeline":
+        return ("The [waveform](../../LeanVHDLTest/Examples/LeanFiles/Pipeline/Hazards.lean) checks a "
+                "load-dependent branch at fixed times. The other eight [runs](../../LeanVHDLTest/Simulation/Pipeline/Programs.lean) "
+                "compare each clock edge to a [sequential interpreter](../../LeanVHDLTest/Simulation/Pipeline/Model.lean). "
+                "The [bench](../../LeanVHDLTest/Simulation/Pipeline/Bench.lean) checks register and memory "
+                "transactions in the update delta, then checks the settled values, retired instruction, stalls, "
+                "branches and halt. Counts include the prefix before reset and exclude reset edges.")
     if suite == "SharedMemory":
         return ("The [waveform example](../../LeanVHDLTest/Examples/LeanFiles/SharedMemory/Contention.lean) "
                 "runs two requesters against an eight-word memory. The other four "

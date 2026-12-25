@@ -1425,7 +1425,7 @@ uses only the Python standard library.
 | `python3 tools/test_reports.py language` | Run just the language comparisons and write a separate table to `.lake/test-results/language.md`. Append `--reuse` to render the latest focused JSON without running either simulator. |
 | `lake exe ghdl_tests language` | Run self-checking language designs and write the observed outcomes to `.lake/test-results/language.json`. The combined comparison snapshot stays intact. |
 | `python3 tools/test_reports.py local` | The combined local GHDL comparison driver |
-| `python3 tools/test_reports.py scheduling` | [Simultaneous updates and delays](tests/GHDL/Scheduling.md), [independent clocks](tests/GHDL/ClockDomains.md), [exponent types](tests/GHDL/Powers.md) and [shared memory](tests/GHDL/SharedMemory.md) |
+| `python3 tools/test_reports.py scheduling` | [Simultaneous updates and delays](tests/GHDL/Scheduling.md), [independent clocks](tests/GHDL/ClockDomains.md), [exponent types](tests/GHDL/Powers.md), [shared memory](tests/GHDL/SharedMemory.md) and [processor hazards](tests/GHDL/Pipeline.md) |
 | `python3 tools/test_reports.py rtl` | [Generic type constraints](tests/GHDL/GenericTypes.md) and [upstream RTL simulations](tests/GHDL/RTL.md) |
 | `python3 tools/test_reports.py ghdl` | The RTL group, syntax checks across the GHDL testsuite and the enabled Billowitch VESTs |
 | `python3 tools/test_reports.py ieee` | IEEE package file listing, numeric configurations, separate length probes and adapted worker tests |
@@ -1493,6 +1493,29 @@ and checks bus ownership, both acknowledgements and both output words
 two cancellations. The [five results](tests/GHDL/SharedMemory.md) include
 the interactive example separately. Use the same `scheduling --verify`
 command above to reproduce them.
+
+In [Pipeline/Hazards.lean](LeanVHDLTest/Examples/LeanFiles/Pipeline/Hazards.lean),
+watch `stalled` at 55 ns and `taken` at 75 ns. The branch waits one cycle
+for a load and then skips two instructions. At 145 ns the processor halts
+with 7 in register 5 and 14 in memory at address 3.
+
+For the other eight [processor runs](tests/GHDL/Pipeline.md), a
+[sequential interpreter](LeanVHDLTest/Simulation/Pipeline/Model.lean)
+executes the program one instruction at a time. It then predicts when
+each instruction commits its changes. The first instruction enters execute
+on the second rising edge after reset and commits on the fifth. A load
+delays its immediate consumer by one cycle. A taken branch delays the next
+instruction by two. The stall and branch signals appear at entry to
+execute, three edges before the corresponding instruction commits.
+
+The [testbench](LeanVHDLTest/Simulation/Pipeline/Bench.lean) checks
+`'active` on all 16 register and memory elements one delta after the
+rising edge. This catches missing or extra writes even when the value
+stays the same. After 1 ns it checks both banks, the completed instruction
+and the control signals. Each program runs for five more edges after halt
+to catch stray writes. Use `scheduling --verify` above to reproduce the
+[results](tests/runs/pipeline.json). The 261 checked edges include the
+interrupted prefix of `resetStore` and exclude the reset edges.
 
 For a focused check after changes to generic maps, run the following
 with the [pinned GHDL sources](tests/README.md#rerun-the-tests).

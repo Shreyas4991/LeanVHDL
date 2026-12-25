@@ -139,6 +139,15 @@
     "Conformance/remWide": "The NUMERIC_STD A.30 body stores four bits in a five-bit temporary. GHDL detects the length mismatch. LeanVHDL returns the specified width."
   },
   "comments": {
+    "Pipeline/branchWaveform": "Stall at 55 ns, branch taken at 75 ns and halt at 145 ns. The skipped store and register write must leave no changes.",
+    "Pipeline/forwarding": "Prefer the newer of two results for the same register. Exercise simultaneous bypasses, byte overflow and underflow, and a retiring no-op.",
+    "Pipeline/loadUse": "Three load stalls. Check a store followed by a load of the same address and a simultaneous read of a different address.",
+    "Pipeline/independent": "No stalls on writes to register zero or a direct overwrite. Repeated writes must still be active.",
+    "Pipeline/sumLoop": "Sum five through one. Retire 25 instructions with six taken branches and one load stall. The final sum is 15.",
+    "Pipeline/fallThrough": "A load feeds a branch that falls through. Commit the next store and suppress both instructions following halt.",
+    "Pipeline/wraparound": "Retire addresses 0, 255, 0 and 1. The second visit to zero takes a different path.",
+    "Pipeline/sweep": "Retire 65 instructions across all eight registers and memory locations. Only 14 of 16 immediately consumed loads require a stall.",
+    "Pipeline/resetStore": "Reset on the edge that would commit the first store. Restart at zero and complete the same program. Check 13 retirements including the interrupted prefix.",
     "SharedMemory/partialWrite": "A writes 11223344. B replaces lanes zero and two. A must read 11BB33DD at 115 ns.",
     "SharedMemory/byteMasks": "All 16 masks, including zero, with a full initialization and readback for each. 48 responses in 170 edges.",
     "SharedMemory/contention": "Both requesters remain active. Each completes 16 operations. Reads traverse the eight words in opposite orders. 125 edges.",

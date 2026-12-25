@@ -51,6 +51,7 @@ Rows represent fixtures, vectors, records or named sweeps.
 | [Math packages](GHDL/math.md) | 6 | 5 Completed, 1 Error / Note | — |
 | [Netlist](GHDL/Netlist.md) | 38 | 38 matches, 0 differences | — |
 | [Numeric](GHDL/Numeric.md) | 23 | 21 matches, 2 differences | 2 |
+| [Pipeline forwarding, stalls and branch flushes](GHDL/Pipeline.md) | 9 | 9 Completed | — |
 | [Records](GHDL/Records.md) | 46 | 29 Completed, 11 Rejected, 3 Initialization error, 3 Bounds error | — |
 | [Scalar](GHDL/Scalar.md) | 100 | 100 matches, 0 differences | — |
 | [Signals](GHDL/Signals.md) | 20 | 15 Completed, 2 Driver conflict, 1 Bounds error, 1 Completed / Rejected, 1 Rejected | 1 |

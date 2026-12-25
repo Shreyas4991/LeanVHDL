@@ -1,0 +1,101 @@
+{
+  "system": "Darwin",
+  "machine": "arm64",
+  "python": "3.9.6",
+  "lean": "Lean (version 4.37.1, arm64-apple-darwin24.6.0, commit 6be762c4573d467cf3159beda61a8e74cc269a36, Release)",
+  "lean_num_threads": 2,
+  "ghdl": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
+  "date": "2026-12-25",
+  "base": "280c594",
+  "command": "LEAN_NUM_THREADS=2 python3 tools/test_reports.py scheduling --verify",
+  "scheduling": {
+    "rows": 45,
+    "same": 38,
+    "different": 7,
+    "ghdl_crash": 5,
+    "sha256": "a75017d03f07a110d376aa29946f0f6560d625caafd16b1543dd65ffe558df96"
+  },
+  "pipeline": {
+    "different": 0,
+    "ghdl_crash": 0,
+    "rows": 9,
+    "same": 9,
+    "shared_witness": 0,
+    "unsupported": 0
+  },
+  "programs": {
+    "forwarding": {
+      "non_reset_edges": 20,
+      "retirements": 11,
+      "register_writes": 9,
+      "memory_writes": 0,
+      "load_stalls": 0,
+      "taken_branches": 0
+    },
+    "loadUse": {
+      "non_reset_edges": 24,
+      "retirements": 12,
+      "register_writes": 7,
+      "memory_writes": 4,
+      "load_stalls": 3,
+      "taken_branches": 0
+    },
+    "independent": {
+      "non_reset_edges": 21,
+      "retirements": 12,
+      "register_writes": 6,
+      "memory_writes": 2,
+      "load_stalls": 0,
+      "taken_branches": 0
+    },
+    "sumLoop": {
+      "non_reset_edges": 47,
+      "retirements": 25,
+      "register_writes": 13,
+      "memory_writes": 1,
+      "load_stalls": 1,
+      "taken_branches": 6
+    },
+    "fallThrough": {
+      "non_reset_edges": 17,
+      "retirements": 7,
+      "register_writes": 3,
+      "memory_writes": 2,
+      "load_stalls": 1,
+      "taken_branches": 0
+    },
+    "wraparound": {
+      "non_reset_edges": 15,
+      "retirements": 4,
+      "register_writes": 1,
+      "memory_writes": 0,
+      "load_stalls": 0,
+      "taken_branches": 1
+    },
+    "sweep": {
+      "non_reset_edges": 88,
+      "retirements": 65,
+      "register_writes": 45,
+      "memory_writes": 16,
+      "load_stalls": 14,
+      "taken_branches": 0
+    },
+    "resetStore": {
+      "non_reset_edges": 29,
+      "retirements": 13,
+      "register_writes": 8,
+      "memory_writes": 4,
+      "load_stalls": 4,
+      "taken_branches": 0
+    }
+  },
+  "totals": {
+    "non_reset_edges": 261,
+    "retirements": 149,
+    "register_writes": 92,
+    "memory_writes": 29,
+    "load_stalls": 23,
+    "taken_branches": 7
+  },
+  "method": "The eight generated tests each use one tick per non-reset rising edge. Count retirement, register writes and memory writes when arguments one through three differ from 256, 8 and 8 respectively. Arguments four and five mark stalls and taken branches. Include the five edges before the second reset in resetStore and the five idle edges after each halt. Count the interactive example separately. The focused run executed all 45 scheduling cases in LeanVHDL and GHDL. The full native test executable was built only."
+}

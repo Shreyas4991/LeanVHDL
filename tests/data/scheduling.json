@@ -36,6 +36,15 @@
     {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "SharedMemory", "test": "byteMasks"},
     {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "SharedMemory", "test": "contention"},
     {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "SharedMemory", "test": "lateArrival"},
-    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "SharedMemory", "test": "resetDuringWrite"}
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "SharedMemory", "test": "resetDuringWrite"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "Pipeline", "test": "branchWaveform"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "Pipeline", "test": "forwarding"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "Pipeline", "test": "loadUse"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "Pipeline", "test": "independent"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "Pipeline", "test": "sumLoop"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "Pipeline", "test": "fallThrough"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "Pipeline", "test": "wraparound"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "Pipeline", "test": "sweep"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "Pipeline", "test": "resetStore"}
   ]
 }

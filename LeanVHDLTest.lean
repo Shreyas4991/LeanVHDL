@@ -62,6 +62,8 @@ import LeanVHDLTest.Examples.LeanFiles.Hierarchy
 import LeanVHDLTest.Examples.LeanFiles.LaneSelector.Bench
 import LeanVHDLTest.Examples.LeanFiles.LaneSelector.Selector
 import LeanVHDLTest.Examples.LeanFiles.Latch
+import LeanVHDLTest.Examples.LeanFiles.Pipeline.Design
+import LeanVHDLTest.Examples.LeanFiles.Pipeline.Hazards
 import LeanVHDLTest.Examples.LeanFiles.Records.PacketBuffer
 import LeanVHDLTest.Examples.LeanFiles.Register
 import LeanVHDLTest.Examples.LeanFiles.Scheduling.Attributes
@@ -118,6 +120,9 @@ import LeanVHDLTest.Simulation.Initialization
 import LeanVHDLTest.Simulation.Language
 import LeanVHDLTest.Simulation.LanguageCalls
 import LeanVHDLTest.Simulation.Messages
+import LeanVHDLTest.Simulation.Pipeline.Bench
+import LeanVHDLTest.Simulation.Pipeline.Model
+import LeanVHDLTest.Simulation.Pipeline.Programs
 import LeanVHDLTest.Simulation.PortConversions
 import LeanVHDLTest.Simulation.Powers
 import LeanVHDLTest.Simulation.Records

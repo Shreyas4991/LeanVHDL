@@ -19,6 +19,14 @@ marked **Tested** would give a misleading conformance percentage.
 
 ## Results after the fixes
 
+Both simulators passed all nine [processor tests](GHDL/Pipeline.md).
+Eight generated runs checked 149 completed instructions over 261 rising
+edges outside reset. Each run checked which registers and memory elements
+received writes, even when the value stayed the same. The ninth case
+checks a waveform at fixed times. The [run record](runs/pipeline.json)
+lists the counts for each program. The stall and branch penalties are
+properties of this processor design.
+
 The [shared memory tests](GHDL/SharedMemory.md) added five comparisons.
 Both simulators met the expected results for a short example and four
 longer schedules covering 359 rising edges. The [run record](runs/shared-memory.json)
@@ -78,8 +86,8 @@ explain the alias rule and the [33 historical negatives](../VHDL2008StandardVsGH
 
 ## Follow-up checks
 
-The [rule table](RuleCoverage.md) links 191 observations to executable cases
-for the 109 topics with code in the inventory. The first 189 use the native
+The [rule table](RuleCoverage.md) links 194 observations to executable cases
+for the 109 topics with code in the inventory. The first 192 use the native
 test library. The last two use a separate OpenSSL host. The clause numbers
 refer to the [2008 edition](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=9).
 
