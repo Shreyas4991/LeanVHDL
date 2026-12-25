@@ -118,6 +118,8 @@ use `#synth_vhdl dut (output := "half_adder.v")`.
 
 ## More examples
 
+- Hover over either `link_clk` in [the FIFO port map](LeanVHDLTest/Examples/LeanFiles/AsyncFIFO/Pause.lean).
+  The `--!` comments describe the port and its connected signal. Press F12 to open each declaration.
 - Inspect [generated Verilog](LeanVHDLTest/Examples/LeanFiles/Synthesis.lean)
   for arithmetic circuits and compare flat and hierarchical modules.
 - Check an [AND gate](LeanVHDLTest/Examples/LeanFiles/Verification/AndGate.lean)

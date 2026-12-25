@@ -810,7 +810,7 @@ private partial def resolveType (id : DeclId) : AnalyzeM Binding := do
       let bounds ← if tid == Builtin.time then do
           let some primary := units.head? | fail d.origin .invalidCore "TIME has no primary unit"
           let fs ← declaration primary.declaration
-          resolveRange ⟨fs.scope, fs.ordinal + 1⟩ rangeTree (some tid)
+          resolveRange {scope := fs.scope, before := fs.ordinal + 1} rangeTree (some tid)
         else resolveDefiningRange source.visibleAt rangeTree true
       if bounds.left.staticness != .local || bounds.right.staticness != .local then
         fail d.origin .typeMismatch "physical type bounds must be locally static"

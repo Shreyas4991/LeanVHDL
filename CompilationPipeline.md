@@ -265,8 +265,8 @@ entity, creates instances and allocates objects. Successfully defining
    text. It emits constructors directly for quotations with at most
    4,096 UTF-8 bytes and 128 tokens, including EOF. Both thresholds affect
    storage only. Larger inputs remain valid. The [FIFO example](LeanVHDLTest/Examples/LeanFiles/AsyncFIFO/Design.lean)
-   fits in 3,652 bytes but has 767 tokens. Embedding the individual
-   constructors for this design exceeded Lean's recursion limit. When
+   exceeds the token threshold. Embedding the individual constructors
+   for this design exceeded Lean's recursion limit. When
    either threshold is exceeded, [`CST.Packed`](LeanVHDL/VHDLFrontEnd/Packed.lean)
    must decode to the original tree, including tokens and spans, before
    embedding. Neither representation reparses the source at runtime.
@@ -365,6 +365,26 @@ For protected runs, hierarchical path attributes return a single colon.
 The runner returns only a completion category. Its internal trees and trace are
 unavailable to quotation expansion, waveform export and synthesis. See the
 [host requirements](ImplementationNotes.md#protected-designs) for limitations.
+
+### Following a name in VS Code
+
+The [editor integration](LeanVHDL/Editor/Integration.lean) runs the ordinary
+Lean elaborator first. It reads comment trivia from the same source and
+publishes the [primary units](LeanVHDL/Editor/Catalog.lean) of each named
+block in the Lean environment. An extracted unit has its own byte offsets.
+Adding the start of that unit back to the quotation offset gives the original
+Lean file position. Lean converts this position to the UTF-16 range sent to
+the editor. Imported interfaces carry their module names and declaration
+ranges in compiled Lean modules.
+
+During interactive elaboration, [reference lookup](LeanVHDL/Editor/References.lean)
+indexes the active quotation and its uniquely identified dependencies.
+It uses the compiler's declaration sites for initializers, statement scopes
+for processes and member scopes for named associations. Calls that need
+overload resolution and record selections use the typed analyzer. A failed
+lookup cannot select a declaration by spelling alone. The declaration itself
+can still show documentation when indexing fails. The editor adds no design
+inputs to evaluation, simulation or synthesis.
 
 ## Visibility and name resolution
 
@@ -959,8 +979,13 @@ package name is declared in one region and exports members from another.
    Operator symbols and character literals have their own designators.
 2. Start at a `Point` containing the scope and the exclusive ordinal
    cutoff `before`. A declaration site retains its `visibleAt` point.
-   All names in a grouped declaration share an initializer visibility point.
-   The earlier name in a group cannot change what the later initializer sees.
+   During an ordinary object declaration, `Point.hidden` also records the
+   designators introduced by the identifier list. Under [§§12.2–12.3](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=200),
+   a new object hides its outer homograph before the object itself is visible.
+   A local `variable seed : integer := seed + 1;` therefore cannot read an
+   outer `seed`. The [scope tests](LeanVHDLTest/ResolvedCore/Semantic.lean)
+   exercise both positions of `seed` in a grouped declaration. A separate
+   preceding declaration can still read the outer object.
 3. Collect declarations and direct bindings visible before the cutoff.
    Collect use-visible candidates separately. When walking to a parent, use
    `min point.before (scope.parentLimit.getD scope.parentBefore)`. This

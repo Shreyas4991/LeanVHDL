@@ -22,6 +22,7 @@ The tables below explain the language rules behind those results.
 
 | Design | VHDL-2008 rule | GHDL 6.0.0 LLVM | LeanVHDL decision |
 | --- | --- | --- | --- |
+| [Initializer hiding](LeanVHDLTest/ResolvedCore/Semantic.lean) with outer `constant seed : integer := 3;` and local `variable other, seed : integer := SEED + 1;` | [§6.4.2.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=81) expands the group in order. Under [§§12.2–12.3](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=200), the second declaration hides the outer `seed` before the new one becomes visible. | Accepts the group and initializes both variables to 4. Rejects the equivalent separate declarations and the group with `seed` first. The difference depends on whether the first declarator hides the name used in the shared initializer. | ✓ Reject both orders and the separate self-reference. A preceding declaration can copy the outer value under a different name. |
 | [`boundEffects`](LeanVHDLTest/Simulation/Language.lean), `signal r, q : bit_vector(width downto 0)` | [§6.4.2.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=81) expands the identifier list into separate object declarations. [§14.4](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=222) elaborates the subtype indication for each. | Calls the impure `width` once in the grouped form and twice in two separate declarations. | ✓ Call it twice in both forms. Both tools call it once if the bound is on a named subtype or array type. |
 | [Vendor directive](LeanVHDLTest/Frontend/Directives.lean) before an entity | [§15.11](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=251) leaves vendor effects to the implementation. | Reports an unknown directive and exits 1 during analysis. | ✓ Preserve the line and continue. This is a tool choice. |
 | [Author and recipient inputs](LeanVHDLTest/Frontend/Directives.lean) | [§24.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=444) distinguishes plaintext marked for encryption from data requiring an authorized key. | Executes the author input. On the encrypted input it reports a syntax error on the first base64 line. | ✓ Execute plaintext. Require an explicit provider before accepting encrypted input. Both ordinary command lines reject the ciphertext. |
@@ -29,7 +30,13 @@ The tables below explain the language rules behind those results.
 GHDL's [parser](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-parse.adb#L4779)
 attaches the subtype indication to the first object. Its
 [analyzer](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-sem_decls.adb#L1246)
-marks later objects as references. The
+marks later objects as references and reuses the already resolved initializer.
+For `other, seed` it resolves `SEED + 1` while only `other` has entered
+the region. The later `seed` gets that same expression. Putting `seed` first
+or splitting the declarations forces lookup after the local `seed` has
+hidden the outer constant, which explains the rejection.
+
+For the bound calculation, the
 [elaborator](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap3.adb#L2777)
 skips the bound calculation for references. The two-line control above
 isolates the effect of this sharing.

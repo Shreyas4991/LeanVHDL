@@ -94,9 +94,15 @@ private def positiveFixtures : IO Unit := do
   discard (accept (unit "" "q <= a when a = '1' else not a;"))
   discard (accept (unit "" "p: process(all) begin if a = '1' then q <= a; else q <= '0'; end if; end process p;"))
   let locals ← accept (unit "constant seed : integer := 3;"
-    "p: process(a) variable seed : integer := seed + 1; begin seed := seed + 1; q <= a; end process p;")
+    "p: process(a)
+       constant start : integer := seed;
+       variable seed : integer := start + 1;
+     begin
+       seed := seed + 1;
+       q <= a;
+     end process p;")
   ensure (locals.objects.toList.any (fun o => o.kind == .variable && o.initial == some (.integer 4)))
-    "local initializer cannot see outer declaration before shadowing"
+    "an earlier declaration lost the outer seed before the local declaration"
   discard (accept (unit "signal \\Case\\, \\case\\ : bit;" "\\Case\\ <= a; \\case\\ <= a; q <= \\Case\\;"))
   discard (accept (unit "" "q <= a; q <= not a;" "a : in std_logic; q : out std_logic"))
   discard (accept (hierarchical "a, q"))
@@ -109,6 +115,8 @@ private def positiveFixtures : IO Unit := do
 
 /-- Verify distinct diagnostic categories for invalid scalar designs. -/
 private def negativeFixtures : IO Unit := do
+  reject (unit "constant seed : integer := 3;"
+    "process(a) variable seed : integer := SEED + 1; begin q <= a; end process;") .unresolvedName
   reject (unit "" "q <= missing;") .unresolvedName
   reject (unit "signal X, x : bit;" "q <= a;") .duplicate
   reject (unit "" "q <= a;" "a : in bit; A : out bit") .duplicate

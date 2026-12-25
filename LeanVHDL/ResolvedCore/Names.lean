@@ -156,12 +156,19 @@ structure Environment where
   nextOrdinal : Nat := 1
   deriving Repr, BEq, Inhabited
 
+/-- A lexical position, including the gap between hiding an outer object
+and making its replacement visible (IEEE 1076-2008 §§12.2–12.3). -/
 structure Point where
+  /-- Innermost declarative region at this position. -/
   scope : ScopeId
+  /-- Exclusive upper bound on the ordinal of a visible declaration. -/
   before : Nat
+  /-- Object designators hidden during their own declaration, by canonical key.
+  Selection through an explicit prefix still uses the selected region. -/
+  hidden : List String := []
   deriving Repr, BEq, Inhabited
 
-def Environment.point (env : Environment) (scope : ScopeId) : Point := ⟨scope, env.nextOrdinal⟩
+def Environment.point (env : Environment) (scope : ScopeId) : Point := {scope, before := env.nextOrdinal}
 
 private def fail (code : ErrorCode) (message : String) (origin : Origin := {}) : Result α :=
   .error [{code, message, origin}]
@@ -305,6 +312,7 @@ private def hiddenBy (env : Environment) (closer : List DeclId) (id : DeclId) : 
 ambiguity. Directly visible homographs take precedence over use visibility. -/
 def Environment.lookup (env : Environment) (point : Point) (name : Designator) : Result (List DeclId) := do
   if point.before > env.nextOrdinal then fail .invalidCore "lookup point is beyond the indexed environment"
+  if point.hidden.contains name.key then return []
   let rec walk : Nat → Point → Result (List DeclId × List DeclId)
     | 0, _ => fail .invalidCore "cyclic lexical scope parents"
     | fuel+1, point => do
@@ -313,7 +321,7 @@ def Environment.lookup (env : Environment) (point : Point) (name : Designator) :
       let used := useMatches env scope name point.before
       let (outer, outerUsed) ← match scope.parent with
         | none => pure ([], [])
-        | some parent => walk fuel ⟨parent, min point.before (scope.parentLimit.getD scope.parentBefore)⟩
+        | some parent => walk fuel {scope := parent, before := min point.before (scope.parentLimit.getD scope.parentBefore)}
       let mut direct := own
       for id in outer do
         if !(← hiddenBy env own id) then direct := direct ++ [id]
@@ -334,8 +342,8 @@ def Environment.potentialCandidates (env : Environment) (point : Point) (name : 
       let current := ownMatches env scope name point.before ++ useMatches env scope name point.before
       match scope.parent with
       | none => pure current.eraseDups
-      | some parent => return (current ++ (← walk fuel ⟨parent, min point.before (scope.parentLimit.getD scope.parentBefore)⟩)).eraseDups
-  walk (env.scopes.size+1) point
+      | some parent => return (current ++ (← walk fuel {scope := parent, before := min point.before (scope.parentLimit.getD scope.parentBefore)})).eraseDups
+  if point.hidden.contains name.key then .ok [] else walk (env.scopes.size+1) point
 
 def Environment.lookupOne (env : Environment) (point : Point) (name : Designator) : Result DeclId := do
   match ← env.lookup point name with

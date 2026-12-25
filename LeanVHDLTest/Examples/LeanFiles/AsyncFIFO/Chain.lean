@@ -21,12 +21,25 @@ namespace LeanVHDLTest.Examples.AsyncFIFO
 vhdl chain where
   library ieee; use ieee.std_logic_1164.all; use ieee.numeric_std.all;
 
+  --! Two asynchronous FIFOs connected by a one-byte buffer.
   entity fifo_chain is
-    port (source_clk, link_clk, sink_clk, reset : in bit;
-          push, pop : in boolean;
-          din : in unsigned(7 downto 0);
-          dout : out unsigned(7 downto 0);
-          full, empty, pending, fetch, send : out boolean);
+    port (
+      source_clk : in bit;              --! Clocks writes into the first FIFO.
+      --! Clocks transfers between the two FIFOs.
+      --! A stopped clock leaves the buffered byte in place.
+      link_clk : in bit;
+      sink_clk : in bit;                --! Clocks reads from the second FIFO.
+      reset : in bit;                   --! Active high. Clears both FIFOs and the buffer.
+      push : in boolean;                --! Request an input byte on source_clk.
+      pop : in boolean;                 --! Request an output byte on sink_clk.
+      din : in unsigned(7 downto 0);    --! Byte presented to the first FIFO.
+      dout : out unsigned(7 downto 0);  --! Last byte read from the second FIFO.
+      full : out boolean;               --! The first FIFO cannot accept a byte.
+      empty : out boolean;              --! The second FIFO has no byte to read.
+      pending : out boolean;            --! The buffer holds a valid byte.
+      fetch : out boolean;              --! Read the first FIFO on the next link edge.
+      send : out boolean                --! Write the buffer on the next link edge.
+    );
   end entity;
 
   architecture rtl of fifo_chain is

@@ -93,6 +93,7 @@ import LeanVHDLTest.Examples.LeanFiles.Verification.Scoreboard
 import LeanVHDLTest.Examples.LeanFiles.Verification.Stop
 import LeanVHDLTest.Examples.LeanFiles.Verification.TextIO
 import LeanVHDLTest.Frontend.Directives
+import LeanVHDLTest.Frontend.Editor
 import LeanVHDLTest.Frontend.Include
 import LeanVHDLTest.Frontend.Parser
 import LeanVHDLTest.ResolvedCore.Behavior

@@ -413,7 +413,12 @@ private partial def compileProcess (scope : Scope) (label : String) (tree : CST.
         declared := declared ++ [name.key]
       let outerObjects := localScope.objects
       let scopeForDeclaration := { localScope with objects := locals }
-      let next ← declareObject scopeForDeclaration declaration (some localScope)
+      -- The new group hides its outer homographs even inside its initializer.
+      let design ← get
+      let hidden := (View.identifiers names).map (·.key)
+      let visible := outerObjects.filter fun id =>
+        !(design.objects[id.index]?).any (fun obj => hidden.contains obj.name.key)
+      let next ← declareObject scopeForDeclaration declaration (some {localScope with objects := visible})
       locals := next.objects
       localScope := { localScope with objects := locals ++ outerObjects.filter (fun id => !locals.contains id) }
   let body ← if concurrent then compileStatement localScope process tree

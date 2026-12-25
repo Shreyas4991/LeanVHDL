@@ -992,7 +992,9 @@ private partial def indexNamedDeclaration (scope : ScopeId) (library : DeclId) (
     | _ => raise origin .unsupported s!"cannot index declaration {repr tree.kind?}"
   let beforeDecl := (← names).point scope
   let declared ← if let some identifiers := View.child? .identifierList tree then
-    (identifiers.tokens.filter (fun token => token.kind == .identifier || token.kind == .extendedIdentifier)).mapM fun token => declare scope (Designator.ofToken token) kind origin (some tree) (some beforeDecl)
+    let names := (View.identifiers identifiers).map Designator.identifier
+    let during := {beforeDecl with hidden := names.map (·.key)}
+    names.mapM fun name => declare scope name kind origin (some tree) (some during)
   else do
     let id ← declare scope (← declaredName source tree) kind origin (some tree) (some beforeDecl)
     pure [id]

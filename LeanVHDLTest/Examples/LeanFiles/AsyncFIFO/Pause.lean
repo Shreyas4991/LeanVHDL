@@ -24,7 +24,10 @@ vhdl pause where
   end entity;
 
   architecture sim of bench is
-    signal source_clk, link_clk, sink_clk : bit;
+    signal source_clk : bit;
+    --! Testbench clock held low for the first 48 ns.
+    signal link_clk : bit;
+    signal sink_clk : bit;
     signal reset : bit := '1';
     signal push, full, empty, pending, fetch, send : boolean;
     signal din, dout : unsigned(7 downto 0);

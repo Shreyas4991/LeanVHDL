@@ -78,13 +78,24 @@ vhdl design where
 
   library ieee; use ieee.std_logic_1164.all; use ieee.numeric_std.all;
 
+  --! Byte FIFO with independent read and write clocks.
   entity async_fifo is
-    generic (address_bits : positive := 2);
-    port (wclk, rclk, reset : in bit;
-          push, pop : in boolean;
-          din : in unsigned(7 downto 0);
-          dout : out unsigned(7 downto 0);
-          full, empty : out boolean);
+    generic (
+      address_bits : positive := 2 --! The FIFO holds 2**address_bits bytes.
+    );
+    port (
+      --! Rising edge accepts a write when push is asserted and the FIFO has space.
+      wclk : in bit;
+      --! Rising edge accepts a read when pop is asserted and the FIFO has data.
+      rclk : in bit;
+      reset : in bit;                   --! Active high. Clears both pointers.
+      push : in boolean;                --! Request a write in the wclk domain.
+      pop : in boolean;                 --! Request a read in the rclk domain.
+      din : in unsigned(7 downto 0);    --! Byte sampled on an accepted write.
+      dout : out unsigned(7 downto 0);  --! Registered result of the last accepted read.
+      full : out boolean;               --! No space available in the write domain.
+      empty : out boolean               --! No data available in the read domain.
+    );
   end entity;
 
   architecture rtl of async_fifo is

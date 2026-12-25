@@ -44,7 +44,7 @@ every rule in a clause.
 | 4.2 | Function and procedure declarations | Tested | [Signatures](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L1442) |
 | 4.3 | Subprogram bodies | Tested | [Body analysis](../LeanVHDL/ResolvedCore/Semantic/Behavior/Analyze.lean#L326) · [Execution](../LeanVHDL/Simulation/Subprogram.lean#L169) |
 | 4.4 | Generic subprogram instances | Tested | [Instantiation](../LeanVHDL/ResolvedCore/Index.lean#L906) |
-| 4.5 | Overloaded subprograms | Tested | [Profiles](../LeanVHDL/ResolvedCore/Names.lean#L234) · [Candidate selection](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L2046) |
+| 4.5 | Overloaded subprograms | Tested | [Profiles](../LeanVHDL/ResolvedCore/Names.lean#L241) · [Candidate selection](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L2046) |
 | 4.6 | Signal resolution functions | Tested | [Signature checks](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L888) · [Resolver binding](../LeanVHDL/Simulation/Network.lean#L52) |
 | 4.7 | Package declarations | Tested | [Parser](../LeanVHDL/VHDLFrontEnd/Parser/Declarations.lean#L224) · [Package binding](../LeanVHDL/ResolvedCore/Index.lean#L576) |
 | 4.8 | Package bodies | Tested | [Body lookup](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Elaborate.lean#L278) · [Completion checks](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Analyze.lean#L721) |
@@ -67,14 +67,14 @@ every rule in a clause.
 
 | Clause | Topic | Status | LeanVHDL code |
 | --- | --- | --- | --- |
-| 6.1 | Declaration processing | Tested | [Indexing](../LeanVHDL/ResolvedCore/Index.lean#L1034) · [Analysis](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L507) |
+| 6.1 | Declaration processing | Tested | [Indexing](../LeanVHDL/ResolvedCore/Index.lean#L1036) · [Analysis](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L507) |
 | 6.2 | Type declarations and completion | Tested | [Definition](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L686) · [Type marks](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L870) |
 | 6.3 | Subtype constraints and resolution | Tested | [Subtypes](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L1007) · [Resolution](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L907) |
 | 6.4 | Constants, signals, variables and files | Tested | [Objects](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L1419) · [Initialization](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Elaborate.lean#L328) · [Object constraints](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L298) |
 | 6.5 | Generics, ports and parameters | Tested | [Interfaces](../LeanVHDL/ResolvedCore/Index.lean#L713) · [Associations](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Analyze.lean#L113) · [Generic subtype](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L499) · [Variable parameters](../LeanVHDL/Simulation/Subprogram.lean#L85) |
 | 6.6 | Aliases | Tested | [Alias resolution](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L630) · [Object views](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L605) |
 | 6.7 | User-defined attributes | Tested | [Parser](../LeanVHDL/VHDLFrontEnd/Parser/Specifications.lean#L38) · [Attribute types](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L2738) |
-| 6.8 | Component declarations | Tested | [Parser](../LeanVHDL/VHDLFrontEnd/Parser/Interfaces.lean#L134) · [Interface scope](../LeanVHDL/ResolvedCore/Index.lean#L1000) |
+| 6.8 | Component declarations | Tested | [Parser](../LeanVHDL/VHDLFrontEnd/Parser/Interfaces.lean#L134) · [Interface scope](../LeanVHDL/ResolvedCore/Index.lean#L1002) |
 | 6.9 | Group templates | Tested | [Template parser](../LeanVHDL/VHDLFrontEnd/Parser/Specifications.lean#L58) · [Class checks](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L2785) |
 | 6.10 | Group membership | Tested | [Member lookup](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L2765) · [Validation](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L2785) |
 | 6.11 | PSL clock declarations | Out of scope | — |
@@ -83,7 +83,7 @@ every rule in a clause.
 
 | Clause | Topic | Status | LeanVHDL code |
 | --- | --- | --- | --- |
-| 7.1 | Specification targets | Tested | [Source model](../LeanVHDL/ResolvedCore/Units.lean#L117) · [Indexing](../LeanVHDL/ResolvedCore/Index.lean#L1034) |
+| 7.1 | Specification targets | Tested | [Source model](../LeanVHDL/ResolvedCore/Units.lean#L117) · [Indexing](../LeanVHDL/ResolvedCore/Index.lean#L1036) |
 | 7.2 | Attribute specifications | Tested | [Targets](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L2695) · [Validation](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L2808) |
 | 7.3 | Configuration specifications | Tested | [Parser](../LeanVHDL/VHDLFrontEnd/Parser/Specifications.lean#L117) · [Binding rules](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Analyze.lean#L515) · [Selection](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Elaborate.lean#L499) |
 | 7.4 | Disconnection specifications | Tested | [Analysis](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Disconnection.lean#L103) · [Delays](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Disconnection.lean#L130) |
@@ -93,8 +93,8 @@ every rule in a clause.
 | Clause | Topic | Status | LeanVHDL code |
 | --- | --- | --- | --- |
 | 8.1 | Name resolution | Tested | [Lookup](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L420) |
-| 8.2 | Simple names | Tested | [Visibility](../LeanVHDL/ResolvedCore/Names.lean#L306) · [Resolution](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L1829) |
-| 8.3 | Selected names and record fields | Tested | [Members](../LeanVHDL/ResolvedCore/Names.lean#L375) · [Fields](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L1716) |
+| 8.2 | Simple names | Tested | [Visibility](../LeanVHDL/ResolvedCore/Names.lean#L313) · [Resolution](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L1829) |
+| 8.3 | Selected names and record fields | Tested | [Members](../LeanVHDL/ResolvedCore/Names.lean#L383) · [Fields](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L1716) |
 | 8.4 | Indexed names | Tested | [Index checks](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L2175) · [Element selection](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Selections.lean#L55) |
 | 8.5 | Array slices | Tested | [Slice checks](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L2175) · [Slice selection](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Selections.lean#L67) |
 | 8.6 | Attribute names | Tested | [Prefix lookup](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L1048) · [Attribute selection](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L2594) |
@@ -146,10 +146,10 @@ every rule in a clause.
 
 | Clause | Topic | Status | LeanVHDL code |
 | --- | --- | --- | --- |
-| 12.1 | Declarative regions | Tested | [Scope creation](../LeanVHDL/ResolvedCore/Names.lean#L193) · [Region indexing](../LeanVHDL/ResolvedCore/Index.lean#L803) |
-| 12.2 | Scope of a declaration | Tested | [Declarations](../LeanVHDL/ResolvedCore/Names.lean#L213) · [Declaration order](../LeanVHDL/ResolvedCore/Names.lean#L164) |
-| 12.3 | Visibility and hiding | Tested | [Hiding](../LeanVHDL/ResolvedCore/Names.lean#L294) · [Lookup](../LeanVHDL/ResolvedCore/Names.lean#L306) |
-| 12.4 | USE clauses | Tested | [Imports](../LeanVHDL/ResolvedCore/Index.lean#L751) · [Visibility](../LeanVHDL/ResolvedCore/Names.lean#L266) |
+| 12.1 | Declarative regions | Tested | [Scope creation](../LeanVHDL/ResolvedCore/Names.lean#L200) · [Region indexing](../LeanVHDL/ResolvedCore/Index.lean#L803) |
+| 12.2 | Scope of a declaration | Tested | [Declarations](../LeanVHDL/ResolvedCore/Names.lean#L220) · [Declaration order](../LeanVHDL/ResolvedCore/Names.lean#L171) |
+| 12.3 | Visibility and hiding | Tested | [Hiding](../LeanVHDL/ResolvedCore/Names.lean#L301) · [Lookup](../LeanVHDL/ResolvedCore/Names.lean#L313) · [Initializer scope](../LeanVHDL/ResolvedCore/Index.lean#L995) |
+| 12.4 | USE clauses | Tested | [Imports](../LeanVHDL/ResolvedCore/Index.lean#L751) · [Visibility](../LeanVHDL/ResolvedCore/Names.lean#L273) |
 | 12.5 | Context for overload resolution | Tested | [Candidates](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L2046) · [Expected type](../LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L202) |
 
 ## 13. Design units and libraries

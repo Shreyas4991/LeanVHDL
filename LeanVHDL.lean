@@ -33,6 +33,11 @@ import LeanVHDL.CircuitIR.Netlist.Unroll
 import LeanVHDL.CircuitIR.Netlist.Verilog
 import LeanVHDL.CircuitIR.Netlist.Word
 import LeanVHDL.CircuitIR.Source
+import LeanVHDL.Editor.Catalog
+import LeanVHDL.Editor.Documentation
+import LeanVHDL.Editor.Integration
+import LeanVHDL.Editor.References
+import LeanVHDL.Editor.Resolution
 import LeanVHDL.Evaluate
 import LeanVHDL.ResolvedCore.API
 import LeanVHDL.ResolvedCore.Analyze

@@ -24,6 +24,50 @@ where a reference run differs from our implementation. The
 project enables Lean’s built-in extra linters through `weak.linter.extra`.
 Use `lake --wfail build` and `lake --wfail test` to treat warnings as errors.
 
+## Documentation in embedded VHDL
+
+With `import LeanVHDL`, the Lean extension for VS Code shows a declaration and
+its `--!` documentation on hover. Press F12 on an identifier to jump to the
+declaration. This works in `vhdl … where` blocks and `[vhdl| … |]` design
+quotations. A named block also makes its interface available to importing
+Lean modules.
+
+```vhdl
+entity bridge is
+  port (
+    --! The rising edge transfers a byte.
+    clk : in bit;
+    ready : out boolean --! The sink can accept another byte.
+  );
+end entity;
+```
+
+A group of consecutive `--!` lines belongs to the declaration immediately
+below it. A blank line ends the group. On a port, generic or parameter, a
+trailing `--!` on the declaration line also works. A preceding description
+takes precedence. Names in the same declaration share the description.
+Give each port a separate declaration to document it individually.
+The markers are ordinary VHDL comments.
+
+In [Pause.lean](LeanVHDLTest/Examples/LeanFiles/AsyncFIFO/Pause.lean), the
+first `link_clk` in `link_clk => link_clk` leads to the formal port in
+[Chain.lean](LeanVHDLTest/Examples/LeanFiles/AsyncFIFO/Chain.lean). The second
+leads to the clock signal in the testbench. If two imported designs export the
+same entity name, the editor leaves the formal unresolved. Explicit simulation
+imports still determine which designs run. External `#include_vhdl` files,
+computed trees and string literals have no embedded token links.
+
+The editor tests send hover and definition requests to Lean's language server.
+They check the target files and the exact ranges of the names, including a
+UTF-16 column after a non-BMP character.
+
+```sh
+LEAN_NUM_THREADS=2 lake --wfail build LeanVHDLTest.Frontend.Editor \
+  LeanVHDLTest.Examples.LeanFiles.AsyncFIFO.Pause \
+  LeanVHDLTest.Examples.LeanFiles.Sequential.ALU.Bench
+LEAN_NUM_THREADS=2 lake env python3 tools/test_editor.py
+```
+
 ## From source to a checked design
 
 1. The [frontend](LeanVHDL/VHDLFrontEnd) lexes and parses a design into a

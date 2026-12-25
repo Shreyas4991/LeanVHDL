@@ -432,6 +432,22 @@ private def mutations (library : Semantic.Library) : IO Unit := do
   let (value, updated) ← expression library "p.state"
   expectError .invalidCore (Semantic.validateExpression updated 1024 {value with type := Semantic.Builtin.integer})
 
+/-- All objects in a group hide outer homographs before any initializer can
+refer to the new objects. An earlier declaration still sees the outer name. -/
+private def initializerVisibility : IO Unit := do
+  let source (declarations : String) := design s!"constant seed : integer := 3;
+    procedure sample is
+      {declarations}
+    begin
+      null;
+    end procedure;"
+  for group in ["seed", "other, seed", "seed, other"] do
+    let invalid ← file (source s!"variable {group} : integer := SEED + 1;")
+    expectError .unresolvedName (Semantic.analyzeFiles [invalid])
+  let valid ← file (source "constant start : integer := seed;
+      variable seed : integer := start + 1;")
+  discard (must (Semantic.analyzeFiles [valid]))
+
 /-- Exercise nominal types, overload resolution and expression validation. -/
 def run : IO Unit := do
   let _ ← must (Semantic.analyzeCheckedFiles Fixtures.types)
@@ -439,6 +455,7 @@ def run : IO Unit := do
   let general ← must (Semantic.analyzeFiles Fixtures.scopes)
   ensure (general.pendingBodies.length == 5) "statement bodies were silently marked analyzed"
   let library ← userTypes
+  initializerVisibility
   numericAndConstraints
   completionsAndPackages
   defaultConformance

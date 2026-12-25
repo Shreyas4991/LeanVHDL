@@ -187,7 +187,7 @@ private def unitTests : IO Unit := do
   expectError .invalidCore ({index with units := index.units.modify 0 (fun unit => {unit with library := ⟨9999⟩})}.validate)
   expectError .invalidCore ({index with regions := #[]}.validate)
   expectError .invalidCore ({index with declarations := index.declarations.modify 0 (fun site =>
-    {site with visibleAt := ⟨⟨9999⟩, 0⟩})}.validate)
+    {site with visibleAt := {scope := ⟨9999⟩, before := 0}})}.validate)
   let reversed ← must (indexFiles [package, consumer])
   ensure (reversed.units.size == index.units.size) "unit dependency indexing depends on file order"
   let sameName ← sourceFile "other.vhdl" "
