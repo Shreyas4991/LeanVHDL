@@ -1424,16 +1424,36 @@ uses only the Python standard library.
 | `python3 tools/test_reports.py native` | `lake test` with one result per suite |
 | `python3 tools/test_reports.py language` | Run just the language comparisons and write a separate table to `.lake/test-results/language.md`. Append `--reuse` to render the latest focused JSON without running either simulator. |
 | `lake exe ghdl_tests language` | Run self-checking language designs and write the observed outcomes to `.lake/test-results/language.json`. The combined comparison snapshot stays intact. |
-| `python3 tools/test_reports.py local` | The full local GHDL comparison suite |
+| `python3 tools/test_reports.py local` | The combined local GHDL comparison driver |
+| `python3 tools/test_reports.py scheduling` | [Simultaneous updates, reset timing and delayed signals](tests/GHDL/Scheduling.md) |
 | `python3 tools/test_reports.py rtl` | [Generic type constraints](tests/GHDL/GenericTypes.md) and [upstream RTL simulations](tests/GHDL/RTL.md) |
 | `python3 tools/test_reports.py ghdl` | The RTL group, syntax checks across the GHDL testsuite and the enabled Billowitch VESTs |
 | `python3 tools/test_reports.py ieee` | IEEE package file listing, numeric configurations, separate length probes and adapted worker tests |
-| `python3 tools/test_reports.py all` | All four sets above |
-| `python3 tools/test_reports.py all --verify` | Run all four sets and compare them with the checkout without updating tracked files |
+| `python3 tools/test_reports.py all` | Native, local, scheduling, GHDL and IEEE comparisons |
+| `python3 tools/test_reports.py all --verify` | Run all five sets and compare them with the checkout without updating tracked files |
 | `python3 tools/test_reports.py inputs` | Check the pinned upstream file names and contents without invoking either simulator |
 | `python3 tools/test_reports.py stats` | Calculate [the counts](tests/Statistics.md) from the JSON snapshots offline |
 | `python3 tools/test_reports.py render` | Rebuild Markdown from the stored snapshots and annotations offline |
 | `python3 tools/test_reports.py check` | Verify that Markdown agrees with the snapshots without writing files |
+
+For changes to signal histories or the scheduler, run the focused
+comparison with GHDL 6.0.0 on the path. It uses embedded VHDL sources
+and requires no checkout of the upstream suites.
+
+```sh
+LEAN_NUM_THREADS=2 python3 tools/test_reports.py scheduling --verify
+```
+
+The [bus test](LeanVHDLTest/Simulation/Collisions.lean) computes the
+expected value from each pair of inputs independently of the IEEE
+resolver. The two instance orders each cover 256 transitions. The
+assertions check individual deltas, including activity that a waveform
+sampled once per physical time could miss. The
+[delayed signal tests](LeanVHDLTest/Simulation/Delayed.lean) compare
+selected elements with explicit transport assignments. Each tool must
+reach the final report or produce the specific diagnostic recorded in
+the [timing decisions](VHDL2008StandardVsGHDL.md#timed-simulation).
+The regular `lake test` run checks the same designs without launching GHDL.
 
 For a focused check after changes to generic maps, run the following
 with the [pinned GHDL sources](tests/README.md#rerun-the-tests).

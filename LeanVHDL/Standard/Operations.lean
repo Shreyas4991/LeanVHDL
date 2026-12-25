@@ -55,10 +55,17 @@ def implicitSignalName : String → Bool
   | "stable" | "quiet" | "transaction" | "delayed" => true
   | _ => false
 
-/-- Identify a reference to a predefined implicit signal. -/
-def isImplicitSignal (expr : Expr) : Bool :=
-  match expr.term with
-  | .attribute_ (.value _) name _ => implicitSignalName name
+/-- A static selection of an implicit signal is itself a signal name.
+For example, the low bit of a delayed vector can wake a process without
+events on the other bits. A dynamic index must instead be evaluated at
+run time and contributes its own dependencies to implicit sensitivity. -/
+def isImplicitSignal : Expr → Bool
+  | {term := .attribute_ (.value _) name _, ..} => implicitSignalName name
+  | {term := .field base _, ..} | {term := .checkSubtype _ base, ..} => isImplicitSignal base
+  | {term := .index base indices, ..} =>
+    indices.all (·.staticness != .dynamic) && isImplicitSignal base
+  | {term := .slice base range, ..} =>
+    range.left.staticness != .dynamic && range.right.staticness != .dynamic && isImplicitSignal base
   | _ => false
 
 /-- Signal attributes accepting an optional static TIME argument. -/

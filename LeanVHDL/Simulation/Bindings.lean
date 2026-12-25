@@ -103,34 +103,75 @@ def interval (ctx : Context) (args : List Expr) : Result Nat := do
     | errorAt arg.origin .invalidLiteral "expected nonnegative whole femtoseconds"
   return duration.timeFs
 
+/-- A signal input can refer to an implicit signal through several procedure calls.
+It has history slots but no physical driver addresses in the elaborated design. -/
+def Context.usesObservation (ctx : Context) (e : Expr) : Bool :=
+  isImplicitSignal e || (denotedObject e).any (fun id => (ctx.inputs.lookup id).isSome)
+
+/-- Select a record field, array element or slice of a read-only observation.
+Use the same ordinal offsets and scalar widths as the driver network. -/
+private def selectObservation (ctx : Context) (source : Observation) (e : Expr) :
+    Result Observation := do
+  let some shape := source.shape | errorAt e.origin .typeMismatch "expected a composite signal"
+  let design := ctx.kernel.design
+  let (subtype, slots) ← match e.term with
+    | .field base field => do
+      let .field position ← SelectionStep.recordField design.program.behavior.library base.type field e.origin
+        | errorAt e.origin .invalidCore "invalid record position"
+      shape.fieldLeaves source.slots position
+    | .index _ indices => do
+      let values ← indices.mapM fun index => do
+        return (← Concurrent.evaluate design ctx.owner index, index.origin)
+      let .element position ← SelectionStep.index shape.indices values e.origin
+        | errorAt e.origin .invalidCore "invalid array position"
+      shape.regionLeaves source.slots position
+    | .slice _ range => do
+      let [bounds] := shape.indices | errorAt e.origin .typeMismatch "expected one dimension"
+      let slice ← Concurrent.evaluateBounds design ctx.owner range
+      let .slice start _ ← SelectionStep.span bounds slice e.origin
+        | errorAt e.origin .invalidCore "invalid slice position"
+      shape.regionLeaves source.slots start (some slice)
+    | _ => errorAt e.origin .invalidCore "expected a composite signal selection"
+  return {slots, shape := some subtype}
+
+/-- Reuse an existing attribute and its timer. The registry index names
+the queue, while the history interval holds all leaves of its result. -/
+private def registerAttribute (ctx : Context) (source : Observation) (name : String)
+    (args : List Expr) (origin : Origin) : Compile Observation := do
+  let timeFs ← interval ctx args
+  let kind ← match name with
+    | "stable" => pure (ImplicitKind.stable timeFs)
+    | "quiet" => pure (.quiet timeFs)
+    | "transaction" => pure .transaction
+    | "delayed" => pure (.delayed timeFs)
+    | _ => liftM (errorAt origin .typeMismatch "expected a signal-valued attribute")
+  let signals ← get
+  if let some previous := signals.find? (fun s => s.source == source && s.kind == kind) then
+    return previous.output
+  let firstSlot := match signals.back? with
+    | none => ctx.kernel.routes.size
+    | some last => last.firstSlot + last.width
+  let signal : ImplicitSignal := {source, kind, firstSlot, origin}
+  set (signals.push signal)
+  return signal.output
+
 /-- Allocate the source first, so nested attributes observe all of their
 dependencies in the same update phase. The source slots include instance identity. -/
 def observe (ctx : Context) : Nat → Expr → Compile Observation
   | 0, e => liftM (errorAt e.origin .unsupported "signal attribute nesting limit exceeded")
   | fuel + 1, e => do
     let e := actualName e
-    if let .reference id := e.term then
+    match e.term with
+    | .reference id =>
       if let some source := ctx.inputs.lookup id then return source
-    if let .attribute_ (.value base) name args := e.term then
-      let source ← observe ctx fuel base
-      let timeFs ← interval ctx args
-      let kind ← match name with
-        | "stable" => pure (ImplicitKind.stable timeFs)
-        | "quiet" => pure (.quiet timeFs)
-        | "transaction" => pure .transaction
-        | "delayed" => pure (.delayed timeFs)
-        | _ => liftM (errorAt e.origin .typeMismatch "expected a signal-valued attribute")
-      let signals ← get
-      let index ← match signals.findIdx? (fun s => s.source == source && s.kind == kind) with
-        | some i => pure i
-        | none => do
-          set (signals.push {source, kind, origin := e.origin})
-          pure signals.size
-      return {slots := [ctx.kernel.routes.size + index]}
+    | .attribute_ (.value base) name args =>
+      return ← registerAttribute ctx (← observe ctx fuel base) name args e.origin
+    | .field base _ | .index base _ | .slice base _ =>
+      if ctx.usesObservation e then
+        return ← selectObservation ctx (← observe ctx fuel base) e
+    | _ => pure ()
     let selected ← selection ctx e
-    return {
-      slots := selected.leaves.map ctx.kernel.slot
-      shape := some selected.subtype }
+    return {slots := selected.leaves.map ctx.kernel.slot, shape := some selected.subtype}
 
 /-- A compiler for expressions at the current subprogram nesting depth. -/
 abbrev CompileRead := Context → Expr → Compile ReadValue

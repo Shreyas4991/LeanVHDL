@@ -118,6 +118,22 @@ class TestReports(unittest.TestCase):
         rows[0]["ghdl"] = "Completed"
         self.assertEqual(reports.crash_report(data, notes)[0], 0)
 
+    def test_scheduling_report_distinguishes_activity_from_crashes(self):
+        """Keep a simulator assertion failure separate from an internal failure."""
+        notes = reports.read(reports.OUT / "annotations.json")
+        rows = [dict(suite="Scheduling", test=label, lean="Completed", ghdl=outcome, notes="")
+                for label, outcome in [("delayedActivity", "Missing activity"),
+                                       ("delayedEmptyValue", "Null access")]]
+        data = {"scheduling": dict(compiler="GHDL 6.0.0", rows=rows)}
+        output = reports.render(data, notes)
+        self.assertIn("GHDL/Scheduling.md", output["README.md"])
+        self.assertIn("Missing activity", output["GHDL/Scheduling.md"])
+        self.assertIn("delayedEmptyValue", output["GHDL/Crashes.md"])
+        self.assertNotIn("delayedActivity", output["GHDL/Crashes.md"])
+        rows[0]["test"] = "unreviewed"
+        with self.assertRaisesRegex(ValueError, "Missing review"):
+            reports.render(data, notes)
+
     def test_guard_executable_failures_are_distinct_from_link_errors(self):
         notes = reports.read(reports.OUT / "annotations.json")
         rows = [dict(suite="Guards", test=label, lean="Rejected", ghdl=outcome)

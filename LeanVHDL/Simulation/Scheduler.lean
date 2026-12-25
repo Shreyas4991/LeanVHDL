@@ -45,12 +45,16 @@ def State.nextTime? (state : State) : Option Nat := Id.run do
 def State.quiescent (state : State) : Bool :=
   !state.trace.completion.interrupted && state.nextTime?.isNone
 
-/-- Test the wait at the instant of resumption. A postponed process can
-execute several deltas later, after its condition has become false again. -/
+/-- Test wake sources before allocating an activation. Multiple sensitivity
+events and a coincident timeout still select the process only once. -/
+private def triggered (process : ProcessState) (snapshot : Snapshot) : Bool :=
+  process.wakeAt == some snapshot.now.timeFs ||
+    process.sensitivity.any (fun i => snapshot.history[i]!.lastEvent == some snapshot.now)
+
+/-- An expired deadline is sufficient. Otherwise test the condition in
+the triggering delta, before any postponed execution is deferred. -/
 private def resumes (process : ProcessState) (snapshot : Snapshot) : Runtime Bool := do
   if process.wakeAt == some snapshot.now.timeFs then return true
-  unless process.sensitivity.any (fun i => snapshot.history[i]!.lastEvent == some snapshot.now) do
-    return false
   let some test := process.condition | return true
   return (← test snapshot process.locals) == boolValue true
 
@@ -87,6 +91,7 @@ private def runPhase (state : State) (snapshot : Snapshot) (initial postponed : 
   let mut storage := state.storage
   for process in state.processes, i in [:state.processes.size] do
     if process.ready != postponed then continue
+    if !initial && !postponed && !triggered process snapshot then continue
     let design := state.kernel.design
     let proc := design.processes[i]!
     let path := proc.statementPath.getD design.instances[proc.owner.index]!.path

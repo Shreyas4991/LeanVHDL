@@ -1,0 +1,40 @@
+{
+  "system": "Darwin",
+  "machine": "arm64",
+  "python": "3.9.6",
+  "lean": "Lean (version 4.37.1, arm64-apple-darwin24.6.0, commit 6be762c4573d467cf3159beda61a8e74cc269a36, Release)",
+  "lean_num_threads": 2,
+  "ghdl": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
+  "date": "2026-12-25",
+  "base": "fd4a165",
+  "native": {
+    "command": "LEAN_NUM_THREADS=2 python3 tools/test_reports.py native --verify",
+    "modules": 42,
+    "sha256": "537415bbd2a817848b3a82ed84ef00147a3d5b305e6f4a71fd7eb705ece8cbdc"
+  },
+  "scheduling": {
+    "command": "LEAN_NUM_THREADS=2 python3 tools/test_reports.py scheduling --verify",
+    "rows": 19,
+    "same": 12,
+    "different": 7,
+    "ghdl_crash": 5,
+    "sha256": "1f1358e36f2cff90220fede648ee43d90f320e9a9c6239999be9a3548158fe94"
+  },
+  "rtl": {
+    "command": "LEAN_NUM_THREADS=2 python3 tools/test_reports.py rtl --verify",
+    "rows": 16,
+    "same": 11,
+    "different": 5,
+    "ghdl_crash": 3,
+    "sha256": "225ecd6364f94ebb3345b50d271c1eeb6756401368e49cdc2e2cb3a7dff8de6a"
+  },
+  "timed": {
+    "command": "LEAN_NUM_THREADS=2 .lake/build/bin/ghdl_tests timed",
+    "fixtures": 19,
+    "exact": 17,
+    "opposite_initial_transaction": 1,
+    "postponed_wait_difference": 1
+  },
+  "method": "The native suite includes all scheduling fixtures. Each order of the bus test covers 256 transitions. The reset case covers six timings. The optional GHDL driver runs the same designs. The timed comparison checks settled waveforms separately. The RTL rerun verifies the earlier generic and upstream simulations. Other external snapshots retain their earlier results.",
+  "statistics_sha256": "4a55ed8aed59af3a0ffce6c629da0c398ba1777375c4990ed61ffb99febd17a6"
+}

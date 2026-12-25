@@ -1,0 +1,24 @@
+{
+  "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
+  "rows": [
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "Scheduling", "test": "handoff"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "Scheduling", "test": "reverseHandoff"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "Scheduling", "test": "resets"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "Scheduling", "test": "deadline"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "Scheduling", "test": "delayedBit"},
+    {"ghdl": "Missing activity", "lean": "Completed", "notes": "", "suite": "Scheduling", "test": "delayedActivity"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "Scheduling", "test": "delayedActivityControl"},
+    {"ghdl": "Compiler crash", "lean": "Completed", "notes": "", "suite": "Scheduling", "test": "delayedSlice"},
+    {"ghdl": "Compiler crash", "lean": "Completed", "notes": "", "suite": "Scheduling", "test": "delayedSliceControl"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "Scheduling", "test": "delayedSliceWait"},
+    {"ghdl": "Compiler crash", "lean": "Completed", "notes": "", "suite": "Scheduling", "test": "delayedRecord"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "Scheduling", "test": "delayedRecordControl"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "Scheduling", "test": "delayedMatrix"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "Scheduling", "test": "delayedParameter"},
+    {"ghdl": "Rejected", "lean": "Completed", "notes": "", "suite": "Scheduling", "test": "delayedBounds"},
+    {"ghdl": "Compiler crash", "lean": "Completed", "notes": "", "suite": "Scheduling", "test": "delayedNull"},
+    {"ghdl": "Null access", "lean": "Completed", "notes": "", "suite": "Scheduling", "test": "delayedEmptyValue"},
+    {"ghdl": "Completed", "lean": "Completed", "notes": "", "suite": "Scheduling", "test": "delayedDelta"},
+    {"ghdl": "Rejected", "lean": "Rejected", "notes": "a sensitivity list requires a static signal name", "suite": "Scheduling", "test": "dynamicSensitivity"}
+  ]
+}

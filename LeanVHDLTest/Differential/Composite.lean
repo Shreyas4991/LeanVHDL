@@ -27,6 +27,7 @@ private def targetFailure (version label : String) (analysis : IO.Process.Output
   let log := analysis.stdout ++ analysis.stderr
   version.startsWith "GHDL 6.0.0 " && analysis.exitCode == 1 &&
     log.contains "GHDL Bug occurred" && log.contains "ghdl1-llvm" && match label with
+    | "delayedSliceControl" => log.contains "CONSTRAINT_ERROR : trans-chap14.adb:756 access check failed"
     | "nested" => log.contains "CONSTRAINT_ERROR : trans-chap8.adb:3461 access check failed"
     | "component" | "binding" => log.contains "CONSTRAINT_ERROR : trans-chap9.adb:1273 access check failed"
     | "genericentity" | "seeded" => log.contains "CONSTRAINT_ERROR : trans-chap9.adb:2312 access check failed"
@@ -72,6 +73,8 @@ private def forceParseFailure (label log : String) : Bool :=
 /-- Known syntax or semantic rejections of valid VHDL-2008 inputs. -/
 private def rejectedByGhdl (label log : String) : Bool :=
   !log.contains "GHDL Bug occurred" && match label with
+  | "delayedBounds" => log.contains "prefix must denote an array object or type" &&
+      log.contains "x'delayed(1 ns)'length" && log.contains "x(4 downto 5)'delayed(1 ns)'length"
   | "fieldConstraint" => log.contains "index constraints cannot be applied to a record"
   | "namedRange" => log.contains "')' is expected instead of 'range'"
   | "mappedfunc" => log.contains "'return' expected" &&
@@ -98,6 +101,8 @@ private def analysisIssue (version label : String) (dir : FilePath)
       out.stderr.contains "TYPES.INTERNAL_ERROR : vhdl-sem_assocs.adb:1651" then
     return some "Compiler crash"
   let cause ← match label with
+    | "delayedRecord" => pure "sem_selected_name(2): cannot handle IIR_KIND_DELAYED_ATTRIBUTE"
+    | "delayedSlice" | "delayedNull" => pure "ADA.ASSERTIONS.ASSERTION_ERROR : no field Parent"
     | "literalAsType" => pure "ADA.ASSERTIONS.ASSERTION_ERROR : no field Subtype_Type_Mark"
     | "typeAsValue" => pure "sem_expression_ov: cannot handle IIR_KIND_SUBTYPE_DEFINITION"
     | "pick" | "mark" => pure "TYPES.INTERNAL_ERROR : vhdl-sem.adb:2423"
@@ -128,6 +133,13 @@ private def executionIssue (version suite label : String) (run : IO.Process.Outp
     Option String := do
   guard (version.startsWith "GHDL 6.0.0 " && run.exitCode == 1)
   guard (!(run.stdout ++ run.stderr).contains "GHDL Bug occurred")
+  if suite == "Scheduling" then
+    if label == "delayedActivity" &&
+        run.stdout.contains "@2ns:(assertion failure): unchanged delayed bit lost activity" &&
+        run.stdout.contains "simulation failed" then return "Missing activity"
+    let log := run.stdout ++ run.stderr
+    if label == "delayedEmptyValue" && log.contains "NULL access dereferenced" &&
+        log.contains "error during elaboration" then return "Null access"
   if suite == "Force" && run.stdout.contains "simulation failed" then
     let (diagnostic, result) ← match label with
       | "force-driver" => some ("@500ps:(assertion error): premature driver update", "Early driver update")

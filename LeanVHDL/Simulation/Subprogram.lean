@@ -119,6 +119,16 @@ private def valueParameter (compile : CompileOperand) (ctx : Context) (formal : 
     contents compile {ctx with objects := (key, subtype) :: ctx.objects} outward
   return (subtype, input, convert)
 
+/-- Relabel the live slots of a delayed composite with the bounds of
+the signal formal. An open formal inherits its actual's constraints. -/
+private def observationParameter (design : Concurrent.Design) (owner : InstanceId)
+    (sid : SubtypeId) (source : Observation) (origin : Origin) : Result Observation := do
+  let some shape := source.shape | return source
+  let formal ← Concurrent.specialize design owner sid (some shape)
+  unless Concurrent.compatible 1024 formal shape do
+    errorAt origin .typeMismatch "signal parameter dimensions do not match the actual"
+  return {source with shape := some formal}
+
 /-- Resolve all actuals in the caller. Only the body sees the resulting
 bindings. A file or protected parameter captures identity on entry. -/
 private def bindParameters (compile : CompileOperand) (ctx context : Context)
@@ -137,8 +147,10 @@ private def bindParameters (compile : CompileOperand) (ctx context : Context)
       nested := {nested with handles := (key, frameHandle key origin) :: nested.handles}
       continue
     if formal.class_ == .signal then
-      if formal.mode == .in_ && isImplicitSignal actual then
-        nested := {nested with inputs := (key, ← observe ctx 1024 actual) :: nested.inputs}
+      if formal.mode == .in_ && ctx.usesObservation actual then
+        let observation ← observe ctx 1024 actual
+        let input ← observationParameter design ctx.owner formal.subtype observation actual.origin
+        nested := {nested with inputs := (key, input) :: nested.inputs}
       else
         let view ← Concurrent.selectParameter design ctx.owner actual ctx.aliases
         let parameter ← view.parameter design ctx.owner formal.subtype actual.origin

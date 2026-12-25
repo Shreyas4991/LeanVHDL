@@ -9,6 +9,7 @@ import LeanVHDLTest.Differential.Synthesis
 import LeanVHDLTest.Differential.Upstream.RTL
 import LeanVHDLTest.Differential.Upstream.Unsigned
 import LeanVHDLTest.Differential.Upstream.Vests
+import LeanVHDLTest.Simulation.Collisions
 
 /-!
 # Optional GHDL test driver
@@ -22,7 +23,7 @@ open LeanVHDLTest.Differential
 
 /-- Command syntax printed for help and invalid invocations. -/
 private def usage : String :=
-  "usage: lake exe ghdl_tests [scalar|numeric|fixed|float|math|audit|composites|upstream (rtl|ieee-unsigned|ieee-fixed|ieee-float|ieee-math) ROOT|upstream exploratory ROOT [--filter BENCH]|" ++
+  "usage: lake exe ghdl_tests [scalar|numeric|fixed|float|math|audit|composites|scheduling|upstream (rtl|ieee-unsigned|ieee-fixed|ieee-float|ieee-math) ROOT|upstream exploratory ROOT [--filter BENCH]|" ++
   "upstream (syntax|vests|vests-files|vests-config|ieee|ieee-length|ieee-bit|ieee-bit-length) ROOT REPORT|" ++
   "semantic|behavior|language|netlist|synthesis [--filter TEXT]|timed [--filter TEXT]|" ++
   "concurrent [--filter TEXT] [--jobs N]]"
@@ -40,6 +41,8 @@ private def concurrentArgs : List String → String → Nat → Except String (I
 /-- Resolve the requested suite without loading the external simulator. -/
 private def selectSuite : List String → Except String (String → IO Unit)
   | [] => .ok LeanVHDLTest.Differential.run
+  | ["scheduling"] => .ok fun version =>
+    CompositeChecks.run version "Scheduling" LeanVHDLTest.Collisions.cases
   | ["upstream", "rtl", root] => .ok fun version => do
     CompositeChecks.run version "GenericTypes" LeanVHDLTest.GenericTypes.cases
     Upstream.RTL.run version root
@@ -109,6 +112,7 @@ def main (args : List String) : IO UInt32 := do
       | [] => LeanVHDLTest.Results.collect "local" compiler (suite compiler)
       | ["language"] => LeanVHDLTest.Results.collect "language" compiler (suite compiler)
       | ["composites"] => LeanVHDLTest.Results.collect "composites" compiler (suite compiler)
+      | ["scheduling"] => LeanVHDLTest.Results.collect "scheduling" compiler (suite compiler)
       | ["upstream", name, _] => LeanVHDLTest.Results.collect name compiler (suite compiler)
       | _ => suite compiler
       return 0

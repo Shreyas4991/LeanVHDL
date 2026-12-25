@@ -96,12 +96,14 @@ import LeanVHDLTest.Simulation.Aggregates
 import LeanVHDLTest.Simulation.ArrayAssociations
 import LeanVHDLTest.Simulation.Arrays
 import LeanVHDLTest.Simulation.Clocked
+import LeanVHDLTest.Simulation.Collisions
 import LeanVHDLTest.Simulation.CommandLine
 import LeanVHDLTest.Simulation.Comparison
 import LeanVHDLTest.Simulation.Composite
 import LeanVHDLTest.Simulation.CompositeBounds
 import LeanVHDLTest.Simulation.Declarations
 import LeanVHDLTest.Simulation.Delay
+import LeanVHDLTest.Simulation.Delayed
 import LeanVHDLTest.Simulation.Export
 import LeanVHDLTest.Simulation.Force
 import LeanVHDLTest.Simulation.GenericTypes

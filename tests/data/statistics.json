@@ -515,6 +515,26 @@
     },
     "unsupported": 0
   },
+  "scheduling": {
+    "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
+    "different": 7,
+    "ghdl_crash": 5,
+    "rows": 19,
+    "same": 12,
+    "sha256": "1f1358e36f2cff90220fede648ee43d90f320e9a9c6239999be9a3548158fe94",
+    "shared_witness": 0,
+    "suites": {
+      "Scheduling": {
+        "different": 7,
+        "ghdl_crash": 5,
+        "rows": 19,
+        "same": 12,
+        "shared_witness": 0,
+        "unsupported": 0
+      }
+    },
+    "unsupported": 0
+  },
   "syntax": {
     "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
     "different": 316,

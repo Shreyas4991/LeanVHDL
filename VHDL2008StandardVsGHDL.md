@@ -143,6 +143,38 @@ requires defined divisors for hardware comparisons.
 | --- | --- | --- | --- |
 | Postponed `wait until rising_edge(clk)` followed by another delta | The event satisfies the wait. The process executes once after settlement, even if the condition has since become false. [§10.2][wait] and [§14.7.5.3][cycle] | The observer skips both scheduled writes. | ✓ Follow VHDL-2008. Remember the successful wait and sample the settled signals. |
 | Initial value of `s'transaction` | The initial bit is unspecified. [§14.7.5.2, note 1][initial] | Starts at `'1'` in the fixture. | ✓ LeanVHDL convention. Start at `'0'` and compare toggle times across simulators. Both initial values are permitted. |
+| Unchanged bit of `x'delayed(1 ns)` | An event on the vector schedules a transport assignment to every bit. [§16.2.4][delays] | The unchanged bit stays inactive. An explicit transport assignment works. | ✓ Record activity on every bit and events only on changed bits. |
+| Bounds of a delayed vector or slice | The delayed signal has the subtype of its prefix. Array attributes apply to it. [§16.2.3][arrayattrs] and [§16.2.4][delays] | Rejects `'length` on the delayed vector. Bounds on a slice trigger an internal assertion. | ✓ Retain the bounds and direction, including zero length. |
+| Previous value of a slice | `'last_value` uses the value just before the most recent event on the selection. [§16.2.4][delays] | LLVM translation fails even for a slice of the explicit copy. | ✓ Reconstruct the previous slice from the selected scalar histories. |
+| Field of a delayed record | The result is a signal of the same record subtype. [§16.2.4][delays] | Analysis fails on the field selection. The explicit copy works. | ✓ Select the original field positions in the delayed history. |
+| Delaying an empty slice | A null array has no scalar elements. Its delayed value retains that shape. [§16.2.4][delays] | Elaboration reports a null access. Taking an empty slice after the delay works. | ✓ Keep the subtype and allocate zero history slots. |
+
+### Why selection order matters
+
+The [activity checks](LeanVHDLTest/Simulation/Delayed.lean) start with
+`x(5 downto 4) = "00"` and change it to `"10"` at 1 ns. At 2 ns bit 4
+of the delayed vector is still zero, so it has no event. It is active
+because the assignment updated both bits. Delaying bit 4 alone produces
+no assignment at 2 ns. Both simulators distinguish activity from an event
+on the explicit transport copy. In GHDL 6.0.0 the
+[implicit process](https://github.com/ghdl/ghdl/blob/v6.0.0/src/grt/grt-signals.adb#L3252-L3267)
+tests the individual source bit for an event before queuing a transaction.
+
+The [comparison table](tests/GHDL/Scheduling.md) counts each design once.
+The following reductions separate failures that overlap in one design.
+
+* The [array prefix check](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-sem_names.adb#L3611-L3657)
+  omits delayed signals. Selecting a record field instead reaches
+  [`sem_selected_name`](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-sem_names.adb#L2549)
+  with an unhandled `IIR_KIND_DELAYED_ATTRIBUTE`.
+* Waiting on the slice and reading it work. Keeping only `'left` on
+  the delayed slice reproduces `no field Parent` during analysis.
+  Keeping only `'last_value` passes analysis and fails in
+  [translation of the prefix type](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap14.adb#L746-L758).
+  The explicit transport copy triggers the same translation failure.
+* Removing the length checks exposes a separate elaboration failure on
+  `x(4 downto 5)'delayed(1 ns)`. The opposite order,
+  `x'delayed(1 ns)(4 downto 5)`, reads as an empty vector.
 
 ### Why the postponed wait matters
 
@@ -1339,6 +1371,8 @@ decision. Recheck the fixture before retiring an exception.
 [config]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=30
 [sources]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=83
 [ports]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=94
+[arrayattrs]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=257
+[delays]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=259
 [wait]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=161
 [concurrent]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=190
 [direct]: https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=191

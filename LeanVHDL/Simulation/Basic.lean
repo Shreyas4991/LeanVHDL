@@ -359,10 +359,9 @@ inductive ImplicitKind where
 
 /-- A signal selection bound to history slots in left-to-right order. -/
 structure Observation where
-  /-- Explicit scalar slots or a previously allocated implicit signal. -/
+  /-- Scalar history slots in declaration order, including delayed subelements. -/
   slots : List Nat
-  /-- Subtype for reconstructing an explicit composite. Each implicit
-  signal occupies one slot containing an already assembled value. -/
+  /-- Subtype for reconstructing a composite. An unshaped observation is scalar. -/
   shape : Option Concurrent.SubtypeInstance := none
   deriving BEq, Inhabited
 
@@ -373,9 +372,26 @@ structure ImplicitSignal where
   source : Observation
   /-- Attribute and elaborated interval. -/
   kind : ImplicitKind
+  /-- First history slot of the result. A delayed composite reserves one
+  slot per scalar leaf, sharing a single transport queue. -/
+  firstSlot : Nat
   /-- First use of this signal, for scheduling diagnostics. -/
   origin : Origin
   deriving Inhabited
+
+/-- A delayed copy has the same width as its source. Other signal
+attributes have one scalar result regardless of their prefix. -/
+def ImplicitSignal.width (signal : ImplicitSignal) : Nat :=
+  match signal.kind with
+  | .delayed _ => signal.source.slots.length
+  | _ => 1
+
+/-- A composite copy preserves the subtype, including null ranges. -/
+def ImplicitSignal.output (signal : ImplicitSignal) : Observation :=
+  let shape := match signal.kind with
+    | .delayed _ => signal.source.shape
+    | _ => none
+  {slots := List.range' signal.firstSlot signal.width, shape}
 
 /-- Immutable observation shared by every process in an activation phase. -/
 structure Snapshot where

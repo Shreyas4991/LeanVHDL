@@ -19,6 +19,13 @@ marked **Tested** would give a misleading conformance percentage.
 
 ## Results after the fixes
 
+The [scheduling comparison](GHDL/Scheduling.md) checks two orders of the
+same bus drivers, six reset timings, wait deadlines and delayed signals.
+LeanVHDL met all 19 expectations, including one required rejection. GHDL
+agreed on 12, reported five internal failures, rejected valid array bounds
+and missed activity on an unchanged bit. The [run record](runs/scheduling.json)
+keeps these counts separate from earlier comparisons.
+
 The [RTL run](runs/generic-rtl.json) added [five design comparisons](GHDL/RTL.md)
 and [eleven generic type checks](GHDL/GenericTypes.md). All LeanVHDL results
 met their expected outcomes. GHDL matched eleven, rejected two valid
@@ -59,8 +66,8 @@ explain the alias rule and the [33 historical negatives](../VHDL2008StandardVsGH
 
 ## Follow-up checks
 
-The [rule table](RuleCoverage.md) links 180 observations to executable cases
-for the 109 topics with code in the inventory. The first 178 use the native
+The [rule table](RuleCoverage.md) links 185 observations to executable cases
+for the 109 topics with code in the inventory. The first 183 use the native
 test library. The last two use a separate OpenSSL host. The clause numbers
 refer to the [2008 edition](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=9).
 
@@ -77,6 +84,7 @@ refer to the [2008 edition](https://faculty-web.msoe.edu/johnsontimoj/Common/FIL
 | 14.4 | A failed file operation hid an earlier stopping report in the same function. | [`initializerInterruption`](../LeanVHDLTest/Simulation/Language.lean) stops at the report and keeps the first file record. With stopping disabled the missing file produces NAME_ERROR. The cutoff is a simulator setting. |
 | 14.4, 14.6 | A record field bound ran once per object. A local range ran once per use in a call. | [`activationBounds`](../LeanVHDLTest/Simulation/Language.lean) checks a single field evaluation, a fresh range per recursive frame and the lengths after each return. Both tools report `3, 2, 1, 0, 1, 0`. |
 | 15.11 | Vendor instructions require a valid identifier and graphic payload. | [Directive tests](../LeanVHDLTest/Frontend/Directives.lean) check extended names, mixed case, line endings, byte offsets and quoted text. |
+| 16.2.4 | LeanVHDL rejected a sensitivity list containing a bit of a delayed vector. | [Delayed signals](GHDL/Scheduling.md) keep per-element histories and share the transport queue for the entire value. |
 | 24.1 | Earlier builds rejected every PROTECT line. | [Native tests](../LeanVHDLTest/Frontend/Directives.lean) check author input, transport, metadata, access denial, nested envelopes and read/write permissions in mixed designs. [OpenSSL tests](../tools/protect/Test.lean) check an independent AES vector, direct and wrapped keys, and missing or invalid signatures. |
 
 ## Reviewing the file listings

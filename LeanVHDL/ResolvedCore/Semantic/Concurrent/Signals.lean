@@ -60,23 +60,36 @@ def objectLeaves (design : Design) (id : ObjectId) : Result (List SignalLeaf) :=
   let some object := design.objects[id.index]? | invalid "signal object reference is invalid"
   return (← paths design.limits.maxDepth design.limits.maxLeaves object.subtype).map (fun path => {object := id,path})
 
-/-- Project a checked field position onto its contiguous scalar interval. -/
-def Selected.field (base : Selected) (position : Nat) : Result Selected := do
-  let some child := base.subtype.components[position]? | invalid "record subtype is incomplete"
-  let start := ((base.subtype.components.take position).map (leafCount 1024)).sum
-  return {subtype := child, leaves := (base.leaves.drop start).take (leafCount 1024 child)}
+/-- Project a record field onto driver leaves or scalar history slots.
+Both follow declaration order, even when an association changes the labels. -/
+def SubtypeInstance.fieldLeaves (shape : SubtypeInstance) (leaves : List α) (position : Nat) :
+    Result (SubtypeInstance × List α) := do
+  let some child := shape.components[position]? | invalid "record subtype is incomplete"
+  let start := ((shape.components.take position).map (leafCount 1024)).sum
+  return (child, (leaves.drop start).take (leafCount 1024 child))
 
-/-- Select an element or a slice after validating the indices. The stride
-is the number of scalar leaves in an element, even for an array of records. -/
-def Selected.region (base : Selected) (position : Nat) (slice : Option Bounds := none) :
-    Result Selected := do
-  let some child := base.subtype.components.head? | invalid "array has no element subtype"
+/-- Select an element or slice of an array after validating its indices.
+The stride is the number of scalar leaves in an element. -/
+def SubtypeInstance.regionLeaves (shape : SubtypeInstance) (leaves : List α) (position : Nat)
+    (slice : Option Bounds := none) : Result (SubtypeInstance × List α) := do
+  let some child := shape.components.head? | invalid "array has no element subtype"
   let width := leafCount 1024 child
   let subtype := match slice with
     | none => child
-    | some range => {base.subtype with indices := [range]}
+    | some range => {shape with indices := [range]}
   let size := width * (slice.bind Bounds.length).getD 1
-  return {subtype, leaves := (base.leaves.drop (position * width)).take size}
+  return (subtype, (leaves.drop (position * width)).take size)
+
+/-- Keep the physical leaves of one record field. -/
+def Selected.field (base : Selected) (position : Nat) : Result Selected := do
+  let (subtype, leaves) ← base.subtype.fieldLeaves base.leaves position
+  return {subtype, leaves}
+
+/-- Keep the physical leaves of an element or slice. -/
+def Selected.region (base : Selected) (position : Nat) (slice : Option Bounds := none) :
+    Result Selected := do
+  let (subtype, leaves) ← base.subtype.regionLeaves base.leaves position slice
+  return {subtype, leaves}
 
 private def indexOffset (bounds : Bounds) (value : Value) : Result Nat := do
   let some first := rank? bounds.left | invalid "array index subtype is not discrete"

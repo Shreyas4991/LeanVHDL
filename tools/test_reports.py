@@ -32,6 +32,8 @@ OUT = ROOT / "tests"
 DATA = OUT / "data"
 RAW = ROOT / ".lake/test-results"
 RUNNER = ROOT / ".lake/build/bin/ghdl_tests"
+FIXTURE_GROUPS = ("local", "scheduling", "rtl")
+RUN_GROUPS = ("native", *FIXTURE_GROUPS, "ghdl", "ieee", "all")
 CRASHES = {"crash", "Compiler crash", "Executable abort", "Null access"}
 WORKERS = ("ieee-unsigned", "ieee-fixed", "ieee-float", "ieee-math", "exploratory")
 INVENTORIES = {
@@ -51,6 +53,7 @@ SYNTAX = "source\tlean\tghdl\tleanDiagnostic\tghdlDiagnostic\tunits"
 EXECUTION = "source\ttest\tlean\tghdl\tleanDiagnostic\tghdlDiagnostic"
 VESTS = ("vests", "vests-config", "vests-files")
 TITLES = {
+    "Scheduling": "Simultaneous updates and delayed signals",
     "RTL": "Upstream RTL simulations", "GenericTypes": "Generic type constraints",
     "configurations": "Configuration top probes",
     "file-execution": "File transfer simulations",
@@ -263,7 +266,11 @@ def collect(args, measure):
                 measure.environment["ghdl"] = updates["local"]["compiler"]
             for row in updates["local"]["rows"]:
                 row["test"] = row["test"].rstrip()
-        if args.group != "local":
+        if args.group in ("scheduling", "all"):
+            measure.run("scheduling", [runner, "scheduling"])
+            updates["scheduling"] = read(RAW / "scheduling.json")
+            measure.environment["ghdl"] = updates["scheduling"]["compiler"]
+        if args.group not in ("local", "scheduling"):
             upstream(args, runner, measure, updates)
     return updates
 
@@ -315,7 +322,7 @@ def location(name, suite):
     title = TITLES.get(suite, suite)
     if name == "native":
         return "Native.md", "Native regression suites"
-    if name in ("local", "rtl"):
+    if name in FIXTURE_GROUPS:
         return f"GHDL/{suite}.md", title
     if name == "syntax":
         return f"GHDL/Syntax-{suite}.md", f"Syntax of {suite}/"
@@ -344,6 +351,12 @@ def context(name, suite):
     """Identify what a completed check establishes and what the runner changed."""
     if name == "native":
         return "Each row links to one suite invoked by `lake test`. All checks in the suite must succeed."
+    if name == "scheduling":
+        return ("[Clock and bus tests](../../LeanVHDLTest/Simulation/Collisions.lean) check 256 transitions "
+                "in each instance order, six reset timings and a coincident timeout. "
+                "[Delayed signals](../../LeanVHDLTest/Simulation/Delayed.lean) check individual events "
+                "and whole-signal activity. Both simulators run the same assertions. "
+                "[Timing decisions](../../VHDL2008StandardVsGHDL.md#timed-simulation) explain the controls.")
     if name == "rtl":
         return rtl_context(suite)
     if name == "local":
@@ -429,7 +442,7 @@ def report(name, suite, data, rows, annotations, *, preview=False):
             module = "LeanVHDLTest/" + test.replace(".", "/") + ".lean"
             values = [f"[{cell(test)}](../{module})", cell(row["lean"]), cell(row["notes"])]
         else:
-            note, bug = explanation(row, annotations, name in ("local", "rtl"))
+            note, bug = explanation(row, annotations, name in FIXTURE_GROUPS)
             bugs += bool(bug)
             detail = row["notes"]
             if suite == "Conformance" and detail.startswith("Input "):
@@ -493,13 +506,14 @@ def crash_report(snapshots, annotations):
             continue
         total += len(rows)
         title = {"syntax": "GHDL file listing", "local": "Local comparisons",
+                 "scheduling": "Simultaneous updates and delayed signals",
                  "rtl": "RTL and generic types", "vests": "Billowitch VESTs"}
         sections += [f"## {title.get(name, name)}", "",
                      f'[{len(rows)} rows](../data/{name}.json) · {cell(data["compiler"].splitlines()[0])}', "",
                      "| Test set | Test | LeanVHDL | GHDL | GHDL bug |", "| --- | --- | --- | --- | --- |"]
         for row in rows:
             path, label = location(name, row["suite"])
-            _, bug = explanation(row, annotations, name in ("local", "rtl"))
+            _, bug = explanation(row, annotations, name in FIXTURE_GROUPS)
             if not bug:
                 raise ValueError(f"Unreviewed GHDL crash in {row['suite']}/{row['test']}")
             values = [f"[{cell(label)}](../{path})", cell(row["test"]), cell(row["lean"]),
@@ -617,7 +631,7 @@ LEAN_NUM_THREADS=2 python3 tools/test_reports.py all --verify
 `--verify` exits with an error if fresh results differ from the checkout and leaves
 the tracked reports unchanged. See `.lake/test-results/all-run.json` for commands,
 exit codes and timings. To rerun one group, replace `all` with `native`, `local`,
-`ghdl` or `ieee`. Use `rtl` for just the RTL and generic type cases in `ghdl`. See [Implementation notes](../ImplementationNotes.md#test-reports)
+`scheduling`, `ghdl` or `ieee`. Use `rtl` for just the RTL and generic type cases in `ghdl`. See [Implementation notes](../ImplementationNotes.md#test-reports)
 for custom source directories and instructions for updating the reports.
 
 The optional [source protection tests](../ImplementationNotes.md#optional-openssl-provider)
@@ -630,6 +644,8 @@ def report_group(name):
     """Keep simulations of GHDL designs beside the GHDL file listings."""
     if name in VESTS:
         return "vests"
+    if name == "scheduling":
+        return "local"
     if name in ("rtl", "syntax"):
         return "syntax"
     return name if name in ("native", "local") else "ieee"
@@ -732,7 +748,7 @@ def check_rule_coverage(root):
 def main():
     """Update one group, regenerate offline, or verify a checkout without writing."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("group", choices=("native", "local", "language", "rtl", "ghdl", "ieee", "all", "render", "check", "stats", "inputs"))
+    parser.add_argument("group", choices=(*RUN_GROUPS, "language", "render", "check", "stats", "inputs"))
     parser.add_argument("--ghdl-src", type=Path, default=ROOT / "notes/upstream/ghdl-6.0.0")
     parser.add_argument("--ieee-src", type=Path, default=ROOT / "notes/upstream/IEEE-1076-Packages-master")
     parser.add_argument("--reuse", action="store_true",
@@ -740,8 +756,8 @@ def main():
     parser.add_argument("--verify", action="store_true",
                         help="compare fresh results to the checkout without updating tracked files")
     args = parser.parse_args()
-    if args.verify and (args.reuse or args.group not in ("native", "local", "rtl", "ghdl", "ieee", "all")):
-        parser.error("--verify requires a fresh native, local, rtl, ghdl, ieee or all run")
+    if args.verify and (args.reuse or args.group not in RUN_GROUPS):
+        parser.error("--verify requires a fresh native, local, scheduling, rtl, ghdl, ieee or all run")
     if args.group == "language":
         if not args.reuse:
             env = dict(os.environ)
@@ -764,7 +780,7 @@ def main():
     if args.group == "check" and args.reuse:
         updates["native"] = native_snapshot()
     snapshots = {name: updates[name] if name in updates else read(DATA / (name + ".json"))
-                 for name in ("native", "local", "rtl", *INVENTORIES, *WORKERS)}
+                 for name in ("native", *FIXTURE_GROUPS, *INVENTORIES, *WORKERS)}
     outputs = render(snapshots, read(OUT / "annotations.json"))
     if args.group == "stats":
         print(outputs["data/statistics.json"], end="")

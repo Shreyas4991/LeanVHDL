@@ -1053,6 +1053,11 @@ private partial def attributePrefix (point : Names.Point) (tree : CST.Tree) :
     | _ => true
   let head := CST.Tree.node .name parts
   if let some attr := View.child? .attributeName head then
+    let designator := ((View.directTokens attr).dropWhile (·.text != "'"))[1]?
+    if designator.any (fun token => implicitSignalName token.canonical) then
+      let value ← resolveExpr point head
+      let some sid := value.subtype | fail origin .typeMismatch "implicit signal has no subtype"
+      return (.value value, sid)
     let sid ← typeAttribute point attr
     return (.subtype sid, sid)
   let saved ← get
@@ -1061,7 +1066,7 @@ private partial def attributePrefix (point : Names.Point) (tree : CST.Tree) :
       throw errors
     set saved
     let field ← resolveExpr point head
-    unless (denotedObject field).isSome || designatesVariable field do
+    unless (denotedObject field).isSome || designatesVariable field || isImplicitSignal field do
       fail origin .typeMismatch "attribute prefix must denote an object"
     let some sid := field.subtype | fail origin .typeMismatch "attribute prefix has no subtype"
     return (.value field, sid)

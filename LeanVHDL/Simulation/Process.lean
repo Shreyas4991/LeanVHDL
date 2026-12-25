@@ -34,12 +34,15 @@ private def sensitivity (ctx : Context) (signals : List Expr) : Compile (List Na
   let selected ← signals.mapM (observe ctx 1024)
   return selected.flatMap (·.slots)
 
+/-- Reassemble an observed signal from one immutable activation snapshot. -/
+private def readObservation (source : Observation) (origin : Origin) (snapshot : Snapshot) :
+    Result Value :=
+  selectionValue source.shape (source.slots.map fun i => snapshot.history[i]!.current) origin
+
 /-- Read exactly the selected elements from the activation snapshot. -/
 private def readSignal (ctx : Context) (expr : Expr) : Compile ReadValue := do
   let source ← observe ctx 1024 expr
-  return fun snapshot _ => do
-    let values := source.slots.map fun i => snapshot.history[i]!.current
-    liftM <| selectionValue source.shape values expr.origin
+  return fun snapshot _ => liftM (readObservation source expr.origin snapshot)
 
 /-- Evaluate a predefined operator. BIT and BOOLEAN have short-circuit
 semantics for AND, NAND, OR and NOR (VHDL-2008 §9.2.2). -/
@@ -605,12 +608,14 @@ private def selectionReader (compile : CompileOperand) (ctx : Context) (e : Expr
 private def boundedReader (compile : CompileOperand) (ctx : Context) (e : Expr) : Compile ReadOperand := do
   let design := ctx.kernel.design
   let library := ctx.kernel.design.program.behavior.library
-  if let some id := denotedObject e then
-    if (ctx.aliases.lookup id).isSome && Concurrent.staticName 1024 e then
-      let view ← selection ctx e
-      let get ← readSignal ctx e
-      return fun snapshot locals => do
-        return Operand.ofSubtype (← get snapshot locals) view.subtype
+  let boundSignal := (denotedObject e).any fun id =>
+    (ctx.aliases.lookup id).isSome || (ctx.inputs.lookup id).isSome
+  if isImplicitSignal e || (boundSignal && Concurrent.staticName 1024 e) then
+    let source ← observe ctx 1024 e
+    return fun snapshot _ => do
+      let value ← readObservation source e.origin snapshot
+      if let some shape := source.shape then return Operand.ofSubtype value shape
+      return {value}
   let get ← plainExpression compile ctx e
   if Concurrent.producesText library e then
     return fun snapshot locals => do
@@ -681,7 +686,7 @@ private def operationReader (compile : CompileOperand) (ctx : Context) (e : Expr
     let signal := (denotedObject base).any fun (id : DeclId) => match library.bindings[id.index]?.join with
       | some (.object obj) => obj.parameterClass.getD obj.class_ == .signal
       | _ => false
-    unless signal && Concurrent.staticName 1024 e do
+    unless isImplicitSignal e || (signal && Concurrent.staticName 1024 e) do
       return ← selectionReader compile ctx e base sid
   | _ => pure ()
   boundedReader compile ctx e

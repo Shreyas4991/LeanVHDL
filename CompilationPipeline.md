@@ -1538,8 +1538,26 @@ zero slots, so the next object can have the same starting offset.
 translate between scalar streams and structured values at the network
 boundary. A matrix uses one array element per index tuple. An array of
 records uses one record per outer position. `Observation.shape` supplies
-the selected subtype on a read, including for `'last_value`. An implicit
-`'delayed` signal already holds the complete value in one history slot.
+the selected subtype on a read, including for `'last_value`. A delayed
+vector or record uses the same layout as the original. Its
+[observation](LeanVHDL/Simulation/Basic.lean) pairs those slot numbers
+with the selected subtype. The registry gives each delayed signal one
+transport queue and a separate starting offset in the history. An empty
+array uses zero slots, so a queue number cannot identify a history slot.
+
+[Signal binding](LeanVHDL/Simulation/Bindings.lean) registers the prefix
+before any nested attribute. For `x'delayed(1 ns)(4)` it registers the whole
+copy, then selects the slot for bit 4. For `x(4)'delayed(1 ns)` it selects
+the source bit first. Only the first expression sees activity on bit 4
+when a different bit changes. Both see an event only if bit 4 changes.
+The [delivery step](LeanVHDL/Simulation/Implicit.lean) records all scalar
+updates before the next process can read the snapshot.
+
+A [signal input parameter](LeanVHDL/Simulation/Subprogram.lean) shares
+those same slots across calls. An open parameter inherits the actual
+bounds. A constrained parameter uses its own range after checking
+dimensions. For example, the last bit of `5 downto 4` becomes index 8
+inside `7 to 8`. Suspending the procedure preserves this mapping.
 
 [Network preparation](LeanVHDL/Simulation/Network.lean) binds each leaf
 to the resolver declaration stored in its subtype. At propagation time
@@ -1731,6 +1749,10 @@ have their own sensitivity rules. For example, a concurrent assignment
 does not wake solely because a signal in an `after` expression changed.
 An implicit signal such as `a'stable(5 ns)` can change on expiry even
 when `a` is idle. Its reader listens to the implicit signal's slot.
+A static selection in a sensitivity list observes just its selected
+leaves. A dynamic index can occur in an expression, where changes to
+the index can also affect the result. It cannot appear in an explicit
+sensitivity list.
 
 ### Reading and updating local arrays
 
@@ -2373,8 +2395,10 @@ Each call to `step` then performs the following operations in order.
    toggles once per active cycle. The same ordered pass updates block
    guards and their dependent inputs.
 6. **Resume eligible processes.** Construct one snapshot of the instant,
-   histories and current drivers. A due timeout resumes the process.
-   Otherwise a sensitivity event is required and the wait condition, if
+   histories and current drivers. After initialization, the scheduler
+   checks deadlines and sensitivity slots before allocating the process
+   context. A due timeout resumes the process. Otherwise a sensitivity
+   event is required and the wait condition, if
    present, must hold. A false condition leaves the original deadline in
    place. Several causes in one cycle produce one activation. Processes
    see the same signal values while their assignments update future queues.

@@ -19,8 +19,8 @@ namespace LeanVHDL.Simulation
 open ResolvedCore hiding Value
 open ResolvedCore.Semantic
 
-/-- Reassemble explicit leaves in declaration order. Implicit signals
-already store a complete value, including any nested composites. -/
+/-- Rebuild explicit and delayed selections in declaration order. Only scalar
+observations without a subtype can be read directly from a single slot. -/
 def selectionValue (shape : Option Concurrent.SubtypeInstance) (items : List Value)
     (origin : Origin) : Result Value := do
   if let some subtype := shape then

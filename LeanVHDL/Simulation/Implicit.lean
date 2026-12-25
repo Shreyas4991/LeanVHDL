@@ -36,24 +36,45 @@ private def sample (signal : ImplicitSignal) (history : Array History) : Result 
   selectionValue signal.source.shape
     (signal.source.slots.map fun i => history[i]!.current) signal.origin
 
-/-- Evaluate one attribute. A fresh trigger at the expiry instant replaces
-the timer without a transient TRUE. DELAYED also projects its initial value.
-The initial TRANSACTION bit is unspecified and starts at zero here. -/
+/-- A delayed assignment is one transport transaction on the whole
+source. Every scalar target is active on delivery, but only changed
+leaves record an event. A null array contributes no history slots. -/
+private def deliver (signal : ImplicitSignal) (history : Array History) (now : Instant)
+    (value : Value) (initial := false) : Result (Array History) := do
+  let values ← match signal.kind, signal.source.shape with
+    | .delayed _, some subtype => Concurrent.flattenValue 1024 subtype value
+    | _, _ => pure [value]
+  unless values.length == signal.width do
+    errorAt signal.origin .invalidCore "implicit signal width mismatch"
+  if initial && signal.firstSlot != history.size then
+    errorAt signal.origin .invalidCore "implicit signals initialized out of order"
+  let mut result := history
+  for item in values, slot in [signal.firstSlot:signal.firstSlot + values.length] do
+    if initial then result := result.push {current := item, previous := item}
+    else result := result.modify slot (·.record now item)
+  return result
+
+/-- Initialize the effective value without recording a change. The
+equivalent process for DELAYED also schedules an initial assignment. -/
+private def initializeAttribute (signal : ImplicitSignal) (i : Nat) (history : Array History)
+    (scheduled : Pending) : Result (Array History × Pending) := do
+  let mut timers := scheduled
+  let value ← match signal.kind with
+    | .stable _ | .quiet _ => pure (boolValue true)
+    | .transaction => pure (.enumeration 0)
+    | .delayed timeFs => do
+      let value ← sample signal history
+      timers := timers.insert i [{timeFs, value := some value}]
+      pure value
+  return (← deliver signal history {} value true, timers)
+
+/-- A fresh trigger at the expiry instant replaces the timer without
+a transient TRUE. Each transaction bit toggles at most once per cycle. -/
 private def attributeUpdate (kernel : Kernel) (i : Nat) (now : Instant) (initial : Bool)
     (history : Array History) (scheduled : Pending) : Result (Array History × Pending) := do
   let signal := kernel.implicitSignals[i]!
+  if initial then return ← initializeAttribute signal i history scheduled
   let mut timers := scheduled
-  if initial then
-    let value ← match signal.kind with
-      | .stable _ | .quiet _ => pure (boolValue true)
-      | .transaction => pure (.enumeration 0)
-      | .delayed timeFs => do
-        let value ← sample signal history
-        timers := timers.insert i [{timeFs, value := some value}]
-        pure value
-    return (history.push {current := value, previous := value}, timers)
-  let slot := kernel.routes.size + i
-  let old := history[slot]!
   let event := signal.source.slots.any fun j => history[j]!.lastEvent == some now
   let active := signal.source.slots.any fun j => history[j]!.lastActive == some now
   let mut queue := timers.getD i []
@@ -72,13 +93,13 @@ private def attributeUpdate (kernel : Kernel) (i : Nat) (now : Instant) (initial
       update := some (boolValue false)
       timers := timers.insert i [{timeFs := now.timeFs + interval, value := some (boolValue true)}]
   | .transaction =>
-    if active then update := some (boolValue (old.current == .enumeration 0))
+    if active then update := some (boolValue (history[signal.firstSlot]!.current == .enumeration 0))
   | .delayed interval =>
     if event then
       let copy : Transaction := {timeFs := now.timeFs + interval, value := some (← sample signal history)}
       timers := timers.insert i (Transaction.project queue copy [] 0)
   if let some value := update then
-    return (history.set! slot (old.record now value), timers)
+    return (← deliver signal history now value, timers)
   return (history, timers)
 
 /-- Set the starting value without creating an event, or record activity
