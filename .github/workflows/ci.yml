@@ -45,6 +45,9 @@ jobs:
           build: "true"
           test: "true"
 
+      - name: Check VHDL hovers and definition links in the Lean language server
+        run: lake env python3 tools/test_editor.py
+
       - name: Verify the native results and generated test reports
         run: |
           python3 -m unittest discover -s tools -p 'test_reports_test.py'
