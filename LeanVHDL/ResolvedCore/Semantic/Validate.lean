@@ -178,9 +178,14 @@ def validateExpression (library : Library) : Nat → Expr → Result Unit
               let .object object ← getBinding library id | errorAt actual.origin .invalidCore "signal actual is not an object"
               require (object.parameterClass.getD object.class_ == formal.class_) "signal actual is not a signal" actual.origin
       | .primitive op =>
-        require (["+", "-", "*", "/", "mod", "rem", "abs", "**", "=", "/=", "<", "<=", ">", ">="].contains op &&
-          ([Builtin.universalInteger, Builtin.universalReal].contains expr.type || (expr.type == Builtin.boolean && ["=", "/=", "<", "<=", ">", ">="].contains op)) && !args.isEmpty && args.length ≤ 2 &&
-          args.all (fun a => [Builtin.universalInteger, Builtin.universalReal].contains a.type)) "invalid universal primitive call" expr.origin
+        let universal := [Builtin.universalInteger, Builtin.universalReal]
+        let comparison := ["=", "/=", "<", "<=", ">", ">="].contains op
+        let validArgs := match op, args with
+          | "**", [base, exponent] => universal.contains base.type && exponent.type == Builtin.integer
+          | _, _ => args.all (fun a => universal.contains a.type)
+        require ((comparison || ["+", "-", "*", "/", "mod", "rem", "abs", "**"].contains op) &&
+          (universal.contains expr.type || (expr.type == Builtin.boolean && comparison)) &&
+          !args.isEmpty && args.length ≤ 2 && validArgs) "invalid universal primitive call" expr.origin
       if library.strictBounds && integral library expr.type then
         let op := match callee with
           | .primitive op => some op

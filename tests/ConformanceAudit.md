@@ -19,6 +19,11 @@ marked **Tested** would give a misleading conformance percentage.
 
 ## Results after the fixes
 
+The [independent clock tests](GHDL/ClockDomains.md) and [exponent tests](GHDL/Powers.md)
+added 12 cases to the scheduling group. Both simulators agreed on all 12.
+Seven runs transferred 336 bytes in total. The [run record](runs/clock-domains.json)
+separates the new results from the 19 earlier scheduling cases.
+
 The [scheduling comparison](GHDL/Scheduling.md) checks two orders of the
 same bus drivers, six reset timings, wait deadlines and delayed signals.
 LeanVHDL met all 19 expectations, including one required rejection. GHDL
@@ -66,8 +71,8 @@ explain the alias rule and the [33 historical negatives](../VHDL2008StandardVsGH
 
 ## Follow-up checks
 
-The [rule table](RuleCoverage.md) links 185 observations to executable cases
-for the 109 topics with code in the inventory. The first 183 use the native
+The [rule table](RuleCoverage.md) links 189 observations to executable cases
+for the 109 topics with code in the inventory. The first 187 use the native
 test library. The last two use a separate OpenSSL host. The clause numbers
 refer to the [2008 edition](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=9).
 
@@ -79,6 +84,7 @@ refer to the [2008 edition](https://faculty-web.msoe.edu/johnsontimoj/Common/FIL
 | [6.4.2.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=81), 14.4 | Reports from a bound function disappeared, or the function ran again at each use of a named constraint. | [`boundEffects`](../LeanVHDLTest/Simulation/Language.lean) distinguishes aliases, array types, inline constraints and separate declarations. [GHDL differs on the grouped form](../VHDL2008StandardVsGHDL.md#declaration-effects-and-source-directives). |
 | 6.5.7.2 | A generic type lost the index constraint on `std_logic_vector(7 downto 0)`. | [Generic type checks](GHDL/GenericTypes.md) cover bound direction, matrices, record fields and scalar ranges. The [four-bit reversal](../LeanVHDLTest/CircuitIR/Synthesis.lean) checks every binary input through simulation and CircuitIR. |
 | 6.5, 10.7 | A procedure could evaluate an actual’s index twice. | [Procedure tests](../LeanVHDLTest/Simulation/CompositeBounds.lean) count index evaluations and verify the element changed after a wait. |
+| 9.2.8 | LeanVHDL reported an ambiguous RAM bound for `0 to 2 ** address_bits - 1`. | [Exponent types](GHDL/Powers.md) check the built-in profile, changes to a signal exponent and a user-defined overload. |
 | 9.2, 10.13 | Function results could lose their bounds or skip a length check before comparison. | [Function tests](../LeanVHDLTest/Simulation/CompositeBounds.lean) slice the result and check that an invalid return fails at initialization. |
 | [13.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=209) | A file containing only trivia passed as a design. | [Empty, comment-only and directive-only files](../LeanVHDLTest/Frontend/Parser.lean) fail. Lexing still preserves the trailing trivia. |
 | 14.4 | A failed file operation hid an earlier stopping report in the same function. | [`initializerInterruption`](../LeanVHDLTest/Simulation/Language.lean) stops at the report and keeps the first file record. With stopping disabled the missing file produces NAME_ERROR. The cutoff is a simulator setting. |

@@ -262,9 +262,14 @@ entity, creates instances and allocates objects. Successfully defining
    `Origin.source` selects a source file by its position in the analysis
    input. Preserve that order when formatting diagnostics.
 4. `elaborateSource` checks that reconstructing the tree gives the original
-   text. Up to 4,096 UTF-8 bytes it emits constructors. Larger quotations use
-   [`CST.Packed`](LeanVHDL/VHDLFrontEnd/Packed.lean) and must decode to the
-   original tree, including tokens and spans, before embedding.
+   text. It emits constructors directly for quotations with at most
+   4,096 UTF-8 bytes and 128 tokens, including EOF. Both thresholds affect
+   storage only. Larger inputs remain valid. The [FIFO example](LeanVHDLTest/Examples/LeanFiles/AsyncFIFO/Design.lean)
+   fits in 3,652 bytes but has 767 tokens. Embedding the individual
+   constructors for this design exceeded Lean's recursion limit. When
+   either threshold is exceeded, [`CST.Packed`](LeanVHDL/VHDLFrontEnd/Packed.lean)
+   must decode to the original tree, including tokens and spans, before
+   embedding. Neither representation reparses the source at runtime.
 5. The CLI uses [`SourceFile.read`](LeanVHDL/ResolvedCore/Source.lean) to
    decode and parse designs at run time. Both paths now have a tree, a source
    name and a logical library, which defaults to `work`.
@@ -1376,6 +1381,17 @@ comparison to a Boolean. If a universal interpretation fails it still
 tries declared operators. When none matches, a literal overflow keeps
 its source location.
 
+For `0 to 2 ** address_bits - 1` the array declaration supplies no
+expected type for the upper bound. [Operator resolution](LeanVHDL/ResolvedCore/Semantic/Analyze.lean)
+keeps the base `2` universal and resolves the exponent against the
+predefined `INTEGER` type. A `POSITIVE` generic has that base type. A
+separately declared integer type needs a conversion or its own operator.
+The [core validator](LeanVHDL/ResolvedCore/Semantic/Validate.lean) checks
+the exponent type independently. The operator inherits the least static
+classification of its arguments. A power with a signal exponent must be
+reevaluated when that signal changes. The [regressions](LeanVHDLTest/Simulation/Powers.lean)
+exercise both type resolution and the signal dependency.
+
 ## Instance construction and drivers
 
 ### Structural parents and lexical parents
@@ -2407,6 +2423,14 @@ Each call to `step` then performs the following operations in order.
    even if the condition later becomes false. Run it once when ordinary
    work at this time settles. After initialization, a postponed process
    that would force another immediate delta gives `postponedDelta`.
+
+The [dual-clock RAM bench](LeanVHDLTest/Simulation/ClockDomains.lean)
+checks the boundary between steps 5 and 6. If both clocks rise in the same
+cycle, the read process sees the old word. The writer schedules its update
+for the next delta. If the read edge occurs in that next delta, the reader
+sees the new word. The two processes share a snapshot only in the first
+case. The same rule applies to the two FIFO pointer synchronizers. A
+coincident edge samples the old remote pointer.
 
 [`Simulation.run`](LeanVHDL/Simulation.lean) repeats this cycle until the
 design is quiescent, execution is interrupted or the next event would

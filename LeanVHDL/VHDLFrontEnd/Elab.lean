@@ -26,6 +26,12 @@ resolve from the directory of the enclosing Lean file.
 namespace LeanVHDL.VHDLFrontEnd
 open Lean Elab Term
 
+/-- Bound both the source size and the number of token constructors.
+A compact design with many operators can exhaust Lean's elaboration
+depth even when its text fits in a few kilobytes. -/
+private def useConstructors (tree : CST.Tree) (source : String) : Bool :=
+  source.utf8ByteSize ≤ 4096 && tree.tokens.length ≤ 128
+
 /-- Parse once during elaboration. Small fragments use constructors directly. For
 large quotations check the compact representation against the complete parsed tree
 before embedding it, including token spans and trivia. -/
@@ -35,7 +41,7 @@ def elaborateSource (fragment : Fragment) (source : String)
   | .ok tree =>
     unless tree.source == source do
       throwError "VHDL quotation failed to preserve the source text"
-    if source.utf8ByteSize ≤ 4096 then
+    if useConstructors tree source then
       return toExpr tree
     let data := CST.Packed.encode source tree
     unless data.decode? == some tree do

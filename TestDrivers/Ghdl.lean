@@ -9,7 +9,9 @@ import LeanVHDLTest.Differential.Synthesis
 import LeanVHDLTest.Differential.Upstream.RTL
 import LeanVHDLTest.Differential.Upstream.Unsigned
 import LeanVHDLTest.Differential.Upstream.Vests
+import LeanVHDLTest.Simulation.ClockDomains
 import LeanVHDLTest.Simulation.Collisions
+import LeanVHDLTest.Simulation.Powers
 
 /-!
 # Optional GHDL test driver
@@ -41,8 +43,10 @@ private def concurrentArgs : List String → String → Nat → Except String (I
 /-- Resolve the requested suite without loading the external simulator. -/
 private def selectSuite : List String → Except String (String → IO Unit)
   | [] => .ok LeanVHDLTest.Differential.run
-  | ["scheduling"] => .ok fun version =>
+  | ["scheduling"] => .ok fun version => do
     CompositeChecks.run version "Scheduling" LeanVHDLTest.Collisions.cases
+    CompositeChecks.run version "Powers" LeanVHDLTest.Powers.cases
+    CompositeChecks.run version "ClockDomains" LeanVHDLTest.ClockDomains.cases
   | ["upstream", "rtl", root] => .ok fun version => do
     CompositeChecks.run version "GenericTypes" LeanVHDLTest.GenericTypes.cases
     Upstream.RTL.run version root

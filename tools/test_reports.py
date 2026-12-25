@@ -53,6 +53,8 @@ SYNTAX = "source\tlean\tghdl\tleanDiagnostic\tghdlDiagnostic\tunits"
 EXECUTION = "source\ttest\tlean\tghdl\tleanDiagnostic\tghdlDiagnostic"
 VESTS = ("vests", "vests-config", "vests-files")
 TITLES = {
+    "ClockDomains": "Independent clocks and FIFO backpressure",
+    "Powers": "Exponent types in memory bounds",
     "Scheduling": "Simultaneous updates and delayed signals",
     "RTL": "Upstream RTL simulations", "GenericTypes": "Generic type constraints",
     "configurations": "Configuration top probes",
@@ -351,6 +353,16 @@ def context(name, suite):
     """Identify what a completed check establishes and what the runner changed."""
     if name == "native":
         return "Each row links to one suite invoked by `lake test`. All checks in the suite must succeed."
+    if suite == "ClockDomains":
+        return ("[Seven FIFO runs](../../LeanVHDLTest/Simulation/ClockDomains.lean) transfer 48 bytes each. "
+                "The writer holds its byte while full. The reader requests seven of every thirteen cycles. "
+                "The bench checks flags and byte order at each active edge. Lean independently predicts "
+                "the last read time. The [reset example](../../LeanVHDLTest/Examples/LeanFiles/AsyncFIFO/Restart.lean) "
+                "and the RAM collision check run separately. These are digital simulations.")
+    if suite == "Powers":
+        return ("The [exponent tests](../../LeanVHDLTest/Simulation/Powers.lean) isolate the operator "
+                "used in the [FIFO RAM depth](../../LeanVHDLTest/Examples/LeanFiles/AsyncFIFO/Design.lean). "
+                "Both tools must distinguish an INTEGER subtype from a separate integer type (§9.2.8).")
     if name == "scheduling":
         return ("[Clock and bus tests](../../LeanVHDLTest/Simulation/Collisions.lean) check 256 transitions "
                 "in each instance order, six reset timings and a coincident timeout. "

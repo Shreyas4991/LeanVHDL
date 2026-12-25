@@ -42,6 +42,8 @@ import LeanVHDLTest.Examples.LeanFiles.Arithmetic.MultiplyAccumulate
 import LeanVHDLTest.Examples.LeanFiles.Arithmetic.Quadrature
 import LeanVHDLTest.Examples.LeanFiles.Arrays.GrayCode
 import LeanVHDLTest.Examples.LeanFiles.Arrays.Scratchpad
+import LeanVHDLTest.Examples.LeanFiles.AsyncFIFO.Design
+import LeanVHDLTest.Examples.LeanFiles.AsyncFIFO.Restart
 import LeanVHDLTest.Examples.LeanFiles.Clock
 import LeanVHDLTest.Examples.LeanFiles.Contention
 import LeanVHDLTest.Examples.LeanFiles.Controller
@@ -95,6 +97,7 @@ import LeanVHDLTest.Results
 import LeanVHDLTest.Simulation.Aggregates
 import LeanVHDLTest.Simulation.ArrayAssociations
 import LeanVHDLTest.Simulation.Arrays
+import LeanVHDLTest.Simulation.ClockDomains
 import LeanVHDLTest.Simulation.Clocked
 import LeanVHDLTest.Simulation.Collisions
 import LeanVHDLTest.Simulation.CommandLine
@@ -114,6 +117,7 @@ import LeanVHDLTest.Simulation.Language
 import LeanVHDLTest.Simulation.LanguageCalls
 import LeanVHDLTest.Simulation.Messages
 import LeanVHDLTest.Simulation.PortConversions
+import LeanVHDLTest.Simulation.Powers
 import LeanVHDLTest.Simulation.Records
 import LeanVHDLTest.Simulation.Scalar
 import LeanVHDLTest.Simulation.ScalarText

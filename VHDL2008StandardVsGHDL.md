@@ -137,6 +137,19 @@ This input tests the error path separately from the binary comparisons.
 The [word operation contract](LeanVHDL/CircuitIR/Netlist/README.md#word-operations)
 requires defined divisors for hardware comparisons.
 
+## Exponents in memory bounds
+
+| Case | VHDL-2008 | GHDL 6.0.0 | LeanVHDL decision |
+| --- | --- | --- | --- |
+| [RAM depth](LeanVHDLTest/Examples/LeanFiles/AsyncFIFO/Design.lean) given by `2 ** address_bits` | [§9.2.8](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=144) gives the predefined operator an `INTEGER` exponent. [§9.3.6](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=152) governs implicit conversions. | Accepts the `POSITIVE` generic. | ✓ Fixed LeanVHDL. Keep the universal base and resolve the exponent as `INTEGER`. |
+| [Distinct exponent type](LeanVHDLTest/Simulation/Powers.lean) | A new integer type has a different identity. A visible user overload can accept it. | Rejects the built-in call and accepts the declared overload. | ✓ Require the appropriate operator profile. |
+
+LeanVHDL previously required both operands of a universal power to have
+universal types. With a typed exponent that interpretation failed, so
+several conversions of the base appeared possible. The resulting ambiguity
+prevented analysis of the RAM declaration. Both tools now agree on the
+[exponent tests](tests/GHDL/Powers.md) and the [FIFO runs](tests/GHDL/ClockDomains.md).
+
 ## Timed simulation
 
 | Case | VHDL-2008 | GHDL 6.0.0 | LeanVHDL decision |

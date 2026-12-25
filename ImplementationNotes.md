@@ -1425,7 +1425,7 @@ uses only the Python standard library.
 | `python3 tools/test_reports.py language` | Run just the language comparisons and write a separate table to `.lake/test-results/language.md`. Append `--reuse` to render the latest focused JSON without running either simulator. |
 | `lake exe ghdl_tests language` | Run self-checking language designs and write the observed outcomes to `.lake/test-results/language.json`. The combined comparison snapshot stays intact. |
 | `python3 tools/test_reports.py local` | The combined local GHDL comparison driver |
-| `python3 tools/test_reports.py scheduling` | [Simultaneous updates, reset timing and delayed signals](tests/GHDL/Scheduling.md) |
+| `python3 tools/test_reports.py scheduling` | [Simultaneous updates and delays](tests/GHDL/Scheduling.md), [independent clocks](tests/GHDL/ClockDomains.md) and [exponent types](tests/GHDL/Powers.md) |
 | `python3 tools/test_reports.py rtl` | [Generic type constraints](tests/GHDL/GenericTypes.md) and [upstream RTL simulations](tests/GHDL/RTL.md) |
 | `python3 tools/test_reports.py ghdl` | The RTL group, syntax checks across the GHDL testsuite and the enabled Billowitch VESTs |
 | `python3 tools/test_reports.py ieee` | IEEE package file listing, numeric configurations, separate length probes and adapted worker tests |
@@ -1454,6 +1454,25 @@ selected elements with explicit transport assignments. Each tool must
 reach the final report or produce the specific diagnostic recorded in
 the [timing decisions](VHDL2008StandardVsGHDL.md#timed-simulation).
 The regular `lake test` run checks the same designs without launching GHDL.
+
+Open [AsyncFIFO/Restart.lean](LeanVHDLTest/Examples/LeanFiles/AsyncFIFO/Restart.lean)
+in Lean to inspect the two clocks and the FIFO hierarchy. The queue is
+full at 14 ns. Reset at 16 ns discards the queued bytes. The next valid
+reads return `A5` and `5A` at 39 and 45 ns. The model assumes ideal
+digital clocks. This test makes no statement about metastability, reset
+recovery time or the collision behavior of a particular FPGA memory.
+
+The [longer FIFO tests](LeanVHDLTest/Simulation/ClockDomains.lean) check
+each active edge and the settled outputs 10 ps later. The smallest
+nonzero separation between clock transitions is 50 ps. The reader requests
+a byte on seven of every thirteen rising edges. The writer holds the next
+byte while the queue is full. Absolute transfer counts predict the flags
+without wrapping or encoding the pointers. Lean also calculates the final
+read time directly from the clock periods and phase. Each transfer can
+reach the other side on the third strictly later edge, after two sampling
+edges. A write that reuses a RAM location must wait for the corresponding
+read to travel back. Both simulators check this prediction for all seven
+clock and depth combinations. See the [run record](tests/runs/clock-domains.json).
 
 For a focused check after changes to generic maps, run the following
 with the [pinned GHDL sources](tests/README.md#rerun-the-tests).

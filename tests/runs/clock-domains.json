@@ -1,0 +1,89 @@
+{
+  "system": "Darwin",
+  "machine": "arm64",
+  "python": "3.9.6",
+  "lean": "Lean (version 4.37.1, arm64-apple-darwin24.6.0, commit 6be762c4573d467cf3159beda61a8e74cc269a36, Release)",
+  "lean_num_threads": 2,
+  "ghdl": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
+  "date": "2026-12-25",
+  "base": "13ac320",
+  "native": {
+    "command": "LEAN_NUM_THREADS=2 python3 tools/test_reports.py native --verify",
+    "modules": 42,
+    "sha256": "537415bbd2a817848b3a82ed84ef00147a3d5b305e6f4a71fd7eb705ece8cbdc"
+  },
+  "scheduling": {
+    "command": "LEAN_NUM_THREADS=2 python3 tools/test_reports.py scheduling --verify",
+    "rows": 31,
+    "same": 24,
+    "different": 7,
+    "ghdl_crash": 5,
+    "sha256": "9ae985623756ed3ae1905c867f2e2774d0829366c5824762f5006ea23ef37065",
+    "suites": {
+      "ClockDomains": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 9,
+        "same": 9,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "Powers": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 3,
+        "same": 3,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "Scheduling": {
+        "different": 7,
+        "ghdl_crash": 5,
+        "rows": 19,
+        "same": 12,
+        "shared_witness": 0,
+        "unsupported": 0
+      }
+    }
+  },
+  "rtl": {
+    "command": "LEAN_NUM_THREADS=2 python3 tools/test_reports.py rtl --verify",
+    "rows": 16,
+    "same": 11,
+    "different": 5,
+    "ghdl_crash": 3,
+    "sha256": "225ecd6364f94ebb3345b50d271c1eeb6756401368e49cdc2e2cb3a7dff8de6a"
+  },
+  "timed": {
+    "command": "LEAN_NUM_THREADS=2 .lake/build/bin/ghdl_tests timed",
+    "fixtures": 19,
+    "exact": 17,
+    "opposite_initial_transaction": 1,
+    "postponed_wait_difference": 1
+  },
+  "language": {
+    "command": "LEAN_NUM_THREADS=2 .lake/build/bin/ghdl_tests language",
+    "rows": 78,
+    "matches_stored_rows": true
+  },
+  "declarations": {
+    "command": "LEAN_NUM_THREADS=2 .lake/build/bin/ghdl_tests semantic",
+    "matched": 23
+  },
+  "hierarchy": {
+    "command": "LEAN_NUM_THREADS=2 .lake/build/bin/ghdl_tests concurrent --jobs 1",
+    "matched": 94,
+    "language_checks": 7
+  },
+  "last_read_ps": {
+    "fastWriter": 549000,
+    "fastReader": 345000,
+    "partialOverlap": 915000,
+    "readAfterWrite": 549050,
+    "readBeforeWrite": 550950,
+    "lockstep": 185000,
+    "twoWords": 417000
+  },
+  "method": "The native suite runs all scheduling designs. The scheduling comparison builds the GHDL driver used in the other checks. ClockDomains includes seven 48-byte streams, one reset and one RAM case. The last read times are predictions checked by both simulators. Powers includes two completions and one required rejection. The seven earlier scheduling differences are unchanged. Other external snapshots retain their earlier results.",
+  "statistics_sha256": "e34e860d66124fd8d0c95e0d65504027ebfc2797de3313569496d837ee34c344"
+}

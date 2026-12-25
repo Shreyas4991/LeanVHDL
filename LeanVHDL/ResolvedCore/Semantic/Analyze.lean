@@ -1866,6 +1866,31 @@ private partial def resolveName (point : Names.Point) (tree : CST.Tree) (expecte
   | [] => fail origin .typeMismatch "name does not denote a value of the expected type"
   | _ => fail origin .ambiguous "value name needs a more specific type context"
 
+/-- Resolve predefined numeric operators before implicit literal conversions.
+For exponentiation the base determines the result type. The exponent has
+the predefined INTEGER type even when the base is universal (§9.2.8). -/
+private partial def universalCall? (point : Names.Point) (op : String)
+    (arguments : List CST.Tree) (origin : Origin) : AnalyzeM (Option Expr) := do
+  let comparison := ["=", "/=", "<", "<=", ">", ">="].contains op
+  unless comparison || ["+", "-", "*", "/", "mod", "rem", "abs", "**"].contains op do return none
+  let firstArg :: rest := arguments | return none
+  let base ← resolveExpr point firstArg
+  unless [Builtin.universalInteger, Builtin.universalReal].contains base.type do return none
+  let args ← if op == "**" then do
+      let [exponent] := rest | return none
+      pure [base, ← resolveExpr point exponent (some (← first Builtin.integer))]
+    else do
+      let others ← rest.mapM fun arg => resolveExpr point arg
+      unless others.all (·.type == base.type) do return none
+      if ["mod", "rem"].contains op && base.type == Builtin.universalReal then return none
+      pure (base :: others)
+  let staticness := args.foldl (fun s e => s.join e.staticness) Staticness.local
+  return some {
+    type := if comparison then Builtin.boolean else base.type,
+    term := .call (.primitive op) args, staticness, origin}
+
+/-- Resolve a call in context, restoring the declaration state before
+trying visible overloads if a universal interpretation fails. -/
 private partial def resolveCall (point : Names.Point) (tree : CST.Tree) (name : Names.Designator)
     (arguments : List CST.Tree) (expected : Option SubtypeId) : AnalyzeM Expr := do
   let origin ← originAt point tree
@@ -1886,19 +1911,11 @@ private partial def resolveCall (point : Names.Point) (tree : CST.Tree) (name : 
   let mut literalErrors : Diagnostics := []
   if expected.isNone || (isComparison && (expectedType) == some Builtin.boolean) then
     if let .operatorSymbol op := name then
-      if ["+", "-", "*", "/", "mod", "rem", "abs", "**", "=", "/=", "<", "<=", ">", ">="].contains op then
-        let saved ← get
-        try
-          let args ← arguments.mapM (fun arg => resolveExpr point arg)
-          if args.all (fun e => [Builtin.universalInteger, Builtin.universalReal].contains e.type) then
-            let type := args[0]!.type
-            if op == "**" then
-              if args.length != 2 || args[1]!.type != Builtin.universalInteger then fail origin .typeMismatch "exponent requires an integer"
-            else if !args.all (·.type == type) then fail origin .typeMismatch "mixed numeric categories require an explicit conversion"
-            if ["mod", "rem"].contains op && type == Builtin.universalReal then fail origin .typeMismatch "mod/rem require integers"
-            return {type := if isComparison then Builtin.boolean else type, term := .call (.primitive op) args, staticness := .local, origin}
-        catch errors => literalErrors := errors.filter (·.code == .invalidLiteral)
-        set saved
+      let saved ← get
+      try
+        if let some expr ← universalCall? point op arguments origin then return expr
+      catch errors => literalErrors := errors.filter (·.code == .invalidLiteral)
+      set saved
   let candidates ← denotations (← visibleNames point name)
   -- Try declared operators before reporting a failed universal interpretation.
   -- Preserve the literal's source span if no overload explains the failure.

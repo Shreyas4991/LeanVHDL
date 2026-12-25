@@ -139,6 +139,17 @@
     "Conformance/remWide": "The NUMERIC_STD A.30 body stores four bits in a five-bit temporary. GHDL detects the length mismatch. LeanVHDL returns the specified width."
   },
   "comments": {
+    "Powers/changingExponent": "Recompute the power when the signal exponent changes from 2 to 3. Check a negative exponent on a real base.",
+    "Powers/overloadedExponent": "A user-defined operator accepts the distinct exponent type and gives a five-element array.",
+    "ClockDomains/fastWriter": "Four words. Write every 2 ns and read every 6 ns. Last read at 549 ns.",
+    "ClockDomains/fastReader": "Four words. Write every 6 ns and read every 2 ns. Last read at 345 ns.",
+    "ClockDomains/partialOverlap": "Four words. Clock periods of 6 ns and 10 ns give coincident rising edges every 30 ns. Last read at 915 ns.",
+    "ClockDomains/readAfterWrite": "Eight words. The 6 ns read clock lags a rising edge of the 2 ns write clock by 50 ps. Last read at 549.05 ns.",
+    "ClockDomains/readBeforeWrite": "Eight words. The 6 ns read clock leads a rising edge of the 2 ns write clock by 50 ps. Last read at 550.95 ns.",
+    "ClockDomains/lockstep": "Eight words. Rising edges coincide every 2 ns. Last read at 185 ns.",
+    "ClockDomains/twoWords": "Two words. Reuse each RAM address 24 times with both clocks at 2 ns. Last read at 417 ns.",
+    "ClockDomains/resetFull": "Discard four pending words. Read only A5 and 5A after reset, then hold the last byte on an empty read.",
+    "ClockDomains/ramCollision": "Read the same address before, on and after a write edge. Check independent addresses and disabled writes.",
     "Scheduling/handoff": "All 256 transitions between drive pairs from Z, 0, 1 and X. Check resolution, readback and sampling on the same clock edge.",
     "Scheduling/reverseHandoff": "Repeat all transitions with the endpoint instances in reverse order.",
     "Scheduling/resets": "Assert and release synchronous and asynchronous reset one delta before, on and one delta after the clock edge.",

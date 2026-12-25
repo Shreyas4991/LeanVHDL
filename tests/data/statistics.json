@@ -519,11 +519,27 @@
     "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
     "different": 7,
     "ghdl_crash": 5,
-    "rows": 19,
-    "same": 12,
-    "sha256": "1f1358e36f2cff90220fede648ee43d90f320e9a9c6239999be9a3548158fe94",
+    "rows": 31,
+    "same": 24,
+    "sha256": "9ae985623756ed3ae1905c867f2e2774d0829366c5824762f5006ea23ef37065",
     "shared_witness": 0,
     "suites": {
+      "ClockDomains": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 9,
+        "same": 9,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "Powers": {
+        "different": 0,
+        "ghdl_crash": 0,
+        "rows": 3,
+        "same": 3,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
       "Scheduling": {
         "different": 7,
         "ghdl_crash": 5,

@@ -38,12 +38,14 @@ Rows represent fixtures, vectors, records or named sweeps.
 | [Behavior](GHDL/Behavior.md) | 33 | 18 Rejected, 15 Accepted | — |
 | [Conformance](GHDL/Conformance.md) | 55 | 26 matches, 29 differences | 27 |
 | [Declarations](GHDL/Declarations.md) | 23 | 13 Accepted, 10 Rejected | — |
+| [Exponent types in memory bounds](GHDL/Powers.md) | 3 | 2 Completed, 1 Rejected | — |
 | [Fixed point](GHDL/fixed-point.md) | 34 | 33 Completed, 1 Completed / Rejected | 1 |
 | [Floating point](GHDL/floating-point.md) | 17 | 17 Completed | — |
 | [Force](GHDL/Force.md) | 32 | 20 matches, 12 differences | 12 |
 | [Generics](GHDL/Generics.md) | 28 | 16 Completed, 6 Rejected, 3 Completed / Compiler crash, 2 Completed / Rejected, 1 Rejected / Compiler crash | 6 |
 | [Guards](GHDL/Guards.md) | 27 | 18 matches, 9 differences | 8 |
 | [Hierarchy](GHDL/Hierarchy.md) | 101 | 58 Accepted, 36 Rejected, 4 Rejected / Accepted, 2 Accepted / Rejected, 1 Accepted / Link failure | 7 |
+| [Independent clocks and FIFO backpressure](GHDL/ClockDomains.md) | 9 | 9 Completed | — |
 | [Language](GHDL/Language.md) | 78 | 48 matches, 30 differences | 30 |
 | [Math packages](GHDL/math.md) | 6 | 5 Completed, 1 Error / Note | — |
 | [Netlist](GHDL/Netlist.md) | 38 | 38 matches, 0 differences | — |

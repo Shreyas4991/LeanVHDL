@@ -6,7 +6,9 @@ Authors: LeanVHDL Contributors
 
 import LeanVHDLTest.Examples.LeanFiles.Scheduling.Attributes
 import LeanVHDLTest.Examples.LeanFiles.Scheduling.Postponed
+import LeanVHDLTest.Simulation.ClockDomains
 import LeanVHDLTest.Simulation.Collisions
+import LeanVHDLTest.Simulation.Powers
 
 /-!
 # Postponed execution and implicit signal regressions
@@ -290,6 +292,8 @@ def run : IO Unit := do
   signalParameter
   diagnostics
   Collisions.cases.forM Composite.check
-  IO.println "Scheduling tests passed for delayed signals, simultaneous updates and postponed execution."
+  Powers.cases.forM Composite.check
+  ClockDomains.cases.forM Composite.check
+  IO.println "Scheduling tests passed for implicit signals, independent clocks and postponed execution."
 
 end LeanVHDLTest.SchedulingTests
