@@ -4,10 +4,10 @@ SPDX-License-Identifier: GPL-3.0-only
 Authors: LeanVHDL Contributors
 -/
 
-import LeanVHDL.Simulation.Basic
+import LeanVHDL.ResolvedCore.Semantic.Concurrent.Model
 
 /-!
-# Record and array selections in sequential code
+# Record and array selections during elaboration and simulation
 
 A selection identifies a record field, an array element or a slice.
 Fields use declaration order, independent of the order of expressions
@@ -19,13 +19,10 @@ A procedure captures its target positions at entry. On return it updates
 the current value at those positions so other writes survive suspension.
 -/
 
-namespace LeanVHDL.Simulation.Compiler
-
-open ResolvedCore hiding Value Expr
-open ResolvedCore.Semantic
+namespace LeanVHDL.ResolvedCore.Semantic
 
 /-- Locate an element in the left-to-right storage order of a one-dimensional array. -/
-def offset (bounds : Concurrent.Bounds) (index : Value) (origin : Origin) : Result Nat := do
+private def offset (bounds : Concurrent.Bounds) (index : Value) (origin : Origin) : Result Nat := do
   let some first := rank? bounds.left | errorAt origin .invalidCore "non-discrete array bounds"
   let some n := rank? index | errorAt origin .typeMismatch "non-discrete index"
   let distance := if bounds.direction == .to then n - first else first - n
@@ -153,4 +150,4 @@ partial def distribute (library : Library) (target : Expr) (value : Value) : Res
       distribute library item.value part).flatten
   | _ => errorAt target.origin .invalidCore "expected a composite assignment value"
 
-end LeanVHDL.Simulation.Compiler
+end LeanVHDL.ResolvedCore.Semantic

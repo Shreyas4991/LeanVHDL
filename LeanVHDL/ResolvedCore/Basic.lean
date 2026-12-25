@@ -51,7 +51,7 @@ inductive Identifier where
   deriving Repr, BEq, Inhabited
 
 def Identifier.key : Identifier → String
-  | .basic spelling => spelling.toLower
+  | .basic spelling => VHDLFrontEnd.CST.foldBasic spelling
   | .extended spelling => spelling
 
 def Identifier.spelling : Identifier → String
@@ -175,6 +175,8 @@ end
 
 inductive PortMode where
   | in_ | out | inout | buffer
+  /-- A port usable only as an actual of another linkage port. -/
+  | linkage
   deriving Repr, BEq, Inhabited
 
 inductive ObjectKind where

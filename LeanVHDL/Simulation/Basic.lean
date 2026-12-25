@@ -45,7 +45,7 @@ instance : ToString Severity where
 
 /-- Named external files for one run. Each entry holds VHDL values in
 transfer order. A TEXT element is one STRING without a line separator. -/
-abbrev Files := List (String × Array Value)
+abbrev Files := FileInputs.Records
 
 /-- Resource bounds and diagnostic policy for one simulation run. -/
 structure Limits where
@@ -70,6 +70,10 @@ structure Limits where
   /-- Maximum characters per TEXTIO record, including field padding. -/
   maxLineLength : Nat := 1048576
   deriving Repr, Inhabited
+
+/-- Use the same records for declarations and processes. -/
+def Limits.fileInputs (limits : Limits) : FileInputs :=
+  {files := limits.files, inputLines := limits.inputLines}
 
 /-- Run through the given inclusive stop time using the default safety bounds.
 For example, `Limits.untilTime (.of 100 .ns)` runs through 100 ns. -/
@@ -165,9 +169,9 @@ structure Message where
   severity : Severity
   /-- The evaluated VHDL string, without simulator formatting. -/
   text : String
-  /-- Process identity in the checked design. -/
-  process : ProcessId
-  /-- Full instance path including the process or concurrent statement. -/
+  /-- Calling process. Initializers and signal resolution run without one. -/
+  process : Option ProcessId
+  /-- Instance or package path, including the calling process when present. -/
   path : String
   /-- Source index and byte span of the emitting statement. -/
   origin : Origin
@@ -373,33 +377,18 @@ structure Snapshot where
   /-- Individual process driving values. A disconnected driver has no value. -/
   drivers : Array (Option Value)
 
-/-- An open file object has its own cursor into an external sequence. -/
-structure FileHandle where
-  /-- External name resolved at the most recent successful open. -/
-  name : String
-  /-- READ_MODE is the sole readable mode. WRITE and APPEND both append records. -/
-  readable : Bool
-  /-- Zero-based offset of the next record to read. -/
-  cursor : Nat := 0
-  deriving Inhabited
+/-- The same connection and cursor survive the start of simulation. -/
+abbrev FileHandle := Semantic.FileHandle
 
 /-- Mutable VHDL objects are local to a run. Changes are visible to the
 next statement, including calls and processes within the same delta. -/
-structure Storage where
+structure Storage extends FileStore where
   /-- Addresses are never reused, so an invalid alias cannot designate a later allocation. -/
   next : Nat := 0
   /-- Designated variables with their bounds at allocation time. -/
   heap : Std.TreeMap Nat Operand := {}
   /-- Private variables indexed by protected object identity. -/
   members : Std.TreeMap Nat Locals := {}
-  /-- Open file objects, distinct from their external contents. -/
-  handles : Std.TreeMap Nat FileHandle := {}
-  /-- External contents persist across close and reopen. -/
-  files : Files := []
-  /-- Input records that READLINE has yet to consume. -/
-  remaining : List String := []
-  /-- Complete records in the order WRITELINE committed them. -/
-  written : Array String := #[]
   /-- Bound checked before allocating field padding or extending a line. -/
   maxLength : Nat
   deriving Inhabited
@@ -557,6 +546,29 @@ structure ProcessState where
   /-- Absolute timeout in femtoseconds, absent for an indefinite wait. -/
   wakeAt : Option Nat := none
 
+/-- STRING elements use the predefined CHARACTER enumeration positions. -/
+def messageText (value : Value) (origin : Origin) : Result String := do
+  let .array chars := value | errorAt origin .typeMismatch "expected a STRING report"
+  let mut text := ""
+  for item in chars do
+    let .enumeration n := item | errorAt origin .typeMismatch "expected a CHARACTER"
+    if n ≥ 256 then errorAt origin .invalidLiteral "invalid CHARACTER in report"
+    text := text.push (Char.ofNat n)
+  return text
+
+/-- Decode the checked SEVERITY_LEVEL enumeration without using its spelling. -/
+def messageSeverity (value : Value) (origin : Origin) : Result Severity := do
+  match value with
+  | .enumeration 0 => return .note
+  | .enumeration 1 => return .warning
+  | .enumeration 2 => return .error
+  | .enumeration 3 => return .failure
+  | _ => errorAt origin .typeMismatch "expected SEVERITY_LEVEL"
+
+/-- A user-defined resolver can emit messages as well as a value.
+The scheduler timestamps them during the signal update phase. -/
+abbrev Resolver := List Value → Result (Value × Array Message)
+
 /-- Sources of a scalar signal or one element of a vector. Direct port mappings
 carry driving values out of the instance and effective values into it. -/
 structure Route where
@@ -565,7 +577,7 @@ structure Route where
   /-- Value used in the absence of sources and to initialize process drivers. -/
   initial : Value
   /-- Resolution function selected by this signal's scalar or element subtype. -/
-  resolve : Option (List Value → Result Value) := none
+  resolve : Option Resolver := none
   /-- At the last leaf of a whole-composite resolver, the subtype and
   number of consecutive leaves resolved together in the outward pass. -/
   group : Option (Concurrent.SubtypeInstance × Nat) := none

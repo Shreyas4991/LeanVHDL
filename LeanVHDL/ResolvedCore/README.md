@@ -33,9 +33,10 @@ physical units, and loop/generate regions. Source bodies, initializers, type
 marks, and symbolic generic defaults remain in their CSTs for later analysis.
 Package/context dependencies are traversed explicitly and dependency cycles
 produce diagnostics. Architecture names are scoped to their primary entities;
-equal primary names in different logical libraries remain distinct. Collection
-is dependency-driven rather than tied to the source-list order. This is not
-simulation of VHDL's incremental library replacement/reanalysis rules.
+equal primary names in different logical libraries remain distinct. The last
+version of a unit in the batch replaces earlier versions. The analyzer
+rebuilds the dependency graph and checks all retained sources. Each batch
+has its own library state.
 
 `Names.Environment` is independent of the old instance/object tables. It uses
 stable `DeclId`/`ScopeId` references and structured name designators, including
@@ -128,7 +129,7 @@ Implemented declaration/expression analysis includes:
   defaults. Two aliases with the same name and profile may denote the same
   subprogram. Distinct targets with that profile conflict in the same scope.
   Ordinary object aliases cannot introduce overloads.
-- Contextual numeric/character/string and basic B/O/X bit-string literals;
+- Contextual numeric/character/string and B/O/X, signed, unsigned and decimal bit strings with optional widths.
   predefined and user overload selection; positional/named/default calls;
   qualification and related-type conversions; field selection, explicit/implicit
   access dereference, indexing, slicing, allocators, record aggregates, and
@@ -151,13 +152,8 @@ checks have explicit resource/depth limits. `CheckedLibrary.wellTyped` proves
 acceptance by this stage-specific checker; it is not a proof of full VHDL legality
 or of semantic preservation of analysis.
 
-This is a general source-level pass under active development, with explicit
-unsupported diagnostics. Remaining work includes protected/shared types, package
-instantiation and generic subprogram/package interfaces, nested and record resolution
-indications, record constraints, multidimensional aggregates,
-explicit-length/signed bit strings, deferred constants, object alias views with
-explicit subtype indications, file opening interfaces,
-and remaining statement forms described below. Some named aggregates and
+See the [conformance inventory](../../tests/VHDL2008Conformance.md) for
+the tests and open issues by clause. Some named aggregates and
 attributes type-check without a constant value being available. The embedded
 STANDARD, STD_LOGIC_1164 and NUMERIC_STD declarations supply their interfaces.
 [Numeric evaluation](../../CompilationPipeline.md#bind-and-execute-numeric-operations)
@@ -205,8 +201,8 @@ it does not prove correspondence to the source or full standard conformance.
 analysis. `Library.pendingBodies` still describes the declaration-only stage;
 consult the `Program` for analyzed sequential regions. No concurrent region is
 silently marked checked by the sequential pass. General component/entity binding,
-generic/generate elaboration, aggregate assignment targets, matching case/select,
-protected/shared state, external names, file opening/I/O, and standard-library
+generic/generate elaboration, aggregate assignment targets,
+protected/shared state, file opening/I/O, and standard-library
 bodies remain unfinished. The [simulator](../Simulation.lean) executes a
 timed scalar subset of the checked hierarchy and produces signal traces.
 

@@ -85,6 +85,22 @@ scale information, so a zero-only timeline uses femtoseconds by default. -/
 def largestExact (fs : Nat) : TimeUnit :=
   if fs == 0 then .fs else (all.reverse.find? (fun u => fs % u.scaleFs == 0)).getD .fs
 
+/-- Extract decimal TIME digits while the current place is an integral
+number of femtoseconds. For minutes and hours this avoids emitting a
+fraction such as `61/60`, which TEXTIO.READ cannot parse as a time. -/
+def formatTime (fs : Int) (unit : TimeUnit) : String := Id.run do
+  let mut scale := unit.scaleFs
+  let mut rest := fs.natAbs % scale
+  let mut text := (if fs < 0 then "-" else "") ++ toString (fs.natAbs / scale)
+  if rest != 0 then
+    text := text.push '.'
+    for _ in [: (toString scale).length] do
+      if rest == 0 || scale % 10 != 0 then break
+      scale := scale / 10
+      text := text ++ toString (rest / scale)
+      rest := rest % scale
+  return text ++ " " ++ unit.symbol
+
 end TimeUnit
 
 /-- A nonnegative elapsed time or delay, stored independently of its display unit. -/

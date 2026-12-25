@@ -61,7 +61,8 @@ inductive StatementNode where
   | force (target : Expr) (mode : Option PortMode) (value : Expr)
   | release (target : Expr) (mode : Option PortMode)
   | branch (condition : Expr) (yes no : List Statement)
-  | case_ (selector : Expr) (alternatives : List Alternative)
+  /-- CASE and selected assignments share coverage and predefined matching rules. -/
+  | case_ (matching : Bool) (selector : Expr) (alternatives : List Alternative)
   | loop_ (scope : ScopeId) (scheme : LoopScheme) (body : List Statement)
   | next_ (loop : ScopeId) (condition : Option Expr)
   | exit_ (loop : ScopeId) (condition : Option Expr)

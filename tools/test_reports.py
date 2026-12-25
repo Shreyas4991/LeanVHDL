@@ -131,6 +131,21 @@ def execution_row(name, source, test, lean, ghdl, left, right):
     issue = notes = ""
     if test == "compliant" and lean == ghdl == "no-marker" and file == "tc217.vhd":
         notes = "The success condition expects CHARACTER'RIGHT at 127 and the error check expects 255."
+    elif (file == "tc177.vhd" and test == "analysis-error" and lean == "accepted" and
+          ghdl == "analysis" and "must not be a multi-dimensional array type" in right):
+        issue = "matrix-alias"
+    elif (file == "tc489.vhd" and test == "compliant" and lean == "analysis" and
+          ghdl == "witness" and "scalar alias bounds or direction differ" in left):
+        issue = "scalar-alias-bounds"
+        notes = diagnostic(left, source)
+    elif (file in {"tc2854.vhd", "tc2861.vhd"} and test == "compliant" and
+          lean == "input" and ghdl == "witness" and "found ':'" in left):
+        issue = "colon-based-literal"
+        notes = diagnostic(left, source)
+    elif (file == "tc1010.vhd" and test == "compliant" and lean == "elaboration" and
+          ghdl == "witness" and "generic requires an actual or default value" in left):
+        notes = ("The upstream top is the child ent_a with two unbound generics. "
+                 "Both tools pass with the outer entity ent. Root bindings are implementation defined (§14.2).")
     elif file == "tc1735.vhd" and "unexpected token 'boolean' in a primary" in right:
         issue = "boolean-prefix"
     elif lean == ghdl == "witness":
@@ -316,6 +331,8 @@ def context(name, suite):
             "Hierarchy": "Accepted designs also undergo a comparison of entity, generate and process counts when both tools elaborate.",
             "Conformance": "Each row gives one output record. TEXTIO records include GOOD, the value when defined and the input left after the vertical bar.",
             "Audit": "Each sweep checks every output record. Counts include the entire sweep.",
+            "Language": "Each [design](../../LeanVHDLTest/Simulation/Language.lean) checks its own results "
+                        "before reporting completion. Run `lake exe ghdl_tests language` to reproduce this table.",
             "Analysis": "Both tools treat statically detected runtime errors as analysis errors.",
         }.get(suite, "Each row is a checked fixture from the local GHDL comparison runner. A rejection or runtime error can be the expected result.")
     if name in ("syntax", "ieee-syntax"):
@@ -362,7 +379,7 @@ def vests_revision_note(ledger):
             "explain how we review changed outcomes.")
 
 
-def report(name, suite, data, rows, annotations):
+def report(name, suite, data, rows, annotations, *, preview=False):
     """Build the table and return counters for the index."""
     native = name == "native"
     file, title = location(name, suite)
@@ -370,6 +387,9 @@ def report(name, suite, data, rows, annotations):
     version = data["compiler"].splitlines()
     info = "" if native else f" Compared with {cell(version[0])}."
     links = f"[All reports]({up}README.md) · [JSON]({up}data/{name}.json)"
+    if preview:
+        links = "[All reports](../../tests/README.md) · [JSON](language.json)"
+        title += " (focused run)"
     if not native:
         links += " · [VHDL-2008 decisions](../../VHDL2008StandardVsGHDL.md)"
     lines = [HEADER, "# " + title, "", links, "", context(name, suite), "", f"{len(rows):,} rows.{info}", ""]
@@ -395,6 +415,28 @@ def report(name, suite, data, rows, annotations):
     if name in VESTS:
         lines += ["", vests_revision_note("../../VHDL2008StandardVsGHDL.md")]
     return file, title, bugs, "\n".join(lines) + "\n"
+
+
+def language_preview(data, annotations):
+    """Render a focused comparison without replacing a full-run snapshot."""
+    rows = data["rows"]
+    if not rows or any(row["suite"] != "Language" for row in rows):
+        raise ValueError("Expected a nonempty Language comparison")
+    if len({row["test"] for row in rows}) != len(rows):
+        raise ValueError("Duplicate Language test result")
+    _, _, _, markdown = report("local", "Language", data, rows, annotations, preview=True)
+    stats = counts(rows)
+    outcomes = Counter(row["ghdl"] for row in rows)
+    summary = [
+        f"- Matching outcomes ({stats['same']})",
+        f"- Different outcomes ({stats['different']})",
+        f"- GHDL compiler crashes ({outcomes['Compiler crash']})",
+        f"- Generated executable aborts ({outcomes['Executable abort']})",
+        f"- Null access errors ({outcomes['Null access']})",
+        "",
+        "The cases include expected rejections and runtime failures.",
+    ]
+    return markdown + "\n" + "\n".join(summary) + "\n"
 
 
 def check_ieee_coverage(snapshots):
@@ -624,16 +666,27 @@ def render(snapshots, annotations):
 def main():
     """Update one group, regenerate offline, or verify a checkout without writing."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("group", choices=("native", "local", "ghdl", "ieee", "all", "render", "check", "stats", "inputs"))
+    parser.add_argument("group", choices=("native", "local", "language", "ghdl", "ieee", "all", "render", "check", "stats", "inputs"))
     parser.add_argument("--ghdl-src", type=Path, default=ROOT / "notes/upstream/ghdl-6.0.0")
     parser.add_argument("--ieee-src", type=Path, default=ROOT / "notes/upstream/IEEE-1076-Packages-master")
     parser.add_argument("--reuse", action="store_true",
-                        help="read the latest complete native or local driver JSON without rerunning tests")
+                        help="read the latest complete native, language or local driver JSON without rerunning tests")
     parser.add_argument("--verify", action="store_true",
                         help="compare fresh results to the checkout without updating tracked files")
     args = parser.parse_args()
     if args.verify and (args.reuse or args.group not in ("native", "local", "ghdl", "ieee", "all")):
         parser.error("--verify requires a fresh native, local, ghdl, ieee or all run")
+    if args.group == "language":
+        if not args.reuse:
+            env = dict(os.environ)
+            env.setdefault("LEAN_NUM_THREADS", "2")
+            subprocess.run(["lake", "--wfail", "exe", "ghdl_tests", "language"],
+                           cwd=ROOT, env=env, check=True)
+        markdown = language_preview(read(RAW / "language.json"), read(OUT / "annotations.json"))
+        path = RAW / "language.md"
+        path.write_text(markdown, encoding="utf-8")
+        print(path)
+        return
     if args.group == "inputs":
         verify_inputs(args, read(OUT / "inputs.json"))
         return

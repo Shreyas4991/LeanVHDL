@@ -150,6 +150,9 @@ def validateExpression (library : Library) : Nat → Expr → Result Unit
     if let some sid := expr.subtype then require ((← getSubtype library sid).base == expr.type) "expression subtype/base mismatch" expr.origin
     match expr.term with
     | .literal value => require (valueHasType library 1024 expr.type value) "literal/type mismatch" expr.origin
+    | .nameOf id _ =>
+      discard (library.names.getDeclaration id)
+      require (expr.type == Builtin.string) "name attributes require STRING" expr.origin
     | .reference id =>
       match ← getBinding library id with
       | .object object => require ((← getSubtype library object.subtype).base == expr.type) "object reference/type mismatch" expr.origin
@@ -314,8 +317,10 @@ def validateExpression (library : Library) : Nat → Expr → Result Unit
         require (expr.type == (if name == "length" then Builtin.integer else if name == "ascending" then Builtin.boolean else boundType)) "bound attribute result mismatch" expr.origin
       else if ["pos", "val", "succ", "pred", "leftof", "rightof", "image", "value"].contains name then
         let .subtype _ := base | errorAt expr.origin .invalidCore "function attribute requires a subtype prefix"
-        require (scalar library context.base && (["image", "value"].contains name || discrete library context.base)) "function attribute prefix mismatch" expr.origin
-        require (args.length == 1 && args.all (·.type == (if name == "val" then Builtin.integer else if name == "value" then Builtin.string else context.base))) "function attribute argument mismatch" expr.origin
+        require (scalar library context.base && (["image", "value"].contains name || discrete library context.base || (shape matches .physical _))) "function attribute prefix mismatch" expr.origin
+        let valid (arg : Expr) := if name == "val" then integral library arg.type
+          else arg.type == (if name == "value" then Builtin.string else context.base)
+        require (args.length == 1 && args.all valid) "function attribute argument mismatch" expr.origin
         require (expr.type == (if name == "pos" then Builtin.integer else if name == "image" then Builtin.string else context.base)) "function attribute result mismatch" expr.origin
       else errorAt expr.origin .invalidCore "unrecognized analyzed attribute"
     | .allocate sid initial =>

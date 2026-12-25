@@ -443,12 +443,12 @@ LeanVHDL parsing and source round trip compared with `ghdl -f --std=08`. No elab
 | vests/vhdl-93/ashenden/compliant/ch_19_wtfifo.vhd | ok | ok | — | — |
 | vests/vhdl-93/ashenden/compliant/ch_20_ch_20_01.vhd | ok | ok | — | — |
 | vests/vhdl-93/ashenden/compliant/ch_20_ch_20_02.vhd | ok | ok | — | — |
-| vests/vhdl-93/ashenden/compliant/ch_20_ch_20_03.vhd | reject | ok | LeanVHDL expected ')'; found '&#91;' | — |
+| vests/vhdl-93/ashenden/compliant/ch_20_ch_20_03.vhd | ok | ok | — | — |
 | vests/vhdl-93/ashenden/compliant/ch_20_ch_20_04.vhd | ok | ok | — | — |
 | vests/vhdl-93/ashenden/compliant/ch_20_ch_20_05.vhd | ok | ok | — | — |
-| vests/vhdl-93/ashenden/compliant/ch_20_ch_20_06.vhd | reject | ok | LeanVHDL expected ')'; found '&#91;' | — |
+| vests/vhdl-93/ashenden/compliant/ch_20_ch_20_06.vhd | ok | ok | — | — |
 | vests/vhdl-93/ashenden/compliant/ch_20_ch_20_07.vhd | ok | ok | — | — |
-| vests/vhdl-93/ashenden/compliant/ch_20_ch_20_08.vhd | reject | ok | LeanVHDL expected ';'; found '&#91;' | — |
+| vests/vhdl-93/ashenden/compliant/ch_20_ch_20_08.vhd | ok | ok | — | — |
 | vests/vhdl-93/ashenden/compliant/ch_20_ch_20_09.vhd | ok | ok | — | — |
 | vests/vhdl-93/ashenden/compliant/ch_20_ch_20_10.vhd | ok | ok | — | — |
 | vests/vhdl-93/ashenden/compliant/ch_20_ch_20_11.vhd | reject | ok | LeanVHDL expected a supported VHDL declaration; found 'group' | — |
@@ -3959,12 +3959,12 @@ LeanVHDL parsing and source round trip compared with `ghdl -f --std=08`. No elab
 | vests/vhdl-ams/ashenden/compliant/attributes-and-groups/gate_components.vhd | ok | ok | — | — |
 | vests/vhdl-ams/ashenden/compliant/attributes-and-groups/inline_01.vhd | ok | ok | — | — |
 | vests/vhdl-ams/ashenden/compliant/attributes-and-groups/inline_02.vhd | ok | ok | — | — |
-| vests/vhdl-ams/ashenden/compliant/attributes-and-groups/inline_03.vhd | reject | ok | LeanVHDL expected ')'; found '&#91;' | — |
+| vests/vhdl-ams/ashenden/compliant/attributes-and-groups/inline_03.vhd | ok | ok | — | — |
 | vests/vhdl-ams/ashenden/compliant/attributes-and-groups/inline_04.vhd | ok | ok | — | — |
 | vests/vhdl-ams/ashenden/compliant/attributes-and-groups/inline_05.vhd | ok | ok | — | — |
-| vests/vhdl-ams/ashenden/compliant/attributes-and-groups/inline_06.vhd | reject | ok | LeanVHDL expected ')'; found '&#91;' | — |
+| vests/vhdl-ams/ashenden/compliant/attributes-and-groups/inline_06.vhd | ok | ok | — | — |
 | vests/vhdl-ams/ashenden/compliant/attributes-and-groups/inline_07.vhd | ok | ok | — | — |
-| vests/vhdl-ams/ashenden/compliant/attributes-and-groups/inline_08.vhd | reject | ok | LeanVHDL expected ';'; found '&#91;' | — |
+| vests/vhdl-ams/ashenden/compliant/attributes-and-groups/inline_08.vhd | ok | ok | — | — |
 | vests/vhdl-ams/ashenden/compliant/attributes-and-groups/inline_09.vhd | ok | ok | — | — |
 | vests/vhdl-ams/ashenden/compliant/attributes-and-groups/inline_10.vhd | ok | ok | — | — |
 | vests/vhdl-ams/ashenden/compliant/attributes-and-groups/inline_11.vhd | reject | ok | LeanVHDL expected a supported VHDL declaration; found 'group' | — |

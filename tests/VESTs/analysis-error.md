@@ -99,7 +99,7 @@ Both analyzers use strict bounds checks. Some VHDL-93 negatives are legal in VHD
 | tc170.vhd | analysis | analysis | name does not denote a value of the expected type | — |
 | tc174.vhd | analysis | analysis | alias and object must have the same base type | — |
 | tc175.vhd | analysis | analysis | alias and object must have the same base type | — |
-| tc177.vhd | analysis-unsupported | analysis | a constrained alias requires a one-dimensional array | — |
+| tc177.vhd | accepted | analysis | — | — |
 | tc178.vhd | analysis | analysis | target must be an object name | — |
 | tc181.vhd | input | analysis | expected 'of'; found 'POSITIVE' | — |
 | tc184.vhd | analysis | analysis | an attribute cannot have an access type or an access subelement | — |
@@ -317,7 +317,7 @@ Both analyzers use strict bounds checks. Some VHDL-93 negatives are legal in VHD
 | tc909.vhd | analysis | analysis | unknown source declaration | — |
 | tc910.vhd | analysis | analysis | unknown source declaration | — |
 | tc928.vhd | analysis-unsupported | analysis | absent_upstream_top: declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.library | — |
-| tc929.vhd | analysis | analysis | use .all requires a package | — |
+| tc929.vhd | analysis | analysis | unknown source declaration | — |
 | tc937.vhd | analysis | analysis | type mark is not unique | — |
 | tc939.vhd | analysis | analysis | duplicate declaration 'AT1' | — |
 | tc941.vhd | input | analysis | expected ';'; found 'c10s05b00x00p03n02i00941pkg2' | — |
@@ -347,12 +347,12 @@ Both analyzers use strict bounds checks. Some VHDL-93 negatives are legal in VHD
 | tc982.vhd | analysis | analysis | ALL requires an access value | — |
 | tc984.vhd | analysis | analysis | name does not denote a value of the expected type | — |
 | tc985.vhd | analysis | analysis | ALL requires an access value | — |
-| tc989.vhd | analysis | analysis | use .all requires a package | — |
+| tc989.vhd | analysis | analysis | use .all requires a library or package | — |
 | tc990.vhd | analysis | analysis | selected value is not a record | — |
 | tc991.vhd | analysis | analysis | selected value is not a record | — |
 | tc994.vhd | analysis | analysis | selected declaration does not exist | — |
 | tc997.vhd | analysis | analysis | selected prefix is not unique | — |
-| tc998.vhd | analysis | analysis | selected prefix is not unique | — |
+| tc998.vhd | analysis | analysis | unknown source declaration | — |
 | tc999.vhd | analysis | analysis | selected prefix is not unique | — |
 | tc1000.vhd | analysis | analysis | selected prefix is not unique | — |
 | tc1001.vhd | analysis | analysis | selected prefix is not unique | — |
@@ -363,10 +363,10 @@ Both analyzers use strict bounds checks. Some VHDL-93 negatives are legal in VHD
 | tc1006.vhd | analysis | analysis | selected prefix is not unique | — |
 | tc1007.vhd | analysis | analysis | selected prefix is not unique | — |
 | tc1008.vhd | analysis | analysis | selected declaration does not exist | — |
-| tc1014.vhd | analysis | analysis | unknown source declaration | — |
+| tc1014.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.entity | — |
 | tc1015.vhd | analysis | analysis | end name 'c06s03b00x00p10n01i01015_arch' does not match 'c06s03b00x00p10n01i01015arch' | — |
 | tc1016.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
-| tc1017.vhd | analysis | analysis | prefix requires value-directed selection | — |
+| tc1017.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
 | tc1018.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
 | tc1022.vhd | analysis | analysis | unknown source declaration | — |
 | tc1023.vhd | analysis | analysis | unknown source declaration | — |
@@ -450,8 +450,8 @@ Both analyzers use strict bounds checks. Some VHDL-93 negatives are legal in VHD
 | tc1169.vhd | analysis | analysis | no compatible subprogram overload | — |
 | tc1170.vhd | analysis | analysis | no compatible subprogram overload | — |
 | tc1171.vhd | analysis | analysis | no compatible subprogram overload | — |
-| tc1172.vhd | analysis-unsupported | analysis | expected a simple or package-selected name | — |
-| tc1173.vhd | analysis-unsupported | analysis | attribute 'pio' is not implemented | — |
+| tc1172.vhd | analysis | analysis | no compatible subprogram overload | — |
+| tc1173.vhd | analysis | analysis | no compatible subprogram overload | — |
 | tc1181.vhd | input | analysis | expected 'then'; found 'generate' | — |
 | tc1184.vhd | input | analysis | expected ';'; found 'on' | — |
 | tc1185.vhd | input | analysis | expected ';'; found 'on' | — |
@@ -774,21 +774,21 @@ Both analyzers use strict bounds checks. Some VHDL-93 negatives are legal in VHD
 | tc1823.vhd | analysis | analysis | name does not denote a value of the expected type | — |
 | tc1824.vhd | analysis | analysis | array length 8 does not match target length 7 | — |
 | tc1825.vhd | analysis | analysis | unknown source declaration | — |
-| tc1826.vhd | analysis | analysis | unknown source declaration | — |
+| tc1826.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.entity | — |
 | tc1827.vhd | analysis | analysis | unknown source declaration | — |
-| tc1828.vhd | analysis | analysis | unknown source declaration | — |
-| tc1829.vhd | analysis | analysis | unknown source declaration | — |
-| tc1830.vhd | analysis | analysis | unknown source declaration | — |
-| tc1831.vhd | analysis | analysis | unknown source declaration | — |
+| tc1828.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.entity | — |
+| tc1829.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.entity | — |
+| tc1830.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.entity | — |
+| tc1831.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.entity | — |
 | tc1832.vhd | analysis | analysis | unknown source declaration | — |
-| tc1833.vhd | analysis | analysis | unknown source declaration | — |
-| tc1834.vhd | analysis | analysis | unknown source declaration | — |
-| tc1835.vhd | analysis | analysis | unknown source declaration | — |
-| tc1836.vhd | analysis | analysis | unknown source declaration | — |
-| tc1837.vhd | analysis | analysis | unknown source declaration | — |
-| tc1838.vhd | analysis | analysis | unknown source declaration | — |
+| tc1833.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.entity | — |
+| tc1834.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.entity | — |
+| tc1835.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.entity | — |
+| tc1836.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.entity | — |
+| tc1837.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.entity | — |
+| tc1838.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.entity | — |
 | tc1839.vhd | input | analysis | expected identifier at end of source | — |
-| tc1840.vhd | analysis | analysis | unknown source declaration | — |
+| tc1840.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.architecture | — |
 | tc1841.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
 | tc1842.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
 | tc1843.vhd | analysis | analysis | unknown source declaration | — |
@@ -797,7 +797,7 @@ Both analyzers use strict bounds checks. Some VHDL-93 negatives are legal in VHD
 | tc1846.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
 | tc1847.vhd | analysis | analysis | unknown source declaration | — |
 | tc1848.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
-| tc1849.vhd | analysis | analysis | unknown source declaration | — |
+| tc1849.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.architecture | — |
 | tc1850.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
 | tc1851.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
 | tc1852.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
@@ -810,28 +810,28 @@ Both analyzers use strict bounds checks. Some VHDL-93 negatives are legal in VHD
 | tc1859.vhd | analysis | analysis | unknown source declaration | — |
 | tc1860.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
 | tc1861.vhd | analysis | analysis | unknown source declaration | — |
-| tc1862.vhd | analysis | analysis | unknown source declaration | — |
+| tc1862.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.architecture | — |
 | tc1863.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
 | tc1864.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
 | tc1865.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
 | tc1866.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
-| tc1867.vhd | analysis | analysis | unknown source declaration | — |
+| tc1867.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.architecture | — |
 | tc1868.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
 | tc1869.vhd | analysis | analysis | unknown source declaration | — |
 | tc1870.vhd | analysis | analysis | unknown source declaration | — |
-| tc1871.vhd | analysis | analysis | unknown source declaration | — |
+| tc1871.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.architecture | — |
 | tc1872.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
 | tc1873.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
 | tc1874.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
-| tc1875.vhd | analysis | analysis | unknown source declaration | — |
+| tc1875.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.architecture | — |
 | tc1876.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
 | tc1877.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
 | tc1878.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
-| tc1879.vhd | analysis | analysis | unknown source declaration | — |
+| tc1879.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.architecture | — |
 | tc1880.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
 | tc1881.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
 | tc1882.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
-| tc1883.vhd | analysis | analysis | unknown source declaration | — |
+| tc1883.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.architecture | — |
 | tc1884.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
 | tc1885.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
 | tc1886.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
@@ -841,15 +841,15 @@ Both analyzers use strict bounds checks. Some VHDL-93 negatives are legal in VHD
 | tc1890.vhd | analysis | analysis | qualified expression has a different nominal type | — |
 | tc1891.vhd | analysis | analysis | qualified expression has a different nominal type | — |
 | tc1892.vhd | analysis | analysis | qualified expression has a different nominal type | — |
-| tc1893.vhd | analysis | analysis | unknown source declaration | — |
+| tc1893.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.architecture | — |
 | tc1894.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
 | tc1895.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
 | tc1896.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
 | tc1897.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
-| tc1898.vhd | analysis | analysis | unknown source declaration | — |
+| tc1898.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.architecture | — |
 | tc1899.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
 | tc1900.vhd | analysis | analysis | unknown source declaration | — |
-| tc1901.vhd | analysis | analysis | unknown source declaration | — |
+| tc1901.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.architecture | — |
 | tc1902.vhd | analysis-unsupported | analysis | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
 | tc1903.vhd | analysis | analysis | unknown source declaration | — |
 | tc1904.vhd | analysis | analysis | array length 8 does not match target length 7 | — |
@@ -1266,13 +1266,13 @@ Both analyzers use strict bounds checks. Some VHDL-93 negatives are legal in VHD
 | tc2752.vhd | analysis | analysis | static expression violates its result subtype | — |
 | tc2753.vhd | analysis | analysis | static expression violates its result subtype | — |
 | tc2754.vhd | analysis | analysis | static expression violates its result subtype | — |
-| tc2755.vhd | analysis | analysis | digit outside bit-string radix | — |
-| tc2756.vhd | analysis | analysis | digit outside bit-string radix | — |
-| tc2757.vhd | analysis | analysis | digit outside bit-string radix | — |
-| tc2762.vhd | analysis | analysis | digit outside bit-string radix | — |
+| tc2755.vhd | analysis | analysis | string contains a character outside its element type | — |
+| tc2756.vhd | analysis | analysis | string contains a character outside its element type | — |
+| tc2757.vhd | analysis | analysis | string contains a character outside its element type | — |
+| tc2762.vhd | analysis | analysis | string contains a character outside its element type | — |
 | tc2763.vhd | input | analysis | expected ':'; found ';' | — |
-| tc2764.vhd | analysis | analysis | digit outside bit-string radix | — |
-| tc2766.vhd | analysis | analysis | digit outside bit-string radix | — |
+| tc2764.vhd | analysis | analysis | string contains a character outside its element type | — |
+| tc2766.vhd | analysis | analysis | string contains a character outside its element type | — |
 | tc2770.vhd | input | analysis | expected a supported VHDL declaration; found 'error' | — |
 | tc2772.vhd | input | analysis | expected identifier; found 'ABS' | — |
 | tc2773.vhd | input | analysis | expected identifier; found 'ACCESS' | — |
@@ -1455,7 +1455,7 @@ Both analyzers use strict bounds checks. Some VHDL-93 negatives are legal in VHD
 | tc3009.vhd | analysis | analysis | deferred constant subtypes must lexically conform | — |
 | tc3011.vhd | analysis | analysis | premature use of a deferred constant | — |
 | tc3012.vhd | analysis | analysis | premature use of a deferred constant | — |
-| tc3013.vhd | analysis | analysis | use .all requires a package | — |
+| tc3013.vhd | analysis | analysis | referenced library unit occurs later in this design file | — |
 | tc3014.vhd | analysis | analysis | duplicate declaration 'c11s01b00x00p08n03i03014ent' | — |
 | tc3015.vhd | input | analysis | expected a supported VHDL declaration; found 'library' | — |
 | tc3017.vhd | input | analysis | expected a supported VHDL declaration; found 'assert' | — |
@@ -1486,6 +1486,6 @@ Both analyzers use strict bounds checks. Some VHDL-93 negatives are legal in VHD
 | tc3106.vhd | analysis | analysis | no earlier architecture named 'c05s01b00x00p17n01i03106arch' in this declarative part | — |
 | tc3107.vhd | analysis | analysis | no earlier entity named 'c05s01b00x00p17n01i03107ent' in this declarative part | — |
 | tc3108.vhd | analysis | analysis | no earlier package named 'c05s01b00x00p17n01i03108pkg' in this declarative part | — |
-| tc3161.vhd | analysis-unsupported | analysis | expected a simple or package-selected name | — |
+| tc3161.vhd | analysis | analysis | no compatible subprogram overload | — |
 
 The manifest groups tests by their original VHDL-93 expectations. We reuse the designs to exercise language rules that still apply. Both tools run in VHDL-2008 mode. VHDL-2008 changed some rules in both directions. It permits reading an `out` port and requires a protected type for a shared variable. [Revision checks and clause references](../../VHDL2008StandardVsGHDL.md#historical-negatives-accepted-under-vhdl-2008) explain how we review changed outcomes.

@@ -63,6 +63,8 @@ structure Expr where
 inductive Term where
   | literal (value : Value)
   | reference (declaration : DeclId)
+  /-- PATH_NAME or INSTANCE_NAME evaluated in the enclosing hierarchy. -/
+  | nameOf (target : DeclId) (includeArchitecture : Bool)
   | call (callee : Callee) (arguments : List Expr)
   | dereference (access : Expr)
   | field (record : Expr) (declaration : DeclId)
@@ -85,7 +87,7 @@ structure DiscreteRange where
   /-- RANGE on an unconstrained formal inherits the actual direction.
   A REVERSE_RANGE reverses that direction. -/
   directionOf : Option DeclId := none
-  /-- Open designated arrays supply their direction through a runtime attribute. -/
+  /-- Open ports and designated arrays supply their direction through an attribute. -/
   ascending : Option Expr := none
   /-- Zero-based dimension supplying the direction of a formal's range. -/
   dimension : Nat := 0
@@ -232,7 +234,7 @@ inductive Binding where
   | callable (signature : Callable)
   /-- The declaration selected at the alias site. Alias chains end at the original entity. -/
   | alias_ (target : DeclId)
-  /-- The static name selected at an array alias declaration, including its index view. -/
+  /-- A static object view, including selected scalars, fields and array aliases. -/
   | arrayAlias (view : Expr)
   deriving Repr, BEq, Inhabited
 
@@ -247,7 +249,33 @@ structure AttributeBinding where
   value : Expr
   deriving Repr, Inhabited
 
+/-- The anchor of an external pathname, independent of any particular instance. -/
+inductive ExternalRoot where
+  | absolute
+  | relative (parents : Nat)
+  | package_ (library : DeclId)
+  deriving Repr, Inhabited
+
+/-- An external object's class and subtype are known during analysis. The
+identity of the target is established separately for each elaborated owner. -/
+structure ExternalName where
+  /-- Internal declaration used by the existing typed reference machinery. -/
+  proxy : DeclId
+  /-- Lexical position at which the pathname was analyzed. -/
+  point : Names.Point
+  /-- Statement references are evaluated after declarative elaboration. -/
+  deferred : Bool
+  /-- Root, enclosing concurrent region, or library. -/
+  anchor : ExternalRoot
+  /-- Path elements with their optional static generate indices. -/
+  steps : List (Names.Designator × Option Expr)
+  /-- Final object name, preserving extended identifier spelling. -/
+  name : Names.Designator
+  deriving Repr, Inhabited
+
 structure Library where
+  /-- Group declarations and their checked constituent declaration IDs in source order. -/
+  groups : Array (DeclId × List DeclId) := #[]
   index : Units.Index
   names : Names.Environment
   types : Array NominalType := #[]
@@ -272,6 +300,13 @@ structure Library where
   strictBounds : Bool := false
   /-- Package comparisons requiring elaborated generic values or bounds. -/
   pendingMaps : Array Units.GenericCheck := #[]
+  /-- External references are never visible as ordinary declarations. -/
+  externals : Array ExternalName := #[]
+  /-- A package body's full constant declaration and the public deferred
+  declaration refer to the same object. The body determines when it exists. -/
+  constantCompletions : List (DeclId × DeclId) := []
+  /-- Implicit constants capturing nonstatic specifications in declaration order. -/
+  captures : List (DeclId × Nat) := []
   /-- Analyzed attribute specifications in source order. -/
   attributes : Array AttributeBinding := #[]
   /-- Subprograms whose bodies are supplied by a FOREIGN attribute. -/

@@ -7,6 +7,7 @@ This file is part of LeanVHDL and is licensed under the GNU General Public
 License v3.0. See LICENSE in the project root for the full license text.
 -/
 
+import Std.Data.HashSet
 import LeanVHDL.ResolvedCore.Units
 import LeanVHDL.ResolvedCore.Generics
 import LeanVHDL.Standard.Declarations
@@ -227,17 +228,65 @@ private def scopeKind : Units.Kind → ScopeKind
 private def headerName (header : Header) : Build Designator :=
   return (← (← names).getDeclaration header.declaration).name
 
-private def addHeader (library : Units.Library) (context body : CST.Tree) (source : Nat) : Build Unit := do
+/-- A design unit awaiting allocation of its declaration ID. Keeping its
+original tree preserves diagnostic offsets after a later replacement. -/
+private structure PendingUnit where
+  /-- Logical library containing the unit. -/
+  library : Units.Library
+  /-- Category of the primary or secondary unit. -/
+  kind : Units.Kind
+  /-- Canonical designator used for replacement within this library. -/
+  name : Designator
+  /-- A secondary unit's primary name distinguishes like-named architectures. -/
+  primary : Option Designator
+  /-- File index in the original batch. -/
+  source : Nat
+  /-- Context attached to this version of the unit. -/
+  context : CST.Tree
+  /-- Library unit including its own declarations and statements. -/
+  body : CST.Tree
+
+/-- Identify a unit before resolving imports or primary references. -/
+private def pendingUnit (library : Units.Library) (source : Nat) (unit : CST.Tree) : Build PendingUnit := do
+  let context ← View.required source .contextClause unit
+  let [body] := (View.nodes unit).filter (fun child => child.kind? != some .contextClause)
+    | raise (View.origin source unit) .unsupported "expected one library unit"
   let origin := View.origin source body
   let some kind := unitKind body | raise origin .unsupported "unsupported library unit"
   let name ← declaredName source body
-  if let .identifier name := name then View.checkEndName source name body
+  if let .identifier id := name then View.checkEndName source id body
+  let primary ← match kind with
+    | .architecture => pure (some (← declaredName source (← View.required source .name body)))
+    | .packageBody => pure (some name)
+    | _ => pure none
+  return {library, source, kind, name, primary, context, body}
+
+/-- Keep the last analysis of a unit in input order. Rebuild all dependents
+from their source against the chosen primaries, including secondary units.
+Different primary categories remain subject to ordinary name conflicts. -/
+private def activeUnits (files : List SourceFile) : Build (List PendingUnit) := do
+  let mut seen : Std.HashSet (Nat × Units.Kind × String × Option String) := {}
+  let mut units := []
+  for (file, source) in files.zipIdx.reverse do
+    if file.tree.kind? != some .designFile then
+      raise (View.origin source file.tree) .unsupported "expected a complete design file"
+    let key := if file.library.startsWith "\\" then file.library else CST.foldBasic file.library
+    let library ← getLibrary key ⟨source, none⟩
+    for tree in (View.children .designUnit file.tree).reverse do
+      let current ← pendingUnit library source tree
+      let id := (library.declaration.index, current.kind, current.name.key, current.primary.map Designator.key)
+      if seen.contains id then continue
+      seen := seen.insert id
+      units := current :: units
+  return units
+
+/-- Allocate a fresh header only after selection of active source versions. -/
+private def addHeader (unit : PendingUnit) : Build Unit := do
+  let {library, source, kind, name, body, context, ..} := unit
+  let origin := View.origin source body
   let mut primary := none
   let mut scope := library.scope
-  if kind.secondary then
-    let primaryName ← if kind == .architecture then
-      declaredName source (← View.required source .name body)
-      else pure name
+  if let some primaryName := unit.primary then
     let env ← names
     let candidates ← env.selectMember library.declaration primaryName
     let expected := if kind == .architecture then DeclKind.entity else .package_
@@ -263,6 +312,35 @@ private def indexFileOperations (scope : ScopeId) (owner : DeclId) : Build Unit 
     let layout := if function then Units.ImplicitLayout.endfile else .fileProcedure
     modify fun state => {state with index := {state.index with
       implicitOperators := state.index.implicitOperators.push {declaration := id, owner, operator, arity, layout}}}
+
+/-- Register conversion candidates in the type's own region. Resolve
+array eligibility after binding its element subtype. Only STANDARD owns
+the two-argument overloads and the BIT_VECTOR aliases. -/
+private def indexTextConversions (scope : ScopeId) (owner : DeclId) (scalar array : Bool) : Build Unit := do
+  if !scalar && !array then return
+  let index := (← get).index
+  let decl ← index.names.getDeclaration owner
+  let standard ← if ["id:real", "id:time", "id:bit_vector", "id:universal_real",
+      "id:universal_integer"].contains decl.name.key then do
+      let (_, pkg) ← index.standardDeclarations
+      pure ((← index.names.getDeclaration pkg).memberScope == some scope)
+    else pure false
+  if standard && decl.name.key.startsWith "id:universal_" then return
+  let mut profiles := [("to_string", 1, Units.ImplicitLayout.toString)]
+  if standard then
+    match decl.name.key with
+    | "id:real" => profiles := profiles ++ [("to_string", 2, .toStringDigits), ("to_string", 2, .toStringFormat)]
+    | "id:time" => profiles := profiles ++ [("to_string", 2, .toStringUnit)]
+    | "id:bit_vector" =>
+      let aliases := ["to_hstring", "to_ostring", "to_bstring", "to_binary_string",
+        "to_hex_string", "to_octal_string"]
+      profiles := profiles ++ aliases.map (fun op => (op, 1, .toString))
+    | _ => pure ()
+  for (operator, arity, layout) in profiles do
+    let id ← declare scope (.identifier (.basic operator)) .function_ decl.origin
+    modify fun state => {state with index := {state.index with
+      implicitOperators := state.index.implicitOperators.push {
+        declaration := id, owner, operator, arity, layout}}}
 
 private def addImplicitOperators (scope : ScopeId) (owner : DeclId) (tree : CST.Tree) : Build Unit := do
   if (View.child? .accessType tree).isSome then
@@ -292,26 +370,13 @@ private def addImplicitOperators (scope : ScopeId) (owner : DeclId) (tree : CST.
       let (_, standard) ← index.standardDeclarations
       pure ((← index.names.getDeclaration standard).memberScope == some scope)
     else pure false
-  let standardBoolean ← if ownerDecl.name.key == "id:boolean" then do
-      let (_, standard) ← index.standardDeclarations
-      pure ((← index.names.getDeclaration standard).memberScope == some scope)
-    else pure false
-  let conversions := if standardBit && ownerDecl.name.key == "id:bit_vector" then
-      ["to_string", "to_hstring", "to_ostring", "to_bstring", "to_binary_string",
-       "to_hex_string", "to_octal_string"]
-    else if standardBoolean || logic || (numericArray && !fixed && !floating) || standardBit then ["to_string"]
-    else []
-  for operator in conversions do
-    let id ← declare scope (.identifier (.basic operator)) .function_ ownerDecl.origin
-    modify fun state => {state with index := {state.index with
-      implicitOperators := state.index.implicitOperators.push {
-        declaration := id, owner, operator, arity := 1, layout := .toString}}}
-  let comparison := ["=", "/=", "<", "<=", ">", ">="]
-  let equalOnly := ["=", "/="]
   let numeric := (View.child? .rangeType tree).isSome
   let array := (View.child? .arrayType tree).isSome
   let enumeration := (View.child? .enumerationType tree).isSome
   let scalar := enumeration || numeric
+  indexTextConversions scope owner scalar (array && !fixed && !floating)
+  let comparison := ["=", "/=", "<", "<=", ">", ">="]
+  let equalOnly := ["=", "/="]
   let comparable := tree.kind? == some .interfaceType || scalar || array || (View.child? .recordType tree).isSome || (View.child? .accessType tree).isSome
   let mut specs : List (String × Nat × Units.ImplicitLayout) := []
   -- Both numeric packages explicitly replace all six array comparisons.
@@ -377,10 +442,14 @@ private partial def indexUnit (declaration : DeclId) (stack : List DeclId) :
     dependencies := [primary]
   let contextScope ← openRegion .context_ parent
   let (std, standard) ← (← get).index.standardDeclarations
-  bindLibrary contextScope (.basic "std") std
-  bindLibrary contextScope (.basic "work") header.library
-  -- STANDARD defines the implicit environment. Its own context cannot import it.
-  if declaration != standard then
+  -- Repeating the primary's library clauses has no effect (§13.2).
+  -- Rebinding them here would hide an entity declaration named WORK.
+  if header.kind == .context_ && !(View.nodes header.context).isEmpty then
+    raise header.origin .invalidBinding "a context declaration requires an empty context clause"
+  if header.kind != .context_ && declaration != standard && header.primary.isNone then
+    bindLibrary contextScope (.basic "std") std
+    bindLibrary contextScope (.basic "work") header.library
+  if declaration != standard && header.kind != .context_ then
     if !(← get).index.externalPackages.contains standard then
       discard (indexUnit standard stack)
       dependencies := dependencies ++ [standard]
@@ -398,6 +467,14 @@ private partial def indexUnit (declaration : DeclId) (stack : List DeclId) :
   let mut contextScope := contextScope
   let mut scope := contextScope
   if !instantiate then
+    -- A design unit can qualify a declaration hidden in a nested region.
+    if [.entity, .architecture, .package_, .configuration].contains header.kind then
+      let name ← headerName header
+      let env ← names
+      -- A secondary unit does not hide an interface declaration of its primary.
+      unless header.kind == .architecture && env.scopes[parent.index]!.declarations.any
+          (fun id => env.declarations[id.index]!.name.key == name.key) do
+        setNames (← env.bindDirect contextScope name declaration)
     scope ← openRegion (scopeKind header.kind) contextScope
     setMembers declaration scope
   let index := (← get).index
@@ -675,6 +752,9 @@ private partial def contextItems (scope : ScopeId) (library : DeclId) (source : 
     (tree : CST.Tree) (stack : List DeclId) : Build (List DeclId) := do
   let mut dependencies := []
   for clause in View.nodes tree do
+    if tree.kind? == some .contextDecl && (View.children .name clause).any
+        (fun name => name.tokens.head?.any (·.canonical == "work")) then
+      raise (View.origin source clause) .invalidBinding "WORK cannot be named inside a context declaration"
     if clause.kind? == some .libraryClause then
       for name in View.children .name clause do
         let parts ← selectedParts source name
@@ -695,7 +775,8 @@ private partial def contextItems (scope : ScopeId) (library : DeclId) (source : 
           let declaration ← (← names).getDeclaration id
           unless (← get).index.packageVisible id scope do
             raise (View.origin source name) .typeMismatch "cannot use an uninstantiated package"
-          if declaration.kind != .package_ then raise (View.origin source name) .unknownPackage "use .all requires a package"
+          unless [.package_, .library].contains declaration.kind do
+            raise (View.origin source name) .unknownPackage "use .all requires a library or package"
           let some members := declaration.memberScope | raise (View.origin source name) .unknownPackage "package has no member scope"
           setNames (← (← names).use scope (.all members) (View.origin source name))
         else
@@ -901,6 +982,8 @@ private partial def indexNamedDeclaration (scope : ScopeId) (library : DeclId) (
           attributeSites := state.index.attributeSites.push {tree, source, visibleAt := state.index.names.point scope}}}
         return []
       pure .attribute_
+    | some .groupTemplate => pure .groupTemplate
+    | some .groupDecl => pure .group_
     | some .componentDecl => pure .component
     | some .subprogramDecl | some .subprogramBody =>
       pure (if View.hasToken "function" tree then .function_ else .procedure)
@@ -977,6 +1060,91 @@ private partial def indexDeclaration (scope : ScopeId) (library : DeclId) (sourc
       return ← instantiateSubprogram scope library source tree stack
   return ← indexNamedDeclaration scope library source tree stack
 
+/-- Type one candidate entity in the private component scope. Preserve
+the original instantiation source separately from the configuration file. -/
+private partial def specializeCandidate (scope : ScopeId) (tree : CST.Tree) (instanceSource : Nat)
+    (stack : List DeclId) (component : Option DeclId) (point : Point) (interfaceTree : CST.Tree)
+    (id : DeclId) (source : Nat) (indication : Option CST.Tree) (configuredAt : Option Origin) : Build Unit := do
+  let state ← get
+  let mut request := tree
+  let mut interfaceTree := interfaceTree
+  let mut entityMap := none
+  let some header := state.headers.find? (·.declaration == id) | return
+  unless header.kind == .entity do return
+  if !Generics.requiresBinding header.tree then
+    if component.isSome then
+      let objectMap ← Generics.objectMap instanceSource interfaceTree tree
+      entityMap := indication.bind (View.child? .genericMap)
+      let binding : Units.EntityBinding :=
+        {scope, tree, original := id, entity := id, component, objectMap, indication, entityMap, configuredAt}
+      modify fun s => {s with index := {s.index with
+        entityBindings := s.index.entityBindings.push binding}}
+    return
+  if let some binding := indication.filter (fun b => (View.child? .genericMap b).isSome) then
+    request := binding
+    entityMap := some (← Generics.objectMap source header.tree binding)
+  else if component.isSome then
+    -- The default binding relates formals by name, independently of position.
+    let clause ← View.required header.origin.source .genericClause header.tree
+    let formals ← Generics.associate source clause (.node .instantiation [])
+    let arguments := formals.map fun f => CST.Tree.node .association
+      [.node .expression [.node .name [.token f.token]]]
+    request := .node .instantiation [.node .genericMap [.node .associationList arguments]]
+  else interfaceTree := header.tree
+  if state.expanding.contains id then
+    raise (View.origin source tree) .cyclicDependency "recursive generic entity instantiation"
+  let registry ← openRegion .secondaryUnits ⟨0⟩
+  let entity ← declare registry (← headerName header) .entity header.origin (some header.tree)
+  let objectMap ← Generics.objectMap instanceSource interfaceTree tree
+  let binding : Units.EntityBinding :=
+    {scope, tree, original := id, entity, component, objectMap, indication, entityMap, configuredAt}
+  modify fun s => {s with
+    headers := s.headers.push {header with declaration := entity}
+    expanding := id :: s.expanding
+    entitySites := (entity, point, source, request) :: s.entitySites
+    index := {s.index with entityBindings := s.index.entityBindings.push binding}}
+  discard (indexUnit entity stack)
+  let secondary ← openRegion .secondaryUnits ⟨0⟩
+  for arch in state.headers do
+    if arch.primary != some id then continue
+    let decl ← declare secondary (← headerName arch) .architecture arch.origin (some arch.tree)
+    modify fun s => {s with headers := s.headers.push {arch with declaration := decl, primary := some entity}}
+    discard (indexUnit decl stack)
+  modify fun s => {s with expanding := state.expanding, entitySites := state.entitySites}
+
+/-- Collect entity aspects of separately analyzed configurations for
+this architecture. Label and block precedence still belongs to elaboration.
+Each candidate must use the actual types of this particular instance. -/
+private partial def configurationCandidates (caller : Point) (library : DeclId) (stack : List DeclId)
+    (component : Designator) (label : Option DeclId) : Build (List (DeclId × CST.Tree × Origin)) := do
+  let state ← get
+  let env := state.index.names
+  let some arch := state.headers.find? (fun h => h.kind == .architecture && stack.contains h.declaration)
+    | return []
+  let some entity := arch.primary | return []
+  let mut candidates := []
+  for header in state.headers do
+    if header.kind != .configuration || header.library != library then continue
+    let some top := (View.child? .name header.tree).bind (·.tokens.head?) | continue
+    if (Designator.ofToken top).key != env.declarations[entity.index]!.name.key then continue
+    let some block := View.child? .blockConfiguration header.tree | continue
+    let some root := (View.child? .instantiationList block).bind (·.tokens.head?) | continue
+    if (Designator.ofToken root).key != env.declarations[arch.declaration.index]!.name.key then continue
+    for item in block.find .componentConfiguration do
+      let some name := (View.child? .name item).bind (·.tokens.getLast?) | continue
+      if (Designator.ofToken name).key != component.key then continue
+      let some list := View.child? .instantiationList item | continue
+      unless View.hasToken "all" list || View.hasToken "others" list || label.any (fun id =>
+          list.tokens.any fun t => (Designator.ofToken t).key == env.declarations[id.index]!.name.key) do continue
+      let some binding := View.child? .bindingIndication item | continue
+      unless View.hasToken "entity" binding do continue
+      let some aspect := View.child? .name binding | continue
+      let path := (aspect.tokens.takeWhile (·.text != "(")).filterMap fun t =>
+        if t.text == "." then none else some (Designator.ofToken t)
+      let .ok [target] := env.resolveSelected caller path | continue
+      candidates := (target, binding, View.origin header.origin.source item) :: candidates
+  return candidates.reverse
+
 /-- Give an entity or component instance its own typed interface and architectures.
 Private headers keep the original spelling for diagnostics without introducing
 a second publicly visible homograph in the logical library. -/
@@ -991,10 +1159,8 @@ private partial def specializeEntity (scope : ScopeId) (source : Nat) (tree : CS
   let d ← state.index.names.getDeclaration original
   let mut component := none
   let mut indication := none
-  let mut entityMap := none
-  let mut request := tree
   let mut point := caller
-  let mut id := original
+  let mut id := some original
   let mut interfaceTree := tree
   if d.kind == .component then
     let some site := state.index.declarations.find? (·.declaration == original) | return
@@ -1021,9 +1187,7 @@ private partial def specializeEntity (scope : ScopeId) (source : Nat) (tree : CS
       bound := some entity
     let defaultHeader := state.headers.find? fun h => h.library == library &&
       h.kind == .entity && state.index.names.declarations[h.declaration.index]!.name.key == d.name.key
-    let some target := bound.orElse (fun _ => defaultHeader.map (·.declaration))
-      | raise (View.origin source tree) .invalidBinding "generic component has no binding entity"
-    id := target
+    id := bound.orElse (fun _ => defaultHeader.map (·.declaration))
     let registry ← openRegion .secondaryUnits ⟨0⟩
     let privateId ← declare registry d.name .component d.origin (some site.tree)
     let members ← openRegion .component d.scope
@@ -1032,48 +1196,14 @@ private partial def specializeEntity (scope : ScopeId) (source : Nat) (tree : CS
     discard (indexRegion members library d.origin.source (Generics.contents site.tree) stack)
     point := (← names).point members
     component := some privateId
-  let some header := state.headers.find? (·.declaration == id) | return
-  unless header.kind == .entity do return
-  if !Generics.requiresBinding header.tree then
-    if component.isSome then
-      let objectMap ← Generics.objectMap source interfaceTree tree
-      entityMap := indication.bind (View.child? .genericMap)
-      let binding : Units.EntityBinding :=
-        {scope, tree, original := id, entity := id, component, objectMap, indication, entityMap}
-      modify fun s => {s with index := {s.index with
-        entityBindings := s.index.entityBindings.push binding}}
-    return
-  if let some binding := indication.filter (fun b => (View.child? .genericMap b).isSome) then
-    request := binding
-    entityMap := some (← Generics.objectMap source header.tree binding)
-  else if component.isSome then
-    -- The default binding relates formals by name, independently of position.
-    let clause ← View.required header.origin.source .genericClause header.tree
-    let formals ← Generics.associate source clause (.node .instantiation [])
-    let arguments := formals.map fun f => CST.Tree.node .association
-      [.node .expression [.node .name [.token f.token]]]
-    request := .node .instantiation [.node .genericMap [.node .associationList arguments]]
-  else interfaceTree := header.tree
-  if state.expanding.contains id then
-    raise (View.origin source tree) .cyclicDependency "recursive generic entity instantiation"
-  let registry ← openRegion .secondaryUnits ⟨0⟩
-  let entity ← declare registry (← headerName header) .entity header.origin (some header.tree)
-  let objectMap ← Generics.objectMap source interfaceTree tree
-  let binding : Units.EntityBinding :=
-    {scope, tree, original := id, entity, component, objectMap, indication, entityMap}
-  modify fun s => {s with
-    headers := s.headers.push {header with declaration := entity}
-    expanding := id :: s.expanding
-    entitySites := (entity, point, source, request) :: s.entitySites
-    index := {s.index with entityBindings := s.index.entityBindings.push binding}}
-  discard (indexUnit entity stack)
-  let secondary ← openRegion .secondaryUnits ⟨0⟩
-  for arch in state.headers do
-    if arch.primary != some id then continue
-    let decl ← declare secondary (← headerName arch) .architecture arch.origin (some arch.tree)
-    modify fun s => {s with headers := s.headers.push {arch with declaration := decl, primary := some entity}}
-    discard (indexUnit decl stack)
-  modify fun s => {s with expanding := state.expanding, entitySites := state.entitySites}
+  if let some target := id then
+    specializeCandidate scope tree source stack component point interfaceTree target source indication none
+  if component.isSome && indication.isNone then
+    for (target, aspect, origin) in ← configurationCandidates caller library stack d.name label do
+      specializeCandidate scope tree source stack component point interfaceTree target origin.source
+        (some aspect) (some origin)
+  if component.isSome && !(← get).index.entityBindings.any (fun b => b.scope == scope && b.tree == tree) then
+    raise (View.origin source tree) .invalidBinding "generic component has no binding entity"
 
 /-- Index the declarations introduced by labelled and nested statements. -/
 private partial def indexStatements (scope : ScopeId) (library : DeclId) (source : Nat)
@@ -1139,17 +1269,10 @@ private def build (files : List SourceFile) (prelude : Prelude) : Build Unit := 
     let _ ← addLibrary registry name
     pure ()
   -- Primary-unit headers are available before secondary units and import dependencies.
+  let units ← activeUnits files
   for secondary in [false, true] do
-    for (file, source) in files.zipIdx do
-      if file.tree.kind? != some .designFile then raise (View.origin source file.tree) .unsupported "expected a complete design file"
-      let key := if file.library.startsWith "\\" then file.library else file.library.toLower
-      let library ← getLibrary key ⟨source, none⟩
-      for unit in View.children .designUnit file.tree do
-        let context ← View.required source .contextClause unit
-        let [body] := (View.nodes unit).filter (fun child => child.kind? != some .contextClause)
-          | raise (View.origin source unit) .unsupported "expected one library unit"
-        let some kind := unitKind body | raise (View.origin source body) .unsupported "unsupported library unit"
-        if kind.secondary == secondary then addHeader library context body source
+    for unit in units do
+      if unit.kind.secondary == secondary then addHeader unit
   for header in (← get).headers do
     let _ ← indexUnit header.declaration []
     pure ()

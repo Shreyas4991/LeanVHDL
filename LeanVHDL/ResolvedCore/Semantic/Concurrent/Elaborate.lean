@@ -8,7 +8,7 @@ License v3.0. See LICENSE in the project root for the full license text.
 -/
 
 import LeanVHDL.ResolvedCore.Semantic.Concurrent.Analyze
-import LeanVHDL.ResolvedCore.Semantic.Concurrent.Signals
+import LeanVHDL.ResolvedCore.Semantic.Concurrent.External
 import LeanVHDL.ResolvedCore.Semantic.Concurrent.Sensitivity
 
 /-!
@@ -84,6 +84,26 @@ private def addProcess (value : Process) : Build ProcessId := do
   modify fun design => {design with processes := design.processes.push value}
   return id
 
+/-- Execute the initializer once for its value and messages. Queries
+used to infer bounds do not commit a second copy of the messages. -/
+private def initialValue (owner : InstanceId) (path : String) (value : Expr) : Build Value := do
+  let (result, design) ← evaluateInitializer (← get) owner path value
+  set design
+  return result
+
+/-- Generic actuals execute in the caller, defaults in the new instance.
+Use that instance's path to attribute reports before any process starts. -/
+private def interfaceValue (owner : InstanceId) (expression : Expr) : Build Value := do
+  initialValue owner (← get).instances[owner.index]!.path expression
+
+/-- An anonymous signal evaluates its actual during simulation. A preview
+may supply an initial value but must not publish that evaluation's reports. -/
+private def inputValue (caller : InstanceId) (expression : Expr) (inertial : Bool) :
+    Build (Option Value) := do
+  if inertial || expression.staticness == .dynamic then
+    return (evaluate (← get) caller expression).toOption
+  return some (← interfaceValue caller expression)
+
 /-- Assemble individual associations by scalar leaf, preserving each output default.
 Reject overlapping selections and gaps in coverage. -/
 private def partialInterface (owner scopeCaller : InstanceId) (id : DeclId) (kind : Names.DeclKind)
@@ -115,7 +135,7 @@ private def partialInterface (owner scopeCaller : InstanceId) (id : DeclId) (kin
       inferred := some {template := source.subtype,type := typeIdentity (← get) owner sourceSubtype.base,indices := [bounds],components := [← specialize (← get) owner element]}
   let subtype ← specialize (← get) owner source.subtype inferred
   let initial ← if kind == .port && source.mode != .in_ then
-      source.initial.mapM (fun e => do evaluate (← get) owner e)
+      source.initial.mapM (interfaceValue owner)
     else pure none
   let initial ← if initial.isSome then pure initial else initialDefault (← get) owner subtype
   let oid ← addObject owner id subtype initial
@@ -127,7 +147,7 @@ private def partialInterface (owner scopeCaller : InstanceId) (id : DeclId) (kin
       covered := leaf :: covered
     let .expression expression := entry.actual | fail entry.origin .invalidPortMap "individual formal cannot be open or defaulted"
     if kind == .generic_ then
-      let value ← evaluate (← get) scopeCaller expression
+      let value ← interfaceValue scopeCaller expression
       if !valueInSubtype library 1024 formal.subtype value then fail entry.origin .typeMismatch "individual generic value violates formal subtype"
       let updated ← updateSelection (← get) oid formal value
       modify fun d => {d with objects := d.objects.modify oid.index (fun o => {o with initial := updated})}
@@ -144,13 +164,37 @@ private def partialInterface (owner scopeCaller : InstanceId) (id : DeclId) (kin
           let _ ← addProcess {owner,code := .association oid entry.selection {owner := scopeCaller,expression},postponed := false,sensitivity := associationSensitivity library expression}
           pure ()
       if source.mode != .in_ then continue
-      if let .ok value := evaluate design scopeCaller expression then
+      if let some value ← inputValue scopeCaller expression entry.inertial then
         if !valueInSubtype library 1024 formal.subtype value then fail entry.origin .typeMismatch "individual actual violates formal subtype"
         let updated ← updateSelection (← get) oid formal value
         modify fun d => {d with objects := d.objects.modify oid.index (fun o => {o with initial := updated})}
   let leaves ← objectLeaves (← get) oid
   if !leaves.all covered.contains then fail (← declaration id).origin .invalidPortMap "individual associations do not cover the complete formal"
   if kind == .generic_ && ((← get).objects[oid.index]!).initial.isNone then fail {} .unsupported "generic aggregate value could not be assembled"
+
+/-- Resolve the value and bounds of a whole interface object. A driving
+port keeps its own default even when the caller's signal is initialized.
+A top-level generic may have no association entry at all. -/
+private def wholeInterface (owner caller : InstanceId) (kind : Names.DeclKind)
+    (source : Semantic.Object) (entry : Option Association) :
+    Build (Option Value × Option SubtypeInstance × Option BoundExpr) := do
+  let design ← get
+  let actual : Option Actual := entry.map (fun (item : Association) => item.actual)
+  match actual with
+  | some (.expression expression) =>
+    let inferred := if entry.any (·.conversion.isSome) then none
+      else (inferExpressionSubtype design caller expression).toOption
+    let value ← if kind == .generic_ then some <$> interfaceValue caller expression
+      else if source.mode == .in_ then inputValue caller expression (entry.any (·.inertial))
+      else source.initial.mapM (interfaceValue owner)
+    return (value, inferred, some {owner := caller, expression})
+  | some (.default_ expression) =>
+    let value ← interfaceValue owner expression
+    return (some value, (inferExpressionSubtype design owner expression).toOption, none)
+  | _ =>
+    let value ← source.initial.mapM (interfaceValue owner)
+    let inferred := source.initial.bind fun e => (inferExpressionSubtype design owner e).toOption
+    return (value, inferred, none)
 
 /-- Specialize formals in declaration order. Evaluate actuals in the caller and
 formal defaults in the new instance, where earlier generic bindings are visible. -/
@@ -163,28 +207,7 @@ private def newInterface (owner : InstanceId) (scope : ScopeId) (caller : Instan
     if entries.length > 1 || entries.any (fun a => match a.selection.term with | .reference _ => false | _ => true) then
       partialInterface owner caller id kind entries
       continue
-    let actual : Option Actual := entries.head?.map (fun (a : Association) => a.actual)
-    let data : Option Value × Option SubtypeInstance × Option BoundExpr ← match actual with
-      | some (.expression expression) =>
-        let design ← get
-        let inferred := if entries.head?.any (·.conversion.isSome) then none
-          else (inferExpressionSubtype design caller expression).toOption
-        -- The actual supplies bounds for every mode. A driving port retains its
-        -- own default, even when connected to an initialized signal (14.7.3.2).
-        let value ← if kind == .generic_ then do pure (some (← evaluate design caller expression))
-          else if source.mode == .in_ then pure (evaluate design caller expression).toOption
-          else source.initial.mapM (fun e => do evaluate design owner e)
-        pure (value,inferred,some {owner := caller,expression})
-      | some (.default_ expression) =>
-        pure (some (← evaluate (← get) owner expression), (inferExpressionSubtype (← get) owner expression).toOption, none)
-      | _ =>
-        let value ← source.initial.mapM (fun e => do evaluate (← get) owner e)
-        -- A top-level generic has no association entry. Its default
-        -- still supplies the bounds of an unconstrained array.
-        let design ← get
-        let inferred := source.initial.bind fun e => (inferExpressionSubtype design owner e).toOption
-        pure (value,inferred,none)
-    let (value,inferred,bound) := data
+    let (value, inferred, bound) ← wholeInterface owner caller kind source entries.head?
     let subtype ← specialize (← get) owner source.subtype inferred
     if let .array dimensions _ := ((← library).types[subtype.type.template.index]!).shape then
       if subtype.indices.length != dimensions.length then fail (← declaration id).origin .invalidPortMap "unconstrained interface requires actual bounds or a default"
@@ -195,13 +218,9 @@ private def newInterface (owner : InstanceId) (scope : ScopeId) (caller : Instan
       if let some bound := bound then
         let design ← get
         if let some conversion := entries.head?.bind (·.conversion) then
-          let selected ← selectSignal design caller bound.expression
-          let some leaf := selected.leaves.head?
-            | fail bound.expression.origin .unsupported "null signal in port conversion"
-          unless selected.leaves == (← objectLeaves design leaf.object) do
-            fail bound.expression.origin .unsupported "conversion of a signal subelement"
+          let (actual, selection) ← convertedActual design caller bound.expression
           modify fun d => {d with converted := d.converted.push {
-            formal := oid, actual := leaf.object, caller, conversion}}
+            formal := oid, actual, selection, caller, conversion}}
           continue
         let inertial := entries.head?.any (·.inertial)
         let selection := if inertial then errorAt bound.expression.origin .invalidPortMap "inertial actual introduces an anonymous signal" else selectSignal design bound.owner bound.expression
@@ -257,9 +276,70 @@ private def packageBodies (lib : Library) (scope : ScopeId) : List ScopeId :=
     guard (parent == scope || (context.kind == .context_ && context.parent == some scope))
     return region.scope
 
-/-- Allocate declarations in source order. Package signals have one
-storage location per enclosing instance. Constants in a package already
-carry their defining expressions in the library. -/
+/-- Merge implicit declarations with the source order. Alias pathnames
+must resolve before their aliases, including unused declarations. -/
+private def orderedLocals (lib : Library) (scope : ScopeId) : List DeclId := Id.run do
+  let ids := lib.names.scopes[scope.index]!.declarations
+  if lib.externals.isEmpty && lib.captures.isEmpty then return ids
+  let order := fun id =>
+    let before := (lib.externals.find? (·.proxy == id)).map (·.point.before)
+    (before.orElse fun _ => lib.captures.lookup id).getD lib.names.declarations[id.index]!.ordinal
+  return ids.mergeSort fun a b => order a < order b || (order a == order b && a.index ≥ b.index)
+
+/-- Resolve references in statements once all concurrent regions exist.
+Declarations and initializers instead resolve as each region is elaborated. -/
+private def bindStatements (design : Design) : Result Design := do
+  let lib := design.program.behavior.library
+  let mut result := design
+  for ext in lib.externals do
+    unless ext.deferred do continue
+    let mut scope := ext.point.scope
+    for _ in [:lib.names.scopes.size] do
+      let region := lib.names.scopes[scope.index]!
+      unless [.loop_, .subprogram].contains region.kind do break
+      let some parent := region.parent | break
+      scope := parent
+    for inst in design.instances, i in [:design.instances.size] do
+      if inst.scopes.contains scope || (inst.packages ++ inst.libraryPackages).any (·.1 == scope) then
+        result ← External.bind result ⟨i⟩ ext
+  return result
+
+/-- A deferred constant takes its value at its full declaration. Static
+package constants can stay in the library unless a name requires storage.
+A computed initializer must execute once even if the constant is unused. -/
+private def packageStorage (lib : Library) (id : DeclId) (obj : Semantic.Object) : Bool :=
+  if obj.class_ != .constant then [.signal, .file, .variable].contains obj.class_
+  else if lib.constantCompletions.any (·.2 == id) then false
+  else
+    let name := lib.names.declarations[id.index]!.name.key
+    lib.externals.any (·.name.key == name) || (lib.captures.lookup id).isSome ||
+      obj.initial.any fun value => (staticValue lib value).isNone
+
+/-- Allocate the object under its public identity. References to its
+completion inside the package body share the same stored value. -/
+private def localObject (owner : InstanceId) (path : String) (id : DeclId)
+    (source : Semantic.Object) : Build Unit := do
+  let lib ← library
+  if source.class_ == .file && (textIOName? lib id).isSome then return
+  if [.generic_, .parameter, .field, .loopParameter].contains source.class_ ||
+      (← declaration id).kind == .port then return
+  let inferred ← source.initial.mapM fun expression => do
+    return (inferExpressionSubtype (← get) owner expression).toOption
+  let subtype ← specialize (← get) owner source.subtype inferred.join
+  let initial ← if source.class_ == .variable && source.initial.any (·.staticness == .dynamic) then
+      pure none
+    else if let some expression := source.initial then
+      pure (some (← initialValue owner path expression))
+    else initialDefault (← get) owner subtype
+  let publicId := (lib.constantCompletions.lookup id).getD id
+  let object ← addObject owner publicId subtype initial
+  if source.class_ == .file then
+    set (← initializeFile (← get) owner path object source.opening)
+  if let .protected_ _ scope := lib.types[subtype.type.template.index]!.shape then
+    set (← initializeReceiver (← get) owner path object scope)
+
+/-- Allocate declarations in source order. A package has one storage
+location per enclosing instance, or one for the entire library. -/
 private partial def locals (owner : InstanceId) (scope : ScopeId)
     (packagePath : Option String := none) (shared := false) : Build Unit := do
   checkPackageMaps owner scope
@@ -270,9 +350,11 @@ private partial def locals (owner : InstanceId) (scope : ScopeId)
     let entries := (scope, path) :: table
     modify fun design => {design with instances := design.instances.modify owner.index fun node =>
       if shared then {node with libraryPackages := entries} else {node with packages := entries}}
-  let ids := (((← library).names.scopes[scope.index]?).map (·.declarations)).getD []
   let lib ← library
-  for id in ids do
+  for id in orderedLocals lib scope do
+    if let some ext := lib.externals.find? (·.proxy == id) then
+      unless ext.deferred do set (← External.bind (← get) owner ext)
+      continue
     let decl ← declaration id
     if decl.kind == .package_ then
       let some members := decl.memberScope | continue
@@ -285,20 +367,8 @@ private partial def locals (owner : InstanceId) (scope : ScopeId)
       continue
     let entry : Option Binding := lib.bindings[id.index]?.join
     if let some (.object source) := entry then
-      if packagePath.isSome && ![.signal, .file, .variable].contains source.class_ then continue
-      -- INPUT and OUTPUT already have reserved simulation handles. Allocating
-      -- them here makes every IEEE logic design appear to contain user files.
-      if source.class_ == .file && (textIOName? lib id).isSome then continue
-      if [.generic_,.parameter,.field,.loopParameter].contains source.class_ || (← declaration id).kind == .port then continue
-      let inferred ← source.initial.mapM (fun expression => do return (inferExpressionSubtype (← get) owner expression).toOption)
-      let subtype ← specialize (← get) owner source.subtype inferred.join
-      -- Runtime initializers can allocate objects and call impure functions.
-      let initial ← if source.class_ == .variable && source.initial.any (·.staticness == .dynamic) then
-          pure none
-        else if let some expression := source.initial then pure (some (← evaluate (← get) owner expression))
-        else initialDefault (← get) owner subtype
-      let _ ← addObject owner id subtype initial
-      pure ()
+      if packagePath.isSome && !packageStorage lib id source then continue
+      localObject owner (packagePath.getD inst.path) id source
 
 /-- Elaborate library package signals once, before any entity consumes
 them. A generic declaration has no storage until it is instantiated. -/
@@ -359,7 +429,7 @@ private def defaultMap (component entity : DeclId) (kind : Names.DeclKind) : Bui
     let target ← getObject formal
     let a := (library.subtypes[source.subtype.index]!).base
     let b := (library.subtypes[target.subtype.index]!).base
-    if a != b || (target.mode != .in_ && source.mode == .in_) then fail localDecl.origin .invalidBinding "component/entity interface type or mode mismatch"
+    if a != b || (target.mode != .linkage && (source.mode == .linkage || (target.mode != .in_ && source.mode == .in_))) then fail localDecl.origin .invalidBinding "component/entity interface type or mode mismatch"
     result := result ++ [{
       formal
       selection := {type := b,subtype := some target.subtype,term := .reference formal}
@@ -448,8 +518,7 @@ private def componentTarget (template : InstanceTemplate) (binding : Target) (or
     | .component _ => fail origin .invalidBinding "binding indication cannot select a component"
   let (entity, architecture) ← if let some binding := template.specialized then do
     unless entity == binding.original do
-      fail origin .unsupported
-        "configuration changes the entity of a specialized generic component"
+      fail origin .invalidBinding "no checked specialization for the configured entity"
     let specialized := binding.entity
     let env ← library
     let selected ← architecture.mapM fun arch => do
@@ -507,6 +576,8 @@ private partial def expandComponent (owner : InstanceId) (statement : Statement)
   let some binding := binding | return
   newInterface id scope owner .generic_ template.generics
   newInterface id scope owner .port template.ports
+  let configured := rule.bind fun r => template.configured.lookup r.origin
+  let template := {template with specialized := configured <|> template.specialized}
   let (entity, architecture, configuration) ← componentTarget template binding statement.origin
   let genericMap := (template.specialized.bind (·.generics)).orElse fun _ => rule.bind (·.generics)
   let portMap := (template.specialized.bind (·.ports)).orElse fun _ => rule.bind (·.ports)
@@ -639,7 +710,9 @@ def elaborateHierarchy (program : Program) (top : Top) (limits : Limits := {}) :
     generics := generics ++ [{formal,selection := {type,term := .reference formal,subtype := some source.subtype},actual := .expression {type,term := .literal value},origin := {}}]
   if cfg.isSome && top.architecture.isSome then errorAt {} .invalidBinding "a top configuration determines its architecture"
   let explicit := (cfg.map (·.architecture)).orElse (fun _ => explicit)
-  let (_,design) ← (entityInstance none none top.entity entity.declaration explicit generics [] none limits.maxDepth (cfg.map (·.declaration))).run {program,top,limits,root := ⟨0⟩}
+  let (_,design) ← (entityInstance none none top.entity entity.declaration explicit generics [] none limits.maxDepth (cfg.map (·.declaration))).run {
+    program, top, limits, root := ⟨0⟩, initialFiles := limits.fileInputs.map FileStore.start}
+  let design ← bindStatements design
   return {design with disconnectDelays := ← disconnectionDelays design}
 
 end LeanVHDL.ResolvedCore.Semantic.Concurrent

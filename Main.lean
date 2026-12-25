@@ -157,7 +157,8 @@ private def simulate (files : List SourceFile) (top : String) (limits : Simulati
   let mapping := genericMap.map fun actuals => {entity := top, actuals : Units.RootMap}
   let program ← (Semantic.Concurrent.analyzeFilesWithBounds files strictBounds mapping).mapError
     (describe "analysis")
-  let checked ← (Semantic.Concurrent.elaborateProgram program {entity := top}).mapError
+  let checked ← (Semantic.Concurrent.elaborateProgram program {entity := top}
+    {fileInputs := some limits.fileInputs, maxLineLength := limits.maxLineLength}).mapError
     (describe "elaboration")
   (Simulation.run checked limits).mapError (describe "simulation")
 

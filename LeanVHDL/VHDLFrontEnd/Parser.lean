@@ -124,6 +124,14 @@ private partial def name : P Unit := node .name do
     else if ← isAt "(" then
       associations
       wrap start .appliedName
+    else if ← isAt "[" then
+      -- A following apostrophe makes the signature part of the prefix.
+      -- Otherwise leave it for the alias or entity specification.
+      let saved ← get
+      signature
+      unless ← isAt "'" do
+        set saved
+        break
     else if (← isAt "'") && (← look 1) != "(" then
       take
       if (← current).kind == .keyword then take else identifier
@@ -239,8 +247,8 @@ private partial def primary : P Unit := do
     if (← current).kind == .identifier then
       identifier
       wrap start .physicalLiteral
-  else if t.kind == .string && (← look 1) == "(" then
-    -- A quoted operator can be called in function notation, e.g. "+"(x, y).
+  else if t.kind == .string && ["(", ".", "[", "'"].contains (← look 1) then
+    -- A quoted operator can also name its own declarative region (§8.3).
     name
   else if t.kind == .character || t.kind == .string || t.kind == .bitString || t.canonical == "null" then
     node .literal take
@@ -249,7 +257,14 @@ private partial def primary : P Unit := do
 /-- Parentheses distinguish array element resolution from whole-object resolution. -/
 private partial def elementResolution : P Unit := node .elementResolution do
   expect "("
-  if ← isAt "(" then elementResolution else name
+  if ← isAt "(" then elementResolution
+  else if [".", ")"].contains (← look 1) then name
+  else
+    repeat
+      node .association do
+        identifier
+        if ← isAt "(" then elementResolution else name
+      unless ← accept "," do break
   expect ")"
 
 /-- Parse a subtype mark with optional resolution and range constraint. -/
@@ -394,6 +409,35 @@ private partial def attributeDeclaration : P Unit := node .attributeDecl do
     expression
   expect ";"
 
+/-- A template specifies entity classes. Only the last class can
+repeat. A declaration gives the constituents of a named instance. -/
+private partial def groupDeclaration : P Unit := do
+  let template ← look 2
+  node (if template == "is" then .groupTemplate else .groupDecl) do
+    expect "group"
+    identifier
+    if ← accept "is" then
+      expect "("
+      repeat
+        unless ["entity", "architecture", "configuration", "procedure", "function",
+            "package", "type", "subtype", "constant", "signal", "variable", "component",
+            "label", "literal", "units", "group", "file"].contains (← current).canonical do
+          fail "expected an entity class"
+        take
+        if ← accept "<>" then break
+        unless ← accept "," do break
+    else
+      expect ":"
+      node .name do
+        identifier
+        while ← accept "." do identifier
+      expect "("
+      repeat
+        if (← current).kind == .character then node .name take else name
+        unless ← accept "," do break
+    expect ")"
+    expect ";"
+
 /-- Dispatch a declarative item using its leading keyword. -/
 private partial def declaration : P Unit := do
   match (← current).canonical with
@@ -402,6 +446,7 @@ private partial def declaration : P Unit := do
   | "variable" | "shared" => objectDeclaration .variableDecl
   | "file" => objectDeclaration .fileDecl
   | "component" => componentDeclaration
+  | "group" => groupDeclaration
   | "subtype" => node .subtypeDecl do
     take
     identifier
@@ -788,7 +833,8 @@ private partial def conditional (generate : Bool) : P Unit := node (if generate 
 
 private partial def caseStatement (generate : Bool) : P Unit := node (if generate then .caseGenerate else .caseStmt) do
   expect "case"
-  discard (accept "?")
+  let matching ← accept "?"
+  if matching && generate then fail "case generate does not allow a matching selector"
   expression
   expect (if generate then "generate" else "is")
   if !(← isAt "when") then fail "expected a case alternative"
@@ -801,7 +847,7 @@ private partial def caseStatement (generate : Bool) : P Unit := node (if generat
     if generate then generateBody else sequentialStatements
   expect "end"
   expect (if generate then "generate" else "case")
-  discard (accept "?")
+  if matching then expect "?"
   optionalEndName
   expect ";"
 
@@ -945,7 +991,7 @@ private partial def concurrent : P Unit := do
         wrap concurrentStart (last.kind?.getD .procedureCall)
 
 private partial def generateBody : P Unit := do
-  if ["signal", "constant", "variable", "type", "subtype", "component", "function", "procedure", "use", "disconnect"].contains (← current).canonical then
+  if ["signal", "constant", "variable", "type", "subtype", "component", "function", "procedure", "use", "disconnect", "group", "attribute", "alias"].contains (← current).canonical then
     declarations true
     expect "begin"
   else discard (accept "begin")

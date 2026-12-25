@@ -77,7 +77,7 @@ private def operation (library : Library) (op : String) (domain result : TypeId)
     if let some message := issue then
       recordMessage values.now .assertion .error message origin
     return value
-  let some value := evalOperation library op domain result operands
+  let some value := evalPredefined library op domain result operands
     | errorAt origin .invalidLiteral s!"cannot evaluate operation '{op}'"
   return value
 
@@ -185,14 +185,24 @@ private def callInstruction (compile : CompileOperand) (ctx : Context) (id : Dec
   return .call prepare
 
 /-- Compile each alternative with its static tests in declaration order. -/
-private def caseInstruction (ctx : Context) (read : CompileRead) (selector : Expr)
-    (alternatives : List Behavior.Alternative)
+private def caseInstruction (ctx : Context) (read : CompileRead) (matching : Bool)
+    (selector : Expr) (alternatives : List Behavior.Alternative)
     (nested : List Behavior.Statement → Compile (List Instruction)) : Compile Instruction := do
+  let evalSelector ← read ctx selector
+  if matching then
+    let plan ← liftM <| Behavior.Matching.compile ctx.kernel.design.program.behavior.library selector alternatives
+    let checked : ReadValue := fun snapshot locals => do
+      let value ← evalSelector snapshot locals
+      liftM <| plan.check value selector.origin
+      return value
+    let arms ← (plan.arms.zip alternatives).mapM fun (arm, alt) => do
+      return (Behavior.Matching.accepts arm, ← nested alt.statements)
+    return .caseOf checked arms selector.origin
   let arms ← alternatives.mapM fun alternative => do
     let tests ← liftM <| alternative.choices.mapM (caseChoice ctx)
     let block ← nested alternative.statements
     return ((fun value => tests.any (· value)), block)
-  return .caseOf (← read ctx selector) arms selector.origin
+  return .caseOf evalSelector arms selector.origin
 
 /-- Compile statement sequences without unrolling loops or evaluating actuals early. -/
 private def statements (compile : CompileOperand) (ctx : Context) :
@@ -219,8 +229,8 @@ private def statements (compile : CompileOperand) (ctx : Context) :
       | .report message severity =>
         code := code.push (.emit none (some (← read ctx message))
           (← severity.mapM (read ctx)) stmt.origin)
-      | .case_ selector alternatives =>
-        code := code.push (← caseInstruction ctx read selector alternatives (statements compile ctx fuel))
+      | .case_ matching selector alternatives =>
+        code := code.push (← caseInstruction ctx read matching selector alternatives (statements compile ctx fuel))
       | .branch condition yes no =>
         code := code.push (.branch (← read ctx condition)
           (← statements compile ctx fuel yes) (← statements compile ctx fuel no))
@@ -257,28 +267,6 @@ private def boundAttribute (range : Concurrent.Bounds) (name : String) (origin :
     return .number (Rat.ofInt n)
   | _ => errorAt origin .unsupported "unknown bound attribute"
 
-/-- Format the supported scalar IMAGE attributes as VHDL STRING values.
-Character literals retain their quotes and ordinary identifiers use lower case. -/
-private def scalarImage (library : Library) (type : TypeId) (value : Value) (origin : Origin) :
-    Result Value := do
-  let text ← match library.types[type.index]!.shape, value with
-    | .enumeration entries, .enumeration i => do
-      let some literal := entries[i]? | errorAt origin .invalidLiteral "invalid IMAGE argument"
-      match literal with
-      | .identifier (.basic name) => pure name.toLower
-      | _ => pure literal.spelling
-    | .integer, .number n => do
-      unless n.den == 1 do errorAt origin .typeMismatch "nonintegral integer IMAGE argument"
-      pure (toString n.num)
-    | .real, .number n => pure (Decimal.scientific n)
-    | .physical _, .number n => do
-      unless type == Builtin.time do
-        errorAt origin .unsupported "IMAGE of a user-defined physical type"
-      unless n.den == 1 do errorAt origin .typeMismatch "fractional femtoseconds in TIME'IMAGE"
-      pure s!"{n.num} fs"
-    | _, _ => errorAt origin .unsupported "unsupported scalar IMAGE argument"
-  return .array (text.toList.map fun ch => .enumeration ch.toNat)
-
 /-- Predefined matrix equality compares lengths independently along
 each axis. Any two null matrices of the same type are equal. -/
 private def matrixEquality (op : String) (a b : ReadOperand) (origin : Origin) : ReadValue :=
@@ -294,14 +282,22 @@ private def matrixEquality (op : String) (a b : ReadOperand) (origin : Origin) :
 private def subtypeAttribute (read : CompileRead) (ctx : Context) (e : Expr)
     (sid : SubtypeId) (name : String) (args : List Expr) : Compile ReadValue := do
   let library := ctx.kernel.design.program.behavior.library
-  if ["pos", "val", "succ", "pred", "leftof", "rightof"].contains name then
+  if scalarArgumentAttribute name then
     let [arg] := args | errorAt e.origin .invalidCore "expected a single attribute argument"
     let load ← read ctx arg
+    let subtype ← Behavior.subtype library sid
+    let constraint ← match subtype.constraint with
+      | .scalar r => do
+        let left ← read ctx r.left
+        let right ← read ctx r.right
+        pure (some (left, right, r.direction))
+      | _ => pure none
     return fun snapshot locals => do
-      let operand := {arg with term := .literal (← load snapshot locals), staticness := .local}
-      let attr := {e with term := .attribute_ (.subtype sid) name [operand], staticness := .local}
-      let some result := staticValue library attr
-        | errorAt e.origin .typeMismatch s!"{name} result outside the base type"
+      let range ← constraint.mapM fun (left, right, direction) => do
+        pure (ScalarInterval.mk (← left snapshot locals) (← right snapshot locals) direction)
+      let value ← load snapshot locals
+      let some result := scalarAttribute library subtype.base range name value
+        | errorAt e.origin .typeMismatch s!"invalid {name} argument or result for prefix subtype"
       return result
   unless ["left", "right", "high", "low", "ascending", "length"].contains name do
     errorAt e.origin .unsupported "unsupported simulation subtype attribute"
@@ -390,6 +386,9 @@ private def plainExpression (compile : CompileOperand) (ctx : Context) (e : Expr
       errorAt e.origin .unsupported "expected a scalar, array or record expression"
     match e.term with
     | .literal value => return fun _ _ => pure value
+    | .nameOf .. =>
+      let value ← Concurrent.evaluate design owner e
+      return fun _ _ => pure value
     | .reference id =>
       if let .object obj ← Behavior.binding library id then
         if obj.parameterClass.getD obj.class_ == .signal then
@@ -399,10 +398,6 @@ private def plainExpression (compile : CompileOperand) (ctx : Context) (e : Expr
       let value ← Concurrent.evaluate design owner e
       return fun _ _ => pure value
     | .field .. | .index .. | .slice .. => readSignal ctx e
-    | .attribute_ (.subtype _) "image" [arg] =>
-      let read ← read ctx arg
-      return fun snapshot locals => do
-        liftM <| scalarImage library arg.type (← read snapshot locals) e.origin
     | .attribute_ (.subtype sid) name args =>
       subtypeAttribute read ctx e sid name args
     | .attribute_ (.value base) name args => objectAttribute compile ctx e base name args
@@ -420,14 +415,18 @@ private def aggregate (compile : CompileOperand) (ctx : Context) (e : Expr)
   let reads ← items.toArray.mapM (fun item => contents compile ctx item.value)
   return fun snapshot locals => do
     let subtype ← bounds snapshot locals
-    let value ← if let .record _ := library.types[e.type.index]!.shape then do
-        pure (Value.record (← reads.toList.mapM (· snapshot locals)))
-      else do
-        let order ← Concurrent.aggregateOrder library e.type items subtype.indices design.limits.maxLeaves e.origin
-        let values ← order.toList.mapM fun i => reads[i]! snapshot locals
-        liftM <| Concurrent.assembleArray e.type subtype.indices.length items.toArray order values e.origin
-    checkValue ctx subtype e.origin value
-    return {value, indices := subtype.indices}
+    let read := fun (i : Nat) => reads[i]! snapshot locals
+    let indexBounds := fun (index : SubtypeId) => do
+      let some range := (← Concurrent.specialize design ctx.owner index).scalarRange
+        | errorAt e.origin .invalidCore "aggregate index subtype has no bounds"
+      pure range
+    let (value, indices) ← if let .record _ := library.types[e.type.index]!.shape then do
+        pure (Value.record (← reads.toList.mapM (· snapshot locals)), [])
+      else
+        Concurrent.arrayAggregate library e items subtype.indices design.limits.maxLeaves read
+          (fun index => liftM (indexBounds index))
+    checkValue ctx {subtype with indices} e.origin value
+    return {value, indices}
 
 /-- Preserve the index subtype and the bounds of a null right operand. -/
 private def concatenationReader (compile : CompileOperand) (ctx : Context) (e : Expr)
@@ -457,7 +456,7 @@ private def shiftReader (compile : CompileOperand) (ctx : Context) (e : Expr)
   return fun snapshot locals => do
     let x ← left snapshot locals
     let distance ← right snapshot locals
-    let some value := evalOperation library op e.type e.type [x.value, distance.value]
+    let some value := evalPredefined library op e.type e.type [x.value, distance.value]
       | errorAt e.origin .invalidLiteral "invalid shift operands"
     return {x with value}
 
@@ -554,6 +553,11 @@ private def boundedReader (compile : CompileOperand) (ctx : Context) (e : Expr) 
       return fun snapshot locals => do
         return {value := ← get snapshot locals, indices := view.subtype.indices}
   let get ← plainExpression compile ctx e
+  if Concurrent.producesText library e then
+    return fun snapshot locals => do
+      let value ← get snapshot locals
+      let .array xs := value | errorAt e.origin .invalidCore "expected a STRING result"
+      return {value, indices := [Concurrent.textBounds xs.length]}
   if Builtin.numericVector e.type then
     if let .call (.declaration id) _ := e.term then
       if let .callable signature ← Behavior.binding library id then
@@ -637,7 +641,7 @@ private def commonTarget : Nat → List Behavior.Statement → Option Expr
     match stmt.node with
     | .assignSignal target .. => some target
     | .branch _ yes no => commonTarget fuel (yes ++ no ++ rest)
-    | .case_ _ alts => commonTarget fuel (alts.flatMap (·.statements) ++ rest)
+    | .case_ _ _ alts => commonTarget fuel (alts.flatMap (·.statements) ++ rest)
     | _ => commonTarget fuel rest
 
 /-- A sensitized process ends with an implicit wait. An unsensitized process
@@ -724,6 +728,7 @@ private def initializers (kernel : Kernel) : Compile Initialize := do
   let mut steps : Array (Nat × (Snapshot → Locals → Runtime Locals)) := #[]
   for obj in design.objects, index in [:design.objects.size] do
     if obj.initial.isSome || ![.variable, .file].contains obj.class_ then continue
+    if obj.class_ == .file && design.initialFiles.isSome then continue
     let id := obj.declaration
     if (textIOName? library id).isSome then continue
     let .object source ← Behavior.binding library id | continue
@@ -738,9 +743,9 @@ private def initializers (kernel : Kernel) : Compile Initialize := do
         return current.modify (current.findIdx (·.1 == id)) fun _ =>
           (id, {value with indices := obj.subtype.indices}))
     else
-      let setup ← staticObject compile ctx source
+      let setup ← staticObject compile ctx source ⟨index⟩
       steps := steps.push (pid, fun snapshot locals => do
-        setup (index + 2) snapshot locals
+        setup (Concurrent.objectHandle index) snapshot locals
         flushLocals locals)
   return fun snapshot processes => do
     let mut result := processes

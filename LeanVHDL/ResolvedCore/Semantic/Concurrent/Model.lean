@@ -8,6 +8,7 @@ License v3.0. See LICENSE in the project root for the full license text.
 -/
 
 import LeanVHDL.ResolvedCore.Semantic.Behavior.Analyze
+import LeanVHDL.ResolvedCore.Semantic.FileStore
 
 /-!
 # Concurrent templates and elaborated instances
@@ -75,6 +76,8 @@ structure InstanceTemplate where
   /-- Concrete component and entity interfaces. Configuration rules still
   identify the original declaration, shared by all its instances. -/
   specialized : Option SpecializedBinding := none
+  /-- Alternate specializations keyed by their component configuration site. -/
+  configured : List (Origin × SpecializedBinding) := []
   generics : List Association
   ports : List Association
   deriving Repr, BEq, Inhabited
@@ -233,6 +236,8 @@ structure Instance where
   configuration : Option DeclId := none
   generateValue : Option Value := none
   guard : Option (DeclId × Expr) := none
+  /-- External names borrow storage from this or another elaborated region. -/
+  externalObjects : List (DeclId × ObjectId) := []
   objects : List ObjectId := []
   children : List InstanceId := []
   deriving Repr, BEq, Inhabited
@@ -258,12 +263,23 @@ structure SignalLeaf where
   path : List Nat := []
   deriving Repr, BEq, Inhabited
 
-/-- A whole port and its actual are converted together before scalar routing. -/
+/-- A view of a signal, retaining the bounds of the selected name. -/
+structure Selected where
+  /-- Subtype of the view, including the range of a slice. -/
+  subtype : SubtypeInstance
+  /-- Scalar destinations in the view's left-to-right order. -/
+  leaves : List SignalLeaf
+  deriving Repr, BEq, Inhabited
+
+/-- A port conversion consumes and produces values of the selected
+subtypes before mapping them to individual scalar routes. -/
 structure ConvertedConnection where
   /-- Port object in the child instance. -/
   formal : ObjectId
   /-- Signal object in the enclosing instance. -/
   actual : ObjectId
+  /-- Selected actual leaves and their bounds, in VHDL element order. -/
+  selection : Selected
   /-- The conversion functions are visible in this caller. -/
   caller : InstanceId
   /-- Checked conversions at the association. -/
@@ -306,6 +322,11 @@ structure Limits where
   evaluationFuel : Nat := 100000
   /-- Maximum nesting of functions evaluated during elaboration. -/
   maxFunctionDepth : Nat := 64
+  /-- File inputs available at elaboration. When omitted the simulator
+  initializes the file objects once the caller supplies the records. -/
+  fileInputs : Option FileInputs := none
+  /-- Maximum TEXTIO characters per record, including field padding. -/
+  maxLineLength : Nat := 1048576
   deriving Repr, BEq, Inhabited
 
 structure Top where
@@ -315,11 +336,75 @@ structure Top where
   generics : List (String × Value) := []
   deriving Repr, Inhabited
 
+/-- A report or failed assertion from an initializer or a resolution
+function. These evaluations have a hierarchy path but no driving process. -/
+structure EvaluationNotice where
+  /-- False for an unconditional report and true for a failed assertion. -/
+  assertion : Bool
+  /-- The evaluated report expression, if specified. -/
+  text : Option Value
+  /-- The explicit SEVERITY_LEVEL, if supplied. -/
+  severity : Option Value
+  /-- Source span of the assertion or report statement. -/
+  origin : Origin
+  deriving Repr
+
+/-- An allocated variable or private field retains its concrete bounds. -/
+structure DesignatedVariable where
+  /-- Subtype specialized in the allocating call frame. -/
+  subtype : SubtypeInstance
+  /-- Current contents, shared by every live alias of this variable. -/
+  value : Value
+  deriving Repr, Inhabited
+
+/-- Addresses are never reused during a run. A released cell becomes
+empty, so an old alias cannot refer to a more recent allocation. -/
+abbrev EvaluationHeap := Array (Option DesignatedVariable)
+
+/-- A protected object is identified by its elaborated root and the
+private declarations followed to reach it. Siblings may share a type. -/
+structure Receiver where
+  /-- Index in the elaborated design's object array. -/
+  root : Nat
+  /-- Private declaration indices, innermost first for constant-time extension. -/
+  path : List Nat := []
+  deriving Repr, BEq, Hashable, Inhabited
+
+/-- Descend through the given protected variable in a private body. -/
+def Receiver.child (parent : Receiver) (id : DeclId) : Receiver :=
+  {parent with path := id.index :: parent.path}
+
+/-- Each receiver owns a distinct set of fields. Nested receivers have
+their own entries so a call can immediately update just its own fields. -/
+abbrev ProtectedStorage := Std.HashMap Receiver (List (DeclId × DesignatedVariable))
+
+/-- The path to a private file consists of its receiver path followed
+by its own declaration. The connection survives a close and reopen. -/
+abbrev PrivateFiles := Std.HashMap Receiver Nat
+
+/-- Reserve 0 and 1 for the standard streams. Even keys above them
+identify design objects. Odd keys are reserved for private files, whose
+number is independent of the final number of design objects. -/
+def objectHandle (index : Nat) : Nat := 2 * index + 2
+
+/-- Assign a stable identity to a file inside a protected object. -/
+def privateHandle (index : Nat) : Nat := objectHandle index + 1
+
 structure Design where
   program : Program
   top : Top
   limits : Limits
   root : InstanceId
+  /-- Messages from evaluated object defaults in declaration order. -/
+  initialNotices : Array (String × EvaluationNotice) := #[]
+  /-- Private fields after initialization, before process activation. -/
+  initialMembers : ProtectedStorage := {}
+  /-- Access values in private fields retain these addresses at time zero. -/
+  initialHeap : EvaluationHeap := #[]
+  /-- Open connections and external records after declaration evaluation. -/
+  initialFiles : Option FileStore := none
+  /-- Connection identities of files owned by shared protected receivers. -/
+  privateFiles : PrivateFiles := {}
   instances : Array Instance := #[]
   objects : Array Object := #[]
   processes : Array Process := #[]

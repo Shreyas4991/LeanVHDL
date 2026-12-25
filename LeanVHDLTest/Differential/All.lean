@@ -13,6 +13,7 @@ import LeanVHDLTest.Differential.Declarations
 import LeanVHDLTest.Differential.Behavior
 import LeanVHDLTest.Differential.Hierarchy
 import LeanVHDLTest.Differential.Netlist
+import LeanVHDLTest.Differential.Language
 import LeanVHDLTest.Differential.Timed
 import LeanVHDLTest.Upstream.Analysis
 
@@ -51,6 +52,7 @@ def run (version : String) : IO Unit := do
   upstreamAnalysis
   Hierarchy.run
   Netlist.run
+  Language.run version
   Timed.run version
 
 end LeanVHDLTest.Differential

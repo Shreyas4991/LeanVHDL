@@ -65,6 +65,21 @@ limits of REAL, the index subtypes of STRING and BIT_VECTOR,
 and all eight unit scales. These checks cover this snapshot. Execution of
 every predefined operation and package body is still pending.
 
+### Files during elaboration
+
+`Simulation.runFiles`, `LeanVHDL.trace` and the CLI pass file contents and
+standard input to the elaborator. A constant initializer and a process
+using the same file share its cursor. Each run gets a fresh copy of the
+supplied records. VHDL external names refer to the in-memory file store.
+
+When using `Semantic.Concurrent.elaborateFiles` directly, pass
+`{fileInputs := some limits.fileInputs, maxLineLength := limits.maxLineLength}`
+as the elaboration limits, where `limits` has type `Simulation.Limits`.
+Use `some {}` to allow a declaration to create files with no initial input.
+Omitting `fileInputs` defers file setup to `Simulation.run`. That option
+works when declaration evaluation needs no file access. Elaborate again
+to change records that a declaration has already consumed.
+
 ### TEXTIO streams
 
 Open the [accumulator example](LeanVHDLTest/Examples/LeanFiles/Verification/TextIO.lean)
@@ -108,7 +123,7 @@ is absent from this snapshot and remains unsupported.
 A `LINE` is an access value. An assignment such as `copy := row` shares
 the designated string. A TEXTIO operation that replaces the string can
 invalidate the old reference. The
-[conversion routines](LeanVHDL/Simulation/TextIO/Codec.lean) read a
+[conversion routines](LeanVHDL/Standard/TextFields.lean) read a
 decimal field exactly before rounding to binary64. Default REAL formatting
 uses up to 17 significant digits to reproduce the stored value. The
 [REAL comparison](VHDL2008StandardVsGHDL.md#textio-and-real-arithmetic)
@@ -1302,6 +1317,8 @@ uses only the Python standard library.
 | Command | What it runs |
 | --- | --- |
 | `python3 tools/test_reports.py native` | `lake test` with one result per suite |
+| `python3 tools/test_reports.py language` | Run just the language comparisons and write a separate table to `.lake/test-results/language.md`. Append `--reuse` to render the latest focused JSON without running either simulator. |
+| `lake exe ghdl_tests language` | Run self-checking language designs and write the observed outcomes to `.lake/test-results/language.json`. The combined comparison snapshot stays intact. |
 | `python3 tools/test_reports.py local` | The full local GHDL comparison suite |
 | `python3 tools/test_reports.py ghdl` | File listing across the GHDL testsuite and the enabled Billowitch VESTs |
 | `python3 tools/test_reports.py ieee` | IEEE package file listing, numeric configurations, separate length probes and adapted worker tests |

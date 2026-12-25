@@ -15,9 +15,9 @@ The [native suite](Native.md) passed 42 of 42 test modules.
 
 | Snapshot | Rows | Same outcome | Different outcomes | Shared witness | LeanVHDL unsupported | GHDL crash |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| [local](data/local.json) | 784 | 692 | 92 | 0 | 0 | 21 |
-| [syntax](data/syntax.json) | 9,668 | 9,323 | 345 | 0 | 0 | 107 |
-| [vests](data/vests.json) | 3,096 | 2,391 | 705 | 1,304 | 115 | 1 |
+| [local](data/local.json) | 795 | 697 | 98 | 0 | 0 | 24 |
+| [syntax](data/syntax.json) | 9,668 | 9,330 | 338 | 0 | 0 | 107 |
+| [vests](data/vests.json) | 3,096 | 2,436 | 660 | 1,370 | 88 | 1 |
 | [vests-config](data/vests-config.json) | 10 | 10 | 0 | 10 | 0 | 0 |
 | [vests-files](data/vests-files.json) | 182 | 182 | 0 | 177 | 0 | 0 |
 | [ieee-syntax](data/ieee-syntax.json) | 39 | 39 | 0 | 0 | 0 | 0 |

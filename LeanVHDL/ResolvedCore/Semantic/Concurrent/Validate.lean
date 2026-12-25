@@ -53,7 +53,11 @@ private def validateAssociations (library : Library) (scope : ScopeId) (kind : N
         require (value.type == association.selection.type) "association nominal type mismatch" association.origin
       if kind == .port then
         let .object object ← Behavior.binding library association.formal | errorAt association.origin .invalidCore "formal is not an object"
-        if object.mode != .in_ then
+        if object.mode == .linkage then
+          if let .expression _ := association.actual then
+            let (cls, _) ← Behavior.targetInfo library 1024 value
+            require (cls == .signal && staticName 1024 value) "invalid linkage port actual" association.origin
+        else if object.mode != .in_ then
           if let .expression _ := association.actual then Behavior.checkTarget library .signal value
     | .open_ =>
       let .object object ← Behavior.binding library association.formal | errorAt association.origin .invalidCore "formal is not an object"
@@ -100,7 +104,7 @@ private def passive (program : Program) : Nat → List DeclId → List Behavior.
       match statement.node with
       | .assignSignal .. | .force .. | .release .. => errorAt statement.origin .invalidBinding "entity statements must be passive"
       | .branch _ yes no => passive program fuel active (yes ++ no)
-      | .case_ _ alternatives => passive program fuel active (alternatives.flatMap (·.statements))
+      | .case_ _ _ alternatives => passive program fuel active (alternatives.flatMap (·.statements))
       | .loop_ _ _ body => passive program fuel active body
       | .call id _ =>
         if !active.contains id && !nativeProcedure program.behavior.library id then
@@ -165,18 +169,20 @@ private def validateInstantiation (program : Program) (region : Region)
     let some configuration := program.configurations.find? (·.declaration == id) | errorAt statement.origin .invalidCore "instantiated configuration is missing"
     library.names.getDeclaration configuration.entity
   else if let some binding := template.specialized then do
-    let ⟨component, original, entity, generics, ports⟩ := binding
-    require ((← library.names.getDeclaration original).kind == .entity)
-      "component binding requires an entity" statement.origin
-    let some interfaceScope := (← library.names.getDeclaration entity).memberScope
-      | errorAt statement.origin .invalidCore "missing specialized entity interface"
-    if let some map := generics then validateAssociations library interfaceScope .generic_ map
-    if let some map := ports then validateAssociations library interfaceScope .port map
-    require (library.index.entityBindings.any fun b =>
-      b.component == some component && b.original == original &&
-      b.entity == entity && b.scope == region.scope)
-      "component specialization is missing" statement.origin
-    library.names.getDeclaration component
+    for candidate in binding :: template.configured.map Prod.snd do
+      let ⟨component, original, entity, generics, ports⟩ := candidate
+      require (component == binding.component) "mismatched generic component instance" statement.origin
+      require ((← library.names.getDeclaration original).kind == .entity)
+        "component binding requires an entity" statement.origin
+      let some interfaceScope := (← library.names.getDeclaration entity).memberScope
+        | errorAt statement.origin .invalidCore "missing specialized entity interface"
+      if let some map := generics then validateAssociations library interfaceScope .generic_ map
+      if let some map := ports then validateAssociations library interfaceScope .port map
+      require (library.index.entityBindings.any fun b =>
+        b.component == some component && b.original == original &&
+        b.entity == entity && b.scope == region.scope)
+        "component specialization is missing" statement.origin
+    library.names.getDeclaration binding.component
   else pure declaration
   let some interfaceScope := interfaceDecl.memberScope | errorAt statement.origin .invalidCore "instantiated unit has no interface"
   validateAssociations library interfaceScope .generic_ template.generics
@@ -206,7 +212,7 @@ private def validateGenerate (program : Program) (region : Region) (statement : 
   | .caseGenerate selector alternatives =>
     require (selector.staticness != .dynamic) "case generate selector is not static" selector.origin
     for alternative in alternatives do require ((← scope library alternative.scope).parent == some region.scope) "case generate alternative scope mismatch" statement.origin
-    Behavior.validateConcurrentStatement library region.scope {origin := statement.origin,node := .case_ selector (alternatives.map fun a => {choices := a.choices,statements := []})}
+    Behavior.validateConcurrentStatement library region.scope {origin := statement.origin,node := .case_ false selector (alternatives.map fun a => {choices := a.choices,statements := []})}
   | _ => errorAt statement.origin .invalidCore "expected a generate statement"
 
 /-- Check label ownership and the passivity restriction in entity statement parts. -/
@@ -441,6 +447,59 @@ private def validateInstances (design : Design) : Result Unit := do
       let some a := library.index.units.find? (·.declaration == architecture) | errorAt {} .invalidCore "instance architecture does not exist"
       require (e.kind == .entity && a.kind == .architecture && a.primary == some entity && inst.scopes == [e.scope,a.scope] && inst.lexicalParent.isNone) "entity/architecture instance mismatch"
 
+/-- Walk the private declarations in the same order used to build the
+frames. Count reachable receivers so stray child entries cannot be hidden. -/
+private def validateReceiver (design : Design) : Nat → Receiver → ScopeId → Result Nat
+  | 0, _, _ => errorAt {} .invalidCore "excessive protected nesting"
+  | depth + 1, receiver, scope => do
+    let library := design.program.behavior.library
+    let some fields := design.initialMembers.get? receiver
+      | errorAt {} .invalidCore "missing protected receiver"
+    let mut remaining := fields
+    let mut count := 1
+    for id in library.names.scopes[scope.index]!.declarations.reverse do
+      let some (.object source) := library.bindings[id.index]?.join | continue
+      if source.class_ == .file then
+        require (design.privateFiles.contains (receiver.child id)) "missing private file"
+        continue
+      let base := library.subtypes[source.subtype.index]!.base
+      if let .protected_ _ child := library.types[base.index]!.shape then
+        count := count + (← validateReceiver design depth (receiver.child id) child)
+        continue
+      let (key, field) :: rest := remaining | errorAt {} .invalidCore "missing private field"
+      require (key == id && field.subtype.template == source.subtype) "private declaration mismatch"
+      validSubtype design design.limits.maxDepth field.subtype
+      require (valueInSubtype library design.limits.maxDepth field.subtype field.value) "invalid private field"
+      remaining := rest
+    require remaining.isEmpty "extra private fields"
+    return count
+
+/-- Validate storage passed from elaboration to simulation. An address
+can be absent after DEALLOCATE. Live cells must retain their own types. -/
+private def validateStorage (design : Design) : Result Unit := do
+  let library := design.program.behavior.library
+  let depth := design.limits.maxDepth
+  for entry in design.initialHeap do
+    let some cell := entry | continue
+    validSubtype design depth cell.subtype
+    require (valueInSubtype library depth cell.subtype cell.value) "invalid initial heap cell"
+  let mut count := 0
+  for (receiver, _) in design.initialMembers.toList do
+    unless receiver.path.isEmpty do continue
+    let some obj := design.objects[receiver.root]? | errorAt {} .invalidCore "missing protected object"
+    let .protected_ _ scope := library.types[obj.subtype.type.template.index]!.shape
+      | errorAt {} .invalidCore "private fields require a protected receiver"
+    count := count + (← validateReceiver design depth receiver scope)
+  require (count == design.initialMembers.size) "unreachable private receiver"
+  let mut handles : Std.HashSet Nat := {}
+  for (field, key) in design.privateFiles.toList do
+    let id :: path := field.path | errorAt {} .invalidCore "private file has no parent"
+    require (design.initialMembers.contains {field with path}) "missing file owner"
+    let .object obj ← Behavior.binding library ⟨id⟩ | errorAt {} .invalidCore "missing file declaration"
+    require (obj.class_ == .file && key >= 3 && key % 2 == 1 &&
+      key < privateHandle design.privateFiles.size && !handles.contains key) "invalid private file handle"
+    handles := handles.insert key
+
 /-- Validate object owners, instance-qualified subtypes and initial values. -/
 private def validateObjects (design : Design) : Result Unit := do
   let library := design.program.behavior.library
@@ -469,8 +528,13 @@ private def validateConnections (design : Design) : Result Unit := do
     require (connection.actual.index < connection.formal.index && formal.class_ == .signal &&
       actual.class_ == .signal && connection.caller.index < design.instances.size)
       "invalid converted port connection"
+    let some binding := formal.actual | errorAt {} .invalidCore "missing converted port association"
+    let (root, selection) ← convertedActual design connection.caller binding.expression
+    require (binding.owner == connection.caller && selection == connection.selection &&
+      root == connection.actual)
+      "invalid converted actual selection"
     validateExpression library 1024 connection.conversion.outward
-    require (connection.conversion.outward.type == actual.subtype.type.template)
+    require (connection.conversion.outward.type == selection.subtype.type.template)
       "invalid converted port result"
   for connection in design.connections do
     validLeaf design connection.formal
@@ -514,6 +578,7 @@ def validateDesign (design : Design) : Result Unit := do
   validateProgram design.program
   validateInstances design
   validateObjects design
+  validateStorage design
   validateConnections design
   validateProcesses design
   hierarchyCoverage design

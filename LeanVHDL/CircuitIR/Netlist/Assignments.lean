@@ -84,17 +84,41 @@ private def matchesAny (ctx : Context n) (oneHot : Bool) (selector : List (Formu
   let first :: rest := tests | fail "empty case choice" origin
   return rest.foldl (.binary .or · ·) first
 
+/-- Project a checked pattern onto the two binary levels supported by
+synthesis. A wildcard imposes no gate on that selector bit. -/
+private def matchPattern (element : TypeId) (selector : List (Formula n))
+    (p : Behavior.Matching.Pattern) : Result (Formula n) := do
+  if p.length != selector.length then fail "matching choice width differs from selector"
+  let lowIndex := if element == Builtin.bit then 0 else Logic.zero.index
+  let mut result := none
+  for cell in p, bit in selector do
+    let lo := cell.contains lowIndex
+    let hi := cell.contains (lowIndex + 1)
+    if lo && hi then continue
+    unless lo || hi do return .constant false
+    let term := if hi then bit else Formula.not bit
+    result := some (match result with | none => term | some prev => .binary .and prev term)
+  return result.getD (.constant true)
+
 /-- The analyzer has already checked case coverage. The final alternative
 is the fallback even when its choices enumerate the remaining domain. -/
 private def cases (ctx : Context n) (run : List Behavior.Statement → Result (Frame n))
-    (frame : Frame n) (e : Expr) (arms : List Behavior.Alternative) : Result (Frame n) := do
+    (frame : Frame n) (matching : Bool) (e : Expr) (arms : List Behavior.Alternative) : Result (Frame n) := do
   let selector ← ctx.bits e frame.locals
   let oneHot := ctx.encoding == .oneHot &&
     (states ctx.checked.design.program.behavior.library e.type).isSome
   let last :: rest := arms.reverse | fail "empty case statement" e.origin
   let mut result ← run last.statements
-  for arm in rest do
-    let test ← matchesAny ctx oneHot selector arm.choices e.origin
+  let plan ← if matching then
+      some <$> Behavior.Matching.compile ctx.checked.design.program.behavior.library e arms
+    else pure none
+  for arm in rest, i in [:rest.length] do
+    let test ← if let some plan := plan then do
+        let some (some patterns) := plan.arms[rest.length - i - 1]?
+          | fail "invalid matching arm" e.origin
+        let tests ← patterns.mapM (matchPattern plan.element selector)
+        pure (tests.foldl (.binary .or · ·) (.constant false))
+      else matchesAny ctx oneHot selector arm.choices e.origin
     result := merge test (← run arm.statements) result
   return result
 
@@ -123,7 +147,7 @@ def statements : Nat → Context n → Frame n → List Behavior.Statement → R
         | .branch condition yes no => do
           let c ← ctx.bit condition frame.locals
           pure (merge c (← run yes) (← run no))
-        | .case_ e arms => cases ctx run frame e arms
+        | .case_ matching e arms => cases ctx run frame matching e arms
         | .loop_ _ (.for_ id range) body => do
           let values ← iterations ctx.checked.design ctx.owner ctx.params range ctx.budget s.origin
           let budget := ctx.budget / max 1 values.length

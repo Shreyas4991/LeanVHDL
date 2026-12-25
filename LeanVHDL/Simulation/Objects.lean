@@ -124,12 +124,40 @@ def declarations (compile : CompileOperand) (ctx : Context) :
         nested := {nested with objects := (id, subtype) :: nested.objects}
     return (nested, enterDeclarations readers)
 
-/-- Initialize an elaborated file or protected object before any process starts. -/
-def staticObject (compile : CompileOperand) (ctx : Context) (obj : Object) :
-    Compile InitializeObject := do
-  let library := ctx.kernel.design.program.behavior.library
+/-- Give each nested receiver a fresh runtime handle while preserving
+private values and their access addresses from the checked design. -/
+private def restoreReceiver (design : Concurrent.Design) :
+    Nat → Concurrent.Receiver → ScopeId → Nat → Runtime Unit
+  | 0, _, _, _ => errorAt {} .invalidCore "excessive protected nesting"
+  | fuel + 1, receiver, scope, key => do
+    let library := design.program.behavior.library
+    let some fields := design.initialMembers.get? receiver
+      | errorAt {} .invalidCore "missing protected receiver"
+    let mut locals : Locals := fields.map fun (id, field) =>
+      (id, {value := field.value, indices := field.subtype.indices})
+    for id in library.names.scopes[scope.index]!.declarations do
+      let some (.object obj) := library.bindings[id.index]?.join | continue
+      if let some handle := design.privateFiles.get? (receiver.child id) then
+        locals := (id, {value := .pointer handle, owned := true}) :: locals
+        continue
+      let base := library.subtypes[obj.subtype.index]!.base
+      let .protected_ _ body := library.types[base.index]!.shape | continue
+      let handle ← freshAddress
+      restoreReceiver design fuel (receiver.child id) body handle
+      locals := (id, {value := .pointer handle, owned := true}) :: locals
+    modify fun state => {state with storage.members := state.storage.members.insert key locals}
+
+/-- Restore an elaborated protected object or set up a resource whose
+initialization requires the external files supplied for this run. -/
+def staticObject (compile : CompileOperand) (ctx : Context) (obj : Object)
+    (id : ObjectId) : Compile InitializeObject := do
+  let design := ctx.kernel.design
+  let library := design.program.behavior.library
   let type := library.subtypes[obj.subtype.index]!.base
   if let .protected_ _ scope := library.types[type.index]!.shape then
+    let receiver : Concurrent.Receiver := {root := id.index}
+    if design.initialMembers.contains receiver then
+      return fun key _ _ => restoreReceiver design design.limits.maxDepth receiver scope key
     let (_, enter) ← declarations compile ctx 64 scope
     return initializeMembers enter
   fileInitializer (contents compile) ctx obj.opening

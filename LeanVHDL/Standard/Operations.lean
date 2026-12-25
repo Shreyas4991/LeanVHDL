@@ -40,6 +40,15 @@ def scalar (library : Library) (id : TypeId) : Bool :=
   numeric library id || discrete library id || match (library.types[id.index]?).map NominalType.shape with
     | some (.physical _) => true | _ => false
 
+/-- Element literals of a one-dimensional array with the implicit
+TO_STRING operation (§5.3.2). Mixed enumerations are ineligible. -/
+def characterArray? (library : Library) (type : TypeId) : Option (List Names.Designator) := do
+  let .array [_] element := (← library.types[type.index]?).shape | none
+  let base := (← library.subtypes[element.index]?).base
+  let .enumeration entries := (← library.types[base.index]?).shape | none
+  guard (entries.all (· matches .characterLiteral _))
+  return entries
+
 /-- A signal-valued attribute has its own events and can appear in a
 sensitivity list independently of the signal in its prefix. -/
 def implicitSignalName : String → Bool
@@ -323,7 +332,11 @@ def nativeProcedure (library : Library) (id : DeclId) : Bool :=
 def primitiveSignature (library : Library) (op : String) (args : List TypeId) (result : TypeId) : Bool := Id.run do
   if op == "??" && args == [Builtin.bit] && result == Builtin.boolean then return true
   if result == Builtin.string then
-    if op == "to_string" && [[Builtin.bit], [Builtin.boolean]].contains args then return true
+    if op == "to_string" then
+      if let [type] := args then
+        if scalar library type || (characterArray? library type).isSome then return true
+      if [[Builtin.real, Builtin.integer], [Builtin.real, Builtin.string],
+          [Builtin.time, Builtin.time]].contains args then return true
     if args == [Builtin.bitVector] && ["to_string", "to_hstring", "to_ostring",
         "to_bstring", "to_binary_string", "to_hex_string", "to_octal_string"].contains op then
       return true

@@ -168,6 +168,8 @@ package Textio is
     (L: inout line; value: in real;
     justified: in side := right; field: in width := 0;
     digits: in natural := 0);
+  -- LeanVHDL implements the VHDL-2008 FORMAT overload in the simulator.
+  procedure write (l: inout line; value: in real; format: in string);
   procedure write
     (l: inout line; value: in String;
     justified: in side := right; field: in width := 0);

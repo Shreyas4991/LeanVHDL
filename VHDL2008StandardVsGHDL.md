@@ -18,6 +18,53 @@ The [test index](tests/README.md) lists both tools’ observations and
 links to the [reproduction commands](ImplementationNotes.md#test-reports).
 The tables below explain the language rules behind those results.
 
+## Bit strings, matching statements and object names
+
+Run `lake exe ghdl_tests language` for the
+[designs](LeanVHDLTest/Simulation/Language.lean) and compare the
+[recorded outcomes](tests/GHDL/Language.md). Each assertion precedes the
+completion report. The two simulators agree on ordinary binary selections,
+signed and unsigned resizing, decimal expansion, function calls, indexed
+aliases and the sampled attribute value.
+
+| Design | [VHDL-2008][lrm] rule | GHDL 6.0.0 LLVM | LeanVHDL decision |
+| --- | --- | --- | --- |
+| [`genericIndex`](LeanVHDLTest/Simulation/ArrayAssociations.lean) | [§§9.3.2 and 9.3.3.3](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=149) give the string literal the bounds of the corresponding positional aggregate. The index subtype supplies its left bound and direction. | [Create_Range_Subtype_From_Type](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-evaluation.adb#L500-L507) asserts local staticness. GHDL crashes with a generic left bound and a string literal, but works with a fixed bound or with three positional character literals. | ✓ Evaluate the generic in its instance. Both forms span 7 downto 5. |
+| [`dynamicChoice`](LeanVHDLTest/Simulation/ArrayAssociations.lean) | [§9.3.3.3](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=148) allows a nonstatic range when the aggregate has just one association and one choice. | GHDL's [vector assignment code](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap7.adb#L3522-L3528) asserts that the range is locally static. The compiler crashes on `(1 to x'length => x)`. | ✓ Evaluate the range in the call frame and check that its length matches the actual vector. |
+| [`dynamicTarget`](LeanVHDLTest/Simulation/ArrayAssociations.lean) | [§9.3.3.3](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=148) counts the elements in the vector value of a positional association. | GHDL's [destination check](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap7.adb#L4056-L4076) compares the actual target length with a static count. The five-bit assignment fails for both directions. A fixed five-bit target, five scalar associations and concatenation all pass. | ✓ Count the two scalars and the three elements of the actual argument. |
+| [`nullFormal`](LeanVHDLTest/Simulation/PortConversions.lean) | [§14.7.3.2](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=231) applies the output conversion to the formal's driving value. | A null array converted to BIT aborts the generated executable (SIGABRT). Removing the assignment does not help. An unconverted null array and a converted one-element array both work. [Conversion setup](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap4.adb#L3769-L3785) asks for the first scalar and [propagation](https://github.com/ghdl/ghdl/blob/v6.0.0/src/grt/grt-signals.adb#L2787-L2797) indexes the first source. The empty array has none. The precise abort site is unconfirmed. | ✓ Reconstruct the empty array and drive the scalar conversion result. |
+| [`qualifiedBound`](LeanVHDLTest/Simulation/Initialization.lean) | [§9.3.5](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=150) requires conversion to the subtype denoted by the qualification. | The [LLVM translator](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap7.adb#L5131-L5133) translates the operand without checking the qualifying subtype. GHDL accepts `small'(x)` when `x = 5` and `small` spans 0 through 4. A variable of subtype `small` catches the same input. | ✓ Check the qualification before the assignment to INTEGER. |
+| [`changedResult`](LeanVHDLTest/Simulation/LanguageCalls.lean) | [§4.10](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=48) permits expansion of a name only when it still denotes the same declaration. | [GHDL compares resolved return types](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-sem.adb#L1451-L1463). The two [unconstrained subtype declarations](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-sem_decls.adb#L1038-L1052) both denote INTEGER. The different result mark passes even though the same substitution on a parameter fails. | ✓ Reject a body returning `length` for a declaration returning `height`. Accept `work.limits.height` when it still denotes the original subtype. |
+| [Scalar attribute prefix checks](LeanVHDLTest/Simulation/ScalarText.lean) | [§16.2](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=255) constrains the argument of IMAGE and POS, the result of VALUE and VAL, and both ends of a discrete step. | GHDL detects dynamic VAL, but completes the other 11 invalid cases. [Static evaluation](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-evaluation.adb#L3875-L3958) misses the prefix for POS, null-range VAL and REAL VALUE. At runtime [POS checks the result and discrete steps omit bounds](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap14.adb#L306-L398). [IMAGE and VALUE use the base type](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap14.adb#L967-L1079). | ✓ Reject all 12 invalid expressions. Check the prefix even if the destination allows the result. |
+| [`functionPath`](LeanVHDLTest/Simulation/LanguageCalls.lean) | [§16.2](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=264) includes the declared parameter and result marks in subprogram paths. | [Path_Add_Element](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-evaluation.adb#L5457-L5469) handles procedure bodies but has no corresponding branch for a function body. The compiler crashes on a local variable's PATH_NAME. The procedure control passes. | ✓ Report `:bench:inc[natural return integer]:n`. |
+| [VESTs tc2854 and tc2861](tests/VESTs/compliant.md) | [§15.5.3](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=244) specifies number signs around the based digits. The VHDL-93 replacement-character rule is absent. | The [numeric scanner](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-scanner-scan_literal.adb#L135-L148) still allows two colons in 2008 mode. Both cases reach their VHDL-93 success reports. | ✓ Reject `16:FF:` and accept `16#FF#`. |
+| [VESTs tc1010](tests/VESTs/compliant.md) | [§14.2](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=213) leaves top-level interface associations to the implementation. | The upstream last-entity rule runs the child `ent_a` with no bindings for its physical and string generics. GHDL allows this top. Both tools pass with the enclosing entity `ent` and its explicit map. | ✓ Require actuals or defaults at the root. Keep the upstream top in the report. This difference is implementation defined. |
+| [`writeFormat`](LeanVHDLTest/Simulation/ScalarText.lean) | [§16.4](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=285) declares a three-argument WRITE with a STRING format. | The [package](https://github.com/ghdl/ghdl/blob/v6.0.0/libraries/std/textio.vhdl#L144-L150) only declares the REAL overload with justification, width and digits. Both named and positional FORMAT calls fail analysis. | ✓ Accept both forms and use the same renderer as formatted TO_STRING. |
+| [`realExponent`](LeanVHDLTest/Simulation/ScalarText.lean) | [§5.7](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=76) requires a signed exponent in default REAL output. §16.2 allows IMAGE to omit the exponent. | [TO_STRING reuses IMAGE](https://github.com/ghdl/ghdl/blob/v6.0.0/src/grt/grt-images.adb#L159-L160). Its [formatter](https://github.com/ghdl/ghdl/blob/v6.0.0/src/grt/grt-fcvt.adb#L1103-L1121) omits a zero exponent and a positive sign. Both WRITE and TO_STRING produce `1.0e1` for 10.0. | ✓ Emit `1.0e+1` and retain the compact spelling for IMAGE. |
+| `octal` | §15.8 repeats a character outside the specified digit set. The element type determines legality. | The [scanner](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-scanner.adb#L581-L594) rejects the 8 in `O"8_z"` before checking the target type. | ✓ Accept `"888zzz"` for STRING. BIT_VECTOR cannot contain these characters. |
+| `weak` | §10.9 uses predefined matching equality. | The [scalar path](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap8.adb#L2102-L2139) uses ordinary discrete dispatch and takes `others`. | ✓ Match `'H'` with `'1'` in `case?`. Ordinary `case` distinguishes the two values. |
+| `matching` | §§10.6 and 10.9 give matching selected variable assignment the semantics of matching case. | [Variable assignment lowering](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-canon.adb#L1365-L1404) constructs a case without propagating the matching flag. The last assertion observes 0. | ✓ Assign 1 immediately for `"H0"` matched against `"1-"`. |
+| `cases` | §10.9 permits BIT_VECTOR and preserves ordinary binary equality. | The [array comparison selector](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap8.adb#L1915-L1920) requests STD_ULOGIC array matching. The compiler fails an assertion at `trans-chap7.adb:5772`. | ✓ Select the exact `"01"` branch. |
+| `external` | §§6.6.2 and 8.7 allow an alias of an already elaborated signal. | The generated executable aborts even for a root signal. Running it directly returns 134 without a diagnostic. | ✓ Write through the alias and observe the change in the selected child and generate instances. |
+| `packagePaths` | §8.7 permits a package pathname and an equal-length array view with different index bounds. | Elaboration reports a null access before the process executes. | ✓ Map by position. Writing index 2 of the ascending view changes index 1 of the descending signal. |
+| `resolution` | §§4.6 and 6.3 permit nested resolution indications for arrays of records. | The LLVM compiler calls [Get_Kind](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-nodes.adb#L858-L864) on a null node. | ✓ Bind each field by declaration and resolve the three leaf bits at initialization and again when both sources update. |
+| [`groups`](LeanVHDLTest/Simulation/Declarations.lean) | §§6.10 and 7.2 allow attributes on groups. | `sem_user_attribute` fails internally on a group declaration even when every class has at least one constituent. | ✓ Read back the integer specified for the group. |
+| `emptyTail` | §6.9 allows zero or more occurrences of the final boxed entity class. | Without attributes, the compiler diagnoses too few constituents for `(signal, signal <>)` supplied one signal. | ✓ Accept the group with no repeated members. |
+| `rebound` | §7.3.3 matches generic names in a default map before checking ports against their actual types. | The default port map rejects the ports of two interfaces with a type parameter T, including with explicit `generic map (t => t)`. | ✓ Resolve both instances with BIT, use the configured entity for the named instance and retain the sibling's default binding. |
+| [VESTs tc177](tests/VESTs/analysis-error.md) | §6.6.2(c)(2) allows a composite alias with matching elements for each index range. | The [analyzer](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-sem_decls.adb#L1721-L1728) still applies the VHDL-93 restriction to one dimension. | ✓ Accept the alias. A native regression writes through both indices and checks the original element. |
+| [VESTs tc489](tests/VESTs/compliant.md) | §6.6.2(c)(3) requires identical bounds and direction for a scalar alias with an explicit subtype. | The [scalar alias branch](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap4.adb#L1979-L1992) takes the address without checking the subtype. The historical test reports success. | ✓ Reject the INTEGER alias of an INTEGER range 1 to 20 field. The REAL field is similarly constrained. |
+
+The controls narrow down the differences. Replacing the selected variable
+assignment with an equivalent vector `case?`, or replacing its pattern with
+the exact value `"H0"`, makes GHDL reach completion. Both signal assignments
+pass before the variable assertion. The BIT_VECTOR compiler failure remains
+when the scalar cases and the user overload of `"?="` are removed. A separate
+scalar design reproduces the weak-level failure without that overload.
+
+The external-name failures are observations of the generated program.
+Removing the child and generate hierarchy still reproduces the signal alias
+abort. The two failures provide no reference values for the external names.
+
 ## Attribute on a concurrent assignment label
 
 The [sharing_demo fixture](LeanVHDLTest/CircuitIR/Synthesis/Optimization.lean)
@@ -644,6 +691,10 @@ exception to the native test expectations.
 
 ### Billowitch VESTs
 
+The following table records the historical run before checkpoint 20.
+See [statistics](tests/Statistics.md) and [individual compliant cases](tests/VESTs/compliant.md)
+for the latest published run.
+
 We replayed all 3,096 enabled entries under VHDL-2008 rules. The
 Billowitch manifests were written for VHDL-93. After the [analysis
 fixes](#the-46-analysis-disagreements), 693 independent compliant cases
@@ -732,8 +783,7 @@ Four tests give an alias an explicit subtype. Eleven select parts
 of an object, including the two slices concatenated in `tc2090`.
 Both tools now reject `tc170`, `tc174`, `tc175` and `tc3058` during
 analysis. LeanVHDL had previously stopped at an unsupported alias.
-The record field aliases in `tc489` still require a more general view
-of an object.
+The later [alias checks](#bit-strings-matching-statements-and-object-names) diagnose the scalar bound mismatch in `tc489`.
 
 In the array pass, LeanVHDL reached 165 additional success reports including `tc45`. Of
 those, 81 previously stopped at the restriction on array expression

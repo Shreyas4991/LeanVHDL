@@ -124,6 +124,57 @@ private def activate (state : State) (initial := false) : Result State := do
   let completion := if result.quiescent then Completion.quiescent else .active
   return {result with trace := {result.trace with completion}}
 
+/-- Timestamp resolver reports before running processes. In a later
+delta only active groups contribute messages. A composite contributes once. -/
+private def resolutionLog (trace : Trace) (updates : Array Update) (now : Instant)
+    (cutoff : Option Severity) (initial := false) : Trace := Id.run do
+  let mut messages := trace.messages
+  for update in updates do
+    if !initial && !update.active then continue
+    for message in update.messages do
+      messages := messages.push {message with instant := now}
+      if cutoff.any (fun level => compare message.severity level != .lt) then
+        return {trace with messages, completion := .severityLimit}
+  return {trace with messages}
+
+/-- Initializers precede signal resolution and process activation at
+time zero. A severity cutoff keeps the triggering message in the trace. -/
+private def initializationLog (design : Concurrent.Design) (trace : Trace)
+    (updates : Array Update) (cutoff : Option Severity) : Result Trace := do
+  let mut messages := #[]
+  for (path, notice) in design.initialNotices do
+    let message ← evaluationMessage path notice
+    messages := messages.push message
+    if cutoff.any (fun level => compare message.severity level != .lt) then
+      return {trace with messages, completion := .severityLimit}
+  return resolutionLog {trace with messages} updates {} cutoff true
+
+/-- Preserve addresses held by protected objects, including holes left
+by deallocation. File handles and private members occupy separate maps. -/
+private def initialHeap (design : Concurrent.Design) : Std.TreeMap Nat Operand := Id.run do
+  let mut heap : Std.TreeMap Nat Operand := {}
+  for entry in design.initialHeap, address in [:design.initialHeap.size] do
+    let some cell := entry | continue
+    heap := heap.insert address {value := cell.value, indices := cell.subtype.indices}
+  return heap
+
+/-- A design elaborated with file inputs already contains their effects.
+Replacing those records requires elaborating again. A low-level caller
+may defer file initialization until now by leaving fileInputs unset. -/
+private def initialStorage (design : Concurrent.Design) (limits : Limits) : Result Storage := do
+  let files ← if let some previous := design.initialFiles then do
+      if (!limits.files.isEmpty || !limits.inputLines.isEmpty) &&
+          design.limits.fileInputs != some limits.fileInputs then
+        errorAt {} .invalidBinding "file inputs changed after elaboration"
+      pure previous
+    else pure (FileStore.start limits.fileInputs)
+  let slots := max design.objects.size design.privateFiles.size
+  return {
+    toFileStore := files
+    maxLength := limits.maxLineLength
+    next := max (Concurrent.objectHandle slots) design.initialHeap.size
+    heap := initialHeap design}
+
 /-- Initialize drivers and execute all processes once. Scheduled transactions
 take effect only in subsequent updates, including those due at time zero. -/
 def start (checked : Concurrent.CheckedDesign) (limits : Limits := {}) : Result State := do
@@ -132,17 +183,17 @@ def start (checked : Concurrent.CheckedDesign) (limits : Limits := {}) : Result 
   let (kernel, processes, setup) ← prepareProcesses {kernel with stopSeverity := limits.stopSeverity}
   let drivers := design.drivers.map fun d => some kernel.routes[kernel.slot d.target]!.initial
   let updates ← kernel.propagate drivers {}
+  let reports ← initializationLog design {signals := channels} updates limits.stopSeverity
   let history : Array History := updates.map fun u =>
     {current := u.value, previous := u.value, registerValue := u.registerValue}
-  let storage : Storage := {
-    remaining := limits.inputLines, maxLength := limits.maxLineLength
-    next := design.objects.size + 2, files := limits.files
-    handles := (Std.TreeMap.empty.insert FileIO.input {name := "STD_INPUT", readable := true}).insert
-      FileIO.output {name := "STD_OUTPUT", readable := false}}
+  let storage ← initialStorage design limits
   let activation : Activation := {
     limits, storage, remaining := limits.maxStatements, process := ⟨0⟩, path := design.instances[design.root.index]!.path
     implicitSignals := kernel.implicitSignals, stopSeverity := kernel.stopSeverity}
-  let (result, log) ← (setup {now := {}, history, drivers} processes).run.run activation
+  let activation := {activation with messages := reports.messages}
+  let (result, log) ← if reports.completion.interrupted then
+      pure (.error reports.completion, activation)
+    else (setup {now := {}, history, drivers} processes).run.run activation
   let processes := result.toOption.getD processes
   let storage := log.storage
   let completion := match result with | .error reason => reason | .ok _ => Completion.active
@@ -179,13 +230,14 @@ def step (state : State) : Result State := do
   let forces := state.forces.commit state.requests
   let changed := !active.isEmpty || !state.requests.isEmpty
   let mut history := state.history
+  let mut trace := {state.trace with instants := state.trace.instants.push now}
   if changed then
     let updates ← state.kernel.propagate drivers active history forces state.requests
+    trace := resolutionLog trace updates now state.kernel.stopSeverity
     for update in updates, i in [:updates.size] do
       if !update.active then continue
       history := history.modify i fun h =>
         {h.record now update.value with registerValue := update.registerValue}
-  let trace := {state.trace with instants := state.trace.instants.push now}
   let updated ← State.updateImplicit
     {state with drivers, history, pending, trace, forces, requests := {}} now false
   if changed || !state.kernel.implicitUpdates.isEmpty then
@@ -195,6 +247,8 @@ def step (state : State) : Result State := do
       if values[i]! == some value then continue
       values := values.set! i (some value)
       events := events.push {timeFs, delta, object := signal.object, value}
-  activate {updated with values, trace := {updated.trace with events}}
+  let updated := {updated with values, trace := {updated.trace with events}}
+  if updated.trace.completion.interrupted then return updated
+  activate updated
 
 end LeanVHDL.Simulation

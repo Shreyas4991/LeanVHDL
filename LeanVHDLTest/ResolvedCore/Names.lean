@@ -210,6 +210,19 @@ private def unitTests : IO Unit := do
 
     architecture rtl of absent is begin end;"
   expectError .unresolvedName (indexFiles [bad])
+  let first ← sourceFile "first.vhdl" "entity x is
+    end;
+
+    architecture rtl of x is begin end;"
+  let latest ← sourceFile "latest.vhdl" "entity X is
+    end;"
+  let revised ← must (indexFiles [first, latest])
+  let some rtl := revised.units.find? (·.kind == .architecture)
+    | throw (IO.userError "dependent architecture lost during replacement")
+  let some entity := revised.units.find? (·.kind == .entity)
+    | throw (IO.userError "missing replacement entity")
+  ensure (entity.origin.source == 1 && rtl.dependencies.contains entity.declaration)
+    "dependent architecture used a stale primary"
   let duplicate ← sourceFile "dup.vhdl" "
     entity x is
     end;

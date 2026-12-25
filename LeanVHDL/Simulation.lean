@@ -85,6 +85,8 @@ def runFiles (files : List SourceFile) (top : Concurrent.Top) (limits : Limits :
   let mapping := genericMap.map fun actuals =>
     {entity := top.entity, library := top.library, actuals : Units.RootMap}
   let index ← indexFiles files mapping
-  run (← Concurrent.elaborateIndex index top) limits
+  let elabLimits : Concurrent.Limits := {
+    fileInputs := some limits.fileInputs, maxLineLength := limits.maxLineLength}
+  run (← Concurrent.elaborateIndex index top elabLimits) limits
 
 end LeanVHDL.Simulation

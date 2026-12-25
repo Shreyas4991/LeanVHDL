@@ -25,9 +25,9 @@ def fixed (n : Rat) (places : Nat) : String :=
 
 /-- DIGITS = 0 selects a normalized mantissa. Keep up to 17 significant
 digits so decimal input at that precision survives a read and write.
-Rounding can carry into the next exponent. -/
-def scientific (n : Rat) : String := Id.run do
-  if n == 0 then return "0.0"
+TO_STRING and WRITE require a signed exponent. IMAGE may omit it. -/
+def scientific (n : Rat) (signedExponent := false) : String := Id.run do
+  if n == 0 then return if signedExponent then "0.0e+0" else "0.0"
   let mut exp := Int.ofNat (toString n.num.natAbs).length - Int.ofNat (toString n.den).length
   let scale : Rat := 10 ^ exp.natAbs
   let mut mantissa := if exp < 0 then n * scale else n / scale
@@ -47,7 +47,8 @@ def scientific (n : Rat) : String := Id.run do
     text := if n < 0 then "-1.0" else "1.0"
     exp := exp + 1
   let trimmed := (text.dropEndWhile (· == '0')).toString
-  let suffix := if exp == 0 then "" else "e" ++ toString exp
+  let suffix := if signedExponent && exp ≥ 0 then "e+" ++ toString exp
+    else if exp == 0 then "" else "e" ++ toString exp
   return trimmed ++ (if trimmed.endsWith "." then "0" else "") ++ suffix
 
 end LeanVHDL.ResolvedCore.Semantic.Decimal

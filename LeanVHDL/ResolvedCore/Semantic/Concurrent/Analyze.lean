@@ -30,6 +30,13 @@ private def expr (point : Names.Point) (tree : CST.Tree) (expected : Option Subt
   let (value, library) ← Batch.analyzeExpression (← get) point tree expected
   set library
   return value
+
+/-- Port names in the association itself are permitted to have linkage mode. -/
+private def portName (point : Names.Point) (tree : CST.Tree) (expected : Option SubtypeId) : Build Expr := do
+  let (value, library) ← Batch.analyzePortName (← get) point tree expected
+  set library
+  return value
+
 private def object (id : DeclId) : Build Semantic.Object := do
   let .object value ← Behavior.binding (← get) id | fail {} .invalidCore "interface object has no binding"
   return value
@@ -118,7 +125,7 @@ private def associations (point : Names.Point) (scope : ScopeId) (kind : Names.D
         if let some (id, selection, candidates) ← conversionFormal? point formals formalTree then
           named := true
           let port ← object id
-          if port.mode == .in_ || View.hasToken "inertial" actual then
+          if [.in_, .linkage].contains port.mode || View.hasToken "inertial" actual then
             fail origin .invalidPortMap "formal conversion requires an output port"
           if mapped.any (·.formal == id) then
             fail origin .invalidPortMap "duplicate formal conversion"
@@ -129,7 +136,7 @@ private def associations (point : Names.Point) (scope : ScopeId) (kind : Names.D
     let (id,selection) ← if View.hasToken "=>" actual then do
       named := true
       let some formalTree := (View.children .expression actual).head? | fail origin .invalidPortMap "missing formal designator"
-      let selection ← expr formalPoint formalTree
+      let selection ← if kind == .port then portName formalPoint formalTree none else expr formalPoint formalTree
       let some id := selectionRoot selection | fail origin .invalidPortMap "formal must denote an interface object or subelement"
       if !formals.contains id then fail origin .invalidPortMap "formal does not belong to the selected interface"
       pure (id,selection)
@@ -154,13 +161,14 @@ private def associations (point : Names.Point) (scope : ScopeId) (kind : Names.D
       else pure .open_
     else do
       let valueTree := if View.hasToken "=>" actual then (View.children .expression actual).getLast! else actual
-      let value ← expr point valueTree selection.subtype
+      let value ← if object.mode == .linkage then portName point valueTree selection.subtype
+        else expr point valueTree selection.subtype
       if kind == .port && !inertial && !Semantic.staticName 1024 value then
         if let some root := denotedObject value then
           if let some (.object source) := (← get).bindings[root.index]?.join then
             if source.parameterClass.getD source.class_ == .signal then
               fail value.origin .invalidPortMap "a signal port actual requires a static name"
-      if kind == .port && object.mode != .in_ then Behavior.checkTarget (← get) .signal value
+      if kind == .port && ![.in_, .linkage].contains object.mode then Behavior.checkTarget (← get) .signal value
       pure (.expression value)
     mapped := mapped ++ [{formal := id, selection, actual, inertial, wasOpen := openActual, origin}]
   for id in formals do
@@ -226,7 +234,8 @@ private def instanceTemplate (point : Names.Point) (source : Nat) (tree : CST.Tr
   let applied := (name.find .appliedName).head?
   let head := applied.map (fun node => CST.Tree.node .name (node.children.filter (fun child => child.kind? != some .associationList))) |>.getD name
   let original ← resolveName point head
-  let binding := (← get).index.entityBindings.find? fun b => b.scope == point.scope && b.tree == tree
+  let bindings := (← get).index.entityBindings.filter fun b => b.scope == point.scope && b.tree == tree
+  let binding := bindings[0]?
   let id := binding.map (fun b => b.component.getD b.entity) |>.getD original
   let declaration ← declaration id
   if [.entity,.configuration].contains declaration.kind then requirePreviouslyAnalyzed point id origin
@@ -247,7 +256,8 @@ private def instanceTemplate (point : Names.Point) (source : Nat) (tree : CST.Tr
   let generics ← associations point scope .generic_ mapping origin
   let ports ← associations point scope .port (View.child? .portMap tree) origin
   let mut specialized := none
-  if let some b := binding then
+  let mut configured := []
+  for b in bindings do
     if let some component := b.component then
       let interfaceScope ← scopeOf b.entity
       let localPoint := (← get).names.point scope
@@ -255,8 +265,10 @@ private def instanceTemplate (point : Names.Point) (source : Nat) (tree : CST.Tr
         associations localPoint interfaceScope .generic_ (some map) origin
       let ports ← (b.indication.bind (View.child? .portMap)).mapM fun map =>
         associations localPoint interfaceScope .port (some map) origin
-      specialized := some {component, original := b.original, entity := b.entity, generics, ports}
-  return {target, specialized, generics, ports}
+      let candidate : SpecializedBinding := {component, original := b.original, entity := b.entity, generics, ports}
+      if let some site := b.configuredAt then configured := (site, candidate) :: configured
+      if specialized.isNone then specialized := some candidate
+  return {target, specialized, configured, generics, ports}
 
 private def requireStatic (value : Expr) : Build Unit :=
   if value.staticness == .dynamic then fail value.origin .typeMismatch "generate expression must be globally static" else pure ()
@@ -314,7 +326,7 @@ private def checkTargets (library : Library) (guarded : Bool) :
           if elements.any (·.value.isNone) then errorAt statement.origin .invalidBinding "a concurrent waveform cannot contain a null transaction"
       | .branch _ yes no =>
         if ← checkTargets library guarded fuel (yes ++ no) then disconnect := true
-      | .case_ _ alternatives =>
+      | .case_ _ _ alternatives =>
         if ← checkTargets library guarded fuel (alternatives.flatMap (·.statements)) then
           disconnect := true
       | _ => pure ()
@@ -590,7 +602,8 @@ private def configurationPoint (parent : Names.Point) (owner : ScopeId) (source 
       for id in ids do
         if all then
           let d ← names.getDeclaration id
-          if d.kind != .package_ then fail (View.origin source name) .invalidBinding "configuration use .all requires a package"
+          unless [.package_, .library].contains d.kind do
+            fail (View.origin source name) .invalidBinding "configuration use .all requires a library or package"
           let some members := d.memberScope | fail d.origin .invalidCore "package has no members"
           names ← names.use scope (.all members) (View.origin source name)
         else names ← names.use scope (.declaration id) (View.origin source name)
@@ -617,7 +630,12 @@ private def configuredSelection (owner : ScopeId) (source : Nat) (tree : CST.Tre
       let [association] := View.children .association list | fail origin .invalidBinding "generate specification requires one value or range"
       if View.hasToken "=>" association then fail origin .invalidBinding "named association is not a generate specification"
       let [value] := View.nodes association | fail origin .invalidBinding "generate specification is not a value or range"
-      if value.kind? == some .range then
+      let subtypeName ← match value.tokens with
+        | [token] => do
+          let ids ← library.names.lookup (library.names.point owner) (Names.Designator.ofToken token)
+          pure (ids.any fun id => [.type_, .subtype_].contains library.names.declarations[id.index]!.kind)
+        | _ => pure false
+      if subtypeName || value.kind? == some .range || (rangeAttribute? value).isSome then
         let (range,library) ← Batch.analyzeDiscreteRange (← get) (library.names.point owner) value (some (library.subtypes[object.subtype.index]!).base)
         set library
         requireStatic range.left

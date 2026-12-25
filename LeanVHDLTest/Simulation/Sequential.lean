@@ -4,6 +4,7 @@ SPDX-License-Identifier: GPL-3.0-only
 Authors: LeanVHDL Contributors
 -/
 
+import LeanVHDLTest.Simulation.Language
 import LeanVHDLTest.Examples.LeanFiles.Sequential.ALU.Bench
 import LeanVHDLTest.Examples.LeanFiles.Sequential.Controller
 import LeanVHDLTest.Examples.LeanFiles.Sequential.Counter
@@ -328,6 +329,7 @@ def run : IO Unit := do
   vectorCase
   lexicalScope
   diagnostics
+  LanguageTests.run
   IO.println "Sequential tests passed for process variables, case statements and subprograms."
 
 end LeanVHDLTest.SequentialTests

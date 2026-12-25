@@ -305,6 +305,15 @@ visits unit dependencies, recording prerequisites before dependents and
 reporting a cycle if a unit is revisited on the active dependency stack.
 The index keeps the source trees for later passes.
 
+Before allocating declaration IDs, `activeUnits` scans source versions
+from last to first. The key includes the logical library, unit kind,
+designator and, for a secondary unit, its primary name. It restores the
+surviving versions to input order. Two entities can therefore both have
+an architecture called `rtl`. A later `rtl` for one entity leaves the
+other untouched. Each batch builds fresh declarations and reanalyzes
+dependents. Source numbers and byte offsets still refer to the original
+files. Discarded versions do not supply bindings.
+
 A secondary unit's context is nested under the primary unit's scope.
 This is how an architecture can refer to its entity's ports and a package
 body can refer to the public declarations. Each unit also has its own
@@ -445,7 +454,7 @@ occur exactly once. Associations for a formal must be contiguous.
 In `adjust(p.y => a, p.x => b)`, field `x` reads `b` if `x` is declared
 first. The saved writer also updates `b`. For `m(1)(2)`, the outer value
 contains arrays. For `m(1, 2)`, one flat list holds the matrix in row
-order. [Distribution](LeanVHDL/Simulation/Selections.lean) preserves
+order. [Distribution](LeanVHDL/ResolvedCore/Semantic/Concurrent/Selections.lean) preserves
 that distinction when splitting a returned composite into leaf values.
 
 Signal parameters use [views](LeanVHDL/ResolvedCore/Semantic/Concurrent/Signals.lean)
@@ -781,7 +790,7 @@ the reference and its designated bounds. A field operation that replaces
 the string releases the old allocation. The same [heap](LeanVHDL/Simulation/Storage.lean)
 handles user-defined access types.
 
-[The field reader](LeanVHDL/Simulation/TextIO/Codec.lean) separates the
+[The field reader](LeanVHDL/Standard/TextFields.lean) separates the
 sign, abstract literal and optional unit. Both source literals and TEXTIO
 use `numericRatio?` to check digits against the base and to apply the
 exponent without floating-point rounding. TIME conversion checks the
@@ -856,6 +865,17 @@ package. For example, the `BIT` declaration gets the evaluator’s existing
 source. A type called `BIT` in `WORK.STANDARD` receives a fresh ID. The
 indexer adds the scalar logic operators only for `BIT` and `BOOLEAN` in
 the predefined package.
+
+An overload profile identifies a possible earlier declaration by its
+parameter and result base types. Matching that profile starts a separate
+[lexical conformance check](LeanVHDL/ResolvedCore/Semantic/Conformance.lean).
+The check retains parameter grouping, explicit keywords, default expression
+syntax and the declared result subtype. It compares unique names at the
+visibility point of each declaration. In the [expanded default example](LeanVHDLTest/Simulation/LanguageCalls.lean),
+a new local constant hides `count`. Writing `work.limits.count` in the
+body still selects the original declaration. Repeating the simple name
+would select a different constant, even if its value were also 10.
+Deferred constant subtype indications use the same lexical comparison.
 
 The statement passes work with a library whose declarations have already
 been resolved. They validate each new expression and check the whole
@@ -1012,6 +1032,12 @@ has the same profile as separate parameter declarations. A body cannot
 switch between the two spellings. The parser retains that distinction
 even after the type checker has allocated one binding per parameter.
 
+Parameter defaults are compared before any expression folding. A based
+literal such as `16#A#` may replace decimal `10`. The expression `5 + 5`
+would evaluate to the same value but changes the lexical elements. The
+[semantic tests](LeanVHDLTest/ResolvedCore/Semantic.lean) check this
+distinction along with parameter renaming and omitted defaults.
+
 A body records the declaration it completes in `completionOf`.
 [Concurrent analysis](LeanVHDL/ResolvedCore/Semantic/Concurrent/Analyze.lean)
 checks those IDs once all bodies in the batch are known. A body declared
@@ -1036,8 +1062,93 @@ covers `q` as well. The analyzer resolves the alias to the declaration ID,
 checks the entity class and region, and checks the value against the
 declared attribute subtype. It records covered targets so `others` selects
 only the remainder. Neither `all` nor `others` allows another specification
-of the same attribute and class in that region. This pass validates
-specifications. Reading user-defined attribute values remains unsupported.
+of the same attribute and class in that region. The pair of declaration
+IDs for the attribute and target identifies its value. A nonstatic
+specification introduces a constant at its original ordinal. Elaboration
+initializes it once in the owning instance, so changing a signal later
+cannot retroactively change the attribute. An expression such as
+`q'tags(2)` indexes the stored array.
+
+### Groups, linkage ports and configured generics
+
+A group template records entity classes in order. The optional final box
+admits zero or more members. The group checker resolves every constituent
+at the declaration point and stores its declaration ID. Attributes on a
+group refer to the group declaration, independently of its members.
+
+A linkage port can be named on the formal side of its own association and
+as an actual for another linkage port. The association checker still verifies
+the signal name and type. The network creates no output driver for the
+association. Ordinary expressions and assignment targets reject linkage access.
+
+Each concrete generic component has a private interface. The index prepares
+the default entity and candidate entities named by separate configurations
+in that architecture. Each candidate has its own entity declaration, private
+architecture scopes and maps checked against the component's actual types.
+Elaboration first chooses the applicable configuration rule by scope, block
+and label, then uses its source site to select the corresponding candidate.
+The validator checks that all candidates belong to the same component.
+
+### Numeric type bounds and nested resolution
+
+A numeric type definition resolves each endpoint independently. Integer
+endpoints can come from two different integer types. Both must be locally
+static. The new type owns the resulting range. A subtype constraint still
+checks both endpoints against its parent. The distinction matters when a
+named integer subtype serves as an array slice.
+
+A resolution indication descends through the declared array and record
+types. Each field entry stores its declaration ID. The driver pass groups
+leaves at the nearest whole-object resolution boundary. A resolver of an
+array element instead receives one source vector per element. A report in
+a resolver belongs to the signal update phase. The trace uses its function
+path and a null process ID, stamps the update's instant and applies the
+configured severity cutoff. A resolver of a composite contributes one
+set of messages regardless of its leaf count.
+
+### External names and expanded names
+
+An expanded name such as `bench.color` qualifies a declaration in an
+enclosing region. Lookup follows member scopes, carrying each intervening
+region's declaration limit. This permits naming an outer type hidden by
+a process declaration without exposing a later declaration. A secondary
+unit inherits the primary's library bindings. Repeating an implicit WORK
+binding in the architecture would hide an entity declaration named WORK.
+
+An external name such as `<<signal .bench.g(1).a : bit>>` crosses instance
+boundaries. Analysis records the required class, subtype and pathname
+alongside a typed reference in the caller's scope. [Elaboration](LeanVHDL/ResolvedCore/Semantic/Concurrent/External.lean)
+starts at the root, a library package, or the enclosing concurrent region.
+It matches source labels and evaluates generate indices in the caller.
+It checks aliases and initializers as declarations are elaborated. Statement
+references bind after expansion. A missing child, a premature reference,
+a class mismatch or incompatible bounds produce a source diagnostic.
+
+Each reference maps to the original object ID. A write through an alias
+therefore uses the same signal storage and driver analysis as a direct write.
+[Name attributes](LeanVHDL/ResolvedCore/Semantic/Concurrent/NameAttributes.lean)
+use the declaration's owning instance and the source labels, independently
+of how the waveform viewer formats internal paths.
+
+### Bit strings and matching choices
+
+The [bit-string decoder](LeanVHDL/ResolvedCore/Semantic/BitString.lean)
+expands a token into characters and checks that any truncation is reversible.
+Only then does contextual typing check the element alphabet and array bounds.
+For example, the same expansion can be valid in STRING and invalid in BIT_VECTOR.
+The expansion limit is 100,000 characters, including any padding.
+
+A matching selected assignment becomes a matching case with one assignment
+per alternative. A variable assignment takes effect immediately. Signal
+assignments retain their waveform, rejection policy and delay. The
+[choice checker](LeanVHDL/ResolvedCore/Semantic/Behavior/Matching.lean)
+builds a set of accepted enumeration positions for each pattern element
+using the predefined matching equality. Two patterns overlap if the sets
+intersect at every position. With disjoint patterns, summing the products
+of their set sizes gives the number of covered selectors. This avoids
+enumerating all vectors. The runtime checks the selector once, including
+the prohibition on a dash even when an `others` arm exists. Binary netlist
+lowering projects these same sets onto the two hardware levels.
 
 ### Signal names, passive processes and choices
 
@@ -1160,6 +1271,23 @@ Across an entity boundary, the declaration ID must identify a package
 object in the root. The netlist and waveforms use the same qualified
 package path. Two packages can both declare `data` without sharing it.
 
+Generic actuals and formal defaults are evaluated in different instances.
+[The interface test](LeanVHDLTest/Simulation/Initialization.lean) gives
+a caller a root default and two children a port default each. One child
+takes its generic default, while the other receives an expression from
+the caller. Each report carries the path of the evaluating instance.
+A dynamic input association has its own implicit process. The elaborator's
+preview of that input does not commit any reports.
+
+A computed package constant also has a single owner. A deferred declaration
+reserves the public name. Its full declaration supplies the initialization
+point, after any private declarations it needs. Both IDs lead to the
+same stored object. A value that can be folded without running user code
+needs storage only when a capture or external name uses it. The
+[package initialization test](LeanVHDLTest/Simulation/Initialization.lean)
+checks both a library package and a nested package. It reads a constant
+twice and checks the number and order of initialization reports.
+
 Every explicit process becomes an instance with its own scope and objects.
 The elaborator initializes its declarations once. `Object.initial` is the
 starting value. The mutable binding lives in the individual process. Default
@@ -1219,6 +1347,15 @@ element in either array direction.
   `inertial` actual gets an implicit assignment. Initialization replaces
   only the selected part with its default. For the input in `expr-port`,
   `x(0)` keeps its constant value while `x(1)` follows the indexed input.
+- A converted output retains the actual's selected subtype and scalar
+  leaves. Driver checking uses those same leaves. The outward pass
+  reconstructs the formal value, evaluates the conversion and writes
+  its result to the captured positions. An inverse conversion on an
+  `inout` reads only those positions. In [convertedBit](LeanVHDLTest/Simulation/PortConversions.lean)
+  the child drives bit 1. The caller remains the sole driver of bits 0 and 2.
+  The actual's declaration identifies its owner even for a null slice.
+  An empty destination adds no driver. An empty source still supplies
+  a value to a conversion with a nonempty destination.
 - A component's actuals undergo static checks even when the component
   remains unbound. The [elaborator](LeanVHDL/ResolvedCore/Semantic/Concurrent/Elaborate.lean)
   resolves the binding before evaluating any interface expressions.
@@ -1365,6 +1502,23 @@ the frame and its handles. [File instructions](LeanVHDL/Simulation/Files.lean)
 implement the transfer rules in
 [§5.5.2](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=69).
 
+An initializer can consume a record before the first process runs.
+`Simulation.runFiles` and the CLI supply the input records to the
+[elaborator](LeanVHDL/ResolvedCore/Semantic/Concurrent/Elaborate.lean).
+The [file store](LeanVHDL/ResolvedCore/Semantic/FileStore.lean) keeps
+the connection, its cursor and its external records together. The
+scheduler resumes that store without reopening any of its files.
+The [fileInitial test](LeanVHDLTest/Simulation/Initialization.lean)
+writes 11 and 23 through a formal, reopens the file for reading and
+uses the first value for a constant. The process must then read 23.
+
+The two standard streams occupy handles 0 and 1. Design objects use
+even handles from 2 onward. Files in shared protected objects use odd
+handles from 3 onward because their number is independent of the number
+of design objects. A private file is identified by its receiver's path
+and the declaration of the file. The runtime starts allocating local
+handles beyond both sets of identities.
+
 For `READ(l, bits(2 to n+1), good)`, the process evaluates the two
 endpoints at the call site. [Variable capture](LeanVHDL/Simulation/Bindings.lean)
 saves the path for both the selected length and copy-back. The
@@ -1447,7 +1601,7 @@ variable from the current frame. Constants and generics use elaborated
 values. Signal reads use the live driver network. All three can have the
 same VHDL array type, so the object class determines where to read.
 
-The [selection code](LeanVHDL/Simulation/Selections.lean) works in
+The [selection code](LeanVHDL/ResolvedCore/Semantic/Concurrent/Selections.lean) works in
 declaration order. For an ascending range the offset is the index rank
 minus the left rank. For a descending range the subtraction reverses.
 Ranks let integer and enumeration indices use the same calculation.
@@ -1505,6 +1659,63 @@ another unconstrained formal without calling the function a second time.
    from the element count. A missing matrix shape or an unknown index
    origin cannot be reconstructed this way.
 
+Elaboration and simulation share [selection steps](LeanVHDL/ResolvedCore/Semantic/Concurrent/Selections.lean).
+An assignment captures its target positions before changing any variables.
+The interpreter evaluates the right-hand side once and distributes its parts
+in target order. It reads the current root before each update so assigning
+two different elements of the same array retains both changes.
+
+An initializer can call a function whose body invokes a procedure.
+At each call, `captured` selects bindings from enclosing declaration
+regions. A recursive call gets a new set of formal and local bindings.
+For a variable parameter the interpreter records the caller's target
+and indices before entry. It applies the saved destinations after a
+normal fall-through or explicit procedure return. The [initializerCall
+example](LeanVHDLTest/Simulation/Initialization.lean) changes an array
+index in the same call that updates the element at its original value.
+
+The elaborator gives each shared protected object its own private fields.
+Two counters of the same type share the declaration of `total`, so its
+declaration ID alone cannot identify the variable. The interpreter first
+selects the receiver by its elaborated object ID and the path of any
+private protected variables. It then selects the field by declaration ID.
+An unqualified helper inherits the current receiver. An explicit call on
+a second counter selects that counter for the duration of the call. The [counter test](LeanVHDLTest/Simulation/Initialization.lean)
+checks both counters before and after the first process changes one of them.
+
+A procedure with a protected variable parameter borrows the caller's
+receiver. The procedure can change it immediately, even when another
+parameter refers to the same object. A local protected declaration gets
+a fresh identity on every invocation. The interpreter discards these
+temporary identities before publishing the state of the shared objects.
+
+An impure initializer can read the initial value of a signal already
+elaborated in its enclosing instance. Each initializer takes a snapshot of
+the current private fields and [access storage](LeanVHDL/ResolvedCore/Semantic/Concurrent/Storage.lean).
+Only evaluation of the declaration commits its changes and reports.
+Evaluating a call to infer a result's bounds leaves the snapshot unchanged.
+File cursors follow the same rule. A trial evaluation that reads the
+first record leaves that record available to the declaration itself.
+
+An allocation records the designated subtype and array bounds. For an
+INOUT actual such as `p.all`, the target keeps the original address through
+copy-out. DEALLOCATE releases that cell and nulls the actual. Reallocating
+through `p` uses a new address, so an old alias still triggers a diagnostic.
+The validator checks each frame against the protected body, including
+the order and subtype of the fields. It follows each nested variable
+once and rejects extra frames. At time zero the scheduler assigns fresh
+handles to the nested receivers and imports live heap cells at their
+original addresses. It reserves the entire address range, including
+released cells, before the first runtime allocation. Each run starts with its own copy of this
+state. It does not execute the private field initializers a second time.
+
+A scalar subtype check belongs to the expression or assignment that
+introduced it. If `small` spans 0 through 4, assigning `small'(x)` to
+an INTEGER must still fail for `x = 5`. Constant folding preserves the
+check when a bound depends on a generic. The elaboration interpreter
+evaluates the bound in the current call frame. It also checks the
+formal parameter on entry and the destination after variable copy-out.
+
 During elaboration a pure function returns an expression and its lexical
 frame. This lets the elaborator recover the ranges of an open constant
 initialized with a function call. For a constrained matrix initializer,
@@ -1532,10 +1743,23 @@ cover a contiguous range unless `others` fills the remaining positions.
 The analyzer checks duplicate choices and requires a constrained
 context for `others`. The elaborator and process compiler share
 [`aggregateOrder`](LeanVHDL/ResolvedCore/Semantic/Concurrent/Evaluate.lean).
-It assigns each position to an association before reading the values.
-A scalar expression is evaluated once per covered position. A null
-range needs no scalar evaluation. An association that supplies an
-entire slice contributes its elements in positional order.
+The shared evaluator reads each array-valued association once. Its
+actual length determines how many positions it occupies. An open
+positional result starts at the index subtype's left bound. A single
+range choice can use a parameter to establish its length at runtime.
+The position plan then reuses the saved array values. Scalar expressions
+run once per covered position. A null range needs no scalar evaluation.
+[The association tests](LeanVHDLTest/Simulation/ArrayAssociations.lean)
+include a function that reports each time it runs.
+
+An unconstrained port takes its bounds from its actual. Each instance
+evaluates RANGE and REVERSE_RANGE with that direction. A generic can
+also set the left bound of the index subtype itself. The resolver then
+retains a symbolic right endpoint. It offsets the left position by the
+number of elements minus one, reversing the sign for a descending range.
+The [generic index example](LeanVHDLTest/Simulation/ArrayAssociations.lean)
+checks a string literal and a positional aggregate against the same
+descending subtype.
 
 For an aggregate on the left of an assignment, [statement analysis](LeanVHDL/ResolvedCore/Semantic/Behavior/Analyze.lean)
 uses the source expression to establish the composite type. It resolves
@@ -1548,7 +1772,7 @@ and one of its subelements. A concurrent target cannot mix guarded and
 unguarded signals.
 
 For `(p(1), p(0)) := p`, the two destination paths and the source value
-are captured in the original frame. [Distribution](LeanVHDL/Simulation/Selections.lean)
+are captured in the original frame. [Distribution](LeanVHDL/ResolvedCore/Semantic/Concurrent/Selections.lean)
 pairs the two source elements with those paths. Each write rebuilds the
 current value of `p`. The updated frame becomes visible only after all
 writes succeed, so the first write cannot change the second source.
@@ -1579,7 +1803,7 @@ value of zero fits only the first field. The compiler emits one reader
 per associated field and checks the resulting value against the concrete
 record subtype.
 
-During process compilation, [`SelectionStep.recordField`](LeanVHDL/Simulation/Selections.lean)
+During process compilation, [`SelectionStep.recordField`](LeanVHDL/ResolvedCore/Semantic/Concurrent/Selections.lean)
 translates the declaration ID into a field position. The
 [packet buffer](LeanVHDLTest/Examples/LeanFiles/Records/PacketBuffer.lean)
 stores an array of records in a process variable. Its assignment
@@ -1711,6 +1935,29 @@ unconditional report. Each operand is a compiled read, so it sees the
 current local values and the signal snapshot when the instruction runs.
 If the assertion succeeds, neither optional expression executes.
 
+[Scalar conversions](LeanVHDL/Standard/ScalarText.lean) use the resolved
+type identity to find enumeration literals and physical units. Elaborating
+a generic actual and reading a process variable both supply the actual value
+to the same conversion. A static expression can supply it during analysis.
+The spelling of a type name alone cannot select a STANDARD overload.
+
+An attribute keeps the subtype of its prefix even if its result type is
+wider. For example, with `subtype digit is integer range 0 to 9`, assigning
+`digit'value("12")` to an INTEGER still fails. [The evaluator](LeanVHDL/ResolvedCore/Semantic/Eval.lean)
+checks the argument of IMAGE and POS, the result of VALUE and VAL, and
+both the argument and result of SUCC, PRED, LEFTOF and RIGHTOF. A null
+range admits no value. LEFTOF and RIGHTOF follow the declared direction.
+When a generic supplies a bound, static evaluation defers the operation
+until the instance supplies that generic.
+
+A predefined conversion producing STRING supplies bounds from 1 to the
+length of its result. The runtime reader computes both from one evaluation.
+A user function can return a string with other bounds. The function call
+retains those bounds. [REAL formatting](LeanVHDL/Standard/RealFormat.lean)
+parses one conversion specification, limits field width and precision,
+then rounds the represented value before choosing the exponent for G.
+TEXTIO.WRITE with FORMAT appends that text directly to the line.
+
 For `process(all)`, the read set includes signals mentioned in the report
 and severity expressions, including arguments to attributes such as
 `integer'image(count)`. A concurrent assertion has its own equivalent
@@ -1724,6 +1971,14 @@ byte span. Consequently a call to a procedure defined in a different
 unit reports the caller's instance path and the callee's statement site.
 The scheduler also keeps messages from functions in wait predicates,
 even when the predicate is false and the process stays suspended.
+
+An object initializer can execute a report or fail an assertion before
+the first process starts. The elaborator records each message with its
+instance path when it evaluates the initializer for its value. Inferring
+the bounds of a function result never publishes a message. The scheduler
+loads these messages in order before appending the initial resolution
+messages. Both carry a null process ID. The severity cutoff retains the
+triggering message and prevents process activation.
 
 The severity stop can unwind an arbitrary expression. The runtime keeps
 the activation log outside that control transfer, so the scheduler can

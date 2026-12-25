@@ -22,14 +22,8 @@ open ResolvedCore.Semantic
 
 /-- Return a status if requested, otherwise diagnose an unsuccessful open. -/
 private def openExternal (key : Nat) (name mode : Value) (site : Origin) (checked : Bool) :
-    Runtime Value := do
-  let name ← TextIO.lineText name site
-  let (storage, status) := (← get).storage.openFile key name mode
-  if checked && status != 0 then
-    let reason := (["OPEN_OK", "STATUS_ERROR", "NAME_ERROR", "MODE_ERROR"][status]?).getD "invalid status"
-    errorAt site .invalidBinding s!"FILE_OPEN {reason} for '{name}'"
-  modify fun state => {state with storage}
-  return .enumeration status
+    Runtime Value :=
+  FileIO.transfer (FileStore.connect key name mode site checked)
 
 /-- Prepare a declaration's implicit open, including the default READ_MODE. -/
 def fileInitializer (read : CompileRead) (ctx : Context) (opening : Option FileOpening) :

@@ -244,14 +244,14 @@ def run : IO Unit := do
   let inputLines := [" 1 1B True: 2.5 NS 1.25 end", "3_3 10001abc", "10__001"]
   let mixed ← IO.ofExcept (LeanVHDL.trace fields (limits := {inputLines}))
   let expected := #["1331B11011true:2.5 ns1.25end3x  ", "1B10001abc", "10__001",
-    "1.251.0166666666666666 min", "1515", "", ""]
+    "1.25e+01.0166666666666666 min", "1515", "", ""]
   ensure (!mixed.hasErrors && mixed.outputLines == expected)
     s!"unexpected fields {repr mixed.outputLines} {repr mixed.messages}"
   let wave ← IO.ofExcept (Widgets.Waveform.ofTrace mixed)
   ensure (wave.outputLines == mixed.outputLines && wave.toText.contains "1B10001abc")
     "missing TEXTIO output in the waveform"
   let decimals ← IO.ofExcept (LeanVHDL.trace realOutput)
-  ensure (decimals.outputLines == #["3.0000000000000004e-1", "3.0e-1", "1.2345678901234567"])
+  ensure (decimals.outputLines == #["3.0000000000000004e-1", "3.0e-1", "1.2345678901234567e+0"])
     s!"unexpected REAL formatting {repr decimals.outputLines}"
   let shared ← IO.ofExcept (LeanVHDL.trace sharing (limits := {inputLines := ["first", "second"]}))
   ensure (shared.outputLines == #["second", "first!"] && shared.completion.exitRequest?.isSome)

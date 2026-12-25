@@ -8,6 +8,8 @@ License v3.0. See LICENSE in the project root for the full license text.
 -/
 
 import LeanVHDL.ResolvedCore.Semantic.Validate
+import LeanVHDL.ResolvedCore.Semantic.BitString
+import LeanVHDL.ResolvedCore.Semantic.Conformance
 import LeanVHDL.Standard.Bootstrap
 import LeanVHDL.ResolvedCore.Resolve
 
@@ -31,6 +33,8 @@ private structure State where
   /-- After declaration analysis every existing binding is complete. During
   declaration analysis a type can instead be reserved but still incomplete. -/
   bindingsComplete : Bool := false
+  /-- Association syntax can name LINKAGE ports without reading them. -/
+  linkageName : Bool := false
   /-- During aggregate overload resolution, hold the first bounds error
   until we know which nominal type the association denotes. -/
   pendingBounds : Option Diagnostics := none
@@ -93,6 +97,24 @@ private def originAt (point : Names.Point) (tree : CST.Tree) : AnalyzeM Origin :
 private def TypeShape.matchesFile : TypeShape → Bool
   | .file _ => true | _ => false
 
+/-- Infer a right bound when a generic supplies the left endpoint.
+Compute in position numbers so that enumeration indices work too. A
+null result can extend one position outside the index subtype. -/
+private def positionalEndpoint (index : SubtypeId) (left : Expr) (direction : Direction)
+    (length : Nat) (origin : Origin) : AnalyzeM Expr := do
+  let type := (← subtype index).base
+  let base ← baseOf type
+  let staticness := left.staticness
+  let position : Expr := {
+    type := Builtin.integer, staticness, origin, term := .attribute_ (.subtype base) "pos" [left]}
+  let integer := Builtin.universalInteger
+  let start : Expr := {type := integer, staticness, origin, term := .convert integer position}
+  let step := numberExpr integer (Rat.ofInt (Int.ofNat length - 1)) origin
+  let op := if direction == .to then "+" else "-"
+  let last : Expr := {type := integer, staticness, origin, term := .call (.primitive op) [start, step]}
+  let result := if length == 0 then base else index
+  return {type, staticness, origin, term := .attribute_ (.subtype result) "val" [last]}
+
 /-- A positional dimension starts at the index subtype's left bound
 when no enclosing constraint supplies that bound. -/
 private def positionalRange (index : SubtypeId) (length : Nat) (origin : Origin) :
@@ -102,7 +124,9 @@ private def positionalRange (index : SubtypeId) (length : Nat) (origin : Origin)
     else match ← shape indexSubtype.base with
       | .enumeration _ => pure ({type := indexSubtype.base, term := .literal (.enumeration 0), staticness := .local, origin := origin}, Direction.to)
       | _ => fail origin .unsupported "array literal needs a known index left bound"
-  let some leftValue := staticValue (← lib) left >>= rank? | fail origin .unsupported "array literal bound inference awaits elaboration of its index subtype"
+  let some leftValue := staticValue (← lib) left >>= rank? | do
+    let right ← positionalEndpoint index left direction length origin
+    return {left, right, direction}
   -- An unconstrained INTEGER index can inherit a universal bound from
   -- STANDARD. Both inferred bounds must use the same nominal index type.
   let left := if left.type == Builtin.universalInteger then
@@ -210,17 +234,6 @@ private def expectType (point : Names.Point) (tree : CST.Tree) (expected : Optio
         staticness := expression.staticness, origin}
   return {expression with origin}
 
-/-- A resolved profile loses the grouping of formal identifiers and the
-presence of explicit class and mode keywords. VHDL-2008 §4.10 requires
-these to agree between a declaration and its body. Keep subtype names
-and default expressions out of this comparison, since expanded names
-and alternative spellings of numeric literals can legally differ. -/
-private def parameterSyntax (tree : CST.Tree) : List (String × List String) :=
-  (View.children .parameterList tree).flatMap fun params =>
-    (View.children .interfaceDecl params).map fun item =>
-      let identifiers := (View.child? .identifierList item).map View.text
-      (identifiers.getD "", (View.directTokens item).map (·.canonical))
-
 /-- Bind an overload and link a conforming body to its earlier declaration. -/
 private def bindProfile (id : DeclId) (signature : Callable) : AnalyzeM Unit := do
   let params ← signature.parameters.mapM fun p => return (← subtype p.subtype).base
@@ -249,12 +262,7 @@ private def bindProfile (id : DeclId) (signature : Callable) : AnalyzeM Unit := 
   if body && candidate.isSome then
     let original := candidate.getD id
     if let some (.callable old) := library.bindings[original.index]! then
-      let declarationSyntax := parameterSyntax (← site original).tree
-      let bodySyntax := parameterSyntax (← site id).tree
-      if declarationSyntax != bodySyntax || old.pure_ != signature.pure_ ||
-          !(old.parameters.zip signature.parameters).all (fun (a,b) =>
-          a.name.map Names.Designator.key == b.name.map Names.Designator.key && a.class_ == b.class_ && a.mode == b.mode &&
-          (library.subtypes[a.subtype.index]!).constraint == (library.subtypes[b.subtype.index]!).constraint) then
+      unless Conformance.specifications library.names (← site original) (← site id) old signature do
         fail d.origin .invalidBinding "subprogram body does not conform to its declaration"
     let originalBody := library.index.declarations.toList.any (fun s => s.declaration == original && s.tree.kind? == some .subprogramBody)
     if originalBody then fail d.origin .duplicate "two subprogram bodies complete the same profile"
@@ -342,7 +350,7 @@ private partial def groupedActual (items : List Individual) (origin : Origin) :
 
 /-- A range attribute is parsed as a name until its prefix is resolved.
 Only unwrap the outer name so an index containing a nested slice stays scalar. -/
-private partial def rangeAttribute? (tree : CST.Tree) : Option CST.Tree := do
+partial def rangeAttribute? (tree : CST.Tree) : Option CST.Tree := do
   match tree.kind? with
   | some .attributeName =>
     let some attr := ((View.directTokens tree).dropWhile (·.text != "'"))[1]? | none
@@ -352,6 +360,17 @@ private partial def rangeAttribute? (tree : CST.Tree) : Option CST.Tree := do
     let [child] := View.nodes tree | none
     rangeAttribute? child
   | _ => none
+
+/-- Reserve typed storage or a reference without introducing a VHDL
+identifier. The dollar sign is illegal in a basic identifier. -/
+private def internalObject (point : Names.Point) (origin : Origin) (kind : Names.DeclKind)
+    (obj : Object) : AnalyzeM DeclId := do
+  let env := (← lib).names
+  let name := Names.Designator.identifier (.basic s!"$internal{env.declarations.size}")
+  let (id, names) ← env.declare point.scope name kind origin
+  modify fun state => {state with resolved := id :: state.resolved, library :=
+    {state.library with names, bindings := state.library.bindings.push (some (.object obj))}}
+  return id
 
 mutual
 
@@ -376,6 +395,25 @@ private partial def denotations (ids : List DeclId) : AnalyzeM (List DeclId) := 
     | _ => fail d.origin .invalidCore "missing alias target"
   return targets.eraseDups
 
+/-- The subprogram enclosing an expanded name can be one of several
+visible overloads. Only a declaration owning an enclosing region is
+eligible. A separately declared body owns its own local declarations. -/
+private partial def enclosingPrefix (point : Names.Point) (ids : List DeclId) :
+    AnalyzeM (Option DeclId) := do
+  let env := (← lib).names
+  let mut scope := some point.scope
+  for _ in [:env.scopes.size] do
+    let some current := scope | break
+    let region := env.scopes[current.index]!
+    if region.kind == .subprogram then
+      if let some parent := region.parent then
+        for id in env.scopes[parent.index]!.declarations do
+          let d := env.declarations[id.index]!
+          if d.memberScope == some current && (ids.contains id || d.completionOf.any ids.contains) then
+            return some id
+    scope := region.parent
+  return none
+
 private partial def resolvedNames (point : Names.Point) (tree : CST.Tree) : AnalyzeM (List DeclId) := do
   if tree.tokens.any (fun t => ![.identifier, .extendedIdentifier, .string, .character].contains t.kind && t.text != ".") then
     fail (← originAt point tree) .unsupported "expected a simple or package-selected name"
@@ -383,7 +421,12 @@ private partial def resolvedNames (point : Names.Point) (tree : CST.Tree) : Anal
   let firstName :: rest := parts | fail (← originAt point tree) .unresolvedName "empty name"
   let mut candidates ← visibleNames point firstName
   for name in rest do
-    let [headId] := candidates | fail (← originAt point tree) .unresolvedName "selected prefix is not unique"
+    let headId ← match candidates with
+      | [id] => pure id
+      | _ => do
+        let some id ← enclosingPrefix point candidates
+          | fail (← originAt point tree) .unresolvedName "selected prefix is not unique"
+        pure id
     let d ← declaration headId
     if [.variable, .sharedVariable, .parameter].contains d.kind then
       let .object obj ← resolveDecl headId | fail d.origin .typeMismatch "expected an object"
@@ -391,6 +434,19 @@ private partial def resolvedNames (point : Names.Point) (tree : CST.Tree) : Anal
       let .protected_ .. ← shape type | fail d.origin .typeMismatch "prefix requires value-directed selection"
       let some owner := (← lib).types[type.index]!.declaration | fail d.origin .invalidCore "missing protected type"
       candidates ← (← lib).names.selectMember owner name
+      continue
+    if [.entity, .architecture, .label, .function_, .procedure, .configuration].contains d.kind then
+      let env := (← lib).names
+      let some members := d.memberScope | fail d.origin .typeMismatch "prefix has no declarative region"
+      let mut current := point.scope
+      let mut limit := point.before
+      for _ in [:env.scopes.size] do
+        if current == members then break
+        let scope := env.scopes[current.index]!
+        let some parent := scope.parent | fail d.origin .unresolvedName "expanded name outside its enclosing region"
+        limit := min limit (scope.parentLimit.getD scope.parentBefore)
+        current := parent
+      candidates := (← env.selectMember headId name).filter fun id => env.declarations[id.index]!.ordinal < limit
       continue
     if d.kind != .library && d.kind != .package_ then fail d.origin .typeMismatch "prefix requires value-directed selection"
     unless (← lib).index.packageVisible headId point.scope do
@@ -528,6 +584,31 @@ private partial def bindSubprogramActual (id : DeclId) (formal : Units.Declarati
   modifyLibrary fun library => {library with names := env}
   return .alias_ target
 
+/-- An object alias changes the view of a name without allocating storage.
+Bounds on scalar aliases must agree. Array dimensions may reverse direction. -/
+private partial def objectAlias (target : Expr) (sid : SubtypeId) (origin : Origin) : AnalyzeM Binding := do
+  let library ← lib
+  let view ← subtype sid
+  let actual ← subtype (target.subtype.getD (← first target.type))
+  match view.constraint, actual.constraint with
+  | .array ranges, .array source =>
+    let mut bounds := []
+    for requested in ranges, existing in source do
+      if let some a := requested.bind (rangeLength library) then
+        if let some b := existing.bind (rangeLength library) then
+          unless a == b do fail origin .typeMismatch "alias length differs from its object"
+      bounds := (requested.orElse fun _ => existing) :: bounds
+    let result ← if ranges.any Option.isNone then
+        addSubtype {view with constraint := .array bounds.reverse, declaration := none}
+      else pure sid
+    return .arrayAlias {target with subtype := some result, term := .arrayView result target, origin}
+  | .scalar a, .scalar b =>
+    if a.direction != b.direction || [(a.left,b.left), (a.right,b.right)].any (fun (x,y) =>
+        (staticValue library x).any fun v => (staticValue library y).any (· != v)) then
+      fail origin .typeMismatch "scalar alias bounds or direction differ from its object"
+  | _, _ => pure ()
+  return .arrayAlias {target with subtype := some sid, origin}
+
 /-- Bind an alias once, requiring an exact signature match (§6.6.3). The alias
 keeps its own scope and source location while sharing the selected entity. -/
 private partial def resolveAlias (id : DeclId) (d : Names.Declaration) : AnalyzeM Binding := do
@@ -535,30 +616,30 @@ private partial def resolveAlias (id : DeclId) (d : Names.Declaration) : Analyze
   if let some actual := (← lib).index.actuals.find? (·.declaration == id) then
     return ← bindSubprogramActual id source actual
   let name ← View.required d.origin.source .name source.tree
-  if let some indication := View.child? .subtypeIndication source.tree then
+  let indication := View.child? .subtypeIndication source.tree
+  if (View.child? .externalName name).isSome && indication.isSome then
+    fail d.origin .typeMismatch "an external name already specifies its alias subtype"
+  let mut selection := !(name.find .appliedName).isEmpty || !(name.find .externalName).isEmpty
+  if !selection && indication.isNone && !(name.find .selectedName).isEmpty then
+    let saved ← get
+    try discard (resolvedNames source.visibleAt name)
+    catch _ =>
+      set saved
+      selection := true
+  if indication.isSome || selection then
     if d.kind == .overloadAlias then
       fail d.origin .typeMismatch "a nonobject alias cannot specify a subtype indication"
-    let sid ← resolveSubtype source.visibleAt indication
-    let aliasType ← subtype sid
     let target ← resolveExpr source.visibleAt name
     let some root := denotedObject target | fail d.origin .typeMismatch "object alias requires an object name"
     unless staticName 1024 target && d.name.acceptsAlias (← declaration root).kind 0 do
       fail d.origin .typeMismatch "object alias requires a static name"
+    let some mark := indication | return .arrayAlias target
+    let sid ← resolveSubtype source.visibleAt mark
+    let aliasType ← subtype sid
     unless target.type == aliasType.base do
       fail d.origin .typeMismatch "alias and object must have the same base type"
-    -- A scalar alias with an identical subtype needs no array index view.
     if target.subtype == some sid && target.term == .reference root then return .alias_ root
-    let .array [_] _ ← shape target.type
-      | fail d.origin .unsupported "a constrained alias requires a one-dimensional array"
-    let .array [some bounds] := aliasType.constraint | return .arrayAlias target
-    let library ← lib
-    if let some sourceType := target.subtype.bind (library.subtypes[·.index]?) then
-      if let .array [some sourceBounds] := sourceType.constraint then
-        if let some actual := rangeLength library sourceBounds then
-          if let some expected := rangeLength library bounds then
-            unless expected == actual do
-              fail d.origin .typeMismatch "alias length differs from its object"
-    return .arrayAlias {target with subtype := some sid, term := .arrayView sid target, origin := d.origin}
+    return ← objectAlias target sid d.origin
   let candidates ← resolvedNames source.visibleAt name
   if let some tree := View.child? .signature source.tree then
     let profile ← aliasProfile source.visibleAt tree
@@ -683,7 +764,8 @@ private partial def resolveType (id : DeclId) : AnalyzeM Binding := do
       fail d.origin .typeMismatch "file elements may not contain access values"
     setShape tid (.file element)
   else if let some rangeType := View.child? .rangeType source.tree then
-    let rangeTree ← View.required d.origin.source .range rangeType
+    let some rangeTree := (View.child? .range rangeType).orElse (fun _ => View.child? .expression rangeType)
+      | fail d.origin .typeMismatch "missing range constraint"
     if let some physical := View.child? .physicalType rangeType then
       setShape tid (.physical [])
       let library ← lib
@@ -712,12 +794,12 @@ private partial def resolveType (id : DeclId) : AnalyzeM Binding := do
           let some primary := units.head? | fail d.origin .invalidCore "TIME has no primary unit"
           let fs ← declaration primary.declaration
           resolveRange ⟨fs.scope, fs.ordinal + 1⟩ rangeTree (some tid)
-        else resolveRange source.visibleAt rangeTree (some Builtin.integer)
+        else resolveDefiningRange source.visibleAt rangeTree true
       if bounds.left.staticness != .local || bounds.right.staticness != .local then
         fail d.origin .typeMismatch "physical type bounds must be locally static"
       setFirstConstraint tid (.scalar bounds)
     else
-      let preliminary ← resolveRange source.visibleAt rangeTree none
+      let preliminary ← resolveDefiningRange source.visibleAt rangeTree false
       if preliminary.left.staticness != .local || preliminary.right.staticness != .local then
         fail d.origin .typeMismatch "numeric type bounds must be locally static"
       let category := if preliminary.left.type == Builtin.universalReal || (← shape preliminary.left.type) == .real then TypeShape.real else .integer
@@ -737,35 +819,104 @@ private partial def resolveType (id : DeclId) : AnalyzeM Binding := do
                 | .error msg => fail e.origin .invalidLiteral msg
             return numberExpr tid x e.origin
           pure {preliminary with left := ← endpoint preliminary.left, right := ← endpoint preliminary.right}
+        else if category == .integer && tid != Builtin.universalInteger then do
+          -- A named integer subtype used as a slice has the defining
+          -- type as its index type, even when both literals are universal.
+          let endpoint := fun (e : Expr) => do
+            let some (.number n) := staticValue (← lib) e
+              | fail e.origin .invalidLiteral "invalid integer bound"
+            pure (numberExpr tid n e.origin)
+          pure {preliminary with left := ← endpoint preliminary.left, right := ← endpoint preliminary.right}
         else pure preliminary
       setFirstConstraint tid (.scalar bounds)
   else fail d.origin .unsupported "incomplete or unsupported type definition"
   return .subtype sid
 
-/-- Resolve a subtype in its lexical context, retaining constraints and resolution. -/
-private partial def resolveSubtype (point : Names.Point) (tree : CST.Tree) (allowIncomplete : Bool := false) : AnalyzeM SubtypeId := do
+/-- Resolve type-valued attributes without interpreting them as function calls. -/
+private partial def typeAttribute (point : Names.Point) (tree : CST.Tree) : AnalyzeM SubtypeId := do
   let origin ← originAt point tree
-  let elementResolution := View.child? .elementResolution tree
-  let mut marks := View.children .name tree
-  if let some element := elementResolution then
-    let some resolver := View.child? .name element
-      | fail origin .unsupported "nested element resolution is unsupported"
-    marks := resolver :: marks
-  let mark ← match marks with
-    | [mark] => pure mark
-    | [_, mark] => pure mark
-    | _ => fail origin .unsupported "expected one subtype mark"
-  let applied := (mark.find .appliedName).head?
-  let head := applied.map (fun applied => CST.Tree.node .name (applied.children.filter (fun c => c.kind? != some .associationList))) |>.getD mark
+  let some token := ((View.directTokens tree).dropWhile (·.text != "'"))[1]?
+    | fail origin .typeMismatch "missing type attribute"
+  let (base, sid) ← attributePrefix point tree
+  let context ← subtype sid
+  match token.canonical, base with
+  | "base", .subtype _ => baseOf context.base
+  | "subtype", .value _ => return sid
+  | "element", _ =>
+    let .array _ element ← shape context.base | fail origin .typeMismatch "ELEMENT requires an array"
+    return element
+  | _, _ => fail origin .typeMismatch "expected a type-valued attribute"
+
+/-- An incomplete type becomes usable only after its full declaration. -/
+private partial def typeMark (point : Names.Point) (head : CST.Tree) (allowIncomplete : Bool) :
+    AnalyzeM SubtypeId := do
+  let origin ← originAt point head
+  if let some attr := View.child? .attributeName head then return ← typeAttribute point attr
   let [id] ← resolvedNames point head | fail origin .ambiguous "type mark is not unique"
   if !allowIncomplete then
     let definitions := (← lib).index.declarations.toList.filter (·.declaration == id)
     if let some full := definitions.find? (·.completion) then
       if point.before ≤ full.visibleAt.before then fail origin .typeMismatch "incomplete type requires completion before this use"
   let binding ← resolveDecl id allowIncomplete
-  let baseId ← match binding with
-    | .subtype sid => pure sid
+  match binding with
+    | .subtype sid => return sid
     | _ => fail origin .typeMismatch "name does not denote a type or subtype"
+
+/-- Select one pure, unary resolver with an unconstrained array formal.
+The return and array element types must both match the resolved type. -/
+private partial def resolutionFunction (point : Names.Point) (resolver : CST.Tree)
+    (target : TypeId) : AnalyzeM Resolution := do
+  let origin ← originAt point resolver
+  let candidates ← resolvedNames point resolver
+  let mut eligible := []
+  for id in candidates do
+    if let .callable signature ← resolveDecl id then
+      if signature.pure_ && signature.parameters.length == 1 then
+        if let some result := signature.result then
+          let parameter := signature.parameters[0]!
+          if parameter.class_ == .constant && parameter.mode == .in_ && (← subtype result).base == target then
+            if let .array [_] element ← shape (← subtype parameter.subtype).base then
+              let openInput := match (← subtype parameter.subtype).constraint with | .array [none] => true | _ => false
+              if openInput && (← subtype element).base == target then eligible := eligible ++ [id]
+  let [id] := eligible | fail origin .typeMismatch "resolution indication requires one pure function on an unconstrained one-dimensional array of the base type"
+  return .function_ id
+
+/-- Descend through the declared element types, retaining field IDs so
+record resolution does not depend on the written association order. -/
+private partial def resolveIndication (point : Names.Point) (tree : CST.Tree)
+    (target : TypeId) : AnalyzeM Resolution := do
+  let origin ← originAt point tree
+  if tree.kind? == some .name then return ← resolutionFunction point tree target
+  let entries := View.children .association tree
+  if entries.isEmpty then
+    let .array _ element ← shape target | fail origin .typeMismatch "element resolution requires an array"
+    let [nested] := View.nodes tree | fail origin .invalidCore "missing array element resolution"
+    return .element (← resolveIndication point nested (← subtype element).base)
+  let .record members ← shape target | fail origin .typeMismatch "field resolution requires a record"
+  let mut fields := []
+  for entry in entries do
+    let [tag] := View.directTokens entry | fail origin .invalidCore "missing field designator"
+    let [nested] := View.nodes entry | fail origin .invalidCore "missing field resolution"
+    let name := Names.Designator.ofToken tag
+    let some (field, sid) ← members.findM? (fun (id, _) => return (← declaration id).name.key == name.key)
+      | fail (← originAt point entry) .unresolvedName s!"unknown resolution field '{name.spelling}'"
+    if fields.any (fun pair : DeclId × Resolution => pair.1 == field) then
+      fail (← originAt point entry) .duplicate s!"duplicate resolution for field '{name.spelling}'"
+    fields := (field, ← resolveIndication point nested (← subtype sid).base) :: fields
+  return .record fields.reverse
+
+/-- Resolve a subtype in its lexical context, retaining constraints and resolution. -/
+private partial def resolveSubtype (point : Names.Point) (tree : CST.Tree) (allowIncomplete : Bool := false) : AnalyzeM SubtypeId := do
+  let origin ← originAt point tree
+  let marks := View.nodes tree |>.filter fun t =>
+    t.kind? == some .name || t.kind? == some .elementResolution
+  let mark ← match marks with
+    | [mark] => pure mark
+    | [_, mark] => pure mark
+    | _ => fail origin .unsupported "expected one subtype mark"
+  let applied := (mark.find .appliedName).head?
+  let head := applied.map (fun applied => CST.Tree.node .name (applied.children.filter (fun c => c.kind? != some .associationList))) |>.getD mark
+  let baseId ← typeMark point head allowIncomplete
   let parent ← subtype baseId
   if marks.length > 1 then
     if (← shape parent.base) matches .access _ | .file _ | .protected_ .. then
@@ -806,26 +957,9 @@ private partial def resolveSubtype (point : Names.Point) (tree : CST.Tree) (allo
       if let some value := staticValue (← lib) bound then
         if !valueFits (← lib) parent value then fail origin .typeMismatch "subtype range exceeds its parent subtype"
     constraint := .scalar range
-  let mut resolution := parent.resolution
-  if let [resolver, _] := marks then
-    let target ← if elementResolution.isSome then do
-      let .array _ element ← shape parent.base
-        | fail origin .typeMismatch "element resolution requires an array"
-      pure (← subtype element).base
-    else pure parent.base
-    let candidates ← resolvedNames point resolver
-    let mut eligible := []
-    for id in candidates do
-      if let .callable signature ← resolveDecl id then
-        if signature.pure_ && signature.parameters.length == 1 then
-          if let some result := signature.result then
-            let parameter := signature.parameters[0]!
-            if parameter.class_ == .constant && parameter.mode == .in_ && (← subtype result).base == target then
-              if let .array [_] element ← shape (← subtype parameter.subtype).base then
-                let openInput := match (← subtype parameter.subtype).constraint with | .array [none] => true | _ => false
-                if openInput && (← subtype element).base == target then eligible := eligible ++ [id]
-    let [id] := eligible | fail origin .typeMismatch "resolution indication requires one pure function on an unconstrained one-dimensional array of the base type"
-    resolution := some (if elementResolution.isSome then .element (.function_ id) else .function_ id)
+  let resolution ← match marks with
+    | [resolver, _] => do pure (some (← resolveIndication point resolver parent.base))
+    | _ => pure parent.resolution
   if constraint == parent.constraint && resolution == parent.resolution && designated == parent.designated then return baseId
   return ← addSubtype {parent with constraint, resolution, designated, declaration := none, mark := some baseId}
 
@@ -839,10 +973,12 @@ private partial def attributePrefix (point : Names.Point) (tree : CST.Tree) :
     | .token t => t.text != "'"
     | _ => true
   let head := CST.Tree.node .name parts
+  if let some attr := View.child? .attributeName head then
+    let sid ← typeAttribute point attr
+    return (.subtype sid, sid)
   let saved ← get
   let candidates ← try resolvedNames point head catch errors =>
-    unless parts.any (fun child => child.kind? == some .selectedName) ||
-        ((rangeAttribute? tree).isSome && parts.any (fun child => child.kind? == some .appliedName)) do
+    unless parts.any (fun child => [.selectedName, .appliedName, .externalName].any (child.kind? == some ·)) do
       throw errors
     set saved
     let field ← resolveExpr point head
@@ -864,13 +1000,43 @@ private partial def attributePrefix (point : Names.Point) (tree : CST.Tree) :
     return (.value value, obj.subtype)
   | _ => fail origin .typeMismatch "attribute prefix must be an object or subtype"
 
+/-- The two bounds of a numeric type definition can have distinct
+nominal types in the same numeric class. Ordinary subtype constraints
+still require the declared type. Freeze only locally static bounds. -/
+private partial def resolveDefiningRange (point : Names.Point) (tree : CST.Tree)
+    (physical : Bool) : AnalyzeM DiscreteRange := do
+  let [lo, hi] := View.children .expression tree | do
+    let range ← resolveRange point tree none
+    if physical && !(← integralType range.left.type) then
+      fail range.left.origin .typeMismatch "physical range requires integer bounds"
+    return range
+  let left ← resolveExpr point lo
+  let right ← resolveExpr point hi
+  let integer ← integralType left.type
+  unless (← numericType left.type) && (← numericType right.type) &&
+      integer == (← integralType right.type) && (!physical || integer) do
+    fail right.origin .typeMismatch "range bounds must have the same numeric class"
+  unless left.staticness == .local && right.staticness == .local do
+    fail left.origin .typeMismatch "numeric type bounds must be locally static"
+  let mut result := {left, right, direction := if View.hasToken "downto" tree then .downto else .to : DiscreteRange}
+  if left.type != right.type then
+    let target := if integer then Builtin.universalInteger else Builtin.universalReal
+    let freeze := fun (e : Expr) => do
+      let some (.number n) := staticValue (← lib) e
+        | fail e.origin .typeMismatch "numeric type bounds must be locally static"
+      pure (numberExpr target n e.origin)
+    result := {result with left := ← freeze left, right := ← freeze right}
+  return result
+
 private partial def resolveRange (point : Names.Point) (tree : CST.Tree) (expected : Option TypeId) : AnalyzeM DiscreteRange := do
   let origin ← originAt point tree
   -- An explicit subtype indication such as INTEGER RANGE 7 DOWNTO 2
   -- nests its bounds inside the outer range node.
   if tree.kind? == some .range then
-    if let some bounds := View.child? .range tree then
-      let mark ← View.required origin.source .expression tree
+    let nested := (View.child? .range tree).orElse fun _ =>
+      if View.hasToken "range" tree then (View.children .expression tree)[1]? else none
+    if let some bounds := nested then
+      let some mark := (View.children .expression tree).head? | fail origin .typeMismatch "missing range mark"
       let sid ← resolveSubtype point (.node .subtypeIndication (View.nodes mark))
       let index ← subtype sid
       if expected.any (· != index.base) then fail origin .typeMismatch "incompatible discrete range subtype"
@@ -906,11 +1072,11 @@ private partial def resolveRange (point : Names.Point) (tree : CST.Tree) (expect
           if let some (some range) := ranges[dimension]? then pure range
           else do
             let .value base := base | fail origin .typeMismatch "unconstrained subtype has no bounds"
-            let id := denotedObject base
-            unless designatesVariable base do
-              let some key := id | fail origin .typeMismatch "range attribute needs an object"
-              let .object obj ← resolveDecl key | fail origin .invalidCore "expected a formal object"
-              unless obj.class_ == .parameter do fail origin .unsupported "range attribute awaits constrained bounds"
+            let id ← match denotedObject base with
+              | some key => do
+                let .object obj ← resolveDecl key | fail origin .invalidCore "expected a range prefix object"
+                pure (if obj.class_ == .parameter then some key else none)
+              | none => pure none
             let .array indices _ ← shape context.base | fail origin .invalidCore "expected an array"
             let some index := indices[dimension]? | fail origin .typeMismatch "array dimension out of range"
             let type := (← subtype index).base
@@ -928,10 +1094,15 @@ private partial def resolveRange (point : Names.Point) (tree : CST.Tree) (expect
             right := {type := context.base, term := .literal (.enumeration (literals.length-1)), staticness := .local, origin}
             direction := Direction.to}
         | _ => fail origin .typeMismatch "range attribute prefix has no scalar or array bounds"
+      let range ← if expected == some Builtin.integer && range.left.type == Builtin.universalInteger then do
+          let convert := fun (e : Expr) => {e with type := Builtin.integer, term := .convert Builtin.integer e}
+          pure {range with left := convert range.left, right := convert range.right}
+        else pure range
       if expected.any (· != range.left.type) then fail origin .typeMismatch "range has a different nominal bound type"
       return if name == "reverse_range" then {range with left := range.right, right := range.left, direction := if range.direction == .to then .downto else .to} else range
     let sid ← resolveSubtype point (.node .subtypeIndication (View.nodes expression))
     let context ← subtype sid
+    if expected.any (· != context.base) then fail origin .typeMismatch "incompatible discrete range subtype"
     return ← match context.constraint with
     | .scalar range => pure range
     | .none =>
@@ -1039,12 +1210,15 @@ private partial def deferredValue (d : Names.Declaration) (source : Units.Declar
       if full.name.key != d.name.key || full.kind != .constant then continue
       let declared ← View.required d.origin.source .subtypeIndication source.tree
       let definition ← View.required full.origin.source .subtypeIndication (← site candidate).tree
-      if declared.tokens.map (·.canonical) != definition.tokens.map (·.canonical) then
+      unless Conformance.indications env source (← site candidate) declared definition do
         fail full.origin .typeMismatch "deferred constant subtypes must lexically conform"
       let .object value ← resolveDecl candidate
         | fail full.origin .invalidCore "constant completion has no value"
       if (← subtype value.subtype).base != (← subtype sid).base then
         fail full.origin .typeMismatch "deferred constant has a different completion type"
+      if initial.isSome then fail full.origin .duplicate "multiple completions of a deferred constant"
+      modifyLibrary fun lib => {lib with
+        constantCompletions := (candidate, source.declaration) :: lib.constantCompletions}
       initial := value.initial
   return initial
 
@@ -1145,7 +1319,8 @@ private partial def checkedObject (d : Names.Declaration) (source : Units.Declar
   if effectiveClass == .file && !fileType then fail d.origin .typeMismatch "file object requires a file type"
   let mode := if View.hasToken "out" source.tree then PortMode.out
     else if View.hasToken "inout" source.tree then .inout
-    else if View.hasToken "buffer" source.tree then .buffer else .in_
+    else if View.hasToken "buffer" source.tree then .buffer
+    else if View.hasToken "linkage" source.tree then .linkage else .in_
   if d.kind == .parameter && initial.isSome &&
       (mode != .in_ || ![ObjectClass.constant, .variable].contains effectiveClass) then
     fail d.origin .typeMismatch "only input constants and variables can have parameter defaults"
@@ -1165,8 +1340,8 @@ private partial def resolveObject (id : DeclId) :
   let source ← site id
   if d.kind == .signal && source.tree.kind? == some .blockStmt then
     return .object {subtype := (← first Builtin.boolean), class_ := .signal, signalKind := .implicitGuard}
-  if View.hasToken "linkage" source.tree then
-    fail d.origin .unsupported "linkage ports require restricted association-only access semantics"
+  if View.hasToken "linkage" source.tree && d.kind != .port then
+    fail d.origin .typeMismatch "linkage mode requires a port"
   let mut sid ← objectSubtype d source
   let class_ := match d.kind with
     | .constant => ObjectClass.constant | .generic_ => .generic_ | .signal | .port => .signal
@@ -1286,7 +1461,16 @@ private partial def resolveImplicit (implicitOp : Units.ImplicitOperator) : Anal
   let mut args := List.replicate implicitOp.arity owner
   let mut enabled := true
   match implicitOp.layout with
-  | .toString => result ← first Builtin.string
+  | .toString =>
+    result ← first Builtin.string
+    enabled := scalar (← lib) type || (characterArray? (← lib) type).isSome
+  | .toStringDigits =>
+    result ← first Builtin.string
+    args := [owner, ← standardSubtype "natural"]
+  | .toStringFormat =>
+    result ← first Builtin.string
+    args := [owner, result]
+  | .toStringUnit => result ← first Builtin.string
   | .deallocate =>
     let .access _ := kind | fail {} .invalidCore "DEALLOCATE requires an access type"
     let signature : Callable := {
@@ -1356,12 +1540,68 @@ private partial def resolveImplicit (implicitOp : Units.ImplicitOperator) : Anal
     let d ← declaration implicitOp.declaration
     modifyLibrary fun library => {library with names := {library.names with declarations := library.names.declarations.set! implicitOp.declaration.index {d with signature := .disabled}}}
     return .callable {parameters := [], result := none, primitive := some implicitOp.operator}
-  let name := if implicitOp.layout == .toString then some (Names.Designator.identifier (.basic "value"))
-    else none
-  let parameters := args.map fun sid => {subtype := sid, class_ := ObjectClass.constant, name : Formal}
+  let names := match implicitOp.layout with
+    | .toString => ["value"]
+    | .toStringDigits => ["value", "digits"]
+    | .toStringFormat => ["value", "format"]
+    | .toStringUnit => ["value", "unit"]
+    | _ => []
+  let parameters := args.zipIdx.map fun (sid, i) =>
+    let name := names[i]?.map fun n => Names.Designator.identifier (.basic n)
+    {subtype := sid, class_ := ObjectClass.constant, name : Formal}
   let signature : Callable := {parameters, result := some result, primitive := some implicitOp.operator}
   bindProfile implicitOp.declaration signature
   return .callable signature
+
+/-- Preserve pathname elements as identifiers. Dots inside an extended
+identifier must never be treated as separators. -/
+private partial def externalPath (point : Names.Point) (tree : CST.Tree) :
+    AnalyzeM (ExternalRoot × List (Names.Designator × Option Expr) × Names.Designator) := do
+  let origin ← originAt point tree
+  let parts := tree.children.drop 1 |>.takeWhile fun
+    | .token t => t.text != ":"
+    | _ => true
+  let mut path := []
+  for (part,i) in parts.zipIdx do
+    let .token t := part | continue
+    unless [.identifier, .extendedIdentifier].contains t.kind do continue
+    let mut index := none
+    if let some e := parts[i+2]? then
+      if e.kind? == some .expression then
+        let v ← resolveExpr point e
+        unless discrete (← lib) v.type && v.staticness != .dynamic do
+          fail v.origin .typeMismatch "external generate index must be static and discrete"
+        index := some v
+    path := (Names.Designator.ofToken t,index) :: path
+  let (name,none) :: tail := path | fail origin .invalidBinding "missing external object name"
+  let tokens := View.directTokens tree
+  if tokens[1]?.any (·.text == "@") then
+    let (library,none) :: steps := tail.reverse | fail origin .unknownLibrary "missing external library"
+    let [id] ← visibleNames point library | fail origin .unknownLibrary "external library is not visible"
+    unless (← declaration id).kind == .library do fail origin .unknownLibrary "invalid external library"
+    return (.package_ id, steps, name)
+  let up := (tokens.filter (·.text == "^")).length
+  let anchor := if tokens[1]?.any (·.text == ".") then ExternalRoot.absolute else .relative up
+  return (anchor, tail.reverse, name)
+
+/-- Keep a typed external reference until elaboration can identify the
+particular object and check its class, bounds and availability. -/
+private partial def resolveExternal (point : Names.Point) (tree : CST.Tree) : AnalyzeM Expr := do
+  let origin ← originAt point tree
+  let sid ← resolveSubtype point (← View.required origin.source .subtypeIndication tree)
+  let (anchor, steps, name) ← externalPath point tree
+  let (kind, class_) := if View.hasToken "signal" tree then (Names.DeclKind.signal, ObjectClass.signal)
+    else if View.hasToken "variable" tree then (.sharedVariable, .variable) else (.constant, .constant)
+  let proxy ← internalObject point origin kind {subtype := sid, class_}
+  let deferred := (← get).bindingsComplete
+  modifyLibrary fun l => {l with externals := l.externals.push {proxy, point, deferred, anchor, steps, name}}
+  let type := (← subtype sid).base
+  let ref : Expr := {
+    type, subtype := some sid, term := .reference proxy, origin,
+    staticness := if class_ == .constant then .global else .dynamic}
+  if let .array ranges := (← subtype sid).constraint then
+    if ranges.all Option.isSome then return {ref with term := .arrayView sid ref}
+  return ref
 
 private partial def resolveExpr (point : Names.Point) (tree : CST.Tree) (expected : Option SubtypeId := none) : AnalyzeM Expr := do
   let origin ← originAt point tree
@@ -1371,6 +1611,7 @@ private partial def resolveExpr (point : Names.Point) (tree : CST.Tree) (expecte
     let [child] := View.nodes tree | fail origin .unsupported "expected a single expression"
     if View.hasToken "=>" tree then fail origin .unsupported "named associations belong to aggregates or calls"
     resolveExpr point child expected
+  | some .externalName => resolveExternal point tree
   | some .literal => resolveLiteral point tree expected
   | some .physicalLiteral =>
     let [number, unit] := tree.tokens | fail origin .invalidLiteral "malformed physical literal"
@@ -1400,11 +1641,12 @@ private partial def resolveExpr (point : Names.Point) (tree : CST.Tree) (expecte
       let tokens := tree.tokens
       let some fieldToken := tokens.getLast? | fail origin .unresolvedName "missing field name"
       let head := CST.Tree.node .name ((tree.children.dropLast).dropLast)
-      -- A package or library prefix cannot be a record value. Preserve
-      -- the member diagnostic instead of trying to read the library.
+      -- A declarative region cannot be a record value. Keep the member
+      -- diagnostic instead of attempting a value selection on the region.
       let prefixIds ← try resolvedNames point head catch _ => set attempt; pure []
       if let [id] := prefixIds then
-        if [.library, .package_].contains (← declaration id).kind then throw errors
+        if [.library, .package_, .entity, .architecture, .configuration, .label].contains
+            (← declaration id).kind then throw errors
       set attempt
       let record ← resolveExpr point head
       let record ← if let .access designated ← shape record.type then do
@@ -1458,20 +1700,6 @@ private partial def resolveLiteral (point : Names.Point) (tree : CST.Tree) (expe
   let origin ← originAt point tree
   let [token] := tree.tokens | fail origin .invalidLiteral "malformed literal"
   let context ← expected.mapM fun sid => return (← subtype sid).base
-  if token.kind == .bitString then
-    let pieces := token.text.splitOn "\""
-    let [prefixText, digits, _] := pieces | fail origin .invalidLiteral "malformed bit-string literal"
-    let width := match prefixText.toLower with | "b" => 1 | "o" => 3 | "x" => 4 | _ => 0
-    if width == 0 then fail origin .unsupported "explicit-length and signed bit-string literals are not implemented"
-    let mut bits := ""
-    for ch in (digits.replace "_" "").toUpper.toList do
-      if "UXZWLH-".contains ch then bits := bits ++ String.ofList (List.replicate width ch)
-      else
-        let n := if ch.isDigit then ch.toNat - '0'.toNat else ch.toNat - 'A'.toNat + 10
-        if !(ch.isDigit || ('A' ≤ ch && ch ≤ 'F')) || n ≥ 2^width then fail origin .invalidLiteral "digit outside bit-string radix"
-        for shift in (List.range width).reverse do
-          bits := bits.push (if (n / 2^shift) % 2 == 0 then '0' else '1')
-    return ← resolveLiteral point (.node .literal [.token {token with kind := .string, text := "\"" ++ bits ++ "\""}]) expected
   if token.kind == .numeric then
     let some (n,d) := numericRatio? token.text | fail origin .invalidLiteral "invalid numeric literal"
     let realLiteral := token.text.contains '.'
@@ -1486,20 +1714,24 @@ private partial def resolveLiteral (point : Names.Point) (tree : CST.Tree) (expe
     return {type, subtype := expected, term := .literal .null_, staticness := .local, origin}
   if token.kind == .character then
     resolveName point tree expected
-  else if token.kind == .string then
+  else if token.kind == .string || token.kind == .bitString then
     let some type := context | fail origin .ambiguous "string literal requires an array type context"
     let .array indices element ← shape type | fail origin .typeMismatch "string literal expected type is not an array"
     if indices.length != 1 then fail origin .typeMismatch "string literal requires one dimension"
     let .enumeration literals ← shape (← subtype element).base | fail origin .typeMismatch "string element type is not an enumeration"
-    let text := String.ofList (token.text.toList.drop 1 |>.dropLast) |>.replace "\"\"" "\""
+    let text ← if token.kind == .bitString then
+        match BitString.decode token.text with
+        | .ok text => pure text
+        | .error message => fail origin .invalidLiteral message
+      else pure <| String.ofList (token.text.toList.drop 1 |>.dropLast) |>.replace "\"\"" "\""
     let mut values := []
     for ch in text.toList do
       let some (_, position) := literals.zipIdx.find? (fun (literal, _) => literal.key == (Names.Designator.characterLiteral ch).key)
         | fail origin .invalidLiteral "string contains a character outside its element type"
-      values := values ++ [Value.enumeration position]
+      values := Value.enumeration position :: values
     let sid ← arraySubtypeForLength type expected.get! values.length origin
-    return {type, subtype := some sid, term := .literal (.array values), staticness := .local, origin}
-  else fail origin .unsupported "bit-string literal expansion is not implemented yet"
+    return {type, subtype := some sid, term := .literal (.array values.reverse), staticness := .local, origin}
+  else fail origin .unsupported "unrecognized literal kind"
 
 /-- Keep the receiver distinct from the method profile. A call to an
 unqualified helper inside a protected body inherits its caller's receiver. -/
@@ -1519,12 +1751,17 @@ private partial def resolveName (point : Names.Point) (tree : CST.Tree) (expecte
   let context ← expected.mapM fun sid => return (← subtype sid).base
   let mut expressions := []
   for id in candidates do
+    -- These names can qualify declarations but cannot supply a value.
+    if [.entity, .architecture, .configuration, .label, .component, .library].contains
+        (← declaration id).kind then continue
     let binding ← resolveDecl id
     match binding with
     | .arrayAlias view =>
       if context.isNone || context == some view.type then
         expressions := expressions ++ [{view with origin}]
     | .object object =>
+      if object.mode == .linkage && !(← get).linkageName then
+        fail origin .invalidPortMap "a linkage port can only be associated with a linkage formal"
       let type := (← subtype object.subtype).base
       if context.isNone || context == some type then
         let generated := object.class_ == .loopParameter && ((← site id).tree.kind? == some .forGenerate)
@@ -1827,6 +2064,8 @@ private partial def resolveApplied (point : Names.Point) (tree : CST.Tree) (expe
       return {type := target, subtype := some sid, term := .convert target value, staticness := value.staticness, origin}
     | .arrayAlias view => resolveArray point view actuals origin
     | .object object =>
+      if object.mode == .linkage && !(← get).linkageName then
+        fail origin .invalidPortMap "a linkage port can only be associated with a linkage formal"
       let array : Expr := {
         type := (← subtype object.subtype).base, subtype := some object.subtype,
         term := .reference id, staticness := if object.class_ == .generic_ then .global else if object.class_ == .constant then object.initial.map (·.staticness) |>.getD .global else .dynamic, origin}
@@ -1840,11 +2079,17 @@ private partial def resolveArray (point : Names.Point) (array : Expr) (actuals :
     pure ({type := (← subtype sid).base, subtype := some sid, term := .dereference array, origin} : Expr)
   else pure array
   let .array indices element ← shape array.type | fail origin .typeMismatch "indexed object is not an array"
-  let slice? := match actuals with
-    | [actual] => match View.nodes actual with
-      | [arg] => if arg.kind? == some .range || (rangeAttribute? arg).isSome then some arg else none
-      | _ => none
-    | _ => none
+  let mut slice? := none
+  if let [actual] := actuals then
+    if let [arg] := View.nodes actual then
+      if arg.kind? == some .range || (rangeAttribute? arg).isSome then slice? := some arg
+      else if let some name := View.child? .name arg then
+        let saved ← get
+        try
+          if let [id] ← resolvedNames point name then
+            if [.type_, .subtype_].contains (← declaration id).kind then slice? := some arg
+        catch _ => pure ()
+        set saved
   if let some bounds := slice? then
     if indices.length != 1 then fail origin .typeMismatch "slice requires a one-dimensional array"
     let range ← resolveRange point bounds (some (← subtype indices[0]!).base)
@@ -1867,6 +2112,13 @@ private partial def arrayChoice (point : Names.Point) (index : SubtypeId) (choic
   if choice.kind? == some .range || (rangeAttribute? choice).isSome then
     return .range (← resolveRange point choice (some (← subtype index).base))
   return .value (← resolveExpr point choice (some index))
+
+/-- A sequence contributes its actual length. An open formal or a
+function result can defer that length until the aggregate is evaluated. -/
+private partial def sequenceLength (library : Library) (value : Expr) : Option Nat := do
+  let subtype ← attributeSubtype library (.value value)
+  let .array [some range] := subtype.constraint | none
+  rangeLength library range
 
 /-- A positional or discrete-range association can denote one element or
 a sequence (§9.3.3.3). Resolve from the same state so speculative subtypes
@@ -1961,7 +2213,7 @@ private partial def resolveAggregate (point : Names.Point) (tree : CST.Tree) (ex
     let child ← if rest.isEmpty then pure element else rowContext rest element constraints.tail
     let mut trailing := none
     let mut outer := bounds
-    let mut width := 0
+    let mut width := some 0
     let mut others := false
     for association in associations do
       let expressions := View.children .expression association
@@ -1985,16 +2237,14 @@ private partial def resolveAggregate (point : Names.Point) (tree : CST.Tree) (ex
           else resolveExpr point valueTree (some child)
         else arrayMember point valueTree child context.base choices
       if value.type == context.base then
-        let some part := value.subtype | fail value.origin .typeMismatch "missing array association subtype"
-        let .array [some range] := (← subtype part).constraint
-          | fail value.origin .unsupported "array association requires a constrained vector"
-        let some length := rangeLength (← lib) range
-          | fail value.origin .unsupported "array association requires static bounds"
-        width := width + length
+        let length := sequenceLength (← lib) value
+        if target && length.isNone then
+          fail value.origin .typeMismatch "aggregate target requires a constrained vector"
+        width := width.bind fun total => length.map (total + ·)
       else
         if target && value.type != (← subtype child).base then
           fail value.origin .typeMismatch "aggregate target element has the wrong type"
-        width := width + 1
+        width := width.map (· + 1)
       if !rest.isEmpty then
         unless value.term matches .aggregate _ | .literal (.array _) do
           fail value.origin .typeMismatch "expected a subaggregate"
@@ -2010,12 +2260,11 @@ private partial def resolveAggregate (point : Names.Point) (tree : CST.Tree) (ex
         | [.range range] =>
           if value.type != context.base then
             fail value.origin .typeMismatch "a range target requires an array name"
-          let some part := value.subtype | fail value.origin .invalidCore "missing target subtype"
-          let .array [some r] := (← subtype part).constraint | fail value.origin .invalidCore "missing range"
           if bounds.any (·.direction != range.direction) then
             fail value.origin .typeMismatch "array association direction differs from the aggregate"
-          if rangeLength (← lib) r != rangeLength (← lib) range then
-            fail value.origin .typeMismatch "array association length differs from its choice"
+          if let some expected := rangeLength (← lib) range then
+            if (sequenceLength (← lib) value).any (· != expected) then
+              fail value.origin .typeMismatch "array association length differs from its choice"
         | [.value _] =>
           if value.type == context.base then fail value.origin .typeMismatch "expected one array element"
         | _ => fail value.origin .typeMismatch "expected one choice per array association"
@@ -2072,8 +2321,11 @@ private partial def resolveAggregate (point : Names.Point) (tree : CST.Tree) (ex
             if let some bounds := bounds.filter (fun _ => others || individual) then
               if !valueFits (← lib) {base := indexType, constraint := .scalar bounds} (indexValue point) then fail origin .typeMismatch "aggregate choice outside expected bounds"
       if let some range := inferred then
-        let direction := bounds.map (·.direction) |>.getD (match (← subtype index).constraint with
-          | .scalar r => r.direction | _ => .to)
+        let indexDirection := match (← subtype index).constraint with
+          | .scalar r => r.direction | _ => .to
+        let inferredDirection := if items.any (·.value.type == context.base) then
+            range.direction else indexDirection
+        let direction := bounds.map (·.direction) |>.getD inferredDirection
         outer := some (if range.direction == direction then range else
           {range with direction, left := range.right, right := range.left})
       else if !others then
@@ -2092,11 +2344,11 @@ private partial def resolveAggregate (point : Names.Point) (tree : CST.Tree) (ex
           | _ => 0
         let ascending := outer.any (·.direction == .to)
         items := items.mergeSort fun x y => if ascending then key x ≤ key y else key y ≤ key x
-    else if bounds.isNone then outer := some (← positionalRange index width origin)
+    else if bounds.isNone then outer ← width.mapM fun n => positionalRange index n origin
     if let some range := bounds then
       if let some length := rangeLength (← lib) range then
         let library ← lib
-        let count := if named then outer.bind (rangeLength library) else some width
+        let count := if named then outer.bind (rangeLength library) else width
         if count.any (· != length) then
           fail origin .typeMismatch "array aggregate length differs from its constraint"
     let constraints := outer :: trailing.getD []
@@ -2184,6 +2436,58 @@ private partial def boundAttribute (point : Names.Point) (origin : Origin) (base
       pure (if name == "ascending" then Builtin.boolean else context.base)
   return {type, term := .attribute_ base name args, staticness, origin}
 
+/-- Attribute selection uses the identities of both declarations. The
+value expression was bound at the specification, before any inner hiding. -/
+private partial def userAttribute (point : Names.Point) (tree : CST.Tree)
+    (designator : CST.Token) (origin : Origin) : AnalyzeM Expr := do
+  let [attr] ← visibleNames point (Names.Designator.ofToken designator)
+    | fail origin .unresolvedName s!"attribute '{designator.text}' is not uniquely visible"
+  unless (← declaration attr).kind == .attribute_ do
+    fail origin .typeMismatch "attribute designator does not denote an attribute"
+  let parts := tree.children.takeWhile fun
+    | .token t => t.text != "'"
+    | _ => true
+  let head := CST.Tree.node .name (parts.filter (·.kind? != some .signature))
+  let mut candidates ← resolvedNames point head
+  if let some signature := View.child? .signature tree then
+    let profile ← aliasProfile point signature
+    let env := (← lib).names
+    candidates := candidates.filter fun id => env.declarations[id.index]!.signature == .resolved profile
+  let [target] := candidates | fail origin .ambiguous "attribute prefix does not designate a unique entity"
+  let some spec := (← lib).attributes.find? (fun a => a.target == target && a.attributeId == attr)
+    | fail origin .unresolvedName "no attribute specification for this declaration"
+  if spec.value.origin.source == origin.source &&
+      (spec.value.origin.span.bind fun v => origin.span.map (fun u => decide (u.start < v.start))).getD false then
+    fail origin .unresolvedName "attribute used before its specification"
+  if let some args := View.child? .associationList tree then
+    return ← resolveArray point spec.value (View.children .association args) origin
+  return {spec.value with origin}
+
+/-- Name attributes describe the spelling of an alias, not its target.
+Only the simple name is independent of the elaborated hierarchy. -/
+private partial def nameAttribute (point : Names.Point) (tree : CST.Tree)
+    (name : String) (origin : Origin) : AnalyzeM Expr := do
+  let parts := tree.children.takeWhile fun
+    | .token t => t.text != "'"
+    | _ => true
+  let head := CST.Tree.node .name (parts.filter (·.kind? != some .signature))
+  let mut ids ← match head.tokens with
+    | [t] => visibleNames point (Names.Designator.ofToken t)
+    | _ => resolvedNames point head
+  if let some signature := View.child? .signature tree then
+    let profile ← aliasProfile point signature
+    let env := (← lib).names
+    ids := ids.filter fun id => env.declarations[id.index]!.signature == .resolved profile
+  let [id] := ids | fail origin .ambiguous "name attribute requires one declaration"
+  if name == "simple_name" then
+    let text := (← declaration id).name.simpleName
+    let sid ← arraySubtypeForLength Builtin.string (← first Builtin.string) text.length origin
+    let value := Value.array (text.toList.map fun c => .enumeration c.toNat)
+    return {type := Builtin.string, subtype := some sid, term := .literal value, staticness := .local, origin}
+  return {
+    type := Builtin.string, subtype := some (← first Builtin.string)
+    term := .nameOf id (name == "instance_name"), staticness := .global, origin}
+
 /-- Dispatch attributes after separating the prefix from the optional arguments. -/
 private partial def resolveAttribute (point : Names.Point) (tree : CST.Tree) (_expected : Option SubtypeId) : AnalyzeM Expr := do
   let origin ← originAt point tree
@@ -2192,24 +2496,33 @@ private partial def resolveAttribute (point : Names.Point) (tree : CST.Tree) (_e
     | fail origin .unsupported "missing attribute name"
   let name := token.canonical
   let trees := (View.child? .associationList tree).map (View.children .association) |>.getD []
+  if ["simple_name", "path_name", "instance_name"].contains name then
+    let value ← nameAttribute point tree name origin
+    if trees.isEmpty then return value
+    return ← resolveArray point value trees origin
   if let some result := signalAttributeResult? name then
     let parts := tree.children.takeWhile fun
       | .token t => t.text != "'"
       | _ => true
     let signal ← resolveExpr point (.node .name parts)
     return ← resolveSignalAttribute point signal origin name trees result
+  unless ["left", "right", "high", "low", "length", "ascending", "pos", "val", "succ",
+      "pred", "leftof", "rightof", "image", "value"].contains name do
+    return ← userAttribute point tree token origin
   let (base, sid) ← attributePrefix point tree
   let context ← subtype sid
   if ["left", "right", "high", "low", "length", "ascending"].contains name then
     return ← boundAttribute point origin base context name trees
-  unless ["pos", "val", "succ", "pred", "leftof", "rightof", "image", "value"].contains name do
-    fail origin .unsupported s!"attribute '{name}' is not implemented"
   let .subtype _ := base | fail origin .typeMismatch "function attribute requires a subtype prefix"
-  if !scalar (← lib) context.base || (!["image", "value"].contains name && !discrete (← lib) context.base) then
+  let physical := (← shape context.base) matches .physical _
+  if !scalar (← lib) context.base || (!["image", "value"].contains name && !physical && !discrete (← lib) context.base) then
     fail origin .typeMismatch "function attribute has an invalid prefix type"
   let [tree] := trees | fail origin .typeMismatch "function attribute requires one argument"
-  let argType := if name == "val" then Builtin.integer else if name == "value" then Builtin.string else context.base
-  let arg ← resolveExpr point tree (some (← first argType))
+  let arg ← if name == "val" then do
+      let position ← resolveExpr point tree
+      unless ← integralType position.type do fail origin .typeMismatch "VAL requires an integer position"
+      pure position
+    else resolveExpr point tree (some (← first (if name == "value" then Builtin.string else context.base)))
   let type := if name == "pos" then Builtin.integer else if name == "image" then Builtin.string else context.base
   return {type, term := .attribute_ base name [arg], staticness := arg.staticness, origin}
 
@@ -2257,6 +2570,7 @@ private def attributeClass (library : Library) (id : DeclId) : Option String := 
   | .type_ => return "type"
   | .subtype_ => return "subtype"
   | .component => return "component"
+  | .group_ => return "group"
   | .label => return "label"
   | .physicalUnit => return "units"
   | .enumerationLiteral => return "literal"
@@ -2280,8 +2594,10 @@ private def attributeTargets (spec : Units.AttributeSite) (kind : String) :
     AnalyzeM (List DeclId) := do
   let point := spec.visibleAt
   let origin := View.origin spec.source spec.tree
+  let region := (← lib).names.scopes[point.scope.index]!
+  for id in region.declarations do
+    if (← declaration id).kind == .parameter then discard (resolveDecl id)
   let library ← lib
-  let region := library.names.scopes[point.scope.index]!
   let candidates := if ["entity", "architecture", "configuration", "package"].contains kind then
       (library.index.units.toList.filter (·.scope == point.scope)).map (·.declaration)
     else region.declarations
@@ -2316,10 +2632,8 @@ private def attributeTargets (spec : Units.AttributeSite) (kind : String) :
     targets := targets ++ selected
   return targets
 
-/-- Check each user attribute against its declared type. Coverage belongs
-to one attribute, class and region. OTHERS excludes earlier explicit
-associations, whereas ALL must not repeat any of them (LRM §7.2). -/
-private def checkAttributes : AnalyzeM Unit := do
+/-- Resolve attribute type marks at their declaration points. -/
+private def attributeMarks : AnalyzeM (List (DeclId × SubtypeId)) := do
   let library ← lib
   let mut marks := []
   for source in library.index.declarations do
@@ -2332,6 +2646,66 @@ private def checkAttributes : AnalyzeM Unit := do
     if (← shape (← subtype sid).base) matches .file _ | .protected_ .. then
       fail d.origin .typeMismatch "an attribute cannot have file type or protected type"
     marks := (source.declaration, sid) :: marks
+  return marks
+
+/-- Capture a nonstatic specification once per elaboration. The ordinal
+places its initializer after earlier objects and before later consumers. -/
+private def captureAttribute (spec : Units.AttributeSite) (sid : SubtypeId) (value : Expr) :
+    AnalyzeM Expr := do
+  if value.staticness != .dynamic then return value
+  let capture ← internalObject spec.visibleAt value.origin .constant {
+    subtype := value.subtype.getD sid, class_ := .constant, initial := some value}
+  modifyLibrary fun l => {l with captures := (capture, spec.visibleAt.before) :: l.captures}
+  return {value with term := .reference capture, staticness := .global}
+
+/-- Resolve group members at the source point. Labels are implicitly
+declared in the enclosing declarative part even if written after BEGIN. -/
+private def groupMember (point : Names.Point) (tree : CST.Tree) (kind : String) : AnalyzeM DeclId := do
+  let origin ← originAt point tree
+  unless (tree.find .attributeName).isEmpty do
+    fail origin .typeMismatch "a group constituent cannot be an attribute name"
+  let env := (← lib).names
+  let candidates ← if kind == "label" && tree.tokens.length == 1 then
+      pure (env.scopes[point.scope.index]!.declarations.filter fun id =>
+        env.declarations[id.index]!.name.key == (Names.Designator.ofToken tree.tokens[0]!).key)
+    else if !(tree.find .appliedName).isEmpty then do
+      let value ← resolveExpr point tree
+      let some id := denotedObject value | fail origin .typeMismatch "a group cannot select a function result"
+      pure [id]
+    else resolvedNames point tree
+  let library ← lib
+  let [target] := candidates.filter (fun id => attributeClass library id == some kind)
+    | fail origin .typeMismatch s!"group constituent must denote a unique {kind}"
+  return target
+
+/-- Validate arity and entity classes before storing a group's members.
+A boxed final entry contributes zero or more constituents (§6.9). -/
+private def checkGroup (id : DeclId) : AnalyzeM Unit := do
+  let source ← site id
+  let origin := (← declaration id).origin
+  let head :: members := View.children .name source.tree | fail origin .invalidCore "missing group template"
+  let [template] ← resolvedNames source.visibleAt head | fail origin .ambiguous "ambiguous group template"
+  unless (← declaration template).kind == .groupTemplate do
+    fail origin .typeMismatch "expected a group template"
+  let tree := (← site template).tree
+  let classes := ((View.directTokens tree).drop 4).filterMap fun token =>
+    if [",", "<>", ")", ";"].contains token.text then none else some token.canonical
+  let repeated := View.hasToken "<>" tree
+  unless members.length == classes.length || (repeated && members.length + 1 ≥ classes.length) do
+    fail origin .typeMismatch "group size does not match its template"
+  let mut result := []
+  for member in members, i in [:members.length] do
+    let some kind := classes[i]?.orElse (fun _ => classes.getLast?)
+      | fail origin .invalidCore "group template has no entity classes"
+    result := (← groupMember source.visibleAt member kind) :: result
+  modifyLibrary fun library => {library with groups := library.groups.push (id, result.reverse)}
+
+/-- Check each user attribute against its declared type. Coverage belongs
+to one attribute, class and region. OTHERS excludes earlier explicit
+associations, whereas ALL must not repeat any of them (LRM §7.2). -/
+private def checkAttributes : AnalyzeM Unit := do
+  let library ← lib
+  let marks ← attributeMarks
   let mut covered := []
   let mut closed := []
   for spec in library.index.attributeSites do
@@ -2356,11 +2730,12 @@ private def checkAttributes : AnalyzeM Unit := do
       (← declaration (← library.index.standardDeclarations).2).memberScope
     if foreign || ["entity", "architecture", "configuration", "package"].contains kind then
       if value.staticness != .local then fail origin .typeMismatch "attribute value must be locally static"
+    let value ← captureAttribute spec sid value
     for target in targets do
-      if covered.contains (name.key, target) then
+      if covered.contains (attr, target) then
         if others then continue
         fail origin .duplicate "attribute already specified for this declaration"
-      covered := (name.key, target) :: covered
+      covered := (attr, target) :: covered
       modifyLibrary fun library => {library with
         attributes := library.attributes.push ⟨attr, target, value⟩}
       if foreign && ["function", "procedure"].contains kind then
@@ -2430,9 +2805,11 @@ def analyzeIndex (index : Units.Index) : Result Library := do
   let preResolved := library.names.declarations.toList.zipIdx.filterMap fun (_, id) =>
     if (library.bindings[id]!).isSome && !index.declarations.any (·.declaration.index == id) then some (Id.mk id) else none
   let action : AnalyzeM Unit := do
+    checkAttributes
     for id in [:index.names.declarations.size] do
       let d := index.names.declarations[id]!
       liftM <| checkRegion index.names.scopes[d.scope.index]!.kind d
+      if d.kind == .group_ then checkGroup ⟨id⟩
       if [.type_, .subtype_, .enumerationLiteral, .physicalUnit, .function_, .procedure, .subprogramTemplate,
           .constant, .signal, .variable, .sharedVariable, .file, .generic_, .port, .parameter, .field, .loopParameter,
           .alias_, .overloadAlias].contains d.kind then
@@ -2446,7 +2823,6 @@ def analyzeIndex (index : Units.Index) : Result Library := do
             !(← lib).names.declarations.any (·.completionOf == some id) then
           fail d.origin .invalidBinding "protected method has no conforming body"
     checkGenericMaps
-    checkAttributes
   let (_, state) ← action.run {library, resolved := preResolved}
   validateLibrary state.library
   return state.library
@@ -2479,6 +2855,19 @@ are returned in the updated library alongside the expression. -/
 def analyzeExpression (library : Library) (point : Names.Point) (tree : CST.Tree)
     (expected : Option SubtypeId := none) : Result (Expr × Library) :=
   checkedExpression library (resolveExpr point tree expected)
+
+/-- Analyze the formal side of an association or an actual supplied
+to a linkage port. Association-only access requires a static signal name. -/
+def analyzePortName (library : Library) (point : Names.Point) (tree : CST.Tree)
+    (expected : Option SubtypeId) : Result (Expr × Library) :=
+  checkedExpression library do
+    modify fun s => {s with linkageName := true}
+    let value ← resolveExpr point tree expected
+    let some root := denotedObject value | fail value.origin .invalidPortMap "expected a signal name"
+    let .object obj ← resolveDecl root | fail value.origin .invalidPortMap "expected a signal"
+    unless obj.class_ == .signal && staticName 1024 value do
+      fail value.origin .invalidPortMap "linkage association requires a static signal name"
+    return value
 
 /-- Resolve an aggregate target only after its source establishes a
 composite type. Array associations may name whole slices (§§10.5–10.6). -/

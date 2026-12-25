@@ -62,18 +62,18 @@ A witness is the expected success report. Matching reports establish that both t
 | tc88.vhd | witness | witness | — | — |
 | tc90.vhd | witness | witness | — | — |
 | tc91.vhd | witness | witness | — | — |
-| tc98.vhd | analysis-unsupported | witness | attribute 'attr1' is not implemented | — |
-| tc99.vhd | analysis-unsupported | witness | attribute 'attr1' is not implemented | — |
-| tc100.vhd | analysis-unsupported | witness | attribute 'pin_number' is not implemented | — |
+| tc98.vhd | witness | witness | — | — |
+| tc99.vhd | witness | witness | — | — |
+| tc100.vhd | witness | witness | — | — |
 | tc110.vhd | witness | witness | — | — |
-| tc111.vhd | analysis-unsupported | witness | attribute 'attr1' is not implemented | — |
+| tc111.vhd | witness | witness | — | — |
 | tc113.vhd | witness | witness | — | — |
 | tc114.vhd | witness | witness | — | — |
-| tc115.vhd | analysis-unsupported | witness | attribute 'attr1' is not implemented | — |
-| tc116.vhd | analysis-unsupported | witness | attribute 'attr1' is not implemented | — |
+| tc115.vhd | witness | witness | — | — |
+| tc116.vhd | witness | witness | — | — |
 | tc117.vhd | witness | witness | — | — |
 | tc118.vhd | witness | witness | — | — |
-| tc119.vhd | analysis-unsupported | witness | attribute 'attr1' is not implemented | — |
+| tc119.vhd | witness | witness | — | — |
 | tc131.vhd | witness | witness | — | — |
 | tc133.vhd | witness | witness | — | — |
 | tc134.vhd | witness | witness | — | — |
@@ -95,19 +95,19 @@ A witness is the expected success report. Matching reports establish that both t
 | tc163.vhd | witness | witness | — | — |
 | tc164.vhd | input | analysis | expected identifier; found 'default' | — |
 | tc166.vhd | witness | witness | — | — |
-| tc167.vhd | analysis-unsupported | witness | a constrained alias requires a one-dimensional array | — |
+| tc167.vhd | witness | witness | — | — |
 | tc168.vhd | witness | witness | — | — |
-| tc169.vhd | analysis-unsupported | witness | a constrained alias requires a one-dimensional array | — |
+| tc169.vhd | witness | witness | — | — |
 | tc171.vhd | analysis-unsupported | witness | linkage ports require restricted association-only access semantics | — |
 | tc172.vhd | witness | witness | — | — |
 | tc173.vhd | witness | witness | — | — |
-| tc176.vhd | analysis-unsupported | witness | a constrained alias requires a one-dimensional array | — |
-| tc179.vhd | analysis-unsupported | witness | attribute 'attr' is not implemented | — |
-| tc180.vhd | analysis-unsupported | witness | attribute 'p' is not implemented | — |
-| tc182.vhd | analysis-unsupported | witness | attribute 'location' is not implemented | — |
-| tc183.vhd | analysis | witness | unknown source declaration | — |
-| tc187.vhd | analysis | witness | unknown source declaration | — |
-| tc188.vhd | analysis-unsupported | witness | attribute 's1' is not implemented | — |
+| tc176.vhd | witness | witness | — | — |
+| tc179.vhd | witness | witness | — | — |
+| tc180.vhd | witness | witness | — | — |
+| tc182.vhd | witness | witness | — | — |
+| tc183.vhd | witness | witness | — | — |
+| tc187.vhd | witness | witness | — | — |
+| tc188.vhd | witness | witness | — | — |
 | tc194.vhd | witness | witness | — | — |
 | tc198.vhd | witness | witness | — | — |
 | tc201.vhd | witness | witness | — | — |
@@ -140,16 +140,16 @@ A witness is the expected success report. Matching reports establish that both t
 | tc279.vhd | analysis | witness | name does not denote a value of the expected type | — |
 | tc281.vhd | witness | witness | — | — |
 | tc284.vhd | witness | witness | — | — |
-| tc285.vhd | analysis | witness | function attribute has an invalid prefix type | — |
-| tc286.vhd | analysis | witness | function attribute has an invalid prefix type | — |
-| tc287.vhd | analysis | witness | no compatible subprogram overload | — |
+| tc285.vhd | witness | witness | — | — |
+| tc286.vhd | witness | witness | — | — |
+| tc287.vhd | witness | witness | — | — |
 | tc288.vhd | witness | witness | — | — |
 | tc290.vhd | witness | witness | — | — |
 | tc291.vhd | witness | witness | — | — |
-| tc292.vhd | analysis | witness | function attribute has an invalid prefix type | — |
-| tc293.vhd | analysis | witness | function attribute has an invalid prefix type | — |
+| tc292.vhd | witness | witness | — | — |
+| tc293.vhd | witness | witness | — | — |
 | tc294.vhd | witness | witness | — | — |
-| tc295.vhd | analysis | witness | no compatible subprogram overload | — |
+| tc295.vhd | witness | witness | — | — |
 | tc297.vhd | witness | witness | — | — |
 | tc298.vhd | witness | witness | — | — |
 | tc299.vhd | witness | witness | — | — |
@@ -201,7 +201,7 @@ A witness is the expected success report. Matching reports establish that both t
 | tc397.vhd | witness | witness | — | — |
 | tc398.vhd | witness | witness | — | — |
 | tc399.vhd | witness | witness | — | — |
-| tc400.vhd | analysis-unsupported | witness | attribute 'x' is not implemented | — |
+| tc400.vhd | witness | witness | — | — |
 | tc401.vhd | witness | witness | — | — |
 | tc402.vhd | witness | witness | — | — |
 | tc403.vhd | witness | witness | — | — |
@@ -289,7 +289,7 @@ A witness is the expected success report. Matching reports establish that both t
 | tc486.vhd | witness | witness | — | — |
 | tc487.vhd | witness | witness | — | — |
 | tc488.vhd | witness | witness | — | — |
-| tc489.vhd | analysis-unsupported | witness | a constrained alias requires a one-dimensional array | — |
+| tc489.vhd | analysis | witness | scalar alias bounds or direction differ from its object | — |
 | tc490.vhd | witness | witness | — | — |
 | tc491.vhd | witness | witness | — | — |
 | tc492.vhd | witness | witness | — | — |
@@ -375,9 +375,9 @@ A witness is the expected success report. Matching reports establish that both t
 | tc846.vhd | witness | witness | — | — |
 | tc849.vhd | witness | witness | — | — |
 | tc850.vhd | witness | witness | — | — |
-| tc852.vhd | analysis-unsupported | witness | attribute 'range' is not implemented | — |
-| tc853.vhd | analysis-unsupported | witness | attribute 'reverse_range' is not implemented | — |
-| tc854.vhd | analysis-unsupported | witness | attribute 'reverse_range' is not implemented | — |
+| tc852.vhd | witness | witness | — | — |
+| tc853.vhd | witness | witness | — | — |
+| tc854.vhd | witness | witness | — | — |
 | tc855.vhd | witness | witness | — | — |
 | tc856.vhd | analysis | witness | name does not denote a value of the expected type | — |
 | tc857.vhd | witness | witness | — | — |
@@ -424,7 +424,7 @@ A witness is the expected success report. Matching reports establish that both t
 | tc911.vhd | witness | witness | — | — |
 | tc912.vhd | witness | witness | — | — |
 | tc913.vhd | witness | witness | — | — |
-| tc914.vhd | analysis | witness | use .all requires a package | — |
+| tc914.vhd | witness | witness | — | — |
 | tc915.vhd | witness | witness | — | — |
 | tc916.vhd | witness | witness | — | — |
 | tc917.vhd | witness | witness | — | — |
@@ -433,7 +433,7 @@ A witness is the expected success report. Matching reports establish that both t
 | tc920.vhd | no-marker | no-marker | — | — |
 | tc921.vhd | no-marker | no-marker | — | — |
 | tc922.vhd | no-marker | no-marker | — | — |
-| tc923.vhd | analysis | witness | selected prefix is not unique | — |
+| tc923.vhd | witness | witness | — | — |
 | tc924.vhd | witness | witness | — | — |
 | tc925.vhd | witness | witness | — | — |
 | tc926.vhd | witness | witness | — | — |
@@ -454,8 +454,8 @@ A witness is the expected success report. Matching reports establish that both t
 | tc952.vhd | witness | witness | — | — |
 | tc953.vhd | witness | witness | — | — |
 | tc954.vhd | witness | witness | — | — |
-| tc955.vhd | analysis-unsupported | witness | attribute 'at1' is not implemented | — |
-| tc956.vhd | analysis-unsupported | witness | attribute 'at1' is not implemented | — |
+| tc955.vhd | witness | witness | — | — |
+| tc956.vhd | witness | witness | — | — |
 | tc958.vhd | witness | witness | — | — |
 | tc962.vhd | witness | witness | — | — |
 | tc964.vhd | witness | witness | — | — |
@@ -468,17 +468,17 @@ A witness is the expected success report. Matching reports establish that both t
 | tc986.vhd | witness | witness | — | — |
 | tc987.vhd | analysis | analysis | type mark is not unique | — |
 | tc988.vhd | analysis | analysis | type mark is not unique | — |
-| tc992.vhd | analysis | witness | use .all requires a package | — |
+| tc992.vhd | witness | witness | — | — |
 | tc993.vhd | witness | witness | — | — |
-| tc995.vhd | analysis | witness | unknown source declaration | — |
+| tc995.vhd | witness | witness | — | — |
 | tc1009.vhd | witness | witness | — | — |
-| tc1010.vhd | analysis-unsupported | witness | attribute 'atr_scl1' is not implemented | — |
-| tc1011.vhd | analysis | witness | unknown source declaration | — |
-| tc1012.vhd | analysis | witness | unknown source declaration | — |
-| tc1013.vhd | analysis | witness | unknown source declaration | — |
-| tc1019.vhd | analysis-unsupported | witness | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
-| tc1020.vhd | analysis-unsupported | witness | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
-| tc1024.vhd | analysis | witness | unknown source declaration | — |
+| tc1010.vhd | elaboration | witness | generic requires an actual or default value | — |
+| tc1011.vhd | witness | witness | — | — |
+| tc1012.vhd | witness | witness | — | — |
+| tc1013.vhd | witness | witness | — | — |
+| tc1019.vhd | witness | witness | — | — |
+| tc1020.vhd | witness | witness | — | — |
+| tc1024.vhd | witness | witness | — | — |
 | tc1026.vhd | witness | witness | — | — |
 | tc1027.vhd | witness | witness | — | — |
 | tc1028.vhd | witness | witness | — | — |
@@ -489,9 +489,9 @@ A witness is the expected success report. Matching reports establish that both t
 | tc1033.vhd | witness | witness | — | — |
 | tc1034.vhd | witness | witness | — | — |
 | tc1035.vhd | witness | witness | — | — |
-| tc1037.vhd | analysis-unsupported | witness | attribute 'at1' is not implemented | — |
-| tc1038.vhd | analysis-unsupported | witness | attribute 'at2' is not implemented | — |
-| tc1039.vhd | analysis-unsupported | witness | attribute 'at3' is not implemented | — |
+| tc1037.vhd | witness | witness | — | — |
+| tc1038.vhd | witness | witness | — | — |
+| tc1039.vhd | witness | witness | — | — |
 | tc1040.vhd | witness | witness | — | — |
 | tc1050.vhd | witness | witness | — | — |
 | tc1067.vhd | witness | witness | — | — |
@@ -512,7 +512,7 @@ A witness is the expected success report. Matching reports establish that both t
 | tc1088.vhd | witness | witness | — | — |
 | tc1089.vhd | witness | witness | — | — |
 | tc1090.vhd | witness | witness | — | — |
-| tc1091.vhd | analysis-unsupported | witness | attribute 'at1' is not implemented | — |
+| tc1091.vhd | witness | witness | — | — |
 | tc1092.vhd | witness | witness | — | — |
 | tc1103.vhd | witness | witness | — | — |
 | tc1104.vhd | witness | witness | — | — |
@@ -531,17 +531,17 @@ A witness is the expected success report. Matching reports establish that both t
 | tc1149.vhd | witness | witness | — | — |
 | tc1151.vhd | witness | witness | — | — |
 | tc1152.vhd | witness | witness | — | — |
-| tc1153.vhd | analysis-unsupported | witness | expected a simple or package-selected name | — |
-| tc1154.vhd | analysis-unsupported | witness | attribute 'at1' is not implemented | — |
-| tc1155.vhd | analysis-unsupported | witness | expected a simple or package-selected name | — |
-| tc1156.vhd | analysis-unsupported | witness | attribute 'at1' is not implemented | — |
+| tc1153.vhd | witness | witness | — | — |
+| tc1154.vhd | witness | witness | — | — |
+| tc1155.vhd | witness | witness | — | — |
+| tc1156.vhd | witness | witness | — | — |
 | tc1157.vhd | witness | witness | — | — |
 | tc1159.vhd | witness | witness | — | — |
-| tc1164.vhd | analysis-unsupported | witness | attribute 'at1' is not implemented | — |
-| tc1165.vhd | analysis-unsupported | witness | expected a simple or package-selected name | — |
-| tc1166.vhd | analysis-unsupported | witness | expected a simple or package-selected name | — |
-| tc1167.vhd | analysis-unsupported | witness | attribute 'p' is not implemented | — |
-| tc1174.vhd | analysis-unsupported | witness | attribute 'pio' is not implemented | — |
+| tc1164.vhd | witness | witness | — | — |
+| tc1165.vhd | witness | witness | — | — |
+| tc1166.vhd | witness | witness | — | — |
+| tc1167.vhd | witness | witness | — | — |
+| tc1174.vhd | witness | witness | — | — |
 | tc1175.vhd | witness | witness | — | — |
 | tc1176.vhd | witness | witness | — | — |
 | tc1177.vhd | witness | witness | — | — |
@@ -633,7 +633,7 @@ A witness is the expected success report. Matching reports establish that both t
 | tc1373.vhd | witness | witness | — | — |
 | tc1374.vhd | witness | witness | — | — |
 | tc1375.vhd | witness | witness | — | — |
-| tc1386.vhd | analysis-unsupported | witness | declaration kind is not a type, object, or callable: LeanVHDL.ResolvedCore.Names.DeclKind.label | — |
+| tc1386.vhd | witness | witness | — | — |
 | tc1387.vhd | witness | witness | — | — |
 | tc1389.vhd | witness | witness | — | — |
 | tc1390.vhd | witness | witness | — | — |
@@ -1149,7 +1149,7 @@ A witness is the expected success report. Matching reports establish that both t
 | tc2464.vhd | witness | witness | — | — |
 | tc2465.vhd | witness | witness | — | — |
 | tc2466.vhd | witness | witness | — | — |
-| tc2467.vhd | analysis-unsupported | witness | attribute 'locn' is not implemented | — |
+| tc2467.vhd | witness | witness | — | — |
 | tc2471.vhd | witness | witness | — | — |
 | tc2472.vhd | witness | witness | — | — |
 | tc2474.vhd | witness | witness | — | — |
@@ -1197,8 +1197,8 @@ A witness is the expected success report. Matching reports establish that both t
 | tc2562.vhd | witness | witness | — | — |
 | tc2563.vhd | witness | witness | — | — |
 | tc2564.vhd | witness | witness | — | — |
-| tc2565.vhd | analysis-unsupported | witness | attribute 'attr1' is not implemented | — |
-| tc2566.vhd | analysis-unsupported | witness | attribute 'attr1' is not implemented | — |
+| tc2565.vhd | witness | witness | — | — |
+| tc2566.vhd | witness | witness | — | — |
 | tc2567.vhd | witness | witness | — | — |
 | tc2569.vhd | witness | witness | — | — |
 | tc2570.vhd | witness | witness | — | — |
@@ -1347,10 +1347,10 @@ A witness is the expected success report. Matching reports establish that both t
 | tc3055.vhd | witness | witness | — | — |
 | tc3057.vhd | witness | witness | — | — |
 | tc3059.vhd | witness | witness | — | — |
-| tc3060.vhd | analysis | witness | no compatible subprogram overload | — |
-| tc3061.vhd | analysis | witness | no compatible subprogram overload | — |
-| tc3062.vhd | analysis-unsupported | witness | attribute 'ai' is not implemented | — |
-| tc3063.vhd | analysis | witness | no compatible subprogram overload | — |
+| tc3060.vhd | witness | witness | — | — |
+| tc3061.vhd | witness | witness | — | — |
+| tc3062.vhd | witness | witness | — | — |
+| tc3063.vhd | witness | witness | — | — |
 | tc3066.vhd | witness | witness | — | — |
 | tc3067.vhd | witness | witness | — | — |
 | tc3068.vhd | witness | witness | — | — |
@@ -1372,12 +1372,12 @@ A witness is the expected success report. Matching reports establish that both t
 | tc3084.vhd | witness | witness | — | — |
 | tc3085.vhd | witness | witness | — | — |
 | tc3086.vhd | witness | witness | — | — |
-| tc3099.vhd | analysis-unsupported | witness | attribute 'attr1' is not implemented | — |
-| tc3100.vhd | analysis-unsupported | witness | attribute 'attr1' is not implemented | — |
-| tc3101.vhd | analysis | witness | no compatible subprogram overload | — |
-| tc3102.vhd | analysis-unsupported | witness | attribute 'attr1' is not implemented | — |
-| tc3109.vhd | analysis | witness | unknown source declaration | — |
-| tc3110.vhd | analysis-unsupported | witness | attribute 'a' is not implemented | — |
+| tc3099.vhd | witness | witness | — | — |
+| tc3100.vhd | witness | witness | — | — |
+| tc3101.vhd | witness | witness | — | — |
+| tc3102.vhd | witness | witness | — | — |
+| tc3109.vhd | witness | witness | — | — |
+| tc3110.vhd | witness | witness | — | — |
 | tc3111.vhd | witness | witness | — | — |
 | tc3112.vhd | witness | witness | — | — |
 | tc3113.vhd | witness | witness | — | — |
@@ -1419,7 +1419,7 @@ A witness is the expected success report. Matching reports establish that both t
 | tc3158.vhd | witness | witness | — | — |
 | tc3159.vhd | witness | witness | — | — |
 | tc3160.vhd | witness | witness | — | — |
-| tc3162.vhd | analysis-unsupported | witness | expected a simple or package-selected name | — |
+| tc3162.vhd | witness | witness | — | — |
 | tc3163.vhd | witness | witness | — | — |
 | tc3164.vhd | witness | witness | — | — |
 | tc3165.vhd | witness | witness | — | — |

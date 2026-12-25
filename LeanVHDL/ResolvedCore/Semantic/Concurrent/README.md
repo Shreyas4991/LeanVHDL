@@ -70,10 +70,9 @@ Run `lake exe concurrent_tests` for the native suite. See the
 [optional comparison rules](../../../../LeanVHDLTest/Differential/README.md#concurrent-comparison-rules)
 for the differences between language requirements and the external tool’s behavior.
 
-The declaration/expression/sequential analyzer's limitations still apply.
-Notably, this does not implement generic types/subprograms/packages, matching
-selected assignments, aggregate assignment targets, linkage-mode semantics,
-external names, PSL or analysis of all standard package bodies.
+[Matching selections](../Behavior/Matching.lean) share the case dispatch rules
+with sequential statements. [External names](External.lean) resolve through
+the instance tree and reuse the original object and its drivers.
 The simulator manages file handles, access values and protected objects
 when it initializes the elaborated hierarchy. Elaboration-time user-function execution currently
 supports a bounded pure-function subset; impure initialization, arbitrary

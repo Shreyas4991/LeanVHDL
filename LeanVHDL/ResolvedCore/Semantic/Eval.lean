@@ -9,6 +9,7 @@ License v3.0. See LICENSE in the project root for the full license text.
 
 import LeanVHDL.Standard.Floating.Operations
 import LeanVHDL.Standard.MathReal
+import LeanVHDL.Standard.ScalarText
 
 /-!
 # Static expression evaluation
@@ -22,6 +23,79 @@ depends on a later stage.
 -/
 
 namespace LeanVHDL.ResolvedCore.Semantic
+
+/-- Evaluate a predefined call with its resolved nominal argument type.
+Scalar conversions need the original enumeration literals or unit table. -/
+def evalPredefined (library : Library) (operator : String) (domain result : TypeId)
+    (operands : List Value) : Option Value :=
+  if operator == "to_string" && result == Builtin.string then do
+    if scalar library domain then return ← ScalarText.toStringValue library domain operands
+    if let some entries := characterArray? library domain then
+      let [.array values] := operands | none
+      let chars ← values.mapM fun v => do
+        let .enumeration i := v | none
+        let .characterLiteral c ← entries[i]? | none
+        return Value.enumeration c.toNat
+      return .array chars
+    evalOperation library operator domain result operands
+  else evalOperation library operator domain result operands
+
+/-- Scalar attributes that take a value, rather than a dimension. -/
+def scalarArgumentAttribute (name : String) : Bool :=
+  ["image", "value", "pos", "val", "succ", "pred", "leftof", "rightof"].contains name
+
+/-- The evaluated constraint of a scalar prefix. The declared order
+determines LEFTOF and RIGHTOF even when the bounds are equal. -/
+structure ScalarInterval where
+  /-- Value at the left endpoint of the range. -/
+  left : Value
+  /-- Value at the right endpoint of the range. -/
+  right : Value
+  /-- Order of the range as written in the subtype declaration. -/
+  direction : Direction
+
+/-- Compare positions for discrete types and exact values for real types.
+A null range has no members. -/
+def ScalarInterval.contains (range : ScalarInterval) (value : Value) : Bool :=
+  let position : Value → Option Rat
+    | .number n => some n
+    | .enumeration n => some (Rat.ofInt n)
+    | _ => none
+  match position value, position range.left, position range.right with
+  | some v, some a, some b =>
+    if range.direction == .to then a ≤ v && v ≤ b else b ≤ v && v ≤ a
+  | _, _, _ => false
+
+/-- Apply the prefix constraint to the argument of IMAGE and POS, to
+the result of VALUE and VAL, and to both ends of a discrete step (§16.2).
+The surrounding expression can have a wider subtype than the prefix. -/
+def scalarAttribute (library : Library) (type : TypeId) (range : Option ScalarInterval)
+    (name : String) (arg : Value) : Option Value := do
+  let allowed (v : Value) := range.all (·.contains v)
+  unless name == "val" || name == "value" do guard (allowed arg)
+  if name == "image" then return ScalarText.encode (← ScalarText.image library type arg)
+  if name == "value" then
+    let value ← ScalarText.value library type arg
+    guard (allowed value)
+    return value
+  let position ← rank? arg
+  if name == "pos" then return .number (Rat.ofInt position)
+  let ascending := range.all (·.direction == .to)
+  let next ← match name with
+    | "val" => pure position
+    | "succ" => pure (position + 1)
+    | "pred" => pure (position - 1)
+    | "leftof" => pure (if ascending then position - 1 else position + 1)
+    | "rightof" => pure (if ascending then position + 1 else position - 1)
+    | _ => none
+  let result ← match (← library.types[type.index]?).shape with
+    | .enumeration literals => do
+      guard (0 ≤ next && next < literals.length)
+      pure (Value.enumeration next.toNat)
+    | .integer | .physical _ => pure (Value.number (Rat.ofInt next))
+    | _ => none
+  guard (allowed result)
+  return result
 
 /-- A name whose selected leaves can be fixed before simulation begins. -/
 def staticName : Nat → Expr → Bool
@@ -66,6 +140,16 @@ def attributeSubtype (library : Library) (base : AttributePrefix) : Option Subty
     let sid ← expression.subtype.orElse fun _ => (library.types[expression.type.index]?).map NominalType.firstSubtype
     library.subtypes[sid.index]?
 
+/-- Preserve a scalar check when folding an enclosing expression. Unknown
+bounds defer the entire operation to the instance or process evaluator. -/
+private def staticScalarCheck (library : Library) (read : Expr → Option Value)
+    (sid : SubtypeId) (value : Value) : Option Value := do
+  let subtype ← library.subtypes[sid.index]?
+  if let .scalar range := subtype.constraint then
+    let interval := ScalarInterval.mk (← read range.left) (← read range.right) range.direction
+    guard (interval.contains value)
+  return value
+
 /-- Bounded, total static evaluation. Generic defaults are never substituted for generic actuals. -/
 def staticValue (library : Library) (expression : Expr) : Option Value :=
   let typed := fun (type : TypeId) (result : Option Value) =>
@@ -75,6 +159,7 @@ def staticValue (library : Library) (expression : Expr) : Option Value :=
     | fuel+1, expression => typed expression.type do
       match expression.term with
       | .literal value => return value
+      | .nameOf .. => none
       | .reference id =>
         match library.bindings[id.index]?.bind (fun x => x) with
         | some (.enumeration _ n) => return .enumeration n
@@ -83,7 +168,7 @@ def staticValue (library : Library) (expression : Expr) : Option Value :=
           if object.class_ != .constant then none else evaluate fuel (← object.initial)
         | _ => none
       | .call (.primitive operator) args =>
-        evalOperation library operator (operationDomain args expression.type) expression.type
+        evalPredefined library operator (operationDomain args expression.type) expression.type
           (← args.mapM (evaluate fuel))
       | .call (.declaration id) args =>
         let some (.callable signature) := library.bindings[id.index]?.bind (fun x => x) | none
@@ -108,10 +193,15 @@ def staticValue (library : Library) (expression : Expr) : Option Value :=
           none
         -- A search needs the actual bounds, available during elaboration.
         if ["find_leftmost", "find_rightmost"].contains operator then return ← none
-        evalOperation library operator (operationDomain args expression.type) expression.type
+        evalPredefined library operator (operationDomain args expression.type) expression.type
           (← args.mapM (evaluate fuel))
-      | .qualify _ value | .arrayView _ value | .checkSubtype _ value => evaluate fuel value
-      | .convert target value => return convertValue library target (← evaluate fuel value)
+      | .arrayView _ value => evaluate fuel value
+      | .qualify sid value | .checkSubtype sid value =>
+        staticScalarCheck library (evaluate fuel) sid (← evaluate fuel value)
+      | .convert target value =>
+        let converted := convertValue library target (← evaluate fuel value)
+        let some sid := expression.subtype | return converted
+        staticScalarCheck library (evaluate fuel) sid converted
       | .aggregate items =>
         match (library.types[expression.type.index]?).map NominalType.shape with
           | some (.record _) => return .record (← items.mapM (fun item => evaluate fuel item.value))
@@ -143,18 +233,15 @@ def staticValue (library : Library) (expression : Expr) : Option Value :=
       | .attribute_ base name args =>
         let subtype ← attributeSubtype library base
         let argValues ← args.mapM (evaluate fuel)
-        if ["pos", "val", "succ", "pred", "leftof", "rightof"].contains name then
+        if scalarArgumentAttribute name then
           let [arg] := argValues | none
-          let position ← rank? arg
-          let ascending := match subtype.constraint with | .scalar r => r.direction == .to | _ => true
-          let next := if name == "succ" || (name == "rightof" && ascending) || (name == "leftof" && !ascending) then position+1
-            else if name == "pred" || name == "leftof" || name == "rightof" then position-1 else position
-          if name == "pos" then return .number (Rat.ofInt position)
-          match (library.types[subtype.base.index]?).map NominalType.shape with
-          | some (.enumeration literals) =>
-            if next < 0 || next ≥ literals.length then none else return .enumeration next.toNat
-          | some .integer => return .number (Rat.ofInt next)
-          | _ => none
+          let range ← match subtype.constraint with
+            | .scalar r => do
+              let left ← evaluate fuel r.left
+              let right ← evaluate fuel r.right
+              pure (some (ScalarInterval.mk left right r.direction))
+            | _ => pure none
+          return ← scalarAttribute library subtype.base range name arg
         let range ← match subtype.constraint with
           | .scalar range => some range
           | .array ranges => do
@@ -206,14 +293,12 @@ def valueFits (library : Library) (subtype : Subtype) (value : Value) : Bool :=
   let rec fits : Nat → Subtype → Value → Bool
     | 0, _, _ => false
     | fuel+1, subtype, value =>
-      let rank : Value → Option Rat
-        | .number n => some n | .enumeration n => some (Rat.ofInt n) | _ => none
       let own := match subtype.constraint with
         | .none => true
         | .scalar range =>
-          match rank value, staticValue library range.left >>= rank, staticValue library range.right >>= rank with
-          | some v, some a, some b => if range.direction == .to then a ≤ v && v ≤ b else b ≤ v && v ≤ a
-          | _, _, _ => true
+          match staticValue library range.left, staticValue library range.right with
+          | some a, some b => ScalarInterval.contains ⟨a, b, range.direction⟩ value
+          | _, _ => true
         | .array [some range] => match value, rangeLength library range with
           | .array values, some length => values.length == length | _, _ => true
         | _ => true

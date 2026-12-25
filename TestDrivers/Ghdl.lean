@@ -23,7 +23,7 @@ open LeanVHDLTest.Differential
 private def usage : String :=
   "usage: lake exe ghdl_tests [scalar|numeric|fixed|float|math|audit|upstream (ieee-unsigned|ieee-fixed|ieee-float|ieee-math) ROOT|upstream exploratory ROOT [--filter BENCH]|" ++
   "upstream (syntax|vests|vests-files|vests-config|ieee|ieee-length|ieee-bit|ieee-bit-length) ROOT REPORT|" ++
-  "semantic|behavior|netlist|synthesis|timed [--filter TEXT]|" ++
+  "semantic|behavior|language|netlist|synthesis|timed [--filter TEXT]|" ++
   "concurrent [--filter TEXT] [--jobs N]]"
 
 /-- Parse hierarchy options before starting any external tools. -/
@@ -63,6 +63,7 @@ private def selectSuite : List String → Except String (String → IO Unit)
   | ["float"] => .ok (fun _ => FloatingPoint.run)
   | ["audit"] => .ok Audit.run
   | ["semantic"] => .ok (fun _ => Declarations.run)
+  | ["language"] => .ok Language.run
   | ["behavior"] => .ok (fun _ => Behavior.run)
   | ["netlist"] => .ok (fun _ => Netlist.run)
   | ["synthesis"] => .ok (fun _ => LeanVHDLTest.Differential.Synthesis.run)
@@ -97,6 +98,7 @@ def main (args : List String) : IO UInt32 := do
       IO.println compiler
       match args with
       | [] => LeanVHDLTest.Results.collect "local" compiler (suite compiler)
+      | ["language"] => LeanVHDLTest.Results.collect "language" compiler (suite compiler)
       | ["upstream", name, _] => LeanVHDLTest.Results.collect name compiler (suite compiler)
       | _ => suite compiler
       return 0

@@ -7,7 +7,7 @@ This file is part of LeanVHDL and is licensed under the GNU General Public
 License v3.0. See LICENSE in the project root for the full license text.
 -/
 
-import LeanVHDL.ResolvedCore.Semantic.Behavior.Model
+import LeanVHDL.ResolvedCore.Semantic.Behavior.Matching
 import LeanVHDL.ResolvedCore.Semantic.Validate
 
 /-!
@@ -362,7 +362,7 @@ private def validateStatements (library : Library) : Nat → Context → List St
         expression library Builtin.boolean condition
         validateStatements library fuel context yes
         validateStatements library fuel context no
-      | .case_ selector alternatives =>
+      | .case_ matching selector alternatives =>
         validateExpression library 1024 selector
         unless discrete library selector.type do
           let some (.array [_] element) := (library.types[selector.type.index]?).map NominalType.shape
@@ -373,7 +373,8 @@ private def validateStatements (library : Library) : Nat → Context → List St
           unless literals.any (fun literal => literal matches .characterLiteral _) do
             errorAt selector.origin .typeMismatch "case array elements must have a character type"
         require (!alternatives.isEmpty) "case has no alternatives" statement.origin
-        caseCoverage library selector alternatives
+        if matching then discard (Matching.compile library selector alternatives)
+        else caseCoverage library selector alternatives
         for alternative in alternatives do
           require (!alternative.choices.isEmpty) "case alternative has no choices" statement.origin
           for choice in alternative.choices do validateChoice library selector.type choice
@@ -432,7 +433,7 @@ private def effects : Nat → List Statement → Bool × List DeclId
       | .wait .. => (true, [])
       | .call id _ => (false, [id])
       | .branch _ yes no => let a := effects fuel yes; let b := effects fuel no; (a.1 || b.1, a.2 ++ b.2)
-      | .case_ _ alternatives => alternatives.foldl (fun (acc : Bool × List DeclId) (a : Alternative) => let e := effects fuel a.statements; (acc.1 || e.1, acc.2 ++ e.2)) (false,[])
+      | .case_ _ _ alternatives => alternatives.foldl (fun (acc : Bool × List DeclId) (a : Alternative) => let e := effects fuel a.statements; (acc.1 || e.1, acc.2 ++ e.2)) (false,[])
       | .loop_ _ _ body => effects fuel body
       | _ => (false, [])
     (waiting || child.1, calls ++ child.2)) (false, [])
@@ -465,7 +466,7 @@ def checkPassive (program : Program) (statements : List Statement) : Result Unit
         | .branch _ yes no =>
           visit fuel seen yes
           visit fuel seen no
-        | .case_ _ alternatives =>
+        | .case_ _ _ alternatives =>
           for alternative in alternatives do visit fuel seen alternative.statements
         | .loop_ _ _ body => visit fuel seen body
         | _ => pure ()
@@ -487,7 +488,7 @@ def expressionReferences : Nat → Expr → List DeclId
       | .value value => refs value | .range range => refs range.left ++ refs range.right | _ => []))
     | .attribute_ base _ args => (match base with | .value value => refs value | _ => []) ++ args.flatMap refs
     | .allocate _ value => value.toList.flatMap refs
-    | .literal _ => []
+    | .literal _ | .nameOf .. => []
 
 /-- Object and callable identities referenced by a statement list,
 including functions in selectors, conversion functions and delays. -/
@@ -503,7 +504,7 @@ def statementReferences : Nat → List Statement → List DeclId
       (match waveform with | .transactions elements => elements.flatMap (fun t => optionRefs t.value ++ optionRefs t.after) | _ => [])
     | .release target _ => refs target
     | .branch condition yes no => refs condition ++ statementReferences fuel yes ++ statementReferences fuel no
-    | .case_ selector alternatives => refs selector ++ alternatives.flatMap (fun a => statementReferences fuel a.statements)
+    | .case_ _ selector alternatives => refs selector ++ alternatives.flatMap (fun a => statementReferences fuel a.statements)
     | .loop_ _ scheme body => (match scheme with | .while_ condition => refs condition | .for_ _ r => refs r.left ++ refs r.right | _ => []) ++ statementReferences fuel body
     | .wait signals condition timeout => signals.flatMap refs ++ optionRefs condition ++ optionRefs timeout
     | .return_ value | .next_ _ value | .exit_ _ value => optionRefs value

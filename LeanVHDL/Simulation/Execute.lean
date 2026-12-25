@@ -41,25 +41,6 @@ private inductive Outcome where
   /-- The caller continues evaluating its expression in the same delta. -/
   | returned (value : Operand) (locals : Locals)
 
-/-- STRING elements use the predefined CHARACTER enumeration positions. -/
-private def messageText (value : Value) (origin : Origin) : Result String := do
-  let .array chars := value | errorAt origin .typeMismatch "expected a STRING report"
-  let mut text := ""
-  for item in chars do
-    let .enumeration n := item | errorAt origin .typeMismatch "expected a CHARACTER"
-    if n ≥ 256 then errorAt origin .invalidLiteral "invalid CHARACTER in report"
-    text := text.push (Char.ofNat n)
-  return text
-
-/-- Decode the checked SEVERITY_LEVEL enumeration without using its spelling. -/
-private def level (value : Value) (origin : Origin) : Result Severity := do
-  match value with
-  | .enumeration 0 => return .note
-  | .enumeration 1 => return .warning
-  | .enumeration 2 => return .error
-  | .enumeration 3 => return .failure
-  | _ => errorAt origin .typeMismatch "expected SEVERITY_LEVEL"
-
 /-- Record a VHDL message and enforce the configured severity policy for
 both user statements and checks performed by predefined procedures. -/
 def recordMessage (instant : Instant) (kind : MessageKind) (severity : Severity)
@@ -83,7 +64,7 @@ private def emit (snapshot : Snapshot) (locals : Locals)
     | some read => do liftM <| messageText (← read snapshot locals) origin
     | none => pure "Assertion violation"
   let severity ← match severity with
-    | some read => do liftM <| level (← read snapshot locals) origin
+    | some read => do liftM <| messageSeverity (← read snapshot locals) origin
     | none => pure (if kind == .assertion then Severity.error else Severity.note)
   recordMessage snapshot.now kind severity text origin
 

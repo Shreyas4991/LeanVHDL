@@ -86,9 +86,24 @@ private def sourceSpans : IO Unit := do
   let empty ← accepted .design "-- comment only"
   check empty.span?.isNone "a tree containing only EOF has no span"
 
+/-- The lexer preserves tool lines and distinguishes ISO graphic characters
+from line boundaries and extended identifier delimiters. -/
+private def lexicalBoundaries : IO Unit := do
+  discard (accepted .expression "`vendor option(1)\r\nÉtage + 1")
+  discard (accepted .expression "-- discard\rÉtage + 1")
+  discard (accepted .expression "`\\tool name\\ text\n'ÿ'")
+  discard (accepted .expression "\"`protect\"")
+  for source in ["\\\\", "\\bad\tname\\", "'λ'", "a × b", "a ÷ b", "` \n1", "`1bad\n1"] do
+    rejected .expression source
+  let .error diagnostic := lex "  `PrOtEcT begin_protected\nabc"
+    | throw (IO.userError "protected text was silently accepted")
+  check (diagnostic.offset == 2 && diagnostic.message.contains "PROTECT")
+    "missing PROTECT diagnostic at the directive"
+
 /-- Check parsing, lossless reconstruction and malformed input diagnostics. -/
 def unitTests : IO Unit := do
   sourceSpans
+  lexicalBoundaries
   librarySyntax
   for source in [
       "a + b * c", "(a + b) * c", "A'event and A = '1'",
@@ -162,11 +177,23 @@ END ENTITY sample; -- and this trailing comment
 def quotedStringTerminator : Tree := [vhdl_seq| report "|]"; |]
 def quotedCommentTerminator : Tree := [vhdl_seq| null; -- |] inside comment
 |]
+/-- A closing marker embedded in a delimited comment remains part of the source. -/
+def quotedBlockTerminator : Tree := [vhdl_seq| /* |] */ null; |]
+
+/-- Vendor directive data belongs to its line, including apparent Lean syntax. -/
+def directiveTerminator : Tree := [vhdl_seq| `vendor |]
+  null; |]
+
+#guard quotedBlockTerminator.source.contains "/* |] */"
+#guard directiveTerminator.source.contains "`vendor |]"
 #guard quotedStringTerminator.source == " report \"|]\"; "
 
 /-- Command blocks preserve VHDL lexical boundaries and generate named definitions. -/
 vhdl commandExample where
 -- end vhdl in a comment does not close the command.
+/*
+end vhdl
+*/
 entity vhdl is
 end vhdl;
 

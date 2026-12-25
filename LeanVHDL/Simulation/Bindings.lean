@@ -4,7 +4,7 @@ SPDX-License-Identifier: GPL-3.0-only
 Authors: LeanVHDL Contributors
 -/
 
-import LeanVHDL.Simulation.Selections
+import LeanVHDL.ResolvedCore.Semantic.Concurrent.Selections
 import LeanVHDL.Simulation.History
 import LeanVHDL.Simulation.Storage
 
@@ -58,7 +58,7 @@ def Context.handle (ctx : Context) (id : DeclId) (site : Origin) : Result Handle
   | _ =>
     let some oid := Concurrent.findObject ctx.kernel.design ctx.owner id
       | errorAt site .invalidBinding "missing file or protected object"
-    return fun _ => pure (oid.index + 2)
+    return fun _ => pure (Concurrent.objectHandle oid.index)
 
 /-- A file formal aliases the entire object, including its cursor and open mode. -/
 def fileHandle (ctx : Context) (file : Expr) : Result Handle := do

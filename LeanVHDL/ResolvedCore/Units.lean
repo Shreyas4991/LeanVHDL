@@ -25,7 +25,7 @@ open VHDLFrontEnd
 
 inductive Kind where
   | entity | architecture | package_ | packageBody | packageInstance | context_ | configuration
-  deriving Repr, BEq, Inhabited
+  deriving Repr, BEq, Inhabited, Hashable
 
 def Kind.secondary : Kind → Bool
   | .architecture | .packageBody => true
@@ -84,8 +84,14 @@ inductive ImplicitLayout where
   | fileProcedure
   /-- Access types declare a procedure taking their variable in mode INOUT. -/
   | deallocate
-  /-- The implicit character conversion for IEEE scalar and vector logic. -/
+  /-- The implicit conversion from a scalar or character array to STRING. -/
   | toString
+  /-- STANDARD.REAL with a number of fractional digits. -/
+  | toStringDigits
+  /-- STANDARD.REAL with a conversion specification. -/
+  | toStringFormat
+  /-- STANDARD.TIME with the physical unit for the result. -/
+  | toStringUnit
   deriving Repr, BEq, Inhabited
 
 structure ImplicitOperator where
@@ -157,6 +163,8 @@ structure EntityBinding where
   /-- Source binding indication, whose names are interpreted in the
   concrete component scope after the generic association. -/
   indication : Option CST.Tree := none
+  /-- Component configuration selecting this candidate, absent for the primary binding. -/
+  configuredAt : Option Origin := none
   /-- Entity generic map with nonobject bindings already applied. -/
   entityMap : Option CST.Tree := none
   /-- Only object associations remain for ordinary elaboration. -/

@@ -52,6 +52,15 @@ private partial def quotedBody (delimiter : Char) : ParserFn := fun c s =>
       else s.setPos next
     else quotedBody delimiter c (s.setPos next)
 
+/-- Skip through the closing delimiter of a VHDL block comment. Quotes
+and Lean quotation terminators inside a comment have no special meaning. -/
+private partial def delimitedComment : ParserFn := fun c s =>
+  if c.atEnd s.pos then s.mkUnexpectedError "unterminated VHDL delimited comment"
+  else
+    let next := c.next s.pos
+    if c.get s.pos == '*' && c.get next == '/' then s.setPos (c.next next)
+    else delimitedComment c (s.setPos next)
+
 private partial def scanBody (finished : ParserContext → ParserState → Bool)
     (missingEnd : String) : ParserFn := fun c s =>
   if c.atEnd s.pos then s.mkUnexpectedError missingEnd
@@ -59,8 +68,11 @@ private partial def scanBody (finished : ParserContext → ParserState → Bool)
     let ch := c.get s.pos
     let next := c.next s.pos
     if finished c s then s
-    else if ch == '-' && c.get next == '-' then
-      scanBody finished missingEnd c (takeUntilFn (· == '\n') c s)
+    else if ch == '`' || (ch == '-' && c.get next == '-') then
+      scanBody finished missingEnd c (takeUntilFn (fun c => 10 ≤ c.toNat && c.toNat ≤ 13) c s)
+    else if ch == '/' && c.get next == '*' then
+      let s := delimitedComment c (s.setPos (c.next next))
+      if s.hasError then s else scanBody finished missingEnd c s
     else if ch == '"' || ch == '\\' then
       let s := quotedBody ch c (s.setPos next)
       if s.hasError then s else scanBody finished missingEnd c s

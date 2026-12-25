@@ -21,6 +21,19 @@ class TestReports(unittest.TestCase):
         self.assertEqual(reports.counts(rows), dict(rows=4, same=2, different=2,
                          unsupported=1, shared_witness=1, ghdl_crash=1))
 
+    def test_language_preview_is_separate_from_published_snapshots(self):
+        row = dict(suite="Language", test="nullFormal", lean="Completed", ghdl="Executable abort", notes="")
+        snapshot = dict(compiler="GHDL 6", rows=[row])
+        annotations = dict(notes={}, bugs={"Language/nullFormal": "Reviewed abort"})
+        preview = reports.language_preview(snapshot, annotations)
+        self.assertIn("[JSON](language.json)", preview)
+        self.assertNotIn("data/local.json", preview)
+        self.assertIn("Reviewed abort", preview)
+        self.assertIn("Generated executable aborts (1)", preview)
+        for rows in ([], [row, row], [dict(row, suite="Other")]):
+            with self.assertRaises(ValueError):
+                reports.language_preview(dict(snapshot, rows=rows), annotations)
+
     def test_digest_covers_notes_and_test_names(self):
         row = dict(suite="Native", test="A", lean="Passed", ghdl="", notes="")
         snapshot = {"native": dict(compiler="", rows=[row])}
@@ -89,6 +102,29 @@ class TestReports(unittest.TestCase):
         self.assertIn("guard-late", text)
         self.assertIn("guard-output", text)
         self.assertNotIn("guard-null", text)
+
+    def test_vests_language_differences_require_the_reviewed_evidence(self):
+        """A new failure on the same input must not inherit a previous verdict."""
+        for case, group, lean, ghdl, left, right, issue in [
+            ("tc177", "analysis-error", "accepted", "analysis", "",
+             "must not be a multi-dimensional array type", "matrix-alias"),
+            ("tc489", "compliant", "analysis", "witness",
+             "scalar alias bounds or direction differ", "", "scalar-alias-bounds"),
+            ("tc2854", "compliant", "input", "witness", "found ':'", "", "colon-based-literal"),
+            ("tc2861", "compliant", "input", "witness", "found ':'", "", "colon-based-literal"),
+        ]:
+            with self.subTest(case=case):
+                args = ("vests", case + ".vhd", group, lean, ghdl)
+                self.assertEqual(reports.execution_row(*args, left, right)[3], issue)
+                self.assertEqual(reports.execution_row(*args, "other", "other")[3], "")
+
+    def test_vests_root_associations_are_an_implementation_choice(self):
+        """Root interface policy belongs in Notes and cannot count as a GHDL bug."""
+        _, _, note, issue = reports.execution_row(
+            "vests", "tc1010.vhd", "compliant", "elaboration", "witness",
+            "generic requires an actual or default value", "")
+        self.assertIn("ent_a", note)
+        self.assertEqual(issue, "")
 
     def test_vests_crash_requires_internal_diagnostic(self):
         args = ("vests", "tc45.vhd", "compliant", "analysis", "crash", "ambiguous association")

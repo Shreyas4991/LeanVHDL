@@ -54,7 +54,15 @@ private def keywords : List String :=
    "when while with xnor xor").splitOn " "
 
 private def letter (c : Char) : Bool :=
-  ('a' ≤ c && c ≤ 'z') || ('A' ≤ c && c ≤ 'Z')
+  ('a' ≤ c && c ≤ 'z') || ('A' ≤ c && c ≤ 'Z') ||
+  (192 ≤ c.toNat && c.toNat ≤ 255 && c.toNat != 215 && c.toNat != 247)
+
+/-- ISO 8859-1 graphic characters include space and nonbreaking space. -/
+private def graphic (c : Char) : Bool :=
+  (32 ≤ c.toNat && c.toNat ≤ 126) || (160 ≤ c.toNat && c.toNat ≤ 255)
+
+/-- A format effector other than horizontal tab ends a VHDL line. -/
+private def lineEnd (c : Char) : Bool := 10 ≤ c.toNat && c.toNat ≤ 13
 
 private def wordChar (c : Char) : Bool := letter c || c.isDigit || c == '_'
 
@@ -85,11 +93,45 @@ private def takeWhile (p : Char → Bool) : L String := do
   while (← peek).any p do cs := cs.push (← pop)
   return String.ofList cs.toList
 
+/-- Consume a doubled-escape string or extended identifier, including delimiters. -/
+private partial def quoted (delimiter : Char) : L String := do
+  let mut result := String.singleton (← pop)
+  repeat
+    let c ← pop
+    if lineEnd c then failLex "newline inside a quoted token"
+    if !graphic c then failLex "expected a graphic character"
+    result := result.push c
+    if c == delimiter then
+      if (← peek) == some delimiter then
+        result := result.push (← pop)
+      else
+        if delimiter == '\\' && result.length == 2 then failLex "empty extended identifier"
+        return result
+  unreachable!
+
+/-- Preserve implementation-specific tool directives with leading trivia.
+Protected input requires a processing service. Never discard an envelope
+marker and then treat its contents as ordinary design text. -/
+private def directive : L String := do
+  let start := (← get).offset
+  let tick ← pop
+  let space ← takeWhile (fun c => c == ' ' || c.toNat == 160 || c == '\t')
+  let name ← if (← peek) == some '\\' then quoted '\\' else takeWhile wordChar
+  if name.isEmpty || name.front.isDigit || name.startsWith "_" || name.endsWith "_" ||
+      name.contains "__" || keywords.contains name.toLower then
+    failLex "expected a tool directive identifier"
+  if name.toLower == "protect" then
+    throw ({offset := start, message := "PROTECT envelope processing is unavailable"} : Diagnostic)
+  let rest ← takeWhile (fun c => !lineEnd c)
+  unless rest.toList.all graphic do failLex "expected graphic characters in a tool directive"
+  return String.singleton tick ++ space ++ name ++ rest
+
 private partial def trivia : L String := do
-  let ws ← takeWhile fun c => c.isWhitespace || c.toNat == 160
+  let ws ← takeWhile fun c => c.isWhitespace || lineEnd c || c.toNat == 160
   match (← get).rest with
+  | '`' :: _ => return ws ++ (← directive) ++ (← trivia)
   | '-' :: '-' :: _ =>
-    let comment ← takeWhile (· != '\n')
+    let comment ← takeWhile (fun c => !lineEnd c)
     return ws ++ comment ++ (← trivia)
   | '/' :: '*' :: _ =>
     let mut comment := (String.singleton (← pop)).push (← pop)
@@ -102,19 +144,6 @@ private partial def trivia : L String := do
       | _ => comment := comment.push (← pop)
     return ws ++ comment ++ (← trivia)
   | _ => return ws
-
-/-- Consume a doubled-escape string or extended identifier, including delimiters. -/
-private partial def quoted (delimiter : Char) : L String := do
-  let mut result := String.singleton (← pop)
-  repeat
-    let c ← pop
-    if c == '\n' || c == '\r' then failLex "newline inside a quoted token"
-    result := result.push c
-    if c == delimiter then
-      if (← peek) == some delimiter then
-        result := result.push (← pop)
-      else return result
-  unreachable!
 
 private def exponent : L String := do
   if (← peek).any (fun c => c == 'e' || c == 'E') then
@@ -164,7 +193,7 @@ private def nextToken (previous : Option Token) (leading : String) : L Token := 
           t.kind == .identifier || t.kind == .extendedIdentifier || t.text == ")") then
         pure (.delimiter, String.singleton (← pop))
       else
-        if c == '\n' || c == '\r' then failLex "invalid character literal"
+        if !graphic c then failLex "invalid character literal"
         let a ← pop
         let b ← pop
         let d ← pop

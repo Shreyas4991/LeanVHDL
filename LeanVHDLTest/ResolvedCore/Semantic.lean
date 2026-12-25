@@ -287,6 +287,56 @@ private def completionsAndPackages : IO Unit := do
     function f(x : integer) return integer is begin return x+1; end; constant c : integer := f(2);"
   ensure (body.names.declarations.any (·.completionOf.isSome)) "same-region subprogram completion not linked"
 
+/-- Matching a profile alone does not establish lexical conformance. -/
+private def defaultConformance : IO Unit := do
+  let spec := "function f(x : integer := 10) return integer;"
+  let body := fun (arg : String) => spec ++
+    s!" function f({arg}) return integer is begin return x; end;"
+  discard (analyze (body "x : std.standard.integer := 16#A#"))
+  for param in ["x : integer := 11", "x : integer := 5 + 5", "x : integer",
+      "x : in integer := 10", "y : integer := 10"] do
+    expectError .invalidBinding (Semantic.analyzeFiles [← file (design (body param))])
+
+/-- The suffix of an expanded name must denote the original declaration.
+Shadowing is significant even for equal constants and identical ranges. -/
+private def expandedConformance : IO Unit := do
+  let fixture := fun (before arg value result : String) => file s!"package limits is
+  constant count : integer := 10;
+  subtype height is integer;
+end package;
+
+use work.limits.all;
+
+entity bench is
+end entity;
+
+architecture rtl of bench is
+  subtype length is integer;
+  function f(x : height := count) return height;
+  {before}
+  function f(x : {arg} := {value}) return {result} is
+  begin
+    return x;
+  end function;
+begin
+  assert f = 10 severity failure;
+end architecture;"
+  let shadow := "constant count : integer := 10;"
+  let expanded ← fixture shadow "work.limits.height" "work.limits.count" "work.limits.height"
+  discard (must (Semantic.analyzeFiles [expanded]))
+  for source in [← fixture shadow "height" "count" "height",
+      ← fixture "subtype height is integer;" "height" "count" "height",
+      ← fixture "" "length" "count" "height", ← fixture "" "height" "count" "length"] do
+    expectError .invalidBinding (Semantic.analyzeFiles [source])
+  let deferred ← file "package deferred is
+  constant n : integer;
+end package;
+
+package body deferred is
+  constant n : std.standard.integer := 10;
+end package body;"
+  discard (must (Semantic.analyzeFiles [deferred]))
+
 /-- Retain allocator initializers and diagnose parsed forms that still need analysis. -/
 private def librarySyntax : IO Unit := do
   let library ← analyze "type ptr is access integer;"
@@ -391,6 +441,8 @@ def run : IO Unit := do
   let library ← userTypes
   numericAndConstraints
   completionsAndPackages
+  defaultConformance
+  expandedConformance
   librarySyntax
   aliases
   invalidAliases

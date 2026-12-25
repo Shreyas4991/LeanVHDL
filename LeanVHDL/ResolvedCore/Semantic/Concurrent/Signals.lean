@@ -60,14 +60,6 @@ def objectLeaves (design : Design) (id : ObjectId) : Result (List SignalLeaf) :=
   let some object := design.objects[id.index]? | invalid "signal object reference is invalid"
   return (← paths design.limits.maxDepth design.limits.maxLeaves object.subtype).map (fun path => {object := id,path})
 
-/-- A view of a signal, retaining the bounds of the selected name. -/
-structure Selected where
-  /-- Subtype of the view, including the range of a slice. -/
-  subtype : SubtypeInstance
-  /-- Scalar destinations in the view's left-to-right order. -/
-  leaves : List SignalLeaf
-  deriving Repr, Inhabited
-
 /-- Project a checked field position onto its contiguous scalar interval. -/
 def Selected.field (base : Selected) (position : Nat) : Result Selected := do
   let some child := base.subtype.components[position]? | invalid "record subtype is incomplete"
@@ -159,6 +151,17 @@ def selectSignal (design : Design) (owner : InstanceId) (expression : Expr)
     errorAt expression.origin .invalidPortMap "direct signal connection requires a static name"
   else select views design.limits.maxDepth design owner aliases strict expression
 
+/-- Resolve the owning object separately from its selected scalar leaves.
+A null array or slice still has a signal name and its declared bounds. -/
+def convertedActual (design : Design) (owner : InstanceId) (expression : Expr) :
+    Result (ObjectId × Selected) := do
+  let selected ← selectSignal design owner expression
+  let some root := denotedObject expression >>= findObject design owner
+    | errorAt expression.origin .invalidPortMap "port conversion requires a signal name"
+  unless selected.leaves.all (·.object == root) do
+    errorAt expression.origin .invalidPortMap "port conversion spans multiple signals"
+  return (root, selected)
+
 /-- Form one signal parameter view from independently selected names.
 Order follows the formal, including descending indices. No values are copied. -/
 def selectParameter (design : Design) (owner : InstanceId) (actual : Expr)
@@ -180,26 +183,6 @@ def compatible : Nat → SubtypeInstance → SubtypeInstance → Bool
     (formal.indices.zip actual.indices).all (fun (a,b) => a.length == b.length) &&
     formal.components.length == actual.components.length &&
     (formal.components.zip actual.components).all (fun (a,b) => compatible fuel a b)
-
-def valueInSubtype (library : Library) : Nat → SubtypeInstance → Value → Bool
-  | 0, _, _ => false
-  | fuel+1, subtype, value =>
-    let scalarFits := match subtype.scalarRange with
-      | none => true
-      | some range =>
-        let number : Value → Option Rat := fun | .number n => some n | .enumeration n => some (Rat.ofInt n) | _ => none
-        match number range.left, number range.right, number value with
-        | some a, some b, some n => if range.direction == .to then a ≤ n && n ≤ b else b ≤ n && n ≤ a
-        | _, _, _ => false
-    scalarFits && valueHasType library 1024 subtype.type.template value &&
-    match (library.types[subtype.type.template.index]?).map NominalType.shape,value with
-    | some (.array _ _), .array values =>
-      let lengths := subtype.indices.mapM Bounds.length
-      lengths.any (fun lengths => lengths.foldl (· * ·) 1 == values.length) &&
-      subtype.components.head?.any (fun child => values.all (valueInSubtype library fuel child))
-    | some (.record _), .record values => subtype.components.length == values.length &&
-      (subtype.components.zip values).all (fun (child,value) => valueInSubtype library fuel child value)
-    | _, _ => true
 
 def canonicalLeaf (design : Design) (leaf : SignalLeaf) : SignalLeaf := Id.run do
   let mut result := leaf

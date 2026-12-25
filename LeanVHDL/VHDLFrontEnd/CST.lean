@@ -67,6 +67,7 @@ inductive Kind where
   | signalDecl | constantDecl | variableDecl | fileDecl | subtypeDecl | typeDecl
   | enumerationType | arrayType | recordType | accessType | physicalType
   | protectedType | rangeType | aliasDecl | attributeDecl | attributeSpec
+  | groupTemplate | groupDecl
   | componentDecl | subprogramDecl | subprogramBody | parameterList
   | concurrentStatements | sequentialStatements | signalAssignment
   | variableAssignment | waveform | waveformElement | delayMechanism
@@ -119,10 +120,17 @@ def span? (tree : Tree) : Option Span := do
 
 end Tree
 
+/-- Fold the corresponding Latin-1 letter pairs in IEEE 1076-2008 §15.2.
+The multiplication sign at position 215 is outside both letter ranges. -/
+def foldBasic (text : String) : String :=
+  text.map fun c =>
+    let n := c.toNat
+    if 192 ≤ n && n ≤ 222 && n != 215 then Char.ofNat (n + 32) else c.toLower
+
 /-- Basic identifiers and keywords compare case-insensitively. Extended ones do not. -/
 def Token.canonical (t : Token) : String :=
   match t.kind with
-  | .identifier | .keyword => t.text.toLower
+  | .identifier | .keyword => foldBasic t.text
   | _ => t.text
 
 end LeanVHDL.VHDLFrontEnd.CST

@@ -38,6 +38,12 @@ def Designator.spelling : Designator → String
   | .operatorSymbol symbol => "\"" ++ symbol ++ "\""
   | .characterLiteral value => "'" ++ String.singleton value ++ "'"
 
+/-- Canonical spelling used by the predefined VHDL name attributes. -/
+def Designator.simpleName : Designator → String
+  | .identifier (.basic s) => VHDLFrontEnd.CST.foldBasic s
+  | .operatorSymbol s => (Designator.operatorSymbol s.toLower).spelling
+  | name => name.spelling
+
 def Designator.ofToken (token : VHDLFrontEnd.CST.Token) : Designator :=
   if token.kind == .string then .operatorSymbol (String.ofList (token.text.toList.drop 1 |>.dropLast))
   else if token.kind == .character then .characterLiteral (token.text.toList[1]!)
@@ -53,6 +59,7 @@ inductive DeclKind where
   | library | entity | architecture | package_ | packageBody | context_ | configuration
   | type_ | subtype_ | constant | signal | variable | sharedVariable | file
   | generic_ | port | parameter | function_ | procedure | enumerationLiteral
+  | groupTemplate | group_
   | physicalUnit | component | alias_ | attribute_ | label | field | loopParameter
   /-- A signature selects one subprogram or enumeration literal at the alias declaration. -/
   | overloadAlias

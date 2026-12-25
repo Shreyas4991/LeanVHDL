@@ -72,7 +72,7 @@ private def inputs (library : Library) (explicitAll : Bool) : Nat → List Behav
         (t.value.toList ++ (if explicitAll then t.after.toList else [])).flatMap
           (expressionSignals library fuel)))
     | .branch condition yes no => expressionSignals library fuel condition ++ inputs library explicitAll fuel (yes ++ no)
-    | .case_ selector alternatives => expressionSignals library fuel selector ++ inputs library explicitAll fuel (alternatives.flatMap (·.statements))
+    | .case_ _ selector alternatives => expressionSignals library fuel selector ++ inputs library explicitAll fuel (alternatives.flatMap (·.statements))
     | .assert_ condition message severity =>
       let extra := if explicitAll then message.toList ++ severity.toList else []
       (condition :: extra).flatMap (expressionSignals library fuel)

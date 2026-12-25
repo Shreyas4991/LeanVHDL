@@ -180,13 +180,13 @@ private partial def statementWithLabel (context : Context) (tree : CST.Tree) (la
       no := [{origin := origin context alternative, node := .branch condition yes no}]
     pure (.branch condition yes no)
   | some .caseStmt =>
-    if View.hasToken "?" tree then fail location .unsupported "matching case analysis requires matching-operator semantics"
+    let matching := View.hasToken "?" tree
     let selector ← expr context.point (← required context .expression tree)
     let mut alternatives := []
     for alternative in View.children .caseAlternative tree do
       let choices ← (View.nodes alternative |>.filter (fun child => child.kind? != some .sequentialStatements)).mapM (choice context selector)
       alternatives := alternatives ++ [Alternative.mk choices (← statements context (← required context .sequentialStatements alternative))]
-    pure (.case_ selector alternatives)
+    pure (.case_ matching selector alternatives)
   | some .loopStmt =>
     let region ← subregion context tree
     let library ← get
@@ -269,7 +269,7 @@ private partial def assignment (context : Context) (tree : CST.Tree) : Build Sta
 
 private partial def selectedAssignment (context : Context) (tree : CST.Tree) : Build StatementNode := do
   let location := origin context tree
-  if View.hasToken "?" tree then fail location .unsupported "matching selected assignments require matching-operator semantics"
+  let matching := View.hasToken "?" tree
   let selector ← expr context.point (← required context .expression tree)
   let isVariable := View.hasToken ":=" tree
   let target ← assignmentTarget context tree isVariable
@@ -296,7 +296,7 @@ private partial def selectedAssignment (context : Context) (tree : CST.Tree) : B
       else if isVariable || View.hasToken "force" tree then
         value := some (expressionAssignment tree target (← expr context.point child (some expected)))
       else value := some (.assignSignal target mode (← waveform context child {target with subtype := some expected}))
-  return .case_ selector alternatives
+  return .case_ matching selector alternatives
 
 private partial def choice (context : Context) (selector : Expr) (tree : CST.Tree) : Build Choice := do
   if View.hasToken "others" tree then return .others

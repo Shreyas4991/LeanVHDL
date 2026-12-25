@@ -433,7 +433,7 @@ LeanVHDL parsing and source round trip compared with `ghdl -f --std=08`. No elab
 | gna/bug060/Integer_List_tb.vhdl | ok | ok | — | — |
 | gna/bug060/corelib.v08.vhdl | ok | ok | — | — |
 | gna/bug060/corelib_List.v08.vhdl | ok | ok | — | — |
-| gna/bug061/datastructure.vhdl | reject | ok | LeanVHDL expected ';'; found '&#91;' | — |
+| gna/bug061/datastructure.vhdl | ok | ok | — | — |
 | gna/bug061/dictp.vhdl | ok | ok | — | — |
 | gna/bug061/dictp08.vhdl | ok | ok | — | — |
 | gna/bug061/test_dict.vhdl | ok | ok | — | — |

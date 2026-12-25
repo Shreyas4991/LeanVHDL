@@ -22,6 +22,7 @@ clients use the same type IDs, values and operators as the analyzer.
 | [Floating](Floating/Operations.lean) | FLOAT_GENERIC_PKG instances, binary formats, special values, rounding and conversions |
 | [Binary64](Binary64.lean) | Precision, rounding and range checks for scalar floating-point values |
 | [Decimal](Decimal.lean) | Decimal formatting shared by TEXTIO and numeric diagnostics |
+| [TextFields](TextFields.lean) | TEXTIO field parsing, formatting and failure handling during initialization and simulation |
 | [StdLogic1164](StdLogic1164.lean) | Nine-valued logic, edge detection and resolution |
 | [Builtins](Builtins.lean) and [Scalar](Scalar.lean) | Primitive identifiers, scalar types, subtype bounds, exact time units, overloaded signatures and evaluation |
 | [Types](Types.lean) and [Declarations](Declarations.lean) | Semantic type IDs, package scopes, declarations and operator profiles |

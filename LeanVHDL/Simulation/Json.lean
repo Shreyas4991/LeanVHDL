@@ -62,7 +62,7 @@ private def signalJson (signal : Signal) : Json :=
 /-- Preserve statement identity separately from the calling process. -/
 private def messageJson (message : Message) : Json :=
   Json.mkObj [
-    ("instant", instantJson message.instant), ("process", toJson message.process.index),
+    ("instant", instantJson message.instant), ("process", toJson (message.process.map (·.index))),
     ("path", message.path), ("origin", originJson message.origin),
     ("kind", toString message.kind), ("severity", toString message.severity),
     ("text", message.text)]

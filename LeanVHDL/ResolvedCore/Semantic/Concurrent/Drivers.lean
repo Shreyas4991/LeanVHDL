@@ -79,7 +79,7 @@ private def targets (design : Design) : Nat → InstanceId → List (DeclId × S
           let selected ← selectSignal design owner name (strict := false) (views := aliases)
           result := result ++ selected.leaves
       | .branch _ yes no => result := result ++ (← targets design fuel owner aliases active disconnect (yes ++ no) [])
-      | .case_ _ alternatives => result := result ++ (← targets design fuel owner aliases active disconnect (alternatives.flatMap (·.statements)) [])
+      | .case_ _ _ alternatives => result := result ++ (← targets design fuel owner aliases active disconnect (alternatives.flatMap (·.statements)) [])
       | .loop_ _ _ body => result := result ++ (← targets design fuel owner aliases active disconnect body [])
       | .call id args =>
         if !active.contains id && !nativeProcedure design.program.behavior.library id then
@@ -110,7 +110,7 @@ private def outputPort (design : Design) (leaf : SignalLeaf) : Bool := Id.run do
   let library := design.program.behavior.library
   let some d := library.names.declarations[object.declaration.index]? | return false
   let some (.object source) := library.bindings[object.declaration.index]?.join | return false
-  return d.kind == .port && source.mode != .in_
+  return d.kind == .port && ![.in_, .linkage].contains source.mode
 
 /-- A process or child instance contributing to a whole-composite
 resolver must contribute exactly once to every scalar subelement
@@ -144,7 +144,7 @@ def checkDriverConflicts (design : Design) : Result Unit := do
   for connection in design.connections do
     if outputPort design connection.formal then initial := initial ++ [(connection.actual,.inr connection.formal)]
   for connection in design.converted do
-    for actual in ← objectLeaves design connection.actual do
+    for actual in connection.selection.leaves do
       initial := (actual, .inr {object := connection.formal}) :: initial
   checkCompositeSources design initial
   for (target,sourceId) in initial do
