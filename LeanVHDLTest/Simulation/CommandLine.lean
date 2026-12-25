@@ -282,6 +282,13 @@ private def topGenerics (dir : FilePath) : IO Unit := do
   let args := #["simulate", "seeded", path.toString, "--generic-map"]
   let actual ← invoke (args ++ #[map, "--json", "-"]) 0
   ensure (actual.stdout == expected.jsonText) "top-level generic binding differs between Lean and CLI"
+  for actuals in ["t => bit_vector(4 downto 2), seed => \"101\", width => 3",
+      "t => integer range 2 to 7, seed => 6, width => 3"] do
+    let trace ← IO.ofExcept (LeanVHDL.trace source (genericMap := some actuals))
+    let cli ← invoke (args ++ #[actuals, "--json", "-"]) 0
+    ensure (!trace.hasErrors && cli.stdout == trace.jsonText) "constrained root map changed in the CLI"
+  let invalid ← invoke (args.push "integer range 2 to 7, 9, 3") 3
+  ensure (invalid.stderr.contains "violates its result subtype") "out-of-range generic seed accepted"
   let bad ← invoke (args.push "bit, '1', 3) garbage") 3
   ensure (bad.stderr.contains "invalid top generic map") "trailing generic map input was ignored"
 

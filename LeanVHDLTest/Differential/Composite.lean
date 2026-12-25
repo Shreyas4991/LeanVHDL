@@ -72,6 +72,8 @@ private def forceParseFailure (label log : String) : Bool :=
 /-- Known syntax or semantic rejections of valid VHDL-2008 inputs. -/
 private def rejectedByGhdl (label log : String) : Bool :=
   !log.contains "GHDL Bug occurred" && match label with
+  | "fieldConstraint" => log.contains "index constraints cannot be applied to a record"
+  | "namedRange" => log.contains "')' is expected instead of 'range'"
   | "mappedfunc" => log.contains "'return' expected" &&
       log.contains "';' is expected instead of 'generic'"
   | "mappedblock" | "compmap" => log.contains "expression associated before its type"
@@ -96,6 +98,8 @@ private def analysisIssue (version label : String) (dir : FilePath)
       out.stderr.contains "TYPES.INTERNAL_ERROR : vhdl-sem_assocs.adb:1651" then
     return some "Compiler crash"
   let cause ← match label with
+    | "literalAsType" => pure "ADA.ASSERTIONS.ASSERTION_ERROR : no field Subtype_Type_Mark"
+    | "typeAsValue" => pure "sem_expression_ov: cannot handle IIR_KIND_SUBTYPE_DEFINITION"
     | "pick" | "mark" => pure "TYPES.INTERNAL_ERROR : vhdl-sem.adb:2423"
     | "guard-elements" | "guard-null-slice" => pure "ADA.ASSERTIONS.ASSERTION_ERROR : no field Named_Entity"
     | _ => return none

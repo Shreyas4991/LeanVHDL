@@ -4,7 +4,7 @@ SPDX-License-Identifier: GPL-3.0-only
 Authors: LeanVHDL Contributors
 -/
 
-import LeanVHDLTest.Simulation.Composite
+import LeanVHDLTest.Simulation.GenericTypes
 
 /-!
 # Generic declarations and subprogram execution
@@ -693,6 +693,7 @@ private def checkDepth (source : String) : IO Unit := do
 
 /-- Exercise the ordinary benches and the interpreter's own resource limits. -/
 def run : IO Unit := do
+  let cases := cases ++ GenericTypes.cases
   cases.forM check
   checkDepth (recCase.source.replace "fact(6)" "fact(72)")
   checkDepth (procedureCase.source.replace "add_to(x, 4)" "add_to(x, 302)")

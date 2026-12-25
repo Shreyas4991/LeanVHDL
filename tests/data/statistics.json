@@ -487,6 +487,34 @@
       }
     }
   },
+  "rtl": {
+    "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
+    "different": 5,
+    "ghdl_crash": 3,
+    "rows": 16,
+    "same": 11,
+    "sha256": "225ecd6364f94ebb3345b50d271c1eeb6756401368e49cdc2e2cb3a7dff8de6a",
+    "shared_witness": 0,
+    "suites": {
+      "GenericTypes": {
+        "different": 4,
+        "ghdl_crash": 2,
+        "rows": 11,
+        "same": 7,
+        "shared_witness": 0,
+        "unsupported": 0
+      },
+      "RTL": {
+        "different": 1,
+        "ghdl_crash": 1,
+        "rows": 5,
+        "same": 4,
+        "shared_witness": 0,
+        "unsupported": 0
+      }
+    },
+    "unsupported": 0
+  },
   "syntax": {
     "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
     "different": 316,

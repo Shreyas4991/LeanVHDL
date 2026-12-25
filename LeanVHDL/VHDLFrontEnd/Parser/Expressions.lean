@@ -21,6 +21,14 @@ namespace LeanVHDL.VHDLFrontEnd.Grammar
 
 open CST
 
+/-- Parse a nonempty association list with the element grammar for its context. -/
+def associationList (element : P Unit) : P Unit := node .associationList do
+  expect "("
+  if ← isAt ")" then fail "an association list must not be empty"
+  element
+  while ← accept "," do element
+  expect ")"
+
 mutual
 
 /-- Build nested names as selectors, applications and attributes extend a prefix. -/
@@ -89,12 +97,8 @@ partial def signature : P Unit := node .signature do
   expect "]"
 
 /-- Read a nonempty association list. Port actuals may include INERTIAL. -/
-partial def associations (portActual : Bool := false) : P Unit := node .associationList do
-  expect "("
-  if ← isAt ")" then fail "an association list must not be empty"
-  association portActual
-  while ← accept "," do association portActual
-  expect ")"
+partial def associations (portActual : Bool := false) : P Unit :=
+  associationList (association portActual)
 
 /-- Parse a positional actual or choices followed by an explicit association. -/
 private partial def association (portActual : Bool := false) : P Unit := node .association do

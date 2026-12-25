@@ -30,6 +30,8 @@ import LeanVHDLTest.Differential.Timed
 import LeanVHDLTest.Differential.Upstream.Execution
 import LeanVHDLTest.Differential.Upstream.IEEE
 import LeanVHDLTest.Differential.Upstream.Inventory
+import LeanVHDLTest.Differential.Upstream.RTL
+import LeanVHDLTest.Differential.Upstream.RTL.Benches
 import LeanVHDLTest.Differential.Upstream.Unsigned
 import LeanVHDLTest.Differential.Upstream.Vests
 import LeanVHDLTest.Differential.Vcd
@@ -102,6 +104,7 @@ import LeanVHDLTest.Simulation.Declarations
 import LeanVHDLTest.Simulation.Delay
 import LeanVHDLTest.Simulation.Export
 import LeanVHDLTest.Simulation.Force
+import LeanVHDLTest.Simulation.GenericTypes
 import LeanVHDLTest.Simulation.Generics
 import LeanVHDLTest.Simulation.Guards
 import LeanVHDLTest.Simulation.Initialization

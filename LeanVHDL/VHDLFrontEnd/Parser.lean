@@ -58,7 +58,7 @@ any additional input. -/
 def parseGenericActuals (source : String) : Except Diagnostic Tree := do
   let tokens ← lex ("(" ++ source ++ ")")
   let action : P Unit := do
-    associations
+    genericAssociations
     if (← current).kind != .eof then fail "unexpected input after generic map"
   let (_, state) ← action.run {tokens}
   return .node .instantiation [.node .genericMap state.output.toList]

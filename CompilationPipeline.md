@@ -474,6 +474,29 @@ parameter types and different meanings for `combine`.
    architecture. The original input source numbers stay fixed. A top
    requiring nonobject generics needs these bindings before port analysis.
 
+#### How the instance gets its bounds
+
+In `generic map (item => bit_vector(width downto 1))` the parser sees
+a name followed by parentheses. Only the declaration of `item` tells us
+whether the name supplies a type or a value. The
+[generic map parser](LeanVHDL/VHDLFrontEnd/Parser/Interfaces.lean)
+keeps the name, its arguments and their source spans. An explicit scalar
+range such as `integer range 2 to 7` already has unambiguous syntax.
+
+Once `item` is known to be a type, the
+[subtype resolver](LeanVHDL/ResolvedCore/Semantic/Analyze.lean) reads
+that tree at the caller’s visibility point. This is where it finds
+`width`. The instance receives the original base type with its own
+constraint. Reducing the name to a flat token list used to lose the
+index range. That left a FIFO with an unconstrained element type.
+
+The [generic tests](LeanVHDLTest/Simulation/GenericTypes.lean) use the
+same package twice, with ranges `4 downto 1` and `3 to 5`, and inspect
+the actual indices. A nested procedure writes a variable in a generic
+function, then the caller checks the bounds on the returned vector.
+The [CLI test](LeanVHDLTest/Simulation/CommandLine.lean) passes a range
+to the top entity and verifies that an out-of-range seed fails.
+
 ### Check the template before selecting an instance
 
 The indexer gives each interface type its own nominal identity. It makes

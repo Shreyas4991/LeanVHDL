@@ -27,8 +27,9 @@ def fingerprint(root, manifests=False):
 
 def verify_inputs(args, expected):
     """Refuse to compare against a silently modified upstream suite."""
+    selected = "ghdl" if args.group == "rtl" else args.group
     for group, directory in (("ghdl", args.ghdl_src / "testsuite"), ("ieee", args.ieee_src / "testbench")):
-        if args.group not in (group, "all", "inputs"):
+        if selected not in (group, "all", "inputs"):
             continue
         actual = fingerprint(directory.resolve(), group == "ghdl")
         if actual != expected[group]["inputs"]:

@@ -38,6 +38,7 @@ mkdir -p notes/upstream
 out=$(mktemp -d notes/upstream/run.XXXXXX)
 lake build leanvhdl ghdl_tests
 runner=.lake/build/bin/ghdl_tests
+"$runner" upstream rtl "$ghdl_src/testsuite"
 "$runner" upstream syntax "$ghdl_src/testsuite" "$out/syntax.tsv"
 "$runner" upstream vests "$ghdl_src/testsuite/vests/vhdl-93/billowitch" "$out/vests.tsv"
 "$runner" upstream vests-files "$ghdl_src/testsuite/vests/vhdl-93/billowitch" "$out/vests-files.tsv"
@@ -63,6 +64,28 @@ cut -f2,3 "$out/syntax.tsv" | tail -n +2 | sort | uniq -c
 cut -f2-4 "$out/vests.tsv" | tail -n +2 | sort | uniq -c
 cut -f3,4 "$out/ieee.tsv" | tail -n +2 | sort | uniq -c
 ```
+
+## Which GHDL designs run?
+
+The syntax inventory reads individual files. The [RTL driver](RTL.lean)
+also compiles complete designs in dependency order. Its [testbenches](RTL/Benches.lean)
+supply clocks, reset, deterministic inputs and expected values. We use
+three designs whose behavior can be checked independently in a short run.
+
+| Source under `testsuite` | Selection reason | What would fail the check |
+| --- | --- | --- |
+| `gna/issue3123` | Counter with a clock divider and synchronous reset | A wrong time at any of 122 ticks, including the first minute rollover, or a stale value after reset |
+| `synth/issue2740` | Six-file UART hierarchy with configurable parity and debounce | Missing byte, changed receive cycle, wrong report time, frame or parity error |
+| `synth/issue412` | Generic memory whose word type has an inline constraint | Wrong head on a full queue, wrong ready or valid flag, lost data after wrapping or simultaneous reads and writes |
+
+The [results](../../../tests/GHDL/RTL.md) distinguish compilation of
+the original FIFO from simulation of GHDL’s netlist. A known LLVM crash
+must match the wrapper, version and diagnostic and pass `ghdl -s`. Any
+other crash fails the run. The same command runs [generic type checks](../../../tests/GHDL/GenericTypes.md)
+without the external designs to isolate the rules used by the FIFO.
+It writes `.lake/test-results/rtl.json`. Use
+`LEAN_NUM_THREADS=2 python3 tools/test_reports.py rtl --verify` to check
+the source hashes and compare the results with the published snapshot.
 
 ## Which IEEE tests run?
 

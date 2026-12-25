@@ -21,6 +21,38 @@ namespace LeanVHDL.VHDLFrontEnd.Grammar
 
 open CST
 
+/-- A generic argument can be an expression or a subtype indication.
+Keep a bare name or application as an expression until the formal is
+known. A resolution indication or scalar RANGE needs the subtype parser. -/
+private def genericArgument : P Unit := do
+  let start ← get
+  match expression.run start with
+  | .ok (_, parsed) =>
+    let next := parsed.tokens[parsed.position]!
+    if next.canonical == "range" || [.identifier, .extendedIdentifier].contains next.kind then
+      subtype
+    else set parsed
+  | .error diagnostic =>
+    if ← isAt "(" then subtype else throw diagnostic
+
+/-- Only the outer arrow separates a formal from its actual. An aggregate
+inside the argument may contain its own named choices. -/
+private def genericAssociation : P Unit := node .association do
+  if ← isAt "open" then node .choice take
+  else
+    let start ← get
+    genericArgument
+    if ← isAt "=>" then
+      if (← get).output.back?.any (·.kind? == some .subtypeIndication) then
+        set start
+        fail "expected a formal designator"
+      take
+      unless ← accept "open" do genericArgument
+
+/-- Parse the same generic association syntax for source and CLI inputs. -/
+def genericAssociations : P Unit :=
+  associationList genericAssociation
+
 /-- The box and default forms are specific to interface package generic maps. -/
 private def interfacePackage : P Unit := node .interfacePackage do
   expect "package"
@@ -35,7 +67,7 @@ private def interfacePackage : P Unit := node .interfacePackage do
       take
       take
       expect ")"
-    else associations
+    else genericAssociations
 
 mutual
 
@@ -96,7 +128,7 @@ def interfaceClause (isGeneric : Bool) : P Unit :=
 def mapClause (generic : Bool) : P Unit := node (if generic then .genericMap else .portMap) do
   expect (if generic then "generic" else "port")
   expect "map"
-  associations (!generic)
+  if generic then genericAssociations else associations true
 
 /-- Read the optional generic and port clauses of a component. -/
 def componentDeclaration : P Unit := node .componentDecl do

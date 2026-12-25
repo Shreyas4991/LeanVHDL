@@ -51,6 +51,7 @@ SYNTAX = "source\tlean\tghdl\tleanDiagnostic\tghdlDiagnostic\tunits"
 EXECUTION = "source\ttest\tlean\tghdl\tleanDiagnostic\tghdlDiagnostic"
 VESTS = ("vests", "vests-config", "vests-files")
 TITLES = {
+    "RTL": "Upstream RTL simulations", "GenericTypes": "Generic type constraints",
     "configurations": "Configuration top probes",
     "file-execution": "File transfer simulations",
     "ieee": "NUMERIC_STD", "ieee-length": "NUMERIC_STD length probes",
@@ -217,6 +218,9 @@ def upstream(args, runner, measure, updates):
     if not compiler[0].startswith("GHDL 6.0.0 "):
         raise ValueError("The published upstream comparisons use GHDL 6.0.0")
     measure.environment["ghdl"] = "\n".join(compiler[:3])
+    if args.group in ("rtl", "ghdl", "all"):
+        measure.run("rtl", [runner, "upstream", "rtl", args.ghdl_src.resolve() / "testsuite"])
+        updates["rtl"] = read(RAW / "rtl.json")
     for name in INVENTORIES:
         group = "ieee" if name.startswith("ieee") else "ghdl"
         if args.group not in (group, "all"):
@@ -286,14 +290,14 @@ def cell(text):
     return re.sub(r" {2,}", lambda m: "&nbsp;" * len(m[0]), text) or "—"
 
 
-def explanation(row, annotations, local):
+def explanation(row, annotations, by_fixture):
     """Attach reviewed analysis only to an observed difference."""
     fixture = row["suite"] + "/" + row["test"]
     comment = annotations.get("comments", {}).get(fixture, "")
     if row["lean"] == row["ghdl"]:
         return comment, ""
     key = row.get("issue", "")
-    if local:
+    if by_fixture:
         key = fixture
         if row["suite"] == "Conformance" and key not in annotations["notes"] and key not in annotations["bugs"]:
             key = key.rsplit(" ", 1)[0]
@@ -311,7 +315,7 @@ def location(name, suite):
     title = TITLES.get(suite, suite)
     if name == "native":
         return "Native.md", "Native regression suites"
-    if name == "local":
+    if name in ("local", "rtl"):
         return f"GHDL/{suite}.md", title
     if name == "syntax":
         return f"GHDL/Syntax-{suite}.md", f"Syntax of {suite}/"
@@ -320,10 +324,28 @@ def location(name, suite):
     return f"IEEE/{suite}.md", title
 
 
+def rtl_context(suite):
+    """Explain the RTL selection and the scope of its control runs."""
+    if suite == "GenericTypes":
+        return ("[Generic type checks](../../LeanVHDLTest/Simulation/GenericTypes.lean) isolate the "
+                "constraints used by the FIFO. Named and positional maps, declared subtypes and "
+                "invalid actuals distinguish parser failures from lost constraints.")
+    return (f"The [timer]({GH}/gna/issue3123), [UART]({GH}/synth/issue2740) and "
+            f"[FIFO]({GH}/synth/issue412) exercise a rollover, multi-file serial timing and a "
+            "type-generic memory. We selected these three because each has an observable result "
+            "that can be predicted independently in a bounded simulation. "
+            "[The benches](../../LeanVHDLTest/Differential/Upstream/RTL/Benches.lean) check "
+            "assertions and the [runner](../../LeanVHDLTest/Differential/Upstream/RTL.lean) checks "
+            "report text and times. The control reuses LeanVHDL’s source result and runs GHDL’s "
+            "generated netlist in a separate library. It does not establish a source simulation result.")
+
+
 def context(name, suite):
     """Identify what a completed check establishes and what the runner changed."""
     if name == "native":
         return "Each row links to one suite invoked by `lake test`. All checks in the suite must succeed."
+    if name == "rtl":
+        return rtl_context(suite)
     if name == "local":
         return {
             "Scalar": "N means negation, S singleton resolution, P pair and E empty resolution. "
@@ -407,7 +429,7 @@ def report(name, suite, data, rows, annotations, *, preview=False):
             module = "LeanVHDLTest/" + test.replace(".", "/") + ".lean"
             values = [f"[{cell(test)}](../{module})", cell(row["lean"]), cell(row["notes"])]
         else:
-            note, bug = explanation(row, annotations, name == "local")
+            note, bug = explanation(row, annotations, name in ("local", "rtl"))
             bugs += bool(bug)
             detail = row["notes"]
             if suite == "Conformance" and detail.startswith("Input "):
@@ -470,13 +492,14 @@ def crash_report(snapshots, annotations):
         if not rows:
             continue
         total += len(rows)
-        title = {"syntax": "GHDL file listing", "local": "Local comparisons", "vests": "Billowitch VESTs"}
+        title = {"syntax": "GHDL file listing", "local": "Local comparisons",
+                 "rtl": "RTL and generic types", "vests": "Billowitch VESTs"}
         sections += [f"## {title.get(name, name)}", "",
                      f'[{len(rows)} rows](../data/{name}.json) · {cell(data["compiler"].splitlines()[0])}', "",
                      "| Test set | Test | LeanVHDL | GHDL | GHDL bug |", "| --- | --- | --- | --- | --- |"]
         for row in rows:
             path, label = location(name, row["suite"])
-            _, bug = explanation(row, annotations, name == "local")
+            _, bug = explanation(row, annotations, name in ("local", "rtl"))
             if not bug:
                 raise ValueError(f"Unreviewed GHDL crash in {row['suite']}/{row['test']}")
             values = [f"[{cell(label)}](../{path})", cell(row["test"]), cell(row["lean"]),
@@ -594,13 +617,22 @@ LEAN_NUM_THREADS=2 python3 tools/test_reports.py all --verify
 `--verify` exits with an error if fresh results differ from the checkout and leaves
 the tracked reports unchanged. See `.lake/test-results/all-run.json` for commands,
 exit codes and timings. To rerun one group, replace `all` with `native`, `local`,
-`ghdl` or `ieee`. See [Implementation notes](../ImplementationNotes.md#test-reports)
+`ghdl` or `ieee`. Use `rtl` for just the RTL and generic type cases in `ghdl`. See [Implementation notes](../ImplementationNotes.md#test-reports)
 for custom source directories and instructions for updating the reports.
 
 The optional [source protection tests](../ImplementationNotes.md#optional-openssl-provider)
 use OpenSSL 3. Run `LEAN_NUM_THREADS=2 tools/protect/test.sh` separately.
 They are outside the native and GHDL counts.
 """
+
+
+def report_group(name):
+    """Keep simulations of GHDL designs beside the GHDL file listings."""
+    if name in VESTS:
+        return "vests"
+    if name in ("rtl", "syntax"):
+        return "syntax"
+    return name if name in ("native", "local") else "ieee"
 
 
 def render(snapshots, annotations):
@@ -637,9 +669,7 @@ def render(snapshots, annotations):
             else:
                 equal = sum(n for (a, b), n in counts.items() if a == b)
                 summary = f"{equal:,} matches, {len(rows) - equal} differences"
-            group = name if name in ("native", "local", "syntax") else "ieee"
-            if name in VESTS:
-                group = "vests"
+            group = report_group(name)
             groups[group].append(
                 f"| [{title}]({file}) | {len(rows):,} | {cell(summary)} | {bugs or '—'} |")
     crash_count, files["GHDL/Crashes.md"] = crash_report(snapshots, annotations)
@@ -656,7 +686,7 @@ def render(snapshots, annotations):
     for group, title, intro in [
         ("native", "Native tests", "These suites run without GHDL."),
         ("local", "Local comparisons with GHDL", "Rows represent fixtures, vectors, records or named sweeps."),
-        ("syntax", "GHDL testsuite", f"File listings from [GHDL v6.0.0]({GH}). The directory name identifies the source set. Even entries under synth receive syntax checks only."),
+        ("syntax", "GHDL testsuite", f"File listings from [GHDL v6.0.0]({GH}). The directory name identifies the source set. The file listings check syntax only. The RTL table covers separate simulations of three designs. The generic type tests isolate the rules used by the FIFO."),
         ("vests", "Billowitch VESTs", f"Enabled [VHDL-93 manifest entries]({GH}/vests/vhdl-93/billowitch) run in VHDL-2008 mode. Unsupported describes the LeanVHDL diagnostic. Many inputs intentionally contain errors."),
         ("ieee", "IEEE package tests", f"The [IEEE-SA working group snapshot]({IEEE}) dates from 2019. [Which tests run and why](../LeanVHDLTest/Differential/Upstream/README.md#which-ieee-tests-run) explains the coverage. These results do not certify conformance."),
     ]:
@@ -702,7 +732,7 @@ def check_rule_coverage(root):
 def main():
     """Update one group, regenerate offline, or verify a checkout without writing."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("group", choices=("native", "local", "language", "ghdl", "ieee", "all", "render", "check", "stats", "inputs"))
+    parser.add_argument("group", choices=("native", "local", "language", "rtl", "ghdl", "ieee", "all", "render", "check", "stats", "inputs"))
     parser.add_argument("--ghdl-src", type=Path, default=ROOT / "notes/upstream/ghdl-6.0.0")
     parser.add_argument("--ieee-src", type=Path, default=ROOT / "notes/upstream/IEEE-1076-Packages-master")
     parser.add_argument("--reuse", action="store_true",
@@ -710,8 +740,8 @@ def main():
     parser.add_argument("--verify", action="store_true",
                         help="compare fresh results to the checkout without updating tracked files")
     args = parser.parse_args()
-    if args.verify and (args.reuse or args.group not in ("native", "local", "ghdl", "ieee", "all")):
-        parser.error("--verify requires a fresh native, local, ghdl, ieee or all run")
+    if args.verify and (args.reuse or args.group not in ("native", "local", "rtl", "ghdl", "ieee", "all")):
+        parser.error("--verify requires a fresh native, local, rtl, ghdl, ieee or all run")
     if args.group == "language":
         if not args.reuse:
             env = dict(os.environ)
@@ -734,7 +764,7 @@ def main():
     if args.group == "check" and args.reuse:
         updates["native"] = native_snapshot()
     snapshots = {name: updates[name] if name in updates else read(DATA / (name + ".json"))
-                 for name in ("native", "local", *INVENTORIES, *WORKERS)}
+                 for name in ("native", "local", "rtl", *INVENTORIES, *WORKERS)}
     outputs = render(snapshots, read(OUT / "annotations.json"))
     if args.group == "stats":
         print(outputs["data/statistics.json"], end="")

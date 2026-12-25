@@ -1425,7 +1425,8 @@ uses only the Python standard library.
 | `python3 tools/test_reports.py language` | Run just the language comparisons and write a separate table to `.lake/test-results/language.md`. Append `--reuse` to render the latest focused JSON without running either simulator. |
 | `lake exe ghdl_tests language` | Run self-checking language designs and write the observed outcomes to `.lake/test-results/language.json`. The combined comparison snapshot stays intact. |
 | `python3 tools/test_reports.py local` | The full local GHDL comparison suite |
-| `python3 tools/test_reports.py ghdl` | File listing across the GHDL testsuite and the enabled Billowitch VESTs |
+| `python3 tools/test_reports.py rtl` | [Generic type constraints](tests/GHDL/GenericTypes.md) and [upstream RTL simulations](tests/GHDL/RTL.md) |
+| `python3 tools/test_reports.py ghdl` | The RTL group, syntax checks across the GHDL testsuite and the enabled Billowitch VESTs |
 | `python3 tools/test_reports.py ieee` | IEEE package file listing, numeric configurations, separate length probes and adapted worker tests |
 | `python3 tools/test_reports.py all` | All four sets above |
 | `python3 tools/test_reports.py all --verify` | Run all four sets and compare them with the checkout without updating tracked files |
@@ -1433,6 +1434,24 @@ uses only the Python standard library.
 | `python3 tools/test_reports.py stats` | Calculate [the counts](tests/Statistics.md) from the JSON snapshots offline |
 | `python3 tools/test_reports.py render` | Rebuild Markdown from the stored snapshots and annotations offline |
 | `python3 tools/test_reports.py check` | Verify that Markdown agrees with the snapshots without writing files |
+
+For a focused check after changes to generic maps, run the following
+with the [pinned GHDL sources](tests/README.md#rerun-the-tests).
+The first command verifies the stored results. The second requires
+Verilator and a C++ compiler and runs separately from the report generator.
+
+```sh
+LEAN_NUM_THREADS=2 python3 tools/test_reports.py rtl --verify
+LEAN_NUM_THREADS=2 lake exe ghdl_tests synthesis --filter window
+```
+
+The [synthesis test](LeanVHDLTest/CircuitIR/Synthesis.lean) routes a
+four-bit word through two constrained generic package instances with
+opposite index directions. All 16 outputs must equal the input bits in
+reverse order. The [comparison driver](LeanVHDLTest/Differential/Synthesis.lean)
+checks LeanVHDL simulation, GHDL, both CircuitIR variants, and flat and
+optimized hierarchical Verilog in Verilator. The CLI and embedded API
+must emit identical Verilog for each mode.
 
 The report runner defaults to `LEAN_NUM_THREADS=4` and respects an
 existing setting. For the same limit when calling Lake directly, use

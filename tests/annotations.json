@@ -1,5 +1,10 @@
 {
   "bugs": {
+    "RTL/issue412 source": "LLVM translation dereferences missing entity information at trans-chap9.adb:2312. Semantic analysis succeeds.",
+    "GenericTypes/fieldConstraint": "GHDL treats a parenthesized type actual as an array, even for a record. The declared subtype control passes.",
+    "GenericTypes/namedRange": "After => the parser reads an expression and stops before RANGE. Positional and declared subtype controls pass.",
+    "GenericTypes/literalAsType": "An invalid literal triggers a Subtype_Type_Mark assertion in semantic analysis.",
+    "GenericTypes/typeAsValue": "A subtype in a value position reaches sem_expression_ov and raises an internal error.",
     "Language/genericIndex": "GHDL requires a locally static left bound in the string literal path at vhdl-evaluation.adb:505. An equivalent positional aggregate and the fixed-bound version both pass.",
     "Language/dynamicChoice": "GHDL asserts that a range choice is locally static in trans-chap7.adb:3527. Section 9.3.3.3 permits a single association with a single nonstatic choice.",
     "Language/dynamicTarget": "A runtime-sized destination triggers a comparison against a static length that omits the variable-length vector. The same aggregate works with a fixed destination or an open result.",
@@ -127,6 +132,14 @@
     "Conformance/remWide": "The NUMERIC_STD A.30 body stores four bits in a five-bit temporary. GHDL detects the length mismatch. LeanVHDL returns the specified width."
   },
   "comments": {
+    "GenericTypes/vectorBounds": "Same generic package with 4 downto 1 and 3 to 5. The first bound uses a constant in the caller.",
+    "GenericTypes/matrixBounds": "Two dimensions, 1 to 2 and 5 downto 4.",
+    "GenericTypes/capturedItem": "A nested procedure copies 101 to a function variable. The result retains 6 downto 4.",
+    "GenericTypes/fieldConstraint": "Inline record constraint. The field retains 5 downto 3 and value 110.",
+    "GenericTypes/namedRecord": "Same field and value via a declared record subtype.",
+    "GenericTypes/namedRange": "Named association with integer range 2 to 7. The object starts at 2 and the upper bound is 7.",
+    "GenericTypes/positionalRange": "Same scalar range passed by position.",
+    "GenericTypes/namedScalar": "Same scalar range via a declared subtype.",
     "Numeric/mixedFamilies": "The operands come from NUMERIC_BIT and NUMERIC_STD.",
     "Numeric/mixedTypes": "The expression implicitly mixes signed and unsigned operands.",
     "Hierarchy/direct entity forward architecture": "The entity is available at analysis and its architecture at elaboration.",

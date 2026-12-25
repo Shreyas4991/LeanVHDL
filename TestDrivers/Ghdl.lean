@@ -6,6 +6,7 @@ Authors: LeanVHDL Contributors
 
 import LeanVHDLTest.Differential.All
 import LeanVHDLTest.Differential.Synthesis
+import LeanVHDLTest.Differential.Upstream.RTL
 import LeanVHDLTest.Differential.Upstream.Unsigned
 import LeanVHDLTest.Differential.Upstream.Vests
 
@@ -21,9 +22,9 @@ open LeanVHDLTest.Differential
 
 /-- Command syntax printed for help and invalid invocations. -/
 private def usage : String :=
-  "usage: lake exe ghdl_tests [scalar|numeric|fixed|float|math|audit|composites|upstream (ieee-unsigned|ieee-fixed|ieee-float|ieee-math) ROOT|upstream exploratory ROOT [--filter BENCH]|" ++
+  "usage: lake exe ghdl_tests [scalar|numeric|fixed|float|math|audit|composites|upstream (rtl|ieee-unsigned|ieee-fixed|ieee-float|ieee-math) ROOT|upstream exploratory ROOT [--filter BENCH]|" ++
   "upstream (syntax|vests|vests-files|vests-config|ieee|ieee-length|ieee-bit|ieee-bit-length) ROOT REPORT|" ++
-  "semantic|behavior|language|netlist|synthesis|timed [--filter TEXT]|" ++
+  "semantic|behavior|language|netlist|synthesis [--filter TEXT]|timed [--filter TEXT]|" ++
   "concurrent [--filter TEXT] [--jobs N]]"
 
 /-- Parse hierarchy options before starting any external tools. -/
@@ -39,6 +40,9 @@ private def concurrentArgs : List String → String → Nat → Except String (I
 /-- Resolve the requested suite without loading the external simulator. -/
 private def selectSuite : List String → Except String (String → IO Unit)
   | [] => .ok LeanVHDLTest.Differential.run
+  | ["upstream", "rtl", root] => .ok fun version => do
+    CompositeChecks.run version "GenericTypes" LeanVHDLTest.GenericTypes.cases
+    Upstream.RTL.run version root
   | ["upstream", "syntax", root, report] => .ok (fun _ => Upstream.scan root report)
   | ["upstream", "vests-files", root, report] =>
     .ok (fun _ => Upstream.vestsFiles root report)
@@ -70,6 +74,8 @@ private def selectSuite : List String → Except String (String → IO Unit)
   | ["behavior"] => .ok (fun _ => Behavior.run)
   | ["netlist"] => .ok (fun _ => Netlist.run)
   | ["synthesis"] => .ok (fun _ => LeanVHDLTest.Differential.Synthesis.run)
+  | ["synthesis", "--filter", pattern] =>
+    .ok (fun _ => LeanVHDLTest.Differential.Synthesis.run pattern)
   | ["timed"] => .ok (fun v => Timed.run v)
   | ["timed", "--filter", pattern] => .ok (fun v => Timed.run v pattern)
   | "concurrent" :: options => do

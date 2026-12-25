@@ -19,6 +19,17 @@ marked **Tested** would give a misleading conformance percentage.
 
 ## Results after the fixes
 
+The [RTL run](runs/generic-rtl.json) added [five design comparisons](GHDL/RTL.md)
+and [eleven generic type checks](GHDL/GenericTypes.md). All LeanVHDL results
+met their expected outcomes. GHDL matched eleven, rejected two valid
+subtype indications and crashed three times. One crash prevented source
+simulation of the FIFO. Its separately synthesized netlist passed the same
+50-byte sequence. The two FIFO rows share a single LeanVHDL run.
+
+The [synthesis comparisons](runs/generic-rtl.json) agreed across LeanVHDL,
+GHDL, CircuitIR and two Verilog modes on 16 bit reversals, 9 latch samples
+and 36 sequencer samples. These are separate from the 16 RTL report rows.
+
 The [composite comparison](runs/composite-bounds.json) refreshed the
 [Arrays](GHDL/Arrays.md), [Records](GHDL/Records.md),
 [Aggregates](GHDL/Aggregates.md) and [Subprograms](GHDL/Subprograms.md)
@@ -48,8 +59,8 @@ explain the alias rule and the [33 historical negatives](../VHDL2008StandardVsGH
 
 ## Follow-up checks
 
-The [rule table](RuleCoverage.md) links 177 observations to executable cases
-for the 109 topics with code in the inventory. The first 175 use the native
+The [rule table](RuleCoverage.md) links 180 observations to executable cases
+for the 109 topics with code in the inventory. The first 178 use the native
 test library. The last two use a separate OpenSSL host. The clause numbers
 refer to the [2008 edition](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=9).
 
@@ -59,6 +70,7 @@ refer to the [2008 edition](https://faculty-web.msoe.edu/johnsontimoj/Common/FIL
 | 5.3, 10.6 | A field could lose its index labels or accept a matrix of the wrong shape. | [Composite bounds](../LeanVHDLTest/Simulation/CompositeBounds.lean) checks nonzero ranges, nested words, records and equal-sized matrices with distinct dimensions. |
 | [5.5.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=69) | The parser allowed `file of real_vector(0 to 3)`. | [Use a named subtype](../LeanVHDLTest/Frontend/Parser.lean) for a constrained element. |
 | [6.4.2.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=81), 14.4 | Reports from a bound function disappeared, or the function ran again at each use of a named constraint. | [`boundEffects`](../LeanVHDLTest/Simulation/Language.lean) distinguishes aliases, array types, inline constraints and separate declarations. [GHDL differs on the grouped form](../VHDL2008StandardVsGHDL.md#declaration-effects-and-source-directives). |
+| 6.5.7.2 | A generic type lost the index constraint on `std_logic_vector(7 downto 0)`. | [Generic type checks](GHDL/GenericTypes.md) cover bound direction, matrices, record fields and scalar ranges. The [four-bit reversal](../LeanVHDLTest/CircuitIR/Synthesis.lean) checks every binary input through simulation and CircuitIR. |
 | 6.5, 10.7 | A procedure could evaluate an actual’s index twice. | [Procedure tests](../LeanVHDLTest/Simulation/CompositeBounds.lean) count index evaluations and verify the element changed after a wait. |
 | 9.2, 10.13 | Function results could lose their bounds or skip a length check before comparison. | [Function tests](../LeanVHDLTest/Simulation/CompositeBounds.lean) slice the result and check that an invalid return fails at initialization. |
 | [13.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=209) | A file containing only trivia passed as a design. | [Empty, comment-only and directive-only files](../LeanVHDLTest/Frontend/Parser.lean) fail. Lexing still preserves the trailing trivia. |
@@ -147,6 +159,6 @@ slice, a record choice expression and an incomplete type without a completion.
   exposes no objects to a debugger. The OpenSSL tests
   do not cover third-party key stores, license servers or other vendors'
   encrypted designs.
-- The [latest run record](runs/composite-bounds.json) identifies the
+- The [latest run record](runs/generic-rtl.json) identifies the
   groups refreshed after follow-up fixes. A fresh `all --verify` checks the
   combined published results in one pass. PSL and VHPI remain outside scope.

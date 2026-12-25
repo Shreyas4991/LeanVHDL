@@ -378,11 +378,43 @@ def processes : Fixture := {
     end architecture;
   |] }
 
+/-- Two instances of the same generic package use opposite index directions
+and nonzero bounds. The four selected outputs must reverse the input bits. -/
+def window : Fixture := {
+  name := "window", inputs := 4, outputs := 4, vectors := sweep 4
+  source := [vhdl|
+    package storage is
+      generic (type item);
+      subtype element is item;
+    end package;
+
+    library ieee;
+    use ieee.std_logic_1164.all;
+
+    entity window is
+      port (x : in std_logic_vector(3 downto 0); y : out std_logic_vector(3 downto 0));
+    end entity;
+
+    architecture rtl of window is
+      package words is new work.storage generic map (item => std_logic_vector(7 downto 4));
+      package lanes is new work.storage generic map (std_logic_vector(1 to 4));
+      signal a : words.element;
+      signal b : lanes.element;
+    begin
+      a <= x;
+      b <= a;
+      y(3) <= a(4);
+      y(2) <= b(3);
+      y(1) <= a(6);
+      y(0) <= b(1);
+    end architecture;
+  |] }
+
 /-- Shared designs for native and external comparisons. -/
 def fixtures : List Fixture :=
   [sharing, taps, simplifications, registerPair, tiles, bridge, formals, sequencer, phases,
     distances, ratios, priority, history, domains, dual, controller,
-    cascade, quantizer, processes,
+    cascade, quantizer, processes, window,
     bank, wide, nested, latches, pipeline, counter, arithmetic, decoder]
 
 /-- Supply stable binary inputs and let the event-driven simulator settle. -/
@@ -442,6 +474,8 @@ def Fixture.check (f : Fixture) : IO (List String) := do
     (SourceFile.formatDiagnostics sources f.name))
   if trace.hasErrors then throw (IO.userError s!"simulation failed in {f.name}")
   let expected := (trace.messages.toList.filter (·.text.startsWith "sample ")).map fun m => (m.text.dropPrefix "sample ").toString
+  if f.name == window.name then
+    f.compare "bit reversal" (f.vectors.map fun x => String.ofList x.toList.reverse) expected
   let machine ← IO.ofExcept (Machine.compile files {entity := f.name})
   f.compare "CircuitIR" expected (← IO.ofExcept (machine.runBits f.vectors))
   f.compare "optimized CircuitIR" expected (← IO.ofExcept (machine.runOptimized f.vectors))

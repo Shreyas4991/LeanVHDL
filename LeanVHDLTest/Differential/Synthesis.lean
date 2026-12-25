@@ -160,10 +160,12 @@ private def reference (f : LeanVHDLTest.Synthesis.Fixture) (dir : FilePath)
 
 /-- Run each reference tool in an isolated work directory and fail at the
 first divergent sample. Neither external simulator is a library dependency. -/
-def run : IO Unit := do
+def run (pattern : String := "") : IO Unit := do
+  let selected := fixtures.filter fun f => f.name.contains pattern
+  if selected.isEmpty then throw (IO.userError s!"no synthesis fixture matching '{pattern}'")
   let exe := ((← IO.appPath).withFileName "leanvhdl").withExtension FilePath.exeExtension
   IO.println (← runTool (← IO.currentDir) "verilator" #["--version"]).trimAscii
-  for f in fixtures do
+  for f in selected do
     withDesign f.name f.source.source fun dir => do
       let expected ← f.check
       let observation ← reference f dir expected

@@ -120,6 +120,8 @@ private def associations (point : Names.Point) (scope : ScopeId) (kind : Names.D
   let mut position := 0
   let mut named := false
   for actual in actuals do
+    if (View.child? .subtypeIndication actual).isSome then
+      fail origin .typeMismatch "subtype indication requires a generic type formal"
     if kind == .port && View.hasToken "=>" actual then
       if let [formalTree, valueTree] := View.children .expression actual then
         if let some (id, selection, candidates) ← conversionFormal? point formals formalTree then

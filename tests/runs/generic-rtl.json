@@ -1,0 +1,44 @@
+{
+  "system": "Darwin",
+  "machine": "arm64",
+  "python": "3.9.6",
+  "lean": "Lean (version 4.37.1, arm64-apple-darwin24.6.0, commit 6be762c4573d467cf3159beda61a8e74cc269a36, Release)",
+  "date": "2026-12-25",
+  "base": "61137a9",
+  "ghdl": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
+  "verilator": "Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905",
+  "native": {
+    "command": "LEAN_NUM_THREADS=2 python3 tools/test_reports.py native --verify",
+    "modules": 42
+  },
+  "rtl": {
+    "command": "LEAN_NUM_THREADS=1 python3 tools/test_reports.py rtl --verify",
+    "rows": 16,
+    "same": 11,
+    "different": 5,
+    "ghdl_crash": 3,
+    "sha256": "225ecd6364f94ebb3345b50d271c1eeb6756401368e49cdc2e2cb3a7dff8de6a"
+  },
+  "synthesis": [
+    {
+      "command": "LEAN_NUM_THREADS=2 .lake/build/bin/ghdl_tests synthesis --filter window",
+      "samples": 16,
+      "matched": 16,
+      "verilog_modes": 2
+    },
+    {
+      "command": "LEAN_NUM_THREADS=2 .lake/build/bin/ghdl_tests synthesis --filter latches",
+      "samples": 9,
+      "matched": 9,
+      "verilog_modes": 2
+    },
+    {
+      "command": "LEAN_NUM_THREADS=2 .lake/build/bin/ghdl_tests synthesis --filter sequencer",
+      "samples": 36,
+      "matched": 36,
+      "verilog_modes": 2
+    }
+  ],
+  "method": "The native run covered the library and all new fixtures. The focused RTL rerun verified stronger full-vector assertions in three generic tests and improved failure messages in the upstream benches. The RTL command builds both executables used by the synthesis commands. The FIFO netlist control reuses the source simulation. Other differential snapshots retain their earlier results.",
+  "statistics_sha256": "905e893d602a17f27b6fd5ef3d9864634ad962b52a4b3632e822bb746495d36a"
+}

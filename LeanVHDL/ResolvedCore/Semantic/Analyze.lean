@@ -492,6 +492,18 @@ private partial def resolvedNames (point : Names.Point) (tree : CST.Tree) : Anal
         current := region.parent
   return targets
 
+/-- Resolve a type actual at its caller's visibility point (§6.5.7.2).
+A parenthesized name retains the parsed index and field constraints.
+Flattening it to a token list would lose the distinction between the
+type mark and each level of its element constraints. -/
+private partial def genericSubtype (actual : Units.GenericActual) : AnalyzeM SubtypeId := do
+  let tree ← match actual.tree with
+    | .node .subtypeIndication _ => pure actual.tree
+    | .node .expression [mark@(.node .name _)] => pure (.node .subtypeIndication [mark])
+    | .node .name _ => pure (.node .subtypeIndication [actual.tree])
+    | _ => fail (← originAt actual.point actual.tree) .typeMismatch "expected a subtype indication for a generic type"
+  resolveSubtype actual.point tree
+
 private partial def resolveDecl (id : DeclId) (allowIncomplete : Bool := false) : AnalyzeM Binding := do
   let state ← get
   if state.bindingsComplete then
@@ -510,7 +522,7 @@ private partial def resolveDecl (id : DeclId) (allowIncomplete : Bool := false) 
     | .subtype_ =>
       let source ← site id
       let sid ← if let some actual := state.library.index.actuals.find? (·.declaration == id) then
-          resolveSubtype actual.point (.node .subtypeIndication [.node .name (actual.tree.tokens.map CST.Tree.token)])
+          genericSubtype actual
         else resolveSubtype source.visibleAt (← View.required d.origin.source .subtypeIndication source.tree)
       let value ← subtype sid
       let inherited := if value.declaration.isSome then some sid else none

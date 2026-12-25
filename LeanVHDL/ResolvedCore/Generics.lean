@@ -73,7 +73,9 @@ def associate (source : Nat) (clause instanceTree : CST.Tree) : Result (List For
     let formal := {formal with association := some argument}
     ordered := ordered.set index formal
     unless argument.tokens.getLast?.any (·.canonical == "open") do
-      let some actual := expressions.getLast? | errorAt origin .typeMismatch "missing generic actual"
+      let some actual := (View.nodes argument).getLast? | errorAt origin .typeMismatch "missing generic actual"
+      if actual.kind? == some .subtypeIndication && formal.tree.kind? != some .interfaceType then
+        errorAt origin .typeMismatch "subtype indication requires a generic type formal"
       ordered := ordered.set index {formal with actual := some actual}
   return ordered
 
