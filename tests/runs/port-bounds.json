@@ -1,0 +1,108 @@
+{
+  "system": "Darwin",
+  "machine": "arm64",
+  "python": "3.9.6",
+  "lean": "Lean (version 4.37.1, arm64-apple-darwin24.6.0, commit 6be762c4573d467cf3159beda61a8e74cc269a36, Release)",
+  "lean_num_threads": 1,
+  "ghdl": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
+  "date": "2026-12-26",
+  "base": "4f603bd",
+  "baseline": "port-conversions.json",
+  "command": "LEAN_NUM_THREADS=1 python3 tools/test_reports.py language",
+  "reproduce": "LEAN_NUM_THREADS=1 python3 tools/test_reports.py local --verify",
+  "method": "Replaced the Language group with the complete language.json driver output. All previous language rows match in order, including notes. Retained the other 814 local rows from the baseline. The local verification command reruns every local comparison.",
+  "language": {
+    "rows": 111,
+    "same": 67,
+    "different": 44,
+    "shared_witness": 0,
+    "unsupported": 0,
+    "ghdl_crash": 18
+  },
+  "unchanged_language": 88,
+  "added": [
+    "nestedTemplate",
+    "localTemplate",
+    "outputBounds",
+    "bufferBounds",
+    "markBounds",
+    "inoutBounds",
+    "fixedInout",
+    "outwardOnly",
+    "inwardOnly",
+    "linkageBounds",
+    "fixedLinkage",
+    "inputBounds",
+    "fixedInput",
+    "inertialInput",
+    "mixedSources",
+    "indexedOperand",
+    "missingParameterBounds",
+    "conflictingBounds",
+    "unconnectedOutput",
+    "missingResultBounds",
+    "signalInput",
+    "signalOutput",
+    "lateTemplateMask"
+  ],
+  "added_outcomes": {
+    "rows": 23,
+    "same": 11,
+    "different": 12,
+    "shared_witness": 0,
+    "unsupported": 0,
+    "ghdl_crash": 7
+  },
+  "added_crashes": [
+    "nestedTemplate",
+    "localTemplate",
+    "inoutBounds",
+    "linkageBounds",
+    "inputBounds",
+    "missingParameterBounds",
+    "conflictingBounds"
+  ],
+  "local": {
+    "rows": 925,
+    "same": 789,
+    "different": 136,
+    "shared_witness": 0,
+    "unsupported": 0,
+    "ghdl_crash": 39
+  },
+  "local_sha256": "0a2dc8f563daec7fcea68daa0536c974d809767dd5eaf21c13c201d8dec1ee4b",
+  "statistics_sha256": "e3966e0de31ee12dafe3566218bc97718ad18e6aec63a14c9503f7c224db1d08",
+  "additional_checks": [
+    {
+      "command": "lake --wfail test",
+      "native_suites": 42,
+      "scope": "Before the final CircuitIR fix. The netlist suite ran again after that fix."
+    },
+    {
+      "command": "lake exe ghdl_tests concurrent --jobs 1",
+      "compared": 94,
+      "language_rules": 7
+    },
+    {
+      "command": "lake exe ghdl_tests timed",
+      "compared": 19
+    },
+    {
+      "command": "lake exe netlist_tests",
+      "scope": "Includes the converted input truth table and output conversion diagnostic.",
+      "designs": 29,
+      "samples": 577
+    },
+    {
+      "command": "lake exe ghdl_tests synthesis --filter mapped_input",
+      "samples": 2,
+      "verilog_modes": 2
+    },
+    {
+      "command": "lake exe ghdl_tests synthesis --filter tiles",
+      "samples": 8,
+      "verilog_modes": 3
+    }
+  ],
+  "verilator": "Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905"
+}

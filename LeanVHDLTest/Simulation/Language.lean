@@ -7,6 +7,7 @@ SPDX-License-Identifier: GPL-3.0-only
 import LeanVHDL.Evaluate
 import LeanVHDLTest.Simulation.ArrayAssociations
 import LeanVHDLTest.Simulation.Declarations
+import LeanVHDLTest.Simulation.PortBounds
 import LeanVHDLTest.Simulation.ScalarText
 
 /-!
@@ -372,7 +373,7 @@ def designs : List (String × String) :=
    ("literals", literals), ("matching", matching), ("cases", cases),
    ("names", names), ("external", externalNames), ("attributes", attributes),
    ("packagePaths", packagePaths), ("functionCases", functionCases),
-   ("bounds", bounds), ("resolution", resolution)] ++ declarationDesigns ++
+   ("bounds", bounds), ("resolution", resolution)] ++ declarationDesigns ++ portBoundDesigns ++
    [("dynamicSequence", dynamicSequence), ("dynamicTarget", dynamicTarget),
     ("dynamicChoice", dynamicChoice), ("sequenceOnce", sequenceOnce),
     ("openPortRange", openPortRange), ("genericIndex", genericIndex),
@@ -671,9 +672,24 @@ end architecture;"#)
     let y ← IO.ofExcept (LeanVHDL.evaluate file.tree x)
     unless y == (x.take 1).toString do throw (IO.userError s!"decoder {x} produced {y}")
 
+/-- These are invalid even if the simulator could guess a missing constraint
+from the actual value. Keep the specific reason for every rejection. -/
+def invalidConversionDesigns : List (String × String × String) :=
+  [("missingParameterBounds", missingParameterBounds, "constrain every open index range"),
+   ("conflictingBounds", conflictingBounds, "different index ranges"),
+   ("unconnectedOutput", unconnectedOutput, "must be connected"),
+   ("missingResultBounds", missingResultBounds, "constrain every open index range"),
+   ("signalInput", fixedInput.replace "bits(b :" "bits(signal b :", "constant parameter"),
+   ("signalOutput", fixedInout.replace "high(b :" "high(signal b :", "matching formal conversion"),
+   ("lateTemplateMask", nestedTemplate.replace "  constant mask : bit := bit'val(n mod 2);\n" ""
+      |>.replace "  end package body;" "  end package body;\n  constant mask : bit := bit'val(n mod 2);",
+    "unknown source declaration")]
+
 /-- A conversion must preserve the same coverage, source and static-name
 checks as a direct association. -/
 private def invalidPortMaps : IO Unit := do
+  for (label, source, diagnostic) in invalidConversionDesigns do
+    check label source (some diagnostic)
   check "nonstaticPortIndex" nonstaticPortIndex (some "locally static name")
   check "duplicateConverted" (selectedOutputs.replace "q(low)" "q(3)")
     (some "overlapping")

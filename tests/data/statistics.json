@@ -281,11 +281,11 @@
   },
   "local": {
     "compiler": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
-    "different": 122,
-    "ghdl_crash": 30,
-    "rows": 892,
-    "same": 770,
-    "sha256": "1c889162ed1b3e6eab4239902bb3b42ea7ce4a720cc7db5e71c2dff9be14aa30",
+    "different": 136,
+    "ghdl_crash": 39,
+    "rows": 925,
+    "same": 789,
+    "sha256": "0a2dc8f563daec7fcea68daa0536c974d809767dd5eaf21c13c201d8dec1ee4b",
     "shared_witness": 0,
     "suites": {
       "Aggregates": {
@@ -377,10 +377,10 @@
         "unsupported": 0
       },
       "Language": {
-        "different": 30,
-        "ghdl_crash": 9,
-        "rows": 78,
-        "same": 48,
+        "different": 44,
+        "ghdl_crash": 18,
+        "rows": 111,
+        "same": 67,
         "shared_witness": 0,
         "unsupported": 0
       },

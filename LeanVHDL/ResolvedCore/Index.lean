@@ -701,9 +701,12 @@ private partial def instantiatePackage (id : DeclId) (caller : Point) (source : 
   let body := (state.headers.find? (·.primary == some link.template)).orElse fun _ =>
     (state.localPackages.find? (·.1.primary == some link.template)).map Prod.fst
   if let some body := body.filter (fun b => !state.index.isArithmeticBody b.origin.source b.primary) then
-    let context ← openRegion .context_ scope
-    deps := deps ++ (← contextItems context template.library body.origin.source body.context stack)
-    let privateScope ← openRegion .packageBody context
+    let privateScope ← if let some nested := state.index.nestedBodies.find? (·.declaration == link.template) then
+        nestedBodyScope nested.site id scope true
+      else do
+        let context ← openRegion .context_ scope
+        deps := deps ++ (← contextItems context template.library body.origin.source body.context stack)
+        openRegion .packageBody context
     deps := deps ++ (← indexRegion privateScope template.library body.origin.source body.tree stack)
   modify fun s => {s with expanding := state.expanding}
   return (scope, deps)
@@ -844,12 +847,17 @@ private partial def indexRegion (scope : ScopeId) (library : DeclId) (source : N
 /-- A nested body sees the preceding declarations of the enclosing body
 and the members of its own specification. The overlay binds the original
 declaration IDs without exposing any private names to clients. -/
-private partial def nestedBodyScope (outer : ScopeId) (id : DeclId) (members : ScopeId) :
-    Build ScopeId := do
+private partial def nestedBodyScope (site : Point) (id : DeclId) (members : ScopeId)
+    (specialized : Bool) : Build ScopeId := do
   let env ← names
-  let site := env.point outer
   let spec := env.scopes[members.index]!
-  let context ← openRegion .context_ outer
+  let context ← openRegion .context_ site.scope
+  -- A later instantiation must still see the enclosing body as it was
+  -- at the template's definition, including the same private names.
+  if specialized then
+    let current ← names
+    let scopes := current.scopes.modify context.index fun s => {s with parentLimit := some site.before}
+    setNames {current with scopes}
   for member in spec.declarations do
     setNames (← (← names).bindDirect context env.declarations[member.index]!.name member)
   for binding in spec.directBindings do
@@ -857,7 +865,7 @@ private partial def nestedBodyScope (outer : ScopeId) (id : DeclId) (members : S
   for clause in spec.uses do
     setNames (← (← names).use context clause.target clause.origin)
   let scope ← openRegion .packageBody context
-  modify fun s => {s with index.nestedBodies := s.index.nestedBodies.push {declaration := id, site, scope}}
+  modify fun s => {s with index.nestedBodies := s.index.nestedBodies.push {declaration := id, site, scope, specialized}}
   return scope
 
 /-- Open a nested package or attach its body to the existing member scope. -/
@@ -890,7 +898,7 @@ private partial def indexLocalPackage (scope : ScopeId) (library : DeclId) (sour
   let body ← if pkg.scope == scope then openRegion .packageBody parent else do
     if (← get).index.nestedBodies.any (·.declaration == id) then
       raise origin .duplicate "duplicate nested package body"
-    nestedBodyScope scope id parent
+    nestedBodyScope ((← names).point scope) id parent false
   return ← indexRegion body library source tree stack
 
 /-- Register a generic subprogram and keep completion parameters private. -/

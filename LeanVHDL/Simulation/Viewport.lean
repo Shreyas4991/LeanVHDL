@@ -30,7 +30,8 @@ private def association (p : Policy) (a : Association) : Bool := Id.run do
     | .out | .buffer => PortMode.in_
     | .inout | .linkage => PortMode.inout
   if let some conv := a.conversion then
-    unless p.expression conv.outward && conv.inward.all (fun e => p.expression e) do return false
+    unless conv.outward.all (fun e => p.expression e) && conv.inward.all (fun e => p.expression e) do
+      return false
   return match a.actual with
     | .open_ => true
     | .default_ value => p.expression value

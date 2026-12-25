@@ -752,10 +752,27 @@ An impure conversion can update a protected object. The simulator calls
 it once during initialization and again on each active update of its source,
 including a transaction that stores the previous value.
 
+The [bounds tests](LeanVHDLTest/Simulation/PortBounds.lean) check which
+range a child sees when the conversion changes the width or direction.
+A plain function conversion of an input signal takes effect in the same
+delta. Explicit `inertial` introduces another delta. The
+[compilation pipeline](CompilationPipeline.md) describes how the network
+also preserves a child's identity across direct and converted fields.
+
 The [nested package test](LeanVHDLTest/Simulation/Declarations.lean#L270)
 creates two instances with different word widths. The inner package body
 uses an earlier private constant from the enclosing body. A client sees
 only the public declarations of that instance.
+The [nested generic test](LeanVHDLTest/Simulation/Declarations.lean#L310)
+also specializes the inner package, then checks the result from each body.
+
+For netlist evaluation, a [converted input](LeanVHDLTest/CircuitIR/Synthesis/Hierarchy.lean#L110)
+becomes logic in the parent when the expression can be synthesized.
+The comparison uses two copies of a wire. One receives an inverted bit
+and the other receives the original bit through a type conversion.
+To check both inputs with GHDL and Verilator, run
+`lake exe ghdl_tests synthesis --filter mapped_input`.
+Output and bidirectional conversions remain simulation-only.
 
 ### Force and release in simulation
 

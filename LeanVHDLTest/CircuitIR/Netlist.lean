@@ -170,6 +170,31 @@ private def portDefaults : IO Unit := do
 /-- Check that extraction diagnoses unsupported state and resolution requirements. -/
 private def unsupported : IO Unit := do
   reject "
+    entity child is
+      port (q : out bit);
+    end entity;
+
+    architecture rtl of child is
+    begin
+      q <= '0';
+    end architecture;
+
+    entity t is
+      port (y : out bit);
+    end entity;
+
+    architecture rtl of t is
+      function invert(b : bit) return bit is
+      begin
+        return not b;
+      end function;
+    begin
+      u : entity work.child
+        port map (
+          invert(q) => y
+        );
+    end architecture;" "output port conversions"
+  reject "
     library ieee; use ieee.std_logic_1164.all;
 
     entity child is

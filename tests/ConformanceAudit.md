@@ -17,6 +17,22 @@ reference material and excluded PSL and VHPI entries. Each row covers a topic.
 The standard contains further rules within those topics, so counting rows
 marked **Tested** would give a misleading conformance percentage.
 
+## Port bounds, source identity and nested packages
+
+The [focused comparison](runs/port-bounds.json) repeated 88 language cases
+with unchanged results and added 23. LeanVHDL completed 16 new designs
+and rejected seven invalid ones. GHDL agreed on 11 of the 23. It crashed
+on seven, failed assertions in two and rejected three that LeanVHDL ran.
+The [decision table](../VHDL2008StandardVsGHDL.md#port-bounds-and-nested-generic-packages)
+explains each difference and the open question about signal parameters.
+
+| What the test checks | How it detects the problem |
+| --- | --- |
+| [Converted port bounds](../LeanVHDLTest/Simulation/PortBounds.lean#L18) | Check direction and both endpoints inside the child. Two ranges of the same length can disagree. |
+| [Input timing](../LeanVHDLTest/Simulation/PortBounds.lean#L233) | Compare a direct conversion with an [explicit inertial expression](../LeanVHDLTest/Simulation/PortBounds.lean#L273) before and after the first delta. |
+| [Composite resolution](../LeanVHDLTest/Simulation/PortBounds.lean#L315) | Inspect both driver values inside the resolver. Swapping one bit between `00` and `11` leaves their OR unchanged. |
+| [Nested generic packages](../LeanVHDLTest/Simulation/Declarations.lean#L310) | Instantiate two versions with different widths and private masks. Check visibility at the original body declaration. |
+
 ## Port conversions, package bodies and time resolution
 
 At `e7f9fad` LeanVHDL rejected the three examples below during analysis.
@@ -27,19 +43,25 @@ also check the related cases in this table.
 | Rule | What changed | Regression |
 | --- | --- | --- |
 | [§6.5.7.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=97) | A conversion can consume a port element, record field or slice. Both directions retain their selected bounds. | [Mixed direct and converted bits](../LeanVHDLTest/Simulation/PortConversions.lean#L162), [slices](../LeanVHDLTest/Simulation/PortConversions.lean#L203) and [bidirectional elements](../LeanVHDLTest/Simulation/PortConversions.lean#L317) |
-| [§14.7.3](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=231) | A conversion runs at initialization and when its source is active. The simulator preserves effects on shared state. | [Count calls and check their times](../LeanVHDLTest/Simulation/PortConversions.lean#L253), [interrupt a call](../LeanVHDLTest/Simulation/Language.lean#L694) |
+| [§14.7.3](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=231) | A conversion runs at initialization and when its source is active. The simulator preserves effects on shared state. | [Count calls and check their times](../LeanVHDLTest/Simulation/PortConversions.lean#L253), [interrupt a call](../LeanVHDLTest/Simulation/Language.lean#L710) |
 | [§16.5](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=289) | `std.env.resolution_limit` returns the scheduler's time resolution as `DELAY_LENGTH`. | [Result type](../LeanVHDLTest/Standard/Bootstrap.lean#L189) and [imported, selected and hidden names](../LeanVHDLTest/Simulation/Declarations.lean#L244) |
-| [§§4.8–4.9](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=45) | Each generic instance links the nested body to its own declaration and enclosing private scope. | [Two widths and private state](../LeanVHDLTest/Simulation/Declarations.lean#L270), [visibility failures](../LeanVHDLTest/Simulation/Language.lean#L706) |
+| [§§4.8–4.9](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=45) | Each generic instance links the nested body to its own declaration and enclosing private scope. | [Two widths and private state](../LeanVHDLTest/Simulation/Declarations.lean#L270), [visibility failures](../LeanVHDLTest/Simulation/Language.lean#L722) |
 
-Both tools also passed the [recursive timer](../LeanVHDLTest/Simulation/Declarations.lean#L310)
-and [unconstrained record result](../LeanVHDLTest/Simulation/Declarations.lean#L339).
+Both tools also passed the [recursive timer](../LeanVHDLTest/Simulation/Declarations.lean#L387)
+and [unconstrained record result](../LeanVHDLTest/Simulation/Declarations.lean#L416).
 The timer belongs to a signal in the enclosing architecture. A signal
 parameter has [different restrictions](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=36).
 
-The [comparison notes](../VHDL2008StandardVsGHDL.md#port-conversions-and-time-resolution)
-explain two GHDL analysis crashes involving indices. To rerun this group
-use `LEAN_NUM_THREADS=2 python3 tools/test_reports.py language`.
-The [earlier full run](#results-after-the-fixes) predates these fixes.
+The [local run](runs/port-conversions.json) repeated all 892 previous
+comparisons without changing any result. Of the ten additions, eight
+completed in both simulators. GHDL crashed during analysis of the other
+two. LeanVHDL used the caller's constant when its name matched the port
+and rejected the generic index. The [comparison notes](../VHDL2008StandardVsGHDL.md#port-conversions-and-time-resolution)
+explain both decisions and the visibility question in the first case.
+
+To rerun just the language cases, use
+`LEAN_NUM_THREADS=2 python3 tools/test_reports.py language`. The
+[previous full run](#results-after-the-fixes) predates these fixes.
 An “unsupported” count of zero in the [statistics](Statistics.md) describes
 only the inputs and diagnostics in the saved snapshots.
 
@@ -326,6 +348,8 @@ slice, a record choice expression and an incomplete type without a completion.
   exposes no objects to a debugger. The OpenSSL tests
   do not cover third-party key stores, license servers or other vendors'
   encrypted designs.
-- The [latest run record](runs/systems.json) covers the groups listed in
-  [Statistics](Statistics.md). A fresh `all --verify` compares their outcomes
+- The [last full run](runs/systems.json) covered all groups listed in
+  [Statistics](Statistics.md). The [subsequent local run](runs/port-conversions.json)
+  refreshed all local comparisons. The [port bounds review](runs/port-bounds.json)
+  then updated the language rows only. A fresh `all --verify` compares their outcomes
   and diagnostic text with the published snapshots. PSL and VHPI remain outside scope.

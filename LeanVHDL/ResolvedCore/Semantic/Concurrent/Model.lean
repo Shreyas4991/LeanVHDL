@@ -30,11 +30,12 @@ inductive Actual where
   deriving Repr, BEq, Inhabited
 
 /-- The two directions of a port conversion. Outward conversion applies to the
-driving value, inward conversion to the effective value of the actual signal. -/
+driving value, inward conversion to the effective value of the actual signal.
+For same-type bidirectional ports, a bare name denotes an unconverted path. -/
 structure PortConversion where
-  /-- Expression over the formal port in the child's interface. -/
-  outward : Expr
-  /-- Reverse conversion, required for bidirectional ports. -/
+  /-- Conversion of the child's driving value, absent for an input port. -/
+  outward : Option Expr := none
+  /-- Conversion of the actual's effective value, absent for an output port. -/
   inward : Option Expr := none
   deriving Repr, BEq, Inhabited
 
@@ -276,6 +277,8 @@ subtypes before mapping them to individual scalar routes. -/
 structure ConvertedConnection where
   /-- Port object in the child instance. -/
   formal : ObjectId
+  /-- Formal name used to reconstruct the selection during validation. -/
+  formalName : Expr
   /-- Part of the child port covered by this association, including null slices. -/
   formalView : Selected
   /-- Actual name in the caller, used to validate the elaborated selection. -/

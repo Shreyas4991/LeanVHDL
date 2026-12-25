@@ -223,6 +223,8 @@ def lowerProcess (ctx : Context n) (index : Nat) (p : Concurrent.Process) :
     lowerBody ctx index p body.statements body.origin
   | .association _ target actual =>
     let caller := {ctx with owner := actual.owner}
+    let run := statements ctx.checked.design.limits.maxDepth
+    let caller := {caller with invoke := some (invokeFunction caller run)}
     let frame ← writeBits ctx {} target (← caller.bits actual.expression) []
     frame.writes.mapM (driver ctx index p none none)
 

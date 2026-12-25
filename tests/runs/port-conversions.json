@@ -1,0 +1,60 @@
+{
+  "system": "Darwin",
+  "machine": "arm64",
+  "python": "3.9.6",
+  "lean": "Lean (version 4.37.1, arm64-apple-darwin24.6.0, commit 6be762c4573d467cf3159beda61a8e74cc269a36, Release)",
+  "lean_num_threads": 1,
+  "ghdl": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator",
+  "date": "2026-12-26",
+  "base": "42f8dda",
+  "implementation": "4f603bd",
+  "command": "LEAN_NUM_THREADS=1 python3 tools/test_reports.py local",
+  "reproduce": "LEAN_NUM_THREADS=1 python3 tools/test_reports.py local --verify",
+  "commands": [
+    {
+      "name": "build",
+      "argv": [
+        "lake",
+        "--wfail",
+        "build",
+        "leanvhdl",
+        "ghdl_tests"
+      ],
+      "exit": 0,
+      "wall_seconds": 1.506
+    },
+    {
+      "name": "local",
+      "argv": [
+        "ghdl_tests"
+      ],
+      "exit": 0,
+      "wall_seconds": 378.979
+    }
+  ],
+  "rows": 902,
+  "same": 778,
+  "different": 124,
+  "ghdl_crashes": 32,
+  "unchanged": 892,
+  "added": [
+    "resolutionLimit",
+    "nestedPackageBody",
+    "recursiveTimer",
+    "openRecordResult",
+    "selectedOutputs",
+    "shadowedPortIndex",
+    "selectedSlices",
+    "selectedInout",
+    "conversionEffects",
+    "nonstaticPortIndex"
+  ],
+  "added_same": 8,
+  "added_crashes": [
+    "shadowedPortIndex",
+    "nonstaticPortIndex"
+  ],
+  "method": "Reran all local comparisons. Compared complete normalized rows including duplicates against tests/data/local.json at the base revision. Other comparison groups retain their earlier results.",
+  "local_sha256": "ab8e112f31728f4d1a22ce32db3d669f5973ed6dafd64bfd2d2505620546c529",
+  "statistics_sha256": "59ea88fc2fcc874ca6a6d7b15cfd03eb5115b3894d219e12cfa7863d6351ab58"
+}

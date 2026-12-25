@@ -301,8 +301,13 @@ private def groupValues (kernel : Kernel) (cycle : Cycle) (updates : Array Updat
   let mut columns := Array.replicate count []
   for i in [start:start + width] do
     let route := kernel.routes[i]!
-    let sources := route.drivers.map (cycle.drivers[·]!) ++ route.outputs.map (some updates[·]!.value) ++
-      (extra[i]?.getD []).map (some ·.value)
+    let ports := route.outputs.map (some updates[·]!.value) ++ (extra[i]?.getD []).map (some ·.value)
+    let ports ← if route.portOrder.isEmpty then pure ports else do
+      unless ports.length == route.portOrder.length do
+        errorAt route.origin .invalidDriver "missing converted composite source"
+      let values := ports.toArray
+      pure (route.portOrder.map (values[·]!))
+    let sources := route.drivers.map (cycle.drivers[·]!) ++ ports
     unless sources.length == count do errorAt {} .invalidDriver "incomplete composite source"
     for source in sources, j in [:count] do
       columns := columns.modify j (source :: ·)

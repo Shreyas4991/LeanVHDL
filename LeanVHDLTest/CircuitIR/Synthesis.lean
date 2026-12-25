@@ -412,7 +412,7 @@ def window : Fixture := {
 
 /-- Shared designs for native and external comparisons. -/
 def fixtures : List Fixture :=
-  [sharing, taps, simplifications, registerPair, tiles, bridge, formals, sequencer, phases,
+  [sharing, taps, simplifications, registerPair, tiles, mappedInput, bridge, formals, sequencer, phases,
     distances, ratios, priority, history, domains, dual, controller,
     cascade, quantizer, processes, window,
     bank, wide, nested, latches, pipeline, counter, arithmetic, decoder]
@@ -543,6 +543,8 @@ def run : IO Unit := do
   unsafeAddress
   for f in fixtures do
     let values ← f.check
+    if f.name == "mapped_input" then
+      f.compare "input conversions" ["10","01"] values
     if f.name == "latches" then
       f.compare "latch truth table"
         ["0000","0011","0001","0101","1101","1001","1010","1000","0000"] values

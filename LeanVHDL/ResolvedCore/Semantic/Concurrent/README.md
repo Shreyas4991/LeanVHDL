@@ -35,7 +35,10 @@ input expressions, defaults, and open outputs are represented and checked.
 [Output conversions](../../../../tests/ConformanceAudit.md#output-conversions)
 retain the selected leaves and bounds at both ends of a connection.
 The [simulator](../../../Simulation/PortConversions.lean) compiles both
-pure and impure conversions in the caller's scope.
+pure and impure conversions in the caller's scope. An open range can come
+from a converter's parameter, result or type mark. A signal conversion on
+an input uses the actual's effective value during the same update. A
+`linkage` association checks its bounds without creating a driver.
 Explicit `inertial` input actuals create anonymous-signal processes even for a
 constant actual. Concurrent process sensitivities retain the standard's inputs,
 excluding transaction times and assertion report/severity expressions.

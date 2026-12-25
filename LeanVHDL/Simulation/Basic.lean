@@ -633,11 +633,14 @@ structure Route where
   drivers : List Nat := []
   /-- Slots of child ports contributing their driving values. -/
   outputs : List Nat := []
+  /-- Permutation from direct then converted sources to child instance order
+  for a whole-composite resolver. Empty when no reordering is needed. -/
+  portOrder : List Nat := []
   /-- Actual supplying the effective value of an input or bidirectional port. -/
   input : Option Nat := none
   /-- Conversion indices evaluated at the end of the actual's resolution group. -/
   outward : List Nat := []
-  /-- Reverse conversion evaluated on the first leaf of an inout port. -/
+  /-- Input conversion evaluated on the first leaf of an input or inout port. -/
   inward : Option Nat := none
   deriving Inhabited
 

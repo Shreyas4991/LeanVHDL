@@ -257,7 +257,8 @@ private def expression (ctx : Context n) (locals : Locals n) :
       operation ctx lower e callee args
     | .aggregate items => aggregate ctx lower e items
     | .convert target v =>
-      if integerType target && integerType v.type then lower v
+      if target == v.type && scalarType target then lower v
+      else if integerType target && integerType v.type then lower v
       else if Builtin.packedVector target && Builtin.packedVector v.type then lower v
       else fail "unsupported dynamic type conversion" e.origin
     | .reference _ | .field .. | .index .. | .slice .. =>

@@ -479,7 +479,7 @@ parameter types and different meanings for `combine`.
    `combine` by parameter and result base types. The formal keeps its own
    spelling and refers to the selected declaration. A fresh type declared
    *inside* the template has a different identity in every instance.
-   A [nested package body](LeanVHDL/ResolvedCore/Index.lean#L847)
+   A [nested package body](LeanVHDL/ResolvedCore/Index.lean#L850)
    can occur inside the body of the enclosing package. Its lexical parent
    supplies private declarations visible at that point. A separate
    [link to the specification](LeanVHDL/ResolvedCore/Units.lean) keeps
@@ -487,6 +487,11 @@ parameter types and different meanings for `combine`.
    instance. The [example](LeanVHDLTest/Simulation/Declarations.lean#L270)
    constructs a two-bit and a five-bit result. The private mask is visible
    inside each nested body and inaccessible from the testbench.
+   When the inner package is [itself generic](LeanVHDLTest/Simulation/Declarations.lean#L310),
+   each specialization gets a fresh specification. Its body sees those
+   new members and the enclosing declarations visible at the original
+   body's location. The scope's `parentLimit` excludes later declarations.
+   The compiler elaborates that private body with its own instance, once.
 5. A formal package shares the member scope of the supplied instance.
    The compiler first checks the template identity. A boxed package map
    permits any actuals of that template. Explicit and default maps
@@ -503,8 +508,8 @@ parameter types and different meanings for `combine`.
    binding maps. With no explicit map, each entity generic looks up its
    corresponding component generic by name. The component and its bound
    entity remain separate hierarchy nodes. The index prepares
-   [separate candidates](LeanVHDL/ResolvedCore/Index.lean#L1091) for
-   configuration bindings. During [elaboration](LeanVHDL/ResolvedCore/Semantic/Concurrent/Elaborate.lean#L614),
+   [separate candidates](LeanVHDL/ResolvedCore/Index.lean#L1099) for
+   configuration bindings. During [elaboration](LeanVHDL/ResolvedCore/Semantic/Concurrent/Elaborate.lean#L662),
    the selected rule chooses the candidate at its source site. In the
    [rebinding test](LeanVHDLTest/Simulation/Declarations.lean#L88) only
    instance `v` changes entity. The sibling keeps its default binding.
@@ -1541,6 +1546,21 @@ element in either array direction.
   `inertial` actual gets an implicit assignment. Initialization replaces
   only the selected part with its default. For the input in `expr-port`,
   `x(0)` keeps its constant value while `x(1)` follows the indexed input.
+- [Input conversions](LeanVHDL/ResolvedCore/Semantic/Concurrent/Analyze.lean#L110)
+  take the effective value during propagation. In `d => bits(flag)` the
+  initial process activation already sees the converted value. In
+  `d => inertial bits(flag)` it first sees the port's initial value.
+  The assignment takes effect one delta later. The same applies to
+  [`not flags(0)`](LeanVHDLTest/Simulation/PortBounds.lean#L387). The outer
+  expression is an operator, even though its operand contains parentheses.
+- [Open port bounds](LeanVHDL/ResolvedCore/Semantic/Concurrent/Elaborate.lean#L214)
+  come from the inward function's result, the outward function's parameter,
+  or a type conversion's mark. The elaborator uses the caller's instance
+  to evaluate these subtypes. It fills only missing ranges in the formal.
+  For a two-way port it repeats the calculation independently for each
+  direction and compares the bounds and direction, including null ranges.
+  A direct path uses the selected actual's bounds. A `linkage` association
+  checks the profiles without installing a simulation driver.
 - A converted output retains the actual's selected subtype and scalar
   leaves. Driver checking uses those same leaves. The outward pass
   reconstructs the formal value, evaluates the conversion and writes
@@ -1557,6 +1577,14 @@ element in either array direction.
   The actual's declaration identifies its owner even for a null slice.
   An empty destination adds no driver. An empty source still supplies
   a value to a conversion with a nonempty destination.
+- A whole-composite resolver takes one value per source. A child can drive
+  one field directly and another through a conversion. Direct and converted
+  values arrive separately. [Network construction](LeanVHDL/Simulation/PortConversions.lean#L59)
+  computes a permutation for each affected leaf, using child instance IDs.
+  [Resolution](LeanVHDL/Simulation/Network.lean#L289) applies that permutation
+  before assembling each source. The [test](LeanVHDLTest/Simulation/PortBounds.lean#L315)
+  checks that the two inputs remain `00` and `11`. Checking the result of OR
+  alone would miss a swap of the low bits.
 - [Conversion compilation](LeanVHDL/Simulation/PortConversions.lean)
   gives each direction a separate entry. The source value is passed
   through a temporary local so a read of the formal cannot pick up the
@@ -2600,6 +2628,15 @@ initial values, and lowers supported processes to gates. It orders the
 gates by dependency and checks that every requested output is available.
 Unbound components, unsupported state, conflicting drivers or a dependency
 cycle can prevent extraction. The waiting workers require simulation.
+
+Before cataloguing nets, [input conversion lowering](LeanVHDL/CircuitIR/Netlist/Generate.lean#L131)
+creates an implicit assignment for each converted input and rechecks the
+drivers. The [caller](LeanVHDL/CircuitIR/Netlist/Storage.lean) evaluates
+the expression, including supported pure functions. The selected destination
+belongs to the child. This prevents a converted input from looking like
+an undriven constant. Conversions on outputs and bidirectional ports stop
+extraction with a diagnostic. Simulation retains the original port maps
+and their delta-cycle semantics.
 
 [`Netlist.Checked`](LeanVHDL/CircuitIR/Netlist/Model.lean) carries a
 successful validation result and evidence about links, gate ordering,

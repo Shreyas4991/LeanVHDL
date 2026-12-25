@@ -291,7 +291,7 @@ private def containsAccess (library : Library) (root : SubtypeId) : Bool :=
 record field is still open. Stop at an access value, since its designated
 object acquires its own constraints at allocation. File elements have
 additional restrictions on the kinds of subelements they can contain. -/
-private def fullyConstrained (library : Library) (root : SubtypeId)
+def fullyConstrained (library : Library) (root : SubtypeId)
     (fileElement := false) : Bool :=
   let rec visit : Nat → SubtypeId → Bool
     | 0, _ => false
@@ -2975,6 +2975,21 @@ def analyzeFormalName (library : Library) (point : Names.Point) (tree : CST.Tree
     unless denotedObject selection == some id && locallyStaticName 1024 selection do
       fail origin .invalidPortMap "individual formal must be a locally static name"
     return selection
+
+/-- Resolve a conversion designator with the same alias, visibility and
+template rules as a call. An indexed formal can have identical syntax. -/
+def conversionCandidates (library : Library) (point : Names.Point) (tree : CST.Tree) :
+    Result (List DeclId) := do
+  let (ids, _) ← (resolvedNames point tree).run {library, bindingsComplete := true}
+  return ids
+
+/-- Resolve the inverse conversion in a LINKAGE association. The port
+analyzer checks that the argument is a static signal name. -/
+def analyzeLinkageActual (library : Library) (point : Names.Point) (tree : CST.Tree)
+    (expected : Option SubtypeId) : Result (Expr × Library) :=
+  checkedExpression library do
+    modify fun s => {s with linkageName := true}
+    resolveExpr point tree expected
 
 /-- A linkage actual permits association-only access to a static signal name. -/
 def analyzePortName (library : Library) (point : Names.Point) (tree : CST.Tree)

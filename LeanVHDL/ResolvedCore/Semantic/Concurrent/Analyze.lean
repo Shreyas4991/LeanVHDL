@@ -33,7 +33,7 @@ private def expr (point : Names.Point) (tree : CST.Tree) (expected : Option Subt
 
 /-- Port names in the association itself are permitted to have linkage mode. -/
 private def portName (point : Names.Point) (tree : CST.Tree) (expected : Option SubtypeId) : Build Expr := do
-  let (value, library) ← Batch.analyzePortName (← get) point tree expected
+  let (value, library) ← Batch.analyzeLinkageActual (← get) point tree expected
   set library
   return value
 
@@ -79,9 +79,8 @@ private def conversionFormal? (point : Names.Point) (formals : List DeclId)
   let library ← get
   let some id := formals.find? (fun id => library.names.declarations[id.index]!.name.key ==
     (Names.Designator.ofToken token).key) | return none
-  let parts := (applied.tokens.takeWhile (·.text != "(")).filterMap fun t =>
-    if t.text == "." then none else some (Names.Designator.ofToken t)
-  let .ok candidates := library.names.resolveSelected point parts | return none
+  let head := CST.Tree.node .name (applied.children.filter (·.kind? != some .associationList))
+  let .ok candidates := Batch.conversionCandidates library point head | return none
   let converters := candidates.filter fun candidate =>
     match library.bindings[candidate.index]?.join with
     | some (.callable _) | some (.subtype _) => true
@@ -101,33 +100,73 @@ private def checkFormal (mapped : List Association) (id : DeclId) (selection : E
   if mapped.any (·.formal == id) && mapped.getLast?.any (·.formal != id) then
     fail origin .invalidPortMap "individual associations of a formal must be consecutive"
 
-/-- Resolve an output conversion by both ends of the connection. For inout,
-also check the reverse conversion and recover its writable signal argument. -/
-private def portConversion (point : Names.Point) (candidates : List DeclId)
-    (selection : Expr) (bidirectional : Bool) (tree : CST.Tree) (origin : Origin) :
-    Build (Expr × PortConversion) := do
-  let expression ← expr point tree (if bidirectional then selection.subtype else none)
+/-- Only an application covering the entire actual can be a converter.
+In `not flags(i)` the applied name covers just the operand of the operator. -/
+private def conversionSyntax (tree : CST.Tree) : Bool :=
+  (tree.find .appliedName).head?.any (fun applied => applied.span? == tree.span?)
+
+/-- Separate a unary conversion of a signal name from an ordinary expression.
+An explicit INERTIAL always requests an anonymous signal (§6.5.7.1). -/
+private def inputConversion? (library : Library) (expression : Expr) : Option (Expr × Expr) := do
   let inner := match expression.term with
     | .checkSubtype _ arg => arg
     | _ => expression
-  let signal ← if bidirectional then
-      match inner.term with
-      | .call _ [arg] | .convert _ arg => pure arg
-      | _ => fail origin .invalidPortMap "inout conversion requires an inverse direction"
-    else pure expression
-  let library ← get
-  Behavior.checkTarget library .signal signal
+  let signal ← match inner.term with
+    | .call (.declaration id) [arg] => do
+      let .callable fn ← library.bindings[id.index]?.join | none
+      let [_] := fn.parameters | none
+      pure arg
+    | .convert _ arg => pure arg
+    | _ => none
+  let some root := denotedObject signal | none
+  let .object obj ← library.bindings[root.index]?.join | none
+  guard (obj.parameterClass.getD obj.class_ == .signal)
+  return (signal, inner)
+
+/-- Require a static signal for a conversion. LINKAGE may name a port
+of any mode but cannot be used to read or assign it. -/
+private def checkPortSignal (library : Library) (mode : PortMode) (signal : Expr) : Build Unit := do
+  let (.signal, _) ← Behavior.targetInfo library 1024 signal
+    | fail signal.origin .invalidPortMap "port association requires a signal"
   unless Semantic.staticName 1024 signal do
     fail signal.origin .invalidPortMap "a converted port actual requires a static signal name"
+  if ![.in_, .linkage].contains mode then Behavior.checkTarget library .signal signal
+
+/-- A port conversion consumes a sampled value. A function requiring a
+signal parameter needs a signal object, which a sample cannot supply. -/
+private def checkInputConverter (library : Library) (expr : Expr) : Build Unit := do
+  if let .call (.declaration id) _ := expr.term then
+    let .callable fn ← Behavior.binding library id | fail expr.origin .invalidCore "missing converter"
+    unless fn.parameters.all (·.class_ == .constant) do
+      fail expr.origin .invalidPortMap "port conversion requires a constant parameter"
+
+/-- Resolve an output conversion by both ends of the connection. When
+both directions have the same type, either can carry the value directly. -/
+private def portConversion (point : Names.Point) (candidates : List DeclId)
+    (selection : Expr) (mode : PortMode) (tree : CST.Tree) (origin : Origin) :
+    Build (Expr × PortConversion) := do
+  let bidirectional := mode == .inout || mode == .linkage
+  let expression ← if mode == .linkage then portName point tree selection.subtype
+    else expr point tree (if bidirectional then selection.subtype else none)
+  let library ← get
+  let (signal, inward) ← if bidirectional then do
+      let conversion := if conversionSyntax tree then inputConversion? library expression else none
+      let (arg, inner) := conversion.getD (expression, expression)
+      checkInputConverter library inner
+      pure (arg, some inner)
+    else pure (expression, none)
+  checkPortSignal library mode signal
   let viable := candidates.filterMap fun id => outputConversion? library id selection signal.type
   let [outward] := viable
     | fail origin .invalidPortMap "expected one matching formal conversion"
-  return (signal, {outward, inward := if bidirectional then some inner else none})
+  return (signal, {outward := some outward, inward})
 
 /-- A missing association and an explicit OPEN both use the declared
 default. Only a whole output may be left without a source expression. -/
 private def defaultActual (obj : Semantic.Object) (kind : Names.DeclKind) (origin : Origin) :
     Build Actual := do
+  if kind == .port && obj.mode != .in_ && !fullyConstrained (← get) obj.subtype then
+    fail origin .invalidPortMap "unconstrained output or linkage port must be connected"
   if let some value := obj.initial then return .default_ value
   if kind == .generic_ || obj.mode == .in_ then
     fail origin .invalidPortMap "required generic/input is unassociated"
@@ -152,8 +191,6 @@ private def directActual (point : Names.Point) (kind : Names.DeclKind) (obj : Se
       if let some (.object source) := (← get).bindings[root.index]?.join then
         if source.parameterClass.getD source.class_ == .signal then
           fail value.origin .invalidPortMap "a signal port actual requires a static name"
-  if kind == .port && ![.in_, .linkage].contains obj.mode then
-    Behavior.checkTarget (← get) .signal value
   return .expression value
 
 /-- Preserve the formal and conversion candidates until the actual has
@@ -163,9 +200,9 @@ private def convertedAssociation? (point : Names.Point) (formals : List DeclId)
   let [formalTree, valueTree] := View.children .expression actual | return none
   let some (id, selection, candidates) ← conversionFormal? point formals formalTree | return none
   let port ← object id
-  if [.in_, .linkage].contains port.mode || View.hasToken "inertial" actual then
+  if port.mode == .in_ || View.hasToken "inertial" actual then
     fail origin .invalidPortMap "formal conversion requires an output port"
-  let (value, conversion) ← portConversion point candidates selection (port.mode == .inout) valueTree origin
+  let (value, conversion) ← portConversion point candidates selection port.mode valueTree origin
   return some {formal := id, selection, actual := .expression value, conversion, origin}
 
 /-- A positional or omitted association refers to the entire object. -/
@@ -173,6 +210,29 @@ private def wholeName (id : DeclId) (origin : Origin) : Build Expr := do
   let obj ← object id
   let type := (← Behavior.subtype (← get) obj.subtype).base
   return {type, subtype := some obj.subtype, term := .reference id, origin}
+
+/-- A conversion of a signal in an input association follows the signal
+network without the extra delta of an implicit concurrent assignment. -/
+private def directAssociation (point : Names.Point) (kind : Names.DeclKind) (id : DeclId)
+    (selection : Expr) (actual : CST.Tree) (origin : Origin) : Build Association := do
+  let obj ← object id
+  let value ← directActual point kind obj selection actual origin
+  let inertial := View.hasToken "inertial" actual
+  if let (.port, .expression expression) := (kind, value) then
+    let tree := (View.children .expression actual).getLast?.getD actual
+    if [.in_, .inout, .linkage].contains obj.mode && !inertial && conversionSyntax tree then
+      if let some (arg, inward) := inputConversion? (← get) expression then
+        checkInputConverter (← get) inward
+        checkPortSignal (← get) obj.mode arg
+        if obj.mode != .in_ && arg.type != selection.type then
+          fail arg.origin .invalidPortMap "direct outward path requires matching types"
+        let outward := if obj.mode == .in_ then none else some selection
+        return {formal := id, selection, actual := .expression arg, origin,
+                conversion := some {outward, inward := some inward}}
+    if obj.mode == .linkage then checkPortSignal (← get) obj.mode expression
+    else if obj.mode != .in_ then Behavior.checkTarget (← get) .signal expression
+  return {formal := id, selection, actual := value, origin, inertial,
+          wasOpen := actual.tokens.getLast?.any (·.canonical == "open")}
 
 /-- Resolve associations in source order. The elaborator checks scalar
 coverage once the instance's generic-dependent bounds are known. -/
@@ -200,11 +260,7 @@ private def associations (point : Names.Point) (scope : ScopeId) (kind : Names.D
       let some id := formals[mapped.length]? | fail origin .invalidPortMap "too many associations"
       pure (id, ← wholeName id origin)
     checkFormal mapped id selection origin
-    let value ← directActual point kind (← object id) selection actual origin
-    mapped := mapped ++ [{
-      formal := id, selection, actual := value, origin
-      inertial := View.hasToken "inertial" actual
-      wasOpen := actual.tokens.getLast?.any (·.canonical == "open")}]
+    mapped := mapped ++ [← directAssociation point kind id selection actual origin]
   for id in formals do
     if complete && !mapped.any (·.formal == id) then
       let actual ← defaultActual (← object id) kind origin

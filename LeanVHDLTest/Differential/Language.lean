@@ -18,9 +18,33 @@ as a known difference. A corrected compiler can pass by reaching the final repor
 
 namespace LeanVHDLTest.Differential.Language
 
+/-- The LLVM analyzer has separate failures for unconstrained converters,
+missing constraints and nested templates. Accept only the observed site. -/
+private def conversionCrash (label log : String) : Bool := Id.run do
+  if !log.contains "ghdl1-llvm" then return false
+  if label == "localTemplate" then
+    return log.contains "terminated by unhandled exception" &&
+      log.contains "raised CONSTRAINT_ERROR : erroneous memory access"
+  let site ← match label with
+    | "inoutBounds" | "inputBounds" | "linkageBounds" | "conflictingBounds" =>
+      pure "trans-chap4.adb:3698"
+    | "missingParameterBounds" => pure "trans-chap5.adb:735"
+    | "nestedTemplate" => pure "vhdl-sem_inst.adb:94"
+    | _ => return false
+  return log.contains "GHDL Bug occurred" &&
+    log.contains ("raised ADA.ASSERTIONS.ASSERTION_ERROR : " ++ site)
+
 /-- Recognize only the diagnostics observed for each design. -/
 private def analysisFailure (label log : String) : Option String := do
+  if conversionCrash label log then return "Compiler crash"
   match label with
+  | "outwardOnly" | "inwardOnly" | "inertialInput" =>
+    let reason := match label with
+      | "outwardOnly" => "out conversion without corresponding in conversion"
+      | "inwardOnly" => "in conversion without corresponding out conversion"
+      | _ => "unexpected token 'inertial' in a primary"
+    guard (log.contains reason && !log.contains "GHDL Bug occurred")
+    return "Rejected"
   | "shadowedPortIndex" =>
     guard (log.contains "GHDL Bug occurred" && log.contains "can't match \"q\" with type integer" &&
       log.contains "eval_pos: cannot handle IIR_KIND_INTERFACE_SIGNAL_DECLARATION")
@@ -71,6 +95,9 @@ private def executionFailure (dir : System.FilePath) (label : String)
   let log := result.stdout ++ result.stderr
   if result.exitCode == 1 && !log.contains "GHDL Bug occurred" then
     match label with
+    | "markBounds" | "fixedLinkage" =>
+      let detail := if label == "markBounds" then "bounds 1 / 3" else "linkage transfer"
+      if log.contains ("@0ms:(assertion failure): " ++ detail) then return some "Assertion failed"
     | "matching" | "weak" =>
       let detail := if label == "matching" then "@3ns:(assertion failure): wildcard missed"
         else "@0ms:(assertion failure): weak level missed"
@@ -144,6 +171,23 @@ private def compareNonstaticPort (dir : System.FilePath) (version : String) : IO
     return "Compiler crash"
   throw (IO.userError (describe result))
 
+/-- Require a specific rejection or a reproduced compiler failure. -/
+private def compareInvalidConversion (dir : System.FilePath) (label version : String) : IO String := do
+  let result ← analyze dir
+  let log := result.stdout ++ result.stderr
+  unless result.exitCode == 1 do throw (IO.userError (describe result))
+  if version.startsWith "GHDL 6.0.0 " && version.contains "llvm" && conversionCrash label log then
+    return "Compiler crash"
+  let reason ← match label with
+    | "unconnectedOutput" => pure "unconstrained port \"q\" must be connected"
+    | "signalInput" | "signalOutput" => pure "interface of function must be a constant interface"
+    | "missingResultBounds" => pure "type of actual conversion must be fully constrained"
+    | "lateTemplateMask" => pure "no declaration for \"mask\""
+    | _ => throw (IO.userError (describe result))
+  unless log.contains reason && !log.contains "GHDL Bug occurred" do
+    throw (IO.userError (describe result))
+  return "Rejected"
+
 /-- Record outcomes only after every native assertion and diagnostic passes. -/
 def run (version : String) : IO Unit := do
   LanguageTests.run
@@ -151,6 +195,10 @@ def run (version : String) : IO Unit := do
     let stage ← withDesign label source fun dir => compareBench dir label version
     Results.record "Language" label "Completed" stage
     IO.println s!"Language {label}  LeanVHDL completed  GHDL {stage}"
+  for (label, source, _) in LanguageTests.invalidConversionDesigns do
+    let stage ← withDesign label source fun dir => compareInvalidConversion dir label version
+    Results.record "Language" label "Rejected" stage
+    IO.println s!"Language {label}  LeanVHDL rejected  GHDL {stage}"
   let indexStage ← withDesign "nonstaticPortIndex" LanguageTests.nonstaticPortIndex fun dir =>
     compareNonstaticPort dir version
   Results.record "Language" "nonstaticPortIndex" "Rejected" indexStage

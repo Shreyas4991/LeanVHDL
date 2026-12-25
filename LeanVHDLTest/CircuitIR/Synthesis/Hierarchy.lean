@@ -105,6 +105,48 @@ def tiles : Fixture := {
     end architecture;
   |] }
 
+/-- Two instances of a wire receive the same input through a user function
+and a type conversion. Only the function should invert its input. -/
+def mappedInput : Fixture := {
+  name := "mapped_input", inputs := 1, outputs := 2
+  vectors := sweep 1
+  source := [vhdl|
+    library ieee; use ieee.std_logic_1164.all;
+
+    entity wire_cell is
+      port (d : in std_logic; q : out std_logic);
+    end entity;
+
+    architecture rtl of wire_cell is
+    begin
+      q <= d;
+    end architecture;
+
+    library ieee; use ieee.std_logic_1164.all;
+
+    entity mapped_input is
+      port (x : in std_logic_vector(0 downto 0); y : out std_logic_vector(1 downto 0));
+    end entity;
+
+    architecture rtl of mapped_input is
+      function invert(b : std_logic) return std_logic is
+      begin
+        return not b;
+      end function;
+    begin
+      child : entity work.wire_cell
+        port map (
+          d => invert(x(0)),
+          q => y(1)
+        );
+      direct : entity work.wire_cell
+        port map (
+          d => std_logic(x(0)),
+          q => y(0)
+        );
+    end architecture;
+  |] }
+
 /-- A package signal crosses two sibling entities without a formal port.
 Flattening the producer leaves the consumer's private input in place. -/
 def bridge : Fixture := {

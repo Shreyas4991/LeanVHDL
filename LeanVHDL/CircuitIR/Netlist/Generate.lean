@@ -125,9 +125,31 @@ private def assemble (encoding : StateEncoding) (checked : Semantic.Concurrent.C
   let info := (← Source.capture checked checked.design.root).info
   certify {source := checked, info, nets, inputs, outputs, seeds := seeds.reverse, gates := ordered} cells
 
+/-- In a settled circuit, an input conversion is combinational logic in
+the caller. Reuse association lowering and recheck the resulting drivers.
+Simulation keeps the original connections for delta-cycle propagation. -/
+private def lowerInputConversions (checked : Semantic.Concurrent.CheckedDesign) :
+    Result Semantic.Concurrent.CheckedDesign := do
+  let design := checked.design
+  if design.converted.isEmpty then return checked
+  let mut processes := design.processes
+  for port in design.converted do
+    if port.conversion.outward.isSome then
+      fail "output port conversions require separate logic" port.formalName.origin
+    let some expression := port.conversion.inward
+      | fail "missing input conversion" port.actualName.origin
+    let owner := design.objects[port.formal.index]!.owner
+    let sensitivity := Semantic.Concurrent.associationSensitivity design.program.behavior.library expression
+    processes := processes.push {
+      owner, sensitivity, postponed := false
+      code := .association port.formal port.formalName {owner := port.caller, expression} }
+  let lowered := {design with processes, converted := #[]}
+  Semantic.Concurrent.checkDesign {lowered with drivers := ← Semantic.Concurrent.discoverDrivers lowered}
+
 /-- Extract a checked state transition system, including designs without storage. -/
 def generateMachine (checked : Semantic.Concurrent.CheckedDesign)
     (encoding := StateEncoding.binary) : Result Machine := do
+  let checked ← lowerInputConversions checked
   let design := checked.design
   for node in design.instances do
     if let .unbound .. := node.kind then fail "unbound component"

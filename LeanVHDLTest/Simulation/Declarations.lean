@@ -305,6 +305,83 @@ begin
   end process;
 end architecture;"#
 
+/-- Inner specializations capture the private mask of their own outer
+instance. The inner generic also contributes to the result width. -/
+def nestedTemplate := r#"package outer is
+  generic (n : positive);
+  package inner is
+    generic (k : positive);
+    subtype word is bit_vector(n + k - 1 downto 0);
+    function fill(b : bit) return word;
+  end package;
+end package;
+
+package body outer is
+  constant mask : bit := bit'val(n mod 2);
+  package body inner is
+    function fill(b : bit) return word is
+    begin
+      return (others => b xor mask);
+    end function;
+  end package body;
+end package body;
+
+entity bench is
+end entity;
+
+architecture rtl of bench is
+  package small is new work.outer generic map (n => 2);
+  package large is new work.outer generic map (n => 5);
+  package s is new small.inner generic map (k => 2);
+  package l is new large.inner generic map (k => 3);
+begin
+  process
+    variable a : s.word := s.fill('0');
+    variable b : l.word := l.fill('1');
+  begin
+    assert a = "0000" and b = "00000000" severity failure;
+    report "completed";
+    wait;
+  end process;
+end architecture;"#
+
+/-- A nested template can also have a nongeneric enclosing package. -/
+def localTemplate := r#"package outer is
+  constant n : positive := 2;
+  package inner is
+    generic (k : positive);
+    subtype word is bit_vector(n + k - 1 downto 0);
+    function fill(b : bit) return word;
+  end package;
+end package;
+
+package body outer is
+  constant mask : bit := '1';
+  package body inner is
+    function fill(b : bit) return word is
+    begin
+      return (others => b xor mask);
+    end function;
+  end package body;
+end package body;
+
+entity bench is
+end entity;
+
+architecture rtl of bench is
+  package s is new work.outer.inner generic map (k => 2);
+  package l is new work.outer.inner generic map (k => 3);
+begin
+  process
+    variable a : s.word := s.fill('0');
+    variable b : l.word := l.fill('1');
+  begin
+    assert a = "1111" and b = "00000" severity failure;
+    report "completed";
+    wait;
+  end process;
+end architecture;"#
+
 /-- Recursive calls share the implicit timer of a signal declared in
 the enclosing architecture, including its activity after time zero. -/
 def recursiveTimer := r#"entity bench is
@@ -379,6 +456,7 @@ def declarationDesigns : List (String × String) :=
    ("fileInitial", fileInitial), ("privateFile", privateFile),
    ("textInitial", textInitial), ("failedField", failedField),
    ("resolutionLimit", resolutionLimit), ("nestedPackageBody", nestedPackageBody),
+   ("nestedTemplate", nestedTemplate), ("localTemplate", localTemplate),
    ("recursiveTimer", recursiveTimer), ("openRecordResult", openRecordResult),
    ("selectedOutputs", selectedOutputs), ("shadowedPortIndex", shadowedPortIndex),
    ("selectedSlices", selectedSlices),

@@ -116,10 +116,11 @@ private def inputValue (caller : InstanceId) (expression : Expr) (inertial : Boo
 and can cover only part of either object, so zipping scalar leaves would
 lose the function's argument bounds. -/
 private def connectConversion (caller : InstanceId) (formal : ObjectId)
-    (formalView : Selected) (actualName : Expr) (conversion : PortConversion) : Build Unit := do
+    (formalName : Expr) (formalView : Selected) (actualName : Expr) (conversion : PortConversion) :
+    Build Unit := do
   let (actual, selection) ← convertedActual (← get) caller actualName
   modify fun d => {d with converted := d.converted.push {
-    formal, formalView, actualName, actual, selection, caller, conversion}}
+    formal, formalName, formalView, actualName, actual, selection, caller, conversion}}
 
 /-- Assemble individual associations by scalar leaf, preserving each output default.
 Reject overlapping selections and gaps in coverage. -/
@@ -164,7 +165,8 @@ private def partialInterface (owner scopeCaller : InstanceId) (id : DeclId) (kin
       covered := leaf :: covered
     let .expression expression := entry.actual | fail entry.origin .invalidPortMap "individual formal cannot be open or defaulted"
     if let some conversion := entry.conversion then
-      connectConversion scopeCaller oid formal expression conversion
+      if source.mode != .linkage then
+        connectConversion scopeCaller oid entry.selection formal expression conversion
     else if kind == .generic_ then
       let value ← interfaceValue scopeCaller expression
       if !valueInSubtype library 1024 formal.subtype value then fail entry.origin .typeMismatch "individual generic value violates formal subtype"
@@ -191,6 +193,45 @@ private def partialInterface (owner scopeCaller : InstanceId) (id : DeclId) (kin
   if !leaves.all covered.contains then fail (← declaration id).origin .invalidPortMap "individual associations do not cover the complete formal"
   if kind == .generic_ && ((← get).objects[oid.index]!).initial.isNone then fail {} .unsupported "generic aggregate value could not be assembled"
 
+/-- An outward function constrains the port through its parameter. An
+inward function supplies its result subtype. A type conversion in either
+direction uses the named subtype (§5.3.2.2). -/
+private def conversionMark (library : Library) (expr : Expr) (outward : Bool) :
+    Result SubtypeId := do
+  if let .call (.declaration id) _ := expr.term then
+    let .callable fn ← Behavior.binding library id
+      | errorAt expr.origin .invalidCore "port converter has no profile"
+    if outward then
+      let [param] := fn.parameters | errorAt expr.origin .invalidCore "expected a unary converter"
+      return param.subtype
+    if let some result := fn.result then return result
+  if let .convert .. := expr.term then
+    if let some sid := expr.subtype then return sid
+  errorAt expr.origin .invalidCore "missing port conversion subtype"
+
+/-- Fill only ranges left open in the formal. The two sides of an INOUT
+or LINKAGE association independently determine those same ranges. -/
+private def convertedSubtype (caller : InstanceId) (formal : SubtypeInstance)
+    (conversion : PortConversion) (actual : Expr) (origin : Origin) : Build SubtypeInstance := do
+  let lib ← library
+  if !formal.needsBounds lib then return formal
+  let mut result := none
+  for (outward, expr) in [(true, conversion.outward), (false, conversion.inward)] do
+    let some expr := expr | continue
+    let source ← if (denotedObject expr).isSome then do
+        let (_, selected) ← convertedActual (← get) caller actual
+        pure selected.subtype
+      else do
+        let sid ← conversionMark lib expr outward
+        specialize (← get) caller sid
+    let candidate := formal.fromActual source
+    if candidate.needsBounds lib then
+      fail origin .invalidPortMap "port conversion must constrain every open index range"
+    if result.any (· != candidate) then
+      fail origin .invalidPortMap "port conversions determine different index ranges"
+    result := some candidate
+  return result.getD formal
+
 /-- Resolve the value and bounds of a whole interface object. A driving
 port keeps its own default even when the caller's signal is initialized.
 A top-level generic may have no association entry at all. -/
@@ -204,7 +245,8 @@ private def wholeInterface (owner caller : InstanceId) (kind : Names.DeclKind)
     let inferred := if entry.any (·.conversion.isSome) then none
       else (inferExpressionSubtype design caller expression).toOption
     let value ← if kind == .generic_ then some <$> interfaceValue caller expression
-      else if source.mode == .in_ then inputValue caller expression (entry.any (·.inertial))
+      else if source.mode == .in_ && !entry.any (·.conversion.isSome) then
+        inputValue caller expression (entry.any (·.inertial))
       else source.initial.mapM (interfaceValue owner)
     return (value, inferred, some {owner := caller, expression})
   | some (.default_ expression) =>
@@ -228,18 +270,24 @@ private def newInterface (owner : InstanceId) (scope : ScopeId) (caller : Instan
       continue
     let (value, inferred, bound) ← wholeInterface owner caller kind source entries.head?
     let subtype ← declaredSubtype owner (← get).instances[owner.index]!.path source.subtype inferred
-    if let .array dimensions _ := ((← library).types[subtype.type.template.index]!).shape then
-      if subtype.indices.length != dimensions.length then fail (← declaration id).origin .invalidPortMap "unconstrained interface requires actual bounds or a default"
+    let subtype ← match entries.head?.bind (·.conversion), bound with
+      | some conversion, some actual =>
+        convertedSubtype caller subtype conversion actual.expression actual.expression.origin
+      | _, _ => pure subtype
+    if subtype.needsBounds (← library) then
+      fail (← declaration id).origin .invalidPortMap "unconstrained interface requires actual bounds or a default"
     if kind == .generic_ && value.isNone then fail (← declaration id).origin .invalidPortMap "generic requires an actual or default value"
     let value ← if value.isSome then pure value else initialDefault (← get) owner subtype
     let oid ← addObject owner id subtype value bound
     if kind == .port && !root then
       if let some bound := bound then
         let design ← get
-        if let some conversion := entries.head?.bind (·.conversion) then
-          let formalView := {subtype, leaves := ← objectLeaves design oid : Selected}
-          connectConversion caller oid formalView bound.expression conversion
-          continue
+        if let entry :: _ := entries then
+          if let some conversion := entry.conversion then
+            if source.mode != .linkage then
+              let formalView := {subtype, leaves := ← objectLeaves design oid : Selected}
+              connectConversion caller oid entry.selection formalView bound.expression conversion
+            continue
         let inertial := entries.head?.any (·.inertial)
         let selection := if inertial then errorAt bound.expression.origin .invalidPortMap "inertial actual introduces an anonymous signal" else selectSignal design bound.owner bound.expression
         match selection with
@@ -288,7 +336,7 @@ own lexical site. All other bodies follow their specification directly. -/
 private def packageBodies (lib : Library) (scope : ScopeId) : List ScopeId :=
   lib.index.regions.toList.filterMap fun region => do
     guard (lib.index.packageSpecification? region.scope == some scope)
-    guard (!lib.index.nestedBodies.any (·.scope == region.scope))
+    guard (!lib.index.nestedBodies.any (fun body => !body.specialized && body.scope == region.scope))
     return region.scope
 
 /-- Merge implicit declarations with the source order. Alias pathnames
@@ -296,7 +344,7 @@ must resolve before their aliases, including unused declarations. -/
 private def orderedLocals (lib : Library) (scope : ScopeId) :
     List (DeclId × Option ScopeId) := Id.run do
   let ids := lib.names.scopes[scope.index]!.declarations
-  let bodies := lib.index.nestedBodies.toList.filter (·.site.scope == scope)
+  let bodies := lib.index.nestedBodies.toList.filter (fun b => !b.specialized && b.site.scope == scope)
   if lib.externals.isEmpty && lib.captures.isEmpty && bodies.isEmpty then
     return ids.map (·, none)
   let order := fun id =>

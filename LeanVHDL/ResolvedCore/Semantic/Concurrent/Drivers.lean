@@ -144,6 +144,7 @@ def checkDriverConflicts (design : Design) : Result Unit := do
   for connection in design.connections do
     if outputPort design connection.formal then initial := initial ++ [(connection.actual,.inr connection.formal)]
   for connection in design.converted do
+    if connection.conversion.outward.isNone then continue
     let source := connection.formalView.leaves.headD {object := connection.formal}
     for actual in connection.selection.leaves do
       initial := (actual, .inr source) :: initial

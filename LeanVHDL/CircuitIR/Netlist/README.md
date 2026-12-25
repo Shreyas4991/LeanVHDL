@@ -253,8 +253,10 @@ same net. Gates feed internal wires or outputs directly. Equality becomes
 XNOR and inequality becomes XOR on binary inputs. A mux uses a conditional
 continuous assignment. The module makes no claim about X or Z inputs.
 
-Export rejects explicit `after` delays, transport, rejection times, converted
-port connections and undriven nets supplied by initial values. A static
+A supported pure function on an [input connection](../../../LeanVHDLTest/CircuitIR/Synthesis/Hierarchy.lean#L110)
+becomes combinational logic in the parent. Extraction rejects conversions
+on outputs and bidirectional ports. Export also rejects explicit `after`
+delays, transport, rejection times and undriven nets supplied by initial values. A static
 whole-port input association such as `port map ('1', q)` supplies an explicit
 constant driver. For a local constant output, use a concurrent assignment.
 A private Verilog register drives each storage output. A latch uses a

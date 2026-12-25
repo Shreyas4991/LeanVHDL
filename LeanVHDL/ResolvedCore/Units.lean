@@ -200,6 +200,8 @@ structure NestedBody where
   declaration : DeclId
   /-- Lexical point just before the nested body. -/
   site : Names.Point
+  /-- An instance elaborates its own completion immediately after its specification. -/
+  specialized : Bool := false
   /-- Private scope opened for the completion. -/
   scope : ScopeId
   deriving Repr, Inhabited
@@ -304,10 +306,13 @@ def Index.validate (index : Index) : Result Unit := do
     let decl ← index.names.getDeclaration nested.declaration
     let body ← getScope nested.scope
     let context ← getScope (body.parent.getD ⟨0⟩)
+    let ownerOK := if nested.specialized then
+        index.packageLinks.any fun link => link.declaration == nested.declaration &&
+          index.nestedBodies.any (fun b => b.declaration == link.template && b.site == nested.site)
+      else decl.ordinal < nested.site.before && index.packageSpecification? nested.site.scope == some decl.scope
     require (decl.kind == .package_ && decl.memberScope.isSome && body.kind == .packageBody &&
       context.kind == .context_ && context.parent == some nested.site.scope &&
-      context.parentBefore == nested.site.before && decl.ordinal < nested.site.before &&
-      index.packageSpecification? nested.site.scope == some decl.scope)
+      context.parentLimit.getD context.parentBefore == nested.site.before && ownerOK)
       "invalid nested package completion"
   for attr in index.attributeSites do
     discard (getScope attr.visibleAt.scope)

@@ -30,6 +30,25 @@ private def scope (library : Library) (id : ScopeId) : Result Names.Scope :=
   match library.names.scopes[id.index]? with
   | some scope => .ok scope | none => errorAt {} .invalidCore "invalid concurrent scope"
 
+/-- The checked converter consumes exactly the name selected by this
+association. A converter in the opposite direction cannot stand in for it. -/
+private def validateConversion (library : Library) (conversion : PortConversion)
+    (mode : PortMode) (formal actual : Expr) (origin : Origin) : Result Unit := do
+  require (conversion.outward.isSome == (mode != .in_) &&
+    conversion.inward.isSome == [.in_, .inout, .linkage].contains mode)
+    "wrong conversion direction for port mode" origin
+  for (expr, source, target) in [(conversion.outward, formal, actual),
+      (conversion.inward, actual, formal)] do
+    let some expr := expr | continue
+    validateExpression library 1024 expr
+    if expr == source && [.inout, .linkage].contains mode then
+      require (source.type == target.type) "direct path between different port types" origin
+      continue
+    let input ← match expr.term with
+      | .call _ [arg] | .convert _ arg => pure arg
+      | _ => errorAt origin .invalidCore "expected a unary port conversion"
+    require (input == source && expr.type == target.type) "invalid port conversion endpoints" origin
+
 private def validateAssociations (library : Library) (scope : ScopeId) (kind : Names.DeclKind) (associations : List Association) (complete : Bool := true) : Result Unit := do
   let formals := interface library scope kind
   for formal in formals do if complete then require (associations.any (·.formal == formal)) "incomplete interface map"
@@ -43,12 +62,10 @@ private def validateAssociations (library : Library) (scope : ScopeId) (kind : N
     | .expression value | .default_ value =>
       validateExpression library 1024 value
       if let some conversion := association.conversion then
-        validateExpression library 1024 conversion.outward
-        require (kind == .port && conversion.outward.type == value.type)
-          "output conversion result type mismatch" association.origin
-        if let some inward := conversion.inward then
-          validateExpression library 1024 inward
-          require (inward.type == association.selection.type) "input conversion type mismatch"
+        let .object obj ← Behavior.binding library association.formal
+          | errorAt association.origin .invalidCore "expected a port"
+        require (kind == .port) "conversion on a non-port" association.origin
+        validateConversion library conversion obj.mode association.selection value association.origin
       else
         require (value.type == association.selection.type) "association nominal type mismatch" association.origin
       if kind == .port then
@@ -532,18 +549,15 @@ private def validateConnections (design : Design) : Result Unit := do
     let (root, selection) ← convertedActual design connection.caller connection.actualName
     require (selection == connection.selection && root == connection.actual)
       "invalid converted actual selection"
-    let input ← match connection.conversion.outward.term with
-      | .call _ [arg] | .convert _ arg => pure arg
-      | _ => errorAt {} .invalidCore "expected a unary output conversion"
+    let input := connection.formalName
+    validateExpression library 1024 input
     require (denotedObject input == some formal.declaration &&
       (← selectFormal design formal.owner input) == connection.formalView)
       "invalid converted formal selection"
-    if let some inward := connection.conversion.inward then
-      validateExpression library 1024 inward
-      require (inward.type == input.type) "invalid inverse conversion result"
-    validateExpression library 1024 connection.conversion.outward
-    require (connection.conversion.outward.type == selection.subtype.type.template)
-      "invalid converted port result"
+    let .object obj ← Behavior.binding library formal.declaration
+      | errorAt input.origin .invalidCore "expected a port"
+    require (obj.mode != .linkage) "linkage has no signal transfer" input.origin
+    validateConversion library connection.conversion obj.mode input connection.actualName input.origin
   for connection in design.connections do
     validLeaf design connection.formal
     validLeaf design connection.actual

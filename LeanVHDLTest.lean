@@ -130,6 +130,7 @@ import LeanVHDLTest.Simulation.Messages
 import LeanVHDLTest.Simulation.Pipeline.Bench
 import LeanVHDLTest.Simulation.Pipeline.Model
 import LeanVHDLTest.Simulation.Pipeline.Programs
+import LeanVHDLTest.Simulation.PortBounds
 import LeanVHDLTest.Simulation.PortConversions
 import LeanVHDLTest.Simulation.Powers
 import LeanVHDLTest.Simulation.Records
