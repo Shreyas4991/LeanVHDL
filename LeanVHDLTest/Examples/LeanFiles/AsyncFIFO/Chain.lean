@@ -34,10 +34,30 @@ vhdl chain where
     signal data : unsigned(7 downto 0);
   begin
     ingress : entity work.async_fifo
-      port map (source_clk, link_clk, reset, push, fetch, din, data, full, first_empty);
+      port map (
+        wclk  => source_clk,
+        rclk  => link_clk,
+        reset => reset,
+        push  => push,
+        pop   => fetch,
+        din   => din,
+        dout  => data,
+        full  => full,
+        empty => first_empty
+      );
 
     egress : entity work.async_fifo
-      port map (link_clk, sink_clk, reset, send, pop, data, dout, second_full, empty);
+      port map (
+        wclk  => link_clk,
+        rclk  => sink_clk,
+        reset => reset,
+        push  => send,
+        pop   => pop,
+        din   => data,
+        dout  => dout,
+        full  => second_full,
+        empty => empty
+      );
 
     send <= reset = '0' and pending and not second_full;
     fetch <= reset = '0' and not first_empty and (not pending or send);

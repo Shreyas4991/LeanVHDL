@@ -105,19 +105,41 @@ vhdl design where
       return result;
     end function;
   begin
-    writer_view : entity work.pointer_sync generic map (address_bits)
-      port map (wclk, reset, rd_gray, seen_rd);
-    reader_view : entity work.pointer_sync generic map (address_bits)
-      port map (rclk, reset, wr_gray, seen_wr);
+    writer_view : entity work.pointer_sync
+      generic map (address_bits => address_bits)
+      port map (
+        clk      => wclk,
+        reset    => reset,
+        remote   => rd_gray,
+        observed => seen_rd
+      );
+
+    reader_view : entity work.pointer_sync
+      generic map (address_bits => address_bits)
+      port map (
+        clk      => rclk,
+        reset    => reset,
+        remote   => wr_gray,
+        observed => seen_wr
+      );
 
     full <= wr_gray = opposite(seen_rd);
     empty <= rd_gray = seen_wr;
     store <= reset = '0' and push and not full;
     fetch <= reset = '0' and pop and not empty;
 
-    memory : entity work.word_ram generic map (address_bits)
-      port map (wclk, rclk, store, fetch, wr(address_bits - 1 downto 0),
-                rd(address_bits - 1 downto 0), din, dout);
+    memory : entity work.word_ram
+      generic map (address_bits => address_bits)
+      port map (
+        wclk  => wclk,
+        rclk  => rclk,
+        store => store,
+        fetch => fetch,
+        waddr => wr(address_bits - 1 downto 0),
+        raddr => rd(address_bits - 1 downto 0),
+        din   => din,
+        dout  => dout
+      );
 
     process(wclk, reset)
     begin

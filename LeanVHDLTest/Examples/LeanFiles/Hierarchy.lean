@@ -34,8 +34,18 @@ vhdl source where
     signal a, b, c : bit;
   begin
     a <= '1';
-    direct_map : entity work.leaf port map (a, b);
-    expression_map : entity work.leaf port map (not a, c);
+
+    direct_map : entity work.leaf
+      port map (
+        x => a,
+        y => b
+      );
+
+    expression_map : entity work.leaf
+      port map (
+        x => not a,
+        y => c
+      );
   end;
 end vhdl
 

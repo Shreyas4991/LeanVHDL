@@ -27,8 +27,22 @@ vhdl source where
   architecture rtl of full_adder is
     signal partial_sum, first_carry, second_carry : std_logic;
   begin
-    first : entity work.half_adder port map (a, b, partial_sum, first_carry);
-    second : entity work.half_adder port map (partial_sum, cin, sum, second_carry);
+    first : entity work.half_adder
+      port map (
+        a     => a,
+        b     => b,
+        sum   => partial_sum,
+        carry => first_carry
+      );
+
+    second : entity work.half_adder
+      port map (
+        a     => partial_sum,
+        b     => cin,
+        sum   => sum,
+        carry => second_carry
+      );
+
     cout <= first_carry or second_carry;
   end architecture;
 end vhdl

@@ -29,7 +29,12 @@ vhdl bench where
     signal address : integer range 0 to 1;
     signal result : packet;
   begin
-    mux : entity work.selector port map (inputs, address, result);
+    mux : entity work.selector
+      port map (
+        inputs   => inputs,
+        address  => address,
+        selected => result
+      );
 
     address <= 1 after 5 ns, 0 after 15 ns;
     inputs(2).valid <= '1' after 8 ns;

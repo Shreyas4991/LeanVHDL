@@ -30,7 +30,17 @@ vhdl restart where
     signal din, dout : unsigned(7 downto 0) := (others => '0');
   begin
     fifo : entity work.async_fifo
-      port map (wclk, rclk, reset, push, pop, din, dout, full, empty);
+      port map (
+        wclk  => wclk,
+        rclk  => rclk,
+        reset => reset,
+        push  => push,
+        pop   => pop,
+        din   => din,
+        dout  => dout,
+        full  => full,
+        empty => empty
+      );
 
     wclk <= not wclk after 2 ns when now < 52 ns else '0';
     rclk <= not rclk after 3 ns when now < 54 ns else '0';

@@ -46,8 +46,20 @@ vhdl demo where
     signal regs, ram : bank;
   begin
     fetched <= code(pc) when pc <= code'high else stop_word;
+
     cpu : entity work.pipeline
-      port map (clk, reset, fetched, pc, stalled, taken, halted, retired, regs, ram);
+      port map (
+        clk     => clk,
+        reset   => reset,
+        fetched => fetched,
+        pc      => pc,
+        stalled => stalled,
+        taken   => taken,
+        halted  => halted,
+        retired => retired,
+        regs    => regs,
+        ram     => ram
+      );
 
     clk <= not clk after 5 ns when now < 180 ns else '0';
     reset <= '1', '0' after 10 ns;

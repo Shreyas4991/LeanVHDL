@@ -142,11 +142,32 @@ vhdl design where
     signal read_data : word;
   begin
     control : entity work.arbiter
-      port map (clk, reset, a, b, complete, reading, read_data,
-                owner, launch, ack_a, ack_b, q_a, q_b);
+      port map (
+        clk       => clk,
+        reset     => reset,
+        a         => a,
+        b         => b,
+        complete  => complete,
+        reading   => reading,
+        read_data => read_data,
+        owner     => owner,
+        launch    => launch,
+        ack_a     => ack_a,
+        ack_b     => ack_b,
+        q_a       => q_a,
+        q_b       => q_b
+      );
 
     storage : entity work.byte_memory
-      port map (clk, reset, stall, launch, complete, reading, read_data);
+      port map (
+        clk       => clk,
+        reset     => reset,
+        stall     => stall,
+        launch    => launch,
+        complete  => complete,
+        reading   => reading,
+        read_data => read_data
+      );
   end architecture;
 end vhdl
 

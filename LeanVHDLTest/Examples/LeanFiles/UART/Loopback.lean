@@ -28,8 +28,25 @@ vhdl loopback where
     signal request, ready, valid, framing_error : boolean;
     signal din, dout : bit_vector(7 downto 0);
   begin
-    sender : entity work.uart_tx port map (tx_clk, reset, request, din, ready, serial);
-    receiver : entity work.uart_rx port map (rx_clk, reset, serial, dout, valid, framing_error);
+    sender : entity work.uart_tx
+      port map (
+        clk     => tx_clk,
+        reset   => reset,
+        request => request,
+        data    => din,
+        ready   => ready,
+        tx      => serial
+      );
+
+    receiver : entity work.uart_rx
+      port map (
+        clk           => rx_clk,
+        reset         => reset,
+        rx            => serial,
+        data          => dout,
+        valid         => valid,
+        framing_error => framing_error
+      );
 
     tx_clk <= not tx_clk after 8 ns when now < 352 ns else '0';
     rx_clk <= not rx_clk after 1 ns when now < 352 ns else '0';

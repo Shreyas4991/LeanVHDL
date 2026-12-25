@@ -62,9 +62,24 @@ vhdl source where
     attribute dont_touch : boolean;
     attribute dont_touch of u_pair : label is true;
   begin
-    u_line : entity work.delay_line port map (x(0), y(0));
-    u_pair : entity work.pair_stage port map (x(1), y(1));
-    u_plain : entity work.pair_stage port map (x(1), y(2));
+    u_line : entity work.delay_line
+      port map (
+        d => x(0),
+        q => y(0)
+      );
+
+    u_pair : entity work.pair_stage
+      port map (
+        d => x(1),
+        q => y(1)
+      );
+
+    u_plain : entity work.pair_stage
+      port map (
+        d => x(1),
+        q => y(2)
+      );
+
     probe <= x(0) xor x(1);
     unused <= x(0) or x(1);
   end architecture;

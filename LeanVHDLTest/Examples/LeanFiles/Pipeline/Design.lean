@@ -126,7 +126,15 @@ vhdl design where
     signal result, memory_value : byte_value;
     signal draining : boolean;
   begin
-    alu : entity work.execute_stage port map (ex, mem, wb, regs, result, taken);
+    alu : entity work.execute_stage
+      port map (
+        ex     => ex,
+        mem    => mem,
+        wb     => wb,
+        regs   => regs,
+        result => result,
+        taken  => taken
+      );
 
     stalled <= decoded.valid and ex.inst.op = load and writes(ex)
                and depends(decoded.inst, ex.inst.rd);

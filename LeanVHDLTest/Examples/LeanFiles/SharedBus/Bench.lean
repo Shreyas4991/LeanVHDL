@@ -35,8 +35,24 @@ vhdl bench where
     clk <= not clk after 5 ns;
     enable_a <= '0' after 22 ns;
     enable_b <= '1' after 12 ns, '0' after 32 ns;
-    device_a : entity work.transceiver port map (clk, enable_a, "1010", lines, read_a);
-    device_b : entity work.transceiver port map (clk, enable_b, "1100", lines, read_b);
+
+    device_a : entity work.transceiver
+      port map (
+        clk     => clk,
+        enable  => enable_a,
+        payload => "1010",
+        pins    => lines,
+        sampled => read_a
+      );
+
+    device_b : entity work.transceiver
+      port map (
+        clk     => clk,
+        enable  => enable_b,
+        payload => "1100",
+        pins    => lines,
+        sampled => read_b
+      );
   end architecture;
 end vhdl
 

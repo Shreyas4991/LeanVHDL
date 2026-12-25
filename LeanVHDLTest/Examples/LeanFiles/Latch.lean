@@ -45,7 +45,12 @@ vhdl bench where
   architecture sim of bench is
     signal enable, d, q : bit;
   begin
-    u : entity work.d_latch port map (enable, d, q);
+    u : entity work.d_latch
+      port map (
+        enable => enable,
+        d      => d,
+        q      => q
+      );
 
     enable <= '1' after 2 ns, '0' after 6 ns, '1' after 9 ns;
     d <= '1' after 1 ns, '0' after 3 ns, '1' after 4 ns, '0' after 7 ns;

@@ -30,8 +30,21 @@ vhdl pause where
     signal din, dout : unsigned(7 downto 0);
   begin
     dut : entity work.fifo_chain
-      port map (source_clk, link_clk, sink_clk, reset, push, true, din, dout,
-                full, empty, pending, fetch, send);
+      port map (
+        source_clk => source_clk,
+        link_clk   => link_clk,
+        sink_clk   => sink_clk,
+        reset      => reset,
+        push       => push,
+        pop        => true,
+        din        => din,
+        dout       => dout,
+        full       => full,
+        empty      => empty,
+        pending    => pending,
+        fetch      => fetch,
+        send       => send
+      );
 
     source_clk <= not source_clk after 2 ns when now < 160 ns else '0';
     sink_clk <= not sink_clk after 5 ns when now < 160 ns else '0';

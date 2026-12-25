@@ -32,7 +32,18 @@ vhdl demo where
     signal q_a, q_b : word;
   begin
     dut : entity work.shared_memory
-      port map (clk, reset, stall, a, b, owner, ack_a, ack_b, q_a, q_b);
+      port map (
+        clk   => clk,
+        reset => reset,
+        stall => stall,
+        a     => a,
+        b     => b,
+        owner => owner,
+        ack_a => ack_a,
+        ack_b => ack_b,
+        q_a   => q_a,
+        q_b   => q_b
+      );
 
     clk <= not clk after 5 ns when now < 150 ns else '0';
     reset <= '1', '0' after 10 ns;
