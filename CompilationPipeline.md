@@ -279,7 +279,12 @@ entity, creates instances and allocates objects. Successfully defining
 
 The timed CLI calls the same stages as `Simulation.runFiles` separately
 so it can identify a failure during analysis, elaboration or execution.
-The CLI accepts the top explicitly. File order assigns source indices
+The CLI records the current `--work` library alongside each path before
+reading the sources. A qualified top selects its own library. An unqualified
+top inherits the last file’s library. The same selection supplies the generic
+map and the elaboration root for simulation and synthesis. Each source’s
+`work` alias is bound separately by the unit indexer.
+File order assigns source indices
 and determines which declarations are visible to later units. The same
 checked hierarchy supplies the scheduler with objects, processes and drivers.
 Only [the executable](Main.lean) converts a completed trace into a
@@ -2553,7 +2558,15 @@ run earlier.
 successive updates at one physical time and `maxSteps` bounds the whole
 run. These distinguish a loop that never waits, a circuit oscillating at
 zero delay and a continuously running clock. Exhaustion is a diagnostic.
-A deliberate time limit is a successful observation window.
+A deliberate time limit is a successful observation window. The [CLI](Main.lean)
+sets these same fields through `--max-statements`, `--max-deltas` and
+`--max-steps`. The CLI and Infoview use the same timed scheduler.
+
+After implicit signal updates, [`recordChanges`](LeanVHDL/Simulation/Scheduler.lean#L253)
+compares the new effective values with the previous observations. It takes
+the trace separately from the kernel and history. Passing the entire state
+into the loop would retain the old array during each append, forcing Lean
+to copy prior events on every step of a long clock run.
 
 ## Traces and the Infoview
 

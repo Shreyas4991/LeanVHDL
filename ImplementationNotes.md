@@ -363,8 +363,8 @@ lake exe leanvhdl eval half_adder 11 LeanVHDLTest/Examples/VHDLfiles/half_adder.
 
 The result is `01` because the sum is low and the carry is high.
 Use `leanvhdl eval TOP BITS FILE [FILE ...]` with the files in analysis order.
-The command loads them into WORK, elaborates the top and prints the settled
-outputs in flattened port order. Binary designs take `0` or `1` per input. Pass
+The command analyzes the files in their [working libraries](#logical-libraries-on-the-command-line),
+elaborates the top and prints the settled outputs in flattened port order. Binary designs take `0` or `1` per input. Pass
 `''` for a design without inputs.
 
 This command evaluates combinational circuits. It does not schedule
@@ -619,6 +619,37 @@ an external simulator, export it with `machine.toVerilog`. The
 [sample order](LeanVHDL/CircuitIR/Netlist/README.md#state-and-sample-order)
 specifies how latch updates, resets and clock edges interact.
 
+## Logical libraries on the command line
+
+The `eval`, `simulate` and `synth` commands initially place files in `work`.
+Use `--work NAME` or `--work=NAME` before a group of files to select a
+different library. Each group keeps its own meaning of `work` in the
+VHDL source. A reference to another library needs a VHDL `library` clause.
+Files stay in command-line order. Each invocation analyzes its sources
+in memory, so supply the dependencies again on the next invocation.
+
+The [half adder testbench](LeanVHDLTest/Examples/VHDLfiles/half_adder_bench.vhdl)
+instantiates `cells.half_adder`. Its inputs cycle through all four pairs
+every 20 ns. It checks the sum and carry 1 ns after each change.
+
+```sh
+examples=LeanVHDLTest/Examples/VHDLfiles
+lake exe leanvhdl simulate work.half_adder_bench \
+  --work=cells "$examples/half_adder.vhdl" \
+  --work=work "$examples/half_adder_bench.vhdl" \
+  --until 1ms --max-steps 1000000
+```
+
+An unqualified top belongs to the last file's library. A qualified name
+such as `cells.half_adder` selects that library explicitly, including
+when binding top-level generics. Basic names ignore case. Extended names
+retain case and delimiters.
+
+```sh
+lake exe leanvhdl eval cells.half_adder 11 --work cells "$examples/half_adder.vhdl"
+lake exe leanvhdl synth half_adder --work cells "$examples/half_adder.vhdl"
+```
+
 ## Timed simulation from the terminal
 
 Run the [three-edge counter](LeanVHDLTest/Examples/VHDLfiles/finish.vhdl)
@@ -634,7 +665,7 @@ lake exe leanvhdl simulate bench "$bench" --until 12.5ns
 After `lake build`, scripts can use `.lake/build/bin/leanvhdl` directly.
 Pass the top entity first, then one or more files in analysis order.
 Options can appear among the filenames. Use `--` before filenames that
-begin with a dash. All files belong to `work`.
+begin with a dash. Use [`--work`](#logical-libraries-on-the-command-line) to group files by library.
 
 ```sh
 .lake/build/bin/leanvhdl simulate bench "$bench" --json counter.json --vcd counter.vcd
@@ -646,7 +677,9 @@ begin with a dash. All files belong to `work`.
 | `--input PATH` | Supply records for [STD.TEXTIO.INPUT](#textio-streams). |
 | `--read-file NAME=PATH` | Load a host TEXT file into the named simulation file. Repeat for additional names. |
 | `--write-file NAME=PATH` | Export a named TEXT file to a new host file. Existing paths are preserved. |
-| `--until TIME` | Include every delta through this physical time unless the simulation terminates earlier. A free-running clock otherwise runs into the scheduler's step limit. |
+| `--until TIME` | Include every delta through this physical time unless the simulation terminates earlier. |
+| `--max-steps N` | Allow up to N scheduler updates across the run. The default is 10,000. |
+| `--max-deltas N` | Allow up to N delta cycles at one physical time. The default is 1,000. |
 | `--strict-bounds` | Reject provable index, slice bound, array length and integer exponent failures during analysis, including in unreachable statements. Off by default. |
 | `--max-statements N` | Limit the instructions executed per process activation. The default is 10,000. Large self-checking loops may need more. |
 | `--stop-severity LEVEL` | Stop at or above `note`, `warning`, `error` or `failure`. The default is `failure`. Use `none` to record all messages and continue. |
@@ -655,7 +688,13 @@ begin with a dash. All files belong to `work`.
 
 Times require an explicit VHDL unit. Both `12.5ns` and `"12.5 ns"` are
 valid. The decimal value must represent a whole number of femtoseconds.
-The time limit leaves the existing simulation safety bounds in place.
+The three budgets take positive integers. Setting `--until` leaves them in
+place. One scheduler step processes a batch of updates at the next time or
+delta. Initialization is free. For example, a 10 ns clock with an output
+that toggles one delta after each rising edge takes three steps per period.
+For 1 ms that circuit needs 300,000 steps. A larger circuit may need more
+deltas between clock edges. Exceeding a budget produces a diagnostic and
+exit status 3.
 
 By default, the command prints a waveform table, messages and the reason
 the run ended. Set one output path to `-` to send only that format to

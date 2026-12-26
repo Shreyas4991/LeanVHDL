@@ -270,7 +270,7 @@ private def activeUnits (files : List SourceFile) : Build (List PendingUnit) := 
   for (file, source) in files.zipIdx.reverse do
     if file.tree.kind? != some .designFile then
       raise (View.origin source file.tree) .unsupported "expected a complete design file"
-    let key := if file.library.startsWith "\\" then file.library else CST.foldBasic file.library
+    let key := (Identifier.ofSpelling file.library).key
     let library ← getLibrary key ⟨source, none⟩
     for tree in (View.children .designUnit file.tree).reverse do
       let current ← pendingUnit library source tree
@@ -496,8 +496,8 @@ private partial def indexUnit (declaration : DeclId) (stack : List DeclId) :
       (Generics.contents header.tree) stack)
   else if let some mapping := (← get).rootMap.filter (fun m =>
       header.kind == .entity &&
-      index.names.declarations[declaration.index]!.name.key == (Designator.identifier (.basic m.entity)).key &&
-      index.libraries.any (fun l => l.declaration == header.library && l.name.key == m.library.toLower)) then
+      index.names.declarations[declaration.index]!.name.key == (Designator.identifier (Identifier.ofSpelling m.entity)).key &&
+      index.libraries.any (fun l => l.declaration == header.library && l.name.key == (Identifier.ofSpelling m.library).key)) then
     unless (View.child? .genericClause header.tree).isSome do
       raise header.origin .typeMismatch "top entity has no generic clause"
     let site ← match parseGenericActuals mapping.actuals with
@@ -1310,7 +1310,7 @@ private def build (files : List SourceFile) (prelude : Prelude) : Build Unit := 
       raise {} .unknownPackage "expected the quoted STD.STANDARD package in library STD"
   let _ ← addLibrary registry (.basic "work")
   for file in files do
-    let name := if file.library.startsWith "\\" then Identifier.extended file.library else .basic file.library
+    let name := Identifier.ofSpelling file.library
     let _ ← addLibrary registry name
     pure ()
   -- Primary-unit headers are available before secondary units and import dependencies.

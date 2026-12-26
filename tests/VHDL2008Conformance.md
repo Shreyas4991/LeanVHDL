@@ -172,7 +172,7 @@ every rule in a clause.
 | 14.4 | Declaration initialization and side effects | Tested | [Declaration order](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Elaborate.lean#L420) · [Bounds](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Evaluate.lean#L1686) · [Initializers](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Evaluate.lean#L1665) · [Stopping](../LeanVHDL/Simulation.lean#L80) |
 | 14.5 | Statement elaboration | Tested | [Region expansion](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Elaborate.lean#L712) · [Drivers](../LeanVHDL/ResolvedCore/Semantic/Concurrent/Drivers.lean#L96) |
 | 14.6 | Dynamic elaboration and call frames | Tested | [Local objects](../LeanVHDL/Simulation/Objects.lean#L107) · [Call frames](../LeanVHDL/Simulation/Subprogram.lean#L169) |
-| 14.7 | Initialization, delta cycles and timed execution | Tested | [Initialization](../LeanVHDL/Simulation/Scheduler.lean#L221) · [Simulation cycle](../LeanVHDL/Simulation/Scheduler.lean#L252) · [Signal updates](../LeanVHDL/Simulation/Network.lean#L350) · [Composite sources](../LeanVHDL/Simulation/PortConversions.lean#L59) |
+| 14.7 | Initialization, delta cycles and timed execution | Tested | [Initialization](../LeanVHDL/Simulation/Scheduler.lean#L221) · [Simulation cycle](../LeanVHDL/Simulation/Scheduler.lean#L267) · [Signal updates](../LeanVHDL/Simulation/Network.lean#L350) · [Composite sources](../LeanVHDL/Simulation/PortConversions.lean#L59) |
 
 ## 15. Lexical elements
 

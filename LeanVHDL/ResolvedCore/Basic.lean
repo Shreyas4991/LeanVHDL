@@ -60,6 +60,11 @@ def Identifier.spelling : Identifier → String
 def Identifier.ofToken (token : CST.Token) : Identifier :=
   if token.kind == .extendedIdentifier then .extended token.text else .basic token.text
 
+/-- Recover the identifier kind of a library or top name supplied outside
+the syntax tree. Extended identifiers retain their delimiters and case. -/
+def Identifier.ofSpelling (name : String) : Identifier :=
+  if name.startsWith "\\" then .extended name else .basic name
+
 structure Origin where
   source : Nat := 0
   span : Option CST.Span := none

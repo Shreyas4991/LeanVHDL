@@ -5,6 +5,8 @@ Authors: LeanVHDL Contributors
 -/
 
 import LeanVHDLTest.CircuitIR.Verilog
+import LeanVHDLTest.Examples.LeanFiles.Clock
+import LeanVHDLTest.Examples.LeanFiles.DeltaChain
 import LeanVHDLTest.Examples.LeanFiles.Verification.Finish
 import LeanVHDLTest.Examples.LeanFiles.Verification.Sampling
 import LeanVHDLTest.Examples.LeanFiles.Verification.Scoreboard
@@ -107,6 +109,40 @@ private def packageRun (dir : FilePath) : IO Unit := do
   let missing ← invoke #["simulate", "bench", bench.toString] 3
   ensure (missing.stderr.contains "analysis:" && missing.stdout.isEmpty)
     "missing package produced no analysis diagnostic"
+
+/-- WORK follows each file's library. An explicit top may select an earlier
+group, and importing from another library requires the right logical name. -/
+private def libraries (dir : FilePath) : IO Unit := do
+  let pkg := dir / "observations.vhdl"
+  let bench := dir / "sample.vhdl"
+  IO.FS.writeFile pkg Sampling.checks.source
+  IO.FS.writeFile bench Sampling.bench.source
+  let localRun ← invoke #["simulate", "bench", "--work=Checks", pkg.toString, bench.toString] 0
+  ensure (localRun.stdout.contains "Second sample") "WORK did not follow the source library"
+  IO.FS.writeFile bench (Sampling.bench.source.replace "use work." "library checks; use checks.")
+  let files := #["--work", "Checks", pkg.toString, "--work=work", bench.toString]
+  let imported ← invoke (#["simulate", "work.bench"] ++ files) 0
+  ensure (imported.stdout == localRun.stdout) "library selection changed the testbench trace"
+  let missing ← invoke #["simulate", "bench", pkg.toString, bench.toString] 3
+  ensure (missing.stderr.contains "unknown logical library") "library clause found an unrelated package"
+
+/-- The copy adds one delta per edge, plus the initial assignment at time zero.
+The run through 30 microseconds therefore needs exactly 12,001 steps. -/
+private def budgets (dir : FilePath) : IO Unit := do
+  let file := dir / "clock.vhdl"
+  IO.FS.writeFile file Examples.Clock.source.source
+  let args := #["simulate", "bench", file.toString, "--until", "30us"]
+  let capped ← invoke args 3
+  ensure (capped.stderr.contains "step limit 10000" && capped.stderr.contains "--max-steps")
+    "the default limit or advice for a bounded run changed"
+  discard (invoke (args ++ #["--max-steps", "12000"]) 3)
+  let complete ← invoke (args ++ #["--max-steps", "12001", "--vcd", "-"]) 0
+  ensure (complete.stdout.endsWith "#30000000000\n0s0\n0s1\n") "lost the final settled update"
+  IO.FS.writeFile file Examples.DeltaChain.source.source
+  let chain := #["simulate", "bench", file.toString, "--max-deltas"]
+  let stopped ← invoke (chain.push "2") 3
+  ensure (stopped.stderr.contains "delta limit 2") "the delta limit did not apply at time zero"
+  discard (invoke (chain.push "3") 0)
 
 /-- The CLI splits records at line endings. Captured VHDL output belongs
 inside JSON even when the user requests JSON on standard output. -/
@@ -222,6 +258,10 @@ private def rejection (dir : FilePath) : IO Unit := do
   ensure (malformed.stderr.contains "input:" && malformed.stderr.contains "invalid-force.vhdl:")
     "malformed design has no parse diagnostic"
   for flags in #[#["--strict-bounds", "--strict-bounds"], #["--max-statements", "0"], #["--max-statements", "abc"],
+      #["--max-steps", "0"], #["--max-steps", "1", "--max-steps", "2"],
+      #["--max-deltas", "-1"], #["--max-steps"], #["--max-steps", "1ms"],
+      #["--work"], #["--work=foo.bar"], #["--work", "bad__name", "extra.vhdl"],
+      #["--work=lib", "--work", "work", "extra.vhdl"],
       #["--until", "0.1fs"], #["--until", "1ns", "--until", "2ns"],
       #["--stop-severity", "bad"], #["--invalid"], #["--vcd", "-", "--json", "-"],
       #["--json"]] do
@@ -282,6 +322,9 @@ private def topGenerics (dir : FilePath) : IO Unit := do
   let args := #["simulate", "seeded", path.toString, "--generic-map"]
   let actual ← invoke (args ++ #[map, "--json", "-"]) 0
   ensure (actual.stdout == expected.jsonText) "top-level generic binding differs between Lean and CLI"
+  let named ← invoke #["simulate", "RTL.seeded", "--work=rtl", path.toString,
+    "--generic-map", map, "--json", "-"] 0
+  ensure (named.stdout == expected.jsonText) "top-level generic binding ignored the library"
   for actuals in ["t => bit_vector(4 downto 2), seed => \"101\", width => 3",
       "t => integer range 2 to 7, seed => 6, width => 3"] do
     let trace ← IO.ofExcept (LeanVHDL.trace source (genericMap := some actuals))
@@ -341,9 +384,30 @@ private def synthesis (dir : FilePath) : IO Unit := do
     rejected.stderr.contains "AFTER" && (← IO.FS.readFile output) == expected)
     "a failed export lost its location or damaged the previous module"
 
+/-- Compile a parent and a leaf in separate libraries. Select the leaf
+directly as a top even though the last file belongs to the parent library. -/
+private def circuitLibraries (dir : FilePath) : IO Unit := do
+  let leaf := dir / "inverter.vhdl"
+  let parent := dir / "container.vhdl"
+  IO.FS.writeFile leaf Verilog.leaf.source
+  IO.FS.writeFile parent ("library cells;\n\n" ++ Verilog.parent.source.replace "work.leaf" "cells.leaf")
+  let files := #["--work=cells", leaf.toString, "--work", "rtl", parent.toString]
+  let value ← invoke (#["eval", "CELLS.leaf", "0"] ++ files) 0
+  ensure (value.stdout.trimAscii.toString == "1") "evaluation selected the last library"
+  let extended := #["0", "--work", "\\Cell.Lib\\", "--", leaf.toString]
+  discard (invoke (#["eval", "\\Cell.Lib\\.leaf"] ++ extended) 0)
+  discard (invoke (#["eval", "\\cell.lib\\.leaf"] ++ extended) 1)
+  let moduleText ← invoke (#["synth", "rtl.parent", "--generic-map", "n => 2"] ++ files) 0
+  let expected ← IO.ofExcept (synthesize Verilog.parent (imports := [Verilog.leaf])
+    (genericMap := "n => 2"))
+  ensure (moduleText.stdout == expected) "library placement changed the synthesized circuit"
+
 /-- Run the public executable against temporary files and verify its exit contract. -/
 def run : IO Unit := IO.FS.withTempDir fun dir => do
   synthesis dir
+  circuitLibraries dir
+  libraries dir
+  budgets dir
   boundsPolicy dir
   topGenerics dir
   counterRun dir

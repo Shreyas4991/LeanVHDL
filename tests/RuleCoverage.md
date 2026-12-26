@@ -216,6 +216,7 @@ for nested declarations, protected input and external data.
 | --- | --- | --- |
 | 13.1 | Attach a secondary unit to the appropriate primary unit. | [`Index.checkSecondary`](../LeanVHDLTest/Standard/Index.lean#L110) |
 | 13.1 | Reject empty files and files containing only comments or vendor instructions. | [`Parser.designGrammar`](../LeanVHDLTest/Frontend/Parser.lean#L92) |
+| 13.2 | Bind WORK separately for each source group and resolve a unit in a different library. | [`CommandLine.libraries`](../LeanVHDLTest/Simulation/CommandLine.lean#L115) · [`CommandLine.circuitLibraries`](../LeanVHDLTest/Simulation/CommandLine.lean#L389) |
 | 13.2 | Check the implicit library environment of STANDARD and its clients. | [`Index.checkPackage`](../LeanVHDLTest/Standard/Index.lean#L58) · [`Index.checkConsumer`](../LeanVHDLTest/Standard/Index.lean#L80) |
 | 13.3 | Resolve context declarations and detect context cycles. | [`Names.unitTests`](../LeanVHDLTest/ResolvedCore/Names.lean#L118) |
 | 13.4 | Check imported context visibility in a consumer without leaking it to adjacent units. | [`Names.unitTests`](../LeanVHDLTest/ResolvedCore/Names.lean#L118) |
@@ -237,6 +238,7 @@ for nested declarations, protected input and external data.
 | 14.4 | Replay a completed design with different stopping settings and file snapshots. | [`Language.fileCutoff`](../LeanVHDLTest/Simulation/Language.lean#L563) |
 | 14.5 | Expand the selected generate alternatives and check the resulting drivers. | [`Concurrent.genericsAndGenerates`](../LeanVHDLTest/ResolvedCore/Concurrent.lean#L59) · [`Concurrent.mutations`](../LeanVHDLTest/ResolvedCore/Concurrent.lean#L375) |
 | 14.6 | Keep recursive frames separate and allocate fresh storage for local protected objects. | [`Generics.recCase`](../LeanVHDLTest/Simulation/Generics.lean#L101) · [`Storage.localCounter`](../LeanVHDLTest/Simulation/Storage.lean#L183) |
+| 14.7 | Include the last delta at a physical time limit and distinguish the per-time and total update budgets. | [`CommandLine.budgets`](../LeanVHDLTest/Simulation/CommandLine.lean#L131) |
 | 14.7 | Sample the old line value on coincident transmit and receive edges. Check the receive time with the sampling edge 10 ps earlier and later. | [`Frames.delivery`](../LeanVHDLTest/Simulation/UART/Frames.lean#L26) · [`Frames.cases`](../LeanVHDLTest/Simulation/UART/Frames.lean#L193) |
 | 14.7 | Observe the old byte on the edge that sends it and fetches its replacement. Check all four transfer times against independent clock calculations. | [`Model.predict`](../LeanVHDLTest/Simulation/FIFOChain/Model.lean#L56) · [`Bench.stream`](../LeanVHDLTest/Simulation/FIFOChain/Bench.lean#L163) |
 | 14.7 | Read the pending store on a simultaneous load from the same address. Cancel that store if reset arrives on its commit edge. | [`Programs.memory`](../LeanVHDLTest/Simulation/Pipeline/Programs.lean#L29) · [`Programs.cases`](../LeanVHDLTest/Simulation/Pipeline/Programs.lean#L71) |

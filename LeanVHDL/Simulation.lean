@@ -71,7 +71,7 @@ def run (checked : Concurrent.CheckedDesign) (limits : Limits := {}) : Result Tr
         s!"delta limit {limits.maxDeltas} reached at {now} fs"
     if i == limits.maxSteps then
       return ← exhausted state next .executionLimit
-        s!"step limit {limits.maxSteps} reached at {now} fs, specify a stop time for a clock"
+        s!"step limit {limits.maxSteps} reached at {now} fs, increase Limits.maxSteps (--max-steps on the command line)"
     state ← step state
   errorAt {} .invalidCore "unexpected end of simulation loop"
 

@@ -772,9 +772,9 @@ end
 def elaborateHierarchyUntil (program : Program) (top : Top) (limits : Limits)
     (cutoff : Option Nat) : Initializing Design := do
   let library := program.behavior.library
-  let some logical := library.index.libraries.find? (·.name.key == top.library.toLower) | errorAt {} .unknownLibrary "top library does not exist"
+  let some logical := library.index.libraries.find? (·.name.key == (Identifier.ofSpelling top.library).key) | errorAt {} .unknownLibrary "top library does not exist"
   let selected := library.index.units.find? (fun unit => [Units.Kind.entity,.configuration].contains unit.kind && unit.library == logical.declaration &&
-    (library.names.declarations[unit.declaration.index]!).name.key == (Names.Designator.identifier (.basic top.entity)).key)
+    (library.names.declarations[unit.declaration.index]!).name.key == (Names.Designator.identifier (Identifier.ofSpelling top.entity)).key)
   let some selected := selected | errorAt {} .unresolvedName "top entity/configuration does not exist"
   let cfg := program.configurations.find? (·.declaration == selected.declaration)
   let entityId := cfg.map (·.entity) |>.getD selected.declaration

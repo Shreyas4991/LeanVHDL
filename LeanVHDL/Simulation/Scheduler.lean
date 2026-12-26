@@ -247,15 +247,28 @@ def start (checked : Concurrent.CheckedDesign) (limits : Limits := {}) : Result 
   if completion.interrupted then return initial
   activate initial true
 
+/-- Record changes after propagation and implicit signal updates. Consume the
+current trace here so appending an event can reuse its array. Retaining a second
+reference in the scheduler would copy the entire event history at every edge. -/
+private def recordChanges (kernel : Kernel) (history : Array History) (now : Instant)
+    (previous : Values) (trace : Trace) : Result (Values × Trace) := do
+  let mut values := previous
+  let mut events := trace.events
+  for signal in trace.signals do
+    let value ← kernel.effective history signal
+    let i := signal.object.index
+    if values[i]! == some value then continue
+    values := values.set! i (some value)
+    events := events.push {timeFs := now.timeFs, delta := now.delta, object := signal.object, value}
+  return (values, {trace with events})
+
 /-- Commit one batch and run every process awakened by changes or timeouts.
 A new physical time starts at delta zero. A quiescent state stays unchanged. -/
 def step (state : State) : Result State := do
   let some timeFs := state.nextTime? | return state
   let delta := if timeFs == state.trace.timeFs then state.trace.lastDelta + 1 else 0
   let now : Instant := {timeFs, delta}
-  let mut values := state.values
   let mut drivers := state.drivers
-  let mut events := state.trace.events
   let mut pending := state.pending
   let mut active : Std.TreeSet Nat := {}
   for (index, queue) in state.pending do
@@ -280,16 +293,11 @@ def step (state : State) : Result State := do
       if !update.active then continue
       history := history.modify i fun h =>
         {h.record now update.value with registerValue := update.registerValue}
-  let updated ← State.updateImplicit
+  let mut updated ← State.updateImplicit
     {state with drivers, history, pending, trace, storage, forces, requests := {}} now false
-  if changed || !state.kernel.implicitUpdates.isEmpty then
-    for signal in state.trace.signals do
-      let value ← state.kernel.effective updated.history signal
-      let i := signal.object.index
-      if values[i]! == some value then continue
-      values := values.set! i (some value)
-      events := events.push {timeFs, delta, object := signal.object, value}
-  let updated := {updated with values, trace := {updated.trace with events}}
+  if changed || !updated.kernel.implicitUpdates.isEmpty then
+    let (values, recorded) ← recordChanges updated.kernel updated.history now updated.values updated.trace
+    updated := {updated with values, trace := recorded}
   if updated.trace.completion.interrupted then return updated
   activate updated
 
