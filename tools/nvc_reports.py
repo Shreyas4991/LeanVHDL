@@ -159,10 +159,11 @@ They do not add to the [main regression totals](../Statistics.md).
 ## What we compare
 
 The [runner](../../LeanVHDLTest/Differential/ThreeWay.lean) uses every fixture in
-the listed sets. Declarations and behavior compare analysis decisions. Language
-and generic types include invalid designs and valid controls. The five system
-sets exercise multiple interacting components. Successful self-checking
-simulations must reach the final completion report.
+the listed sets. Declarations and behavior compare analysis decisions. The
+[extrema tests](Extrema.md) check predefined minimum and maximum on scalars,
+arrays and slices. Language and generic types include invalid designs and valid
+controls. The five system sets exercise multiple interacting components.
+Successful self-checking simulations must reach the final completion report.
 
 The synthesis and resolved circuit rows compare VHDL simulation on the same
 inputs. The [JSON snapshot](../data/nvc.json) preserves every input and output

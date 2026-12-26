@@ -13,6 +13,7 @@ These cases deserve independent review against the language rules. See [comparis
 
 | Test | LeanVHDL | GHDL | NVC | Notes | GHDL bug | NVC diagnostic |
 | --- | --- | --- | --- | --- | --- | --- |
+| [Extrema](Extrema.md) · namedReduction | Completed | Rejected | Rejected | NVC 1.23.1 finds no formal L on the one-argument MAXIMUM. The positional reduction succeeds. | GHDL rejects the named argument L of the array reduction (§5.3.2.4). The same vector can be passed by position. | fixture.vhdl:9:20: error: no possible overload of MAXIMUM has formal L |
 | [Language](Language.md) · inwardOnly | Completed | Rejected | Rejected | — | GHDL requires an outward conversion even when the direct output path has matching types (§6.5.7.1). | fixture.vhdl:30:12: error: INOUT port Q has output conversion but no corresponding input conversion |
 | [Language](Language.md) · realExponent | Completed | Assertion failed | Assertion failed | — | GHDL uses the REAL IMAGE formatter for default TO_STRING and WRITE. It omits the plus sign in 1.0e1. Section 5.7 requires a signed exponent for these operations. | fixture.vhdl:12:12: failure: 0ms+0: missing signed exponent |
 | [Language](Language.md) · rangePos | Bound check failure | Completed | Completed | — | GHDL 6.0.0 misses a §16.2 check. POS checks the result type but misses the prefix constraint on the argument. | — |

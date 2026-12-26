@@ -438,7 +438,7 @@ A reference to `FIXED_PKG` also adds the quoted default instantiation.
 procedures and the parameterless function `RESOLUTION_LIMIT`. Its profile
 initially names the base type `TIME`. Once the analyzer has resolved the
 quoted `STANDARD.DELAY_LENGTH` declaration, it attaches that exact subtype
-to the result. The [evaluator](LeanVHDL/Standard/Operations.lean#L200)
+to the result. The [evaluator](LeanVHDL/Standard/Operations.lean#L226)
 uses the scheduler's one-femtosecond resolution.
 
 For a custom set of packages, `indexStandardFiles` takes the quoted STANDARD
@@ -482,7 +482,7 @@ parameter types and different meanings for `combine`.
    `combine` by parameter and result base types. The formal keeps its own
    spelling and refers to the selected declaration. A fresh type declared
    *inside* the template has a different identity in every instance.
-   A [nested package body](LeanVHDL/ResolvedCore/Index.lean#L850)
+   A [nested package body](LeanVHDL/ResolvedCore/Index.lean#L861)
    can occur inside the body of the enclosing package. Its lexical parent
    supplies private declarations visible at that point. A separate
    [link to the specification](LeanVHDL/ResolvedCore/Units.lean) keeps
@@ -511,7 +511,7 @@ parameter types and different meanings for `combine`.
    binding maps. With no explicit map, each entity generic looks up its
    corresponding component generic by name. The component and its bound
    entity remain separate hierarchy nodes. The index prepares
-   [separate candidates](LeanVHDL/ResolvedCore/Index.lean#L1099) for
+   [separate candidates](LeanVHDL/ResolvedCore/Index.lean#L1110) for
    configuration bindings. During [elaboration](LeanVHDL/ResolvedCore/Semantic/Concurrent/Elaborate.lean#L662),
    the selected rule chooses the candidate at its source site. In the
    [rebinding test](LeanVHDLTest/Simulation/Declarations.lean#L88) only
@@ -942,6 +942,29 @@ division, the evaluator follows the [intermediate widths and narrowing
 rules](VHDL2008StandardVsGHDL.md#leanvhdl-defects-corrected-during-the-audit)
 before returning a vector. Converting the unbounded quotient directly
 to the final width can lose the sign of a wrapped intermediate.
+
+### Resolve minimum and maximum
+
+Each scalar type introduces two-argument `minimum` and `maximum`.
+One-dimensional arrays have two different profiles. A pair of arrays
+requires discrete elements and uses the predefined lexicographic order.
+A single array requires scalar elements and returns one element value.
+The [index](LeanVHDL/ResolvedCore/Index.lean) records possible profiles.
+The analyzer checks the actual element type and rank once they are known.
+
+For `maximum(3, 7) = 7`, the universal integer interpretation requires no
+conversion of either literal. An explicit result context can instead
+select a particular integer type. The declaration selected by overload
+resolution distinguishes a predefined operation from a user function or
+an IEEE numeric package function.
+
+The [comparison](LeanVHDL/Standard/Operations.lean) determines which
+operand contributes the result. The process evaluator reads each argument
+once and retains the selected array’s range. If the contents are equal,
+`minimum` selects the right operand and `maximum` selects the left.
+A null reduction takes its identity from the element subtype. For example,
+an empty array of integers constrained to `9 downto 2` has minimum 9 and
+maximum 2. Generic bounds are evaluated in the declaring instance.
 
 ### Bind the predefined services
 
@@ -1572,7 +1595,7 @@ element in either array direction.
   the child drives bit 1. The caller remains the sole driver of bits 0 and 2.
   In [selectedOutputs](LeanVHDLTest/Simulation/PortConversions.lean#L162)
   the selected bit belongs to the **formal**. In `high(q(low)) => a`,
-  [name resolution](LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L2965)
+  [name resolution](LeanVHDL/ResolvedCore/Semantic/Analyze.lean#L2988)
   binds the first occurrence of `q` to the child port. The converter,
   index constant and actual signal use the caller's scope. The
   [elaborator](LeanVHDL/ResolvedCore/Semantic/Concurrent/Elaborate.lean#L118)

@@ -20,6 +20,43 @@ The tables below explain the language rules behind those results.
 The [three-way tests](tests/NVC/README.md) include a separate list of
 [disagreements between GHDL and NVC](tests/NVC/Differences.md).
 
+## Predefined minimum and maximum
+
+The [test designs](LeanVHDLTest/Standard/Extrema.lean) exercise the
+[scalar profiles in §5.2.6](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=56)
+and the [array profiles in §5.3.2.4](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=64).
+The [three-way report](tests/NVC/Extrema.md) records each outcome.
+
+| Design | GHDL 6.0.0 LLVM | NVC 1.23.1 | LeanVHDL decision |
+| --- | --- | --- | --- |
+| `namedExtrema` | Rejects `minimum(r => 3, l => 7)`. Reordering the named arguments also fails. | Returns 3. | ✓ Bind the scalar parameters by their declared names L and R. |
+| `namedReduction` | Rejects `maximum(l => a)`. | Reports no formal L. | ✓ Bind L to the array and return 7. |
+| `constantExtrema` | The [static evaluator](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-evaluation.adb#L2695-L2699) raises an internal error during analysis. | The assertion on the range of the maximum fails. | ✓ Preserve the selected operand’s bounds. |
+| `variableExtrema` | Returns left bounds 3 and 7. | Returns 3 and 3. | ✓ For equal elements, select the right operand for the minimum and the left operand for the maximum. |
+| `sliceExtrema` | Analysis succeeds. LLVM translation crashes at [trans.adb:1468](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans.adb#L1468). | Returns 3. | ✓ Reduce only positions 2 and 1 of the descending vector `(1, 3, 5)`. |
+
+In the constant and variable tests, both arrays contain `(3, 5)`. The first has range `7 downto 6` and the
+second has range `3 to 4`. Replacing the constants with variables avoids
+GHDL’s static evaluation path. The two calls to `first` observe which
+range survives each selection.
+
+The slice case passes GHDL’s analysis-only command. Reducing the whole
+vector and comparing the sliced elements directly both compile successfully.
+The failure occurs when the compiler looks up type information for the
+slice reduction during translation.
+
+GHDL’s [declaration code](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-sem_utils.adb#L400-L421)
+assigns the identifiers L and R to parameters created by
+[`Create_Anonymous_Interface`](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-sem_utils.adb#L97-L131).
+The function is marked visible, but its parameters retain
+`visible_flag: false`. The semantic tree from `ghdl -s --std=08 -ds`
+shows this for both the user-defined integer and the array reduction
+in the positional controls. When a call names a parameter,
+[GHDL looks it up](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-sem_assocs.adb#L2568-L2597)
+and [rejects invisible declarations](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-sem_names.adb#L2082-L2099).
+Positional calls bypass that lookup. Explicitly typing the integer
+arguments does not change the result.
+
 ## Port bounds and nested generic packages
 
 The [language report](tests/GHDL/Language.md) includes the constrained

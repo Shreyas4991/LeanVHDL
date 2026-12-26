@@ -27,6 +27,7 @@ private def targetFailure (version label : String) (analysis : IO.Process.Output
   let log := analysis.stdout ++ analysis.stderr
   version.startsWith "GHDL 6.0.0 " && analysis.exitCode == 1 &&
     log.contains "GHDL Bug occurred" && log.contains "ghdl1-llvm" && match label with
+    | "sliceExtrema" => log.contains "CONSTRAINT_ERROR : trans.adb:1468 access check failed"
     | "delayedSliceControl" => log.contains "CONSTRAINT_ERROR : trans-chap14.adb:756 access check failed"
     | "nested" => log.contains "CONSTRAINT_ERROR : trans-chap8.adb:3461 access check failed"
     | "component" | "binding" => log.contains "CONSTRAINT_ERROR : trans-chap9.adb:1273 access check failed"

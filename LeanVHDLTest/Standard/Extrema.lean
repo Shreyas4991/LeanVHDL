@@ -88,8 +88,8 @@ def empty : Case :=
     "assert high = 9 and maximum(a) = 2 severity failure;
     assert minimum(b) = '1' and maximum(b) = '0' severity failure;"
 
-/-- The first unequal element determines the array result. Equal arrays
-select the right argument for MINIMUM and the left for MAXIMUM. -/
+/-- Equal arrays select the right argument for MINIMUM and the left for
+MAXIMUM. Passing the result to FIRST makes its bounds observable. -/
 def bounds (objects : String) : Case :=
   bench (objects ++ "Extrema")
     (s!"type vec is array (integer range <>) of integer;
@@ -114,9 +114,25 @@ def ieee : Case :=
     assert minimum(v) = 'U' and maximum(v) = 'H' severity failure;"
     "library ieee; use ieee.std_logic_1164.all; use ieee.numeric_std.all;"
 
+/-- The reduction must visit only the selected positions. The largest
+element of the original vector lies outside the slice. -/
+def slice : Case :=
+  bench "sliceExtrema"
+    "variable v : integer_vector(2 downto 0) := (1, 3, 5);"
+    "assert maximum(v(2 downto 1)) = 3 severity failure;"
+
+/-- REAL and TIME reductions use their own bounds on null arrays. -/
+def nullScalars : Case :=
+  bench "nullScalarExtrema"
+    "variable t : time_vector(1 to 0);
+    variable r : real_vector(1 to 0);"
+    "assert minimum(t) = time'high and maximum(t) = time'low severity failure;
+    assert minimum(r) = real'high and maximum(r) = real'low severity failure;"
+
 /-- Binary comparisons require discrete elements. Reductions require one dimension. -/
 def cases : List Case := [
-  scalars, named, namedReduction, shadow, reductions, empty, bounds "constant", bounds "variable", ieee,
+  scalars, named, namedReduction, shadow, reductions, empty, bounds "constant", bounds "variable",
+  ieee, slice, nullScalars,
   bench "matrixExtrema"
     "type matrix is array (1 to 2, 1 to 2) of integer;
     variable a : matrix;

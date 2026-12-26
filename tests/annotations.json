@@ -1,5 +1,8 @@
 {
   "nvc": {
+    "Extrema/namedReduction": "NVC 1.23.1 finds no formal L on the one-argument MAXIMUM. The positional reduction succeeds.",
+    "Extrema/constantExtrema": "NVC fails the assertion on the left bound of MAXIMUM. Equal values have different index ranges.",
+    "Extrema/variableExtrema": "NVC selects the right range for both results. A separate run printed 3 and 3. Section 5.3.2.4 requires left bounds 3 and 7.",
     "Declarations/array length mismatch": "The initializer has three bits for a four-bit constant. This test compares analysis only.",
     "Behavior/indirect pure write": "A pure function calls a procedure which assigns the enclosing signal q. NVC accepts the declarations.",
     "Language/literals": "NVC stops at the length with a separator in 1_0ux followed by a hexadecimal bit string.",
@@ -36,6 +39,10 @@
     "Resolved/mapped_bus": "The high two bits (parent line) agree for all 81 inputs. The low two bits (child readback) must reverse the resolved line. For input U0 the parent is UX and the child should read XU. NVC reads U0."
   },
   "bugs": {
+    "Extrema/sliceExtrema": "Analysis succeeds. GHDL 6.0.0 LLVM crashes in trans.adb:1468 while translating MAXIMUM on a slice. Reducing the whole vector succeeds.",
+    "Extrema/namedExtrema": "GHDL 6.0.0 rejects the L and R associations of the predefined scalar MINIMUM (§5.2.6). Both argument orders fail.",
+    "Extrema/namedReduction": "GHDL rejects the named argument L of the array reduction (§5.3.2.4). The same vector can be passed by position.",
+    "Extrema/constantExtrema": "The static evaluator raises an internal error for binary array extrema at vhdl-evaluation.adb:2699. The variable control completes.",
     "Synthesis/sharing_demo": "GHDL crashes on the user attribute attached to a concurrent assignment label.",
     "Synthesis/formals": "GHDL loses the converted INOUT copyback on the first two inputs.",
     "Resolved/converted_pad (initial U)": "GHDL feeds the initial inward U back out before the first clock edge.",

@@ -17,6 +17,19 @@ reference material and excluded PSL and VHPI entries. Each row covers a topic.
 The standard contains further rules within those topics, so counting rows
 marked **Tested** would give a misleading conformance percentage.
 
+## Predefined minimum and maximum
+
+At `22ab0a3` LeanVHDL rejected `maximum(3, 7)` during overload resolution.
+The index declared the two-argument functions for a few logic types and
+omitted the single-array forms. The [regression designs](../LeanVHDLTest/Standard/Extrema.lean)
+now check scalar calls, reduction of a single array and comparison of two
+arrays. They also check that a matrix cannot be reduced and that two real
+vectors cannot use the predefined binary overload.
+
+The [three-way report](NVC/Extrema.md) records the outcomes. The
+[decision table](../VHDL2008StandardVsGHDL.md#predefined-minimum-and-maximum)
+explains the named arguments, bounds on equal values and GHDL compiler crashes.
+
 ## Port bounds, source identity and nested packages
 
 The [focused comparison](runs/port-bounds.json) repeated 88 language cases
@@ -44,7 +57,7 @@ also check the related cases in this table.
 | --- | --- | --- |
 | [§6.5.7.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=97) | A conversion can consume a port element, record field or slice. Both directions retain their selected bounds. | [Mixed direct and converted bits](../LeanVHDLTest/Simulation/PortConversions.lean#L162), [slices](../LeanVHDLTest/Simulation/PortConversions.lean#L203) and [bidirectional elements](../LeanVHDLTest/Simulation/PortConversions.lean#L317) |
 | [§14.7.3](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=231) | A conversion runs at initialization and when its source is active. The simulator preserves effects on shared state. | [Count calls and check their times](../LeanVHDLTest/Simulation/PortConversions.lean#L253), [interrupt a call](../LeanVHDLTest/Simulation/Language.lean#L710) |
-| [§16.5](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=289) | `std.env.resolution_limit` returns the scheduler's time resolution as `DELAY_LENGTH`. | [Result type](../LeanVHDLTest/Standard/Bootstrap.lean#L189) and [imported, selected and hidden names](../LeanVHDLTest/Simulation/Declarations.lean#L244) |
+| [§16.5](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=289) | `std.env.resolution_limit` returns the scheduler's time resolution as `DELAY_LENGTH`. | [Result type](../LeanVHDLTest/Standard/Bootstrap.lean#L190) and [imported, selected and hidden names](../LeanVHDLTest/Simulation/Declarations.lean#L244) |
 | [§§4.8–4.9](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=45) | Each generic instance links the nested body to its own declaration and enclosing private scope. | [Two widths and private state](../LeanVHDLTest/Simulation/Declarations.lean#L270), [visibility failures](../LeanVHDLTest/Simulation/Language.lean#L722) |
 
 Both tools also passed the [recursive timer](../LeanVHDLTest/Simulation/Declarations.lean#L387)
