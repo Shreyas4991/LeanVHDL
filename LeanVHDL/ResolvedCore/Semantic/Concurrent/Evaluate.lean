@@ -37,7 +37,7 @@ def producesText (library : Library) (expr : Expr) : Bool := Id.run do
   | .call (.declaration id) _ =>
     if textIOName? library id == some "justify" then return true
     let some (.callable sig) := library.bindings[id.index]?.join | return false
-    return sig.primitive.any (· != "&")
+    return sig.primitive.any (fun op => op != "&" && !isExtremum op)
   | _ => return false
 
 /-- The empty conversion result has the null range 1 to 0. -/
@@ -590,6 +590,14 @@ private partial def primitiveValue (context : EvaluationContext) (expression : E
       if let some message := out.message then fail expression.origin message
       return .number out.value
   let domain := operationDomain args expression.type
+  if isExtremum op && library.names.declarations[id.index]!.predefined then
+    if let [.array []] := values then
+      let some (sid, attr) := extremumIdentity? library op domain
+        | fail expression.origin "missing array element subtype"
+      return ← attributeValue context expression (.subtype sid) attr []
+    let some result := evalOperation library op domain expression.type values
+      | fail expression.origin "invalid predefined extremum"
+    return result
   if Numeric.handles op domain expression.type then
     let mut bounds := none
     if ["find_leftmost", "find_rightmost"].contains op then
@@ -1324,6 +1332,12 @@ private partial def callSubtype (context : EvaluationContext) (expression : Expr
   let .callable signature ← Behavior.binding library id | fail expression.origin "invalid call"
   if signature.primitive == some "&" then
     return some (← concatenationSubtype context expression subtype args)
+  if let some op := signature.primitive.filter fun op =>
+      isExtremum op && library.names.declarations[id.index]!.predefined then
+    if let [a, b] := args then
+      let some left := extremumLeft? op (← eval context a) (← eval context b)
+        | fail expression.origin "invalid extremum operands"
+      return some (subtype.fromActual (← expressionSubtype context (if left then a else b)))
   if let some pos := signature.primitive.bind (logicalRangeSource library id · expression.type args) then
     return some (subtype.fromActual (← expressionSubtype context args[pos]!))
   if signature.primitive.any isPredefinedShift && library.names.declarations[id.index]!.predefined then

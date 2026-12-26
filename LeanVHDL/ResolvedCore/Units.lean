@@ -74,6 +74,9 @@ inductive ImplicitLayout where
   | shift
   /-- One array operand, returning a single element. -/
   | reduction
+  /-- MINIMUM or MAXIMUM on two scalars, two discrete arrays, or one
+  scalar-element array whose reduction returns the element type. -/
+  | extremum
   /-- Matching relations return BIT or STD_ULOGIC, including for array equality. -/
   | matching
   /-- The condition conversion from STANDARD.BIT to BOOLEAN. -/

@@ -9,10 +9,10 @@ const {examples, WaveformView} = window.LeanVHDL
 const examplesRoot = 'https://github.com/Shreyas4991/LeanVHDL/blob/main/LeanVHDLTest/Examples/LeanFiles/'
 const root = ReactDOM.createRoot(document.querySelector('#wave'))
 const hints = {
-  clock: 'Drag from 5 ns to 15 ns on the clock to measure one period.',
-  register: 'Expand 5 ns to see q capture the input one delta after the rising edge.',
-  counter: 'At 35 ns the counter wraps to zero and carry rises.',
-  delay: 'Compare shifted and filtered at 6 ns. Only the transport delay passes the first pulse.'
+  clock: 'The rising edges at 5 ns and 15 ns are one clock period apart. Drag between them to measure the 10 ns interval.',
+  register: 'At 5 ns the register samples d. The output q changes one delta cycle later, at the same simulation time.',
+  counter: 'At 35 ns the count wraps from 3 to 0. The carry signal stays high until the next rising edge at 45 ns.',
+  delay: 'The first input pulse lasts 4 ns. The transport assignment reproduces it at 6 ns, while the 5 ns inertial delay suppresses it.'
 }
 let selected
 let revision = 0

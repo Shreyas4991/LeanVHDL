@@ -17,6 +17,7 @@ SOURCES = {
     "Behavior": "Differential/Behavior",
     "Language": "Simulation/Language",
     "GenericTypes": "Simulation/GenericTypes",
+    "Extrema": "Standard/Extrema",
     "ClockDomains": "Simulation/ClockDomains",
     "SharedMemory": "Simulation/SharedMemory/Bench",
     "Pipeline": "Simulation/Pipeline/Programs",

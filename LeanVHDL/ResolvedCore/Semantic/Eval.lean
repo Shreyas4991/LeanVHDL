@@ -181,6 +181,12 @@ def staticValue (library : Library) (expression : Expr) : Option Value :=
       | .call (.declaration id) args =>
         let some (.callable signature) := library.bindings[id.index]?.bind (fun x => x) | none
         let operator ← signature.primitive
+        if isExtremum operator && library.names.declarations[id.index]!.predefined then
+          let values ← args.mapM (evaluate fuel)
+          if let [.array []] := values then
+            let (sid, attr) ← extremumIdentity? library operator (← args.head?).type
+            return ← evaluate fuel {expression with term := .attribute_ (.subtype sid) attr []}
+          return ← evalOperation library operator (operationDomain args expression.type) expression.type values
         if operator == "&" then
           return ← concatenate expression.type args (← args.mapM (evaluate fuel))
         if MathReal.owns library id then

@@ -502,6 +502,39 @@ private def logicalReader (compile : CompileOperand) (ctx : Context) (e : Expr)
       | errorAt e.origin .typeMismatch "invalid array logical operands"
     return {operands[position]! with value}
 
+/-- Read each actual once. A binary array result retains the selected
+operand's range, even if the two values are equal. A null reduction uses
+the element subtype's bound, which can depend on an instance generic. -/
+private def extremumReader (compile : CompileOperand) (ctx : Context) (e : Expr)
+    (args : List Expr) (op : String) : Compile ReadOperand := do
+  match args with
+  | [a, b] =>
+    let left ← compile ctx a
+    let right ← compile ctx b
+    return fun snapshot locals => do
+      let x ← left snapshot locals
+      let y ← right snapshot locals
+      let some takeLeft := extremumLeft? op x.value y.value
+        | errorAt e.origin .typeMismatch "invalid extremum operands"
+      return if takeLeft then x else y
+  | [arg] =>
+    let load ← compile ctx arg
+    let library := ctx.kernel.design.program.behavior.library
+    let some (sid, attr) := extremumIdentity? library op arg.type
+      | errorAt e.origin .invalidCore "missing array element subtype"
+    let (_, bounds) ← compileSubtype (contents compile) ctx sid
+    return fun snapshot locals => do
+      let .array xs := (← load snapshot locals).value
+        | errorAt e.origin .typeMismatch "expected an array for reduction"
+      if xs.isEmpty then
+        let some range := (← bounds snapshot locals).scalarRange
+          | errorAt e.origin .invalidCore "missing element bounds"
+        return {value := ← boundAttribute range attr e.origin}
+      let some value := reduceExtremum op xs
+        | errorAt e.origin .typeMismatch "invalid extremum reduction"
+      return {value}
+  | _ => errorAt e.origin .invalidCore "invalid extremum arity"
+
 /-- A predefined shift retains the bounds of its left operand. -/
 private def shiftReader (compile : CompileOperand) (ctx : Context) (e : Expr)
     (arguments : List Expr) (op : String) : Compile ReadOperand := do
@@ -645,6 +678,8 @@ private def callReader (compile : CompileOperand) (ctx : Context) (e : Expr)
     if signature.primitive == some "&" then
       return ← concatenationReader compile ctx e arguments
     if let some op := signature.primitive then
+      if isExtremum op && library.names.declarations[id.index]!.predefined then
+        return ← extremumReader compile ctx e arguments op
       if let some pos := Concurrent.logicalRangeSource library id op e.type arguments then
         return ← logicalReader compile ctx e arguments op pos
       if isPredefinedShift op && library.names.declarations[id.index]!.predefined then

@@ -155,6 +155,7 @@ import LeanVHDLTest.Simulation.UART.Frames
 import LeanVHDLTest.Simulation.Viewer
 import LeanVHDLTest.Standard.Bootstrap
 import LeanVHDLTest.Standard.Conformance
+import LeanVHDLTest.Standard.Extrema
 import LeanVHDLTest.Standard.Fixed
 import LeanVHDLTest.Standard.Floating
 import LeanVHDLTest.Standard.Index

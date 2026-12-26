@@ -75,6 +75,10 @@ private def rejectedByGhdl (label log : String) : Bool :=
   !log.contains "GHDL Bug occurred" && match label with
   | "delayedBounds" => log.contains "prefix must denote an array object or type" &&
       log.contains "x'delayed(1 ns)'length" && log.contains "x(4 downto 5)'delayed(1 ns)'length"
+  | "namedExtrema" => log.contains "no overloaded function found matching \"minimum\"" &&
+      log.contains "minimum(r => 3, l => 7)"
+  | "namedReduction" => log.contains "no overloaded function found matching \"maximum\"" &&
+      log.contains "maximum(l => a)"
   | "fieldConstraint" => log.contains "index constraints cannot be applied to a record"
   | "namedRange" => log.contains "')' is expected instead of 'range'"
   | "mappedfunc" => log.contains "'return' expected" &&
@@ -101,6 +105,7 @@ private def analysisIssue (version label : String) (dir : FilePath)
       out.stderr.contains "TYPES.INTERNAL_ERROR : vhdl-sem_assocs.adb:1651" then
     return some "Compiler crash"
   let cause ← match label with
+    | "constantExtrema" => pure "TYPES.INTERNAL_ERROR : vhdl-evaluation.adb:2699"
     | "delayedRecord" => pure "sem_selected_name(2): cannot handle IIR_KIND_DELAYED_ATTRIBUTE"
     | "delayedSlice" | "delayedNull" => pure "ADA.ASSERTIONS.ASSERTION_ERROR : no field Parent"
     | "literalAsType" => pure "ADA.ASSERTIONS.ASSERTION_ERROR : no field Subtype_Type_Mark"

@@ -37,6 +37,14 @@ window.addEventListener('load', async () => {
     if (!condition) throw Error(message)
   }
   try {
+    const comparisons = document.querySelectorAll('#results tbody tr')
+    check(comparisons.length > 0, 'missing GHDL comparisons')
+    for (const row of comparisons) {
+      const counts = Array.from(row.querySelectorAll('td'), cell => Number(cell.textContent))
+      check(counts.length === 4 && counts.every(Number.isSafeInteger), 'missing comparison counts')
+      const [total, same, different, crashes] = counts
+      check(total === same + different && crashes <= different, 'inconsistent comparison counts')
+    }
     await wait()
     click('5 ns')
     await wait()
@@ -114,4 +122,4 @@ if ! grep -q '<body data-test="passed">' "$tmp/result.html"; then
   grep -o '<body[^>]*>' "$tmp/result.html" >&2 || true
   exit 1
 fi
-echo "Website examples, clock measurement and delta expansion passed."
+echo "Website comparison table, examples, clock measurement and delta expansion passed."

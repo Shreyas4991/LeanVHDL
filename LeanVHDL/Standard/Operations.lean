@@ -164,6 +164,32 @@ private def arrayOrder : List Value → List Value → Option Ordering
       | .number i, .number j => some (if i < j then .lt else .gt)
       | _, _ => none
 
+/-- The selected operand supplies both the value and, for an unconstrained
+array, the bounds. On equality MINIMUM selects R and MAXIMUM selects L. -/
+def extremumLeft? (op : String) (a b : Value) : Option Bool := do
+  let order ← match a, b with
+    | .array xs, .array ys => arrayOrder xs ys
+    | _, _ => arrayOrder [a] [b]
+  return if op == "minimum" then order == .lt else order != .lt
+
+/-- Identify the two implicit extrema after overload resolution. -/
+def isExtremum (op : String) : Bool :=
+  op == "minimum" || op == "maximum"
+
+/-- The identity of a null array reduction is an attribute of the declared
+element subtype. Keep the subtype ID so generic bounds can be evaluated
+in the current instance rather than at analysis time. -/
+def extremumIdentity? (library : Library) (op : String) (domain : TypeId) :
+    Option (SubtypeId × String) := do
+  let .array [_] element := (← library.types[domain.index]?).shape | none
+  return (element, if op == "minimum" then "high" else "low")
+
+/-- A nonempty array of scalar elements reduces in positional order.
+A left fold is equivalent to the recursive definition for scalar values. -/
+def reduceExtremum (op : String) (xs : List Value) : Option Value := do
+  let x :: rest := xs | none
+  rest.foldlM (fun a b => do return if ← extremumLeft? op a b then a else b) x
+
 /-- The selected parameter types distinguish array elements from arrays.
 An element may itself be an array, so inspecting its value alone is insufficient. -/
 def concatenate (result : TypeId) (args : List Expr) (values : List Value) : Option Value := do
@@ -210,6 +236,8 @@ def evalOperation (library : Library) (operator : String) (domain result : TypeI
       | "to_binary_string" | "to_bstring" => "to_string"
       | _ => operator
     return ← IEEE.evaluate name domain result values
+  if isExtremum operator then
+    if let [.array xs] := values then return ← reduceExtremum operator xs
   if Numeric.handles operator domain result then
     let outcome ← (Numeric.evaluate operator domain result values).toOption
     guard (outcome.kind == .warning)
@@ -218,12 +246,9 @@ def evalOperation (library : Library) (operator : String) (domain result : TypeI
     let (value, issue) ← IEEE.matching operator result values
     guard issue.isNone
     return value
-  if operator == "minimum" || operator == "maximum" then
+  if isExtremum operator then
     let [a,b] := values | none
-    let order ← match a,b with
-      | .array xs, .array ys => arrayOrder xs ys
-      | _, _ => arrayOrder [a] [b]
-    return if order == (if operator == "maximum" then .lt else .gt) then b else a
+    return if ← extremumLeft? operator a b then a else b
   if isPredefinedShift operator && domain != Builtin.logicVector then
     let [.array xs, .number n] := values | none
     guard (n.den == 1)
@@ -356,14 +381,15 @@ def primitiveSignature (library : Library) (op : String) (args : List TypeId) (r
     let .array [_] sid := (← library.types[type.index]?).shape | none
     return (← library.subtypes[sid.index]?).base
   if let [a,b] := args then
-    if op == "minimum" || op == "maximum" then
-      return a == b && b == result && [Builtin.logic, Builtin.logicVector, Builtin.bit, Builtin.bitVector].contains a
+    if isExtremum op then
+      return a == b && b == result && (scalar library a || (element a).any (discrete library))
     if isMatchingRelation op then
       return a == b && [Builtin.logic, Builtin.bit].contains result &&
         (a == result || (["?=", "?/="].contains op && element a == some result))
     if isPredefinedShift op then
       return a == result && b == Builtin.integer && (element a).any ([Builtin.bit, Builtin.boolean].contains ·)
   if let [a] := args then
+    if isExtremum op then return element a == some result && scalar library result
     if ["and", "nand", "or", "nor", "xor", "xnor"].contains op then
       return [Builtin.bit, Builtin.boolean].contains result && element a == some result
   let same := args.all (· == result)

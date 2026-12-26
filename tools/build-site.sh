@@ -7,7 +7,7 @@
 set -euo pipefail
 out=${1:?expected a new output directory}
 mkdir "$out"
-cp docs/site/{index.html,site.css,site.js,mark.svg} "$out/"
+cp docs/site/{site.css,site.js,mark.svg} "$out/"
 
 # Cache only the pinned browser runtime. The published page has no CDN dependency.
 vendor=${2:-"$out"}

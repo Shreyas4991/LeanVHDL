@@ -1581,6 +1581,14 @@ private partial def resolveImplicit (implicitOp : Units.ImplicitOperator) : Anal
       pure_ := false }
     bindProfile implicitOp.declaration signature
     return .callable signature
+  | .extremum =>
+    if let some element := arrayElement then
+      let base := (← subtype element).base
+      if implicitOp.arity == 1 then
+        enabled := scalar (← lib) base
+        result ← baseOf base
+      else enabled := discrete (← lib) base
+    else enabled := implicitOp.arity == 2 && scalar (← lib) type
   | .shift | .reduction =>
     if let some element := arrayElement then
       enabled := [Builtin.bit, Builtin.boolean].contains (← subtype element).base
@@ -1624,6 +1632,7 @@ private partial def resolveImplicit (implicitOp : Units.ImplicitOperator) : Anal
     modifyLibrary fun library => {library with names := {library.names with declarations := library.names.declarations.set! implicitOp.declaration.index {d with signature := .disabled}}}
     return .callable {parameters := [], result := none, primitive := some implicitOp.operator}
   let names := match implicitOp.layout with
+    | .extremum => ["l", "r"]
     | .toString => ["value"]
     | .toStringDigits => ["value", "digits"]
     | .toStringFormat => ["value", "format"]
@@ -2042,6 +2051,16 @@ private partial def resolveActuals (point : Names.Point) (signature : Callable)
     args := args ++ [expression]
   return args
 
+/-- An extrema call on universal operands needs no implicit conversions.
+Prefer that interpretation when no enclosing type distinguishes the
+overloads (§9.3.6). Only a visible, successfully resolved declaration
+qualifies. A user-defined overload retains its normal visibility. -/
+private partial def universalExtremum (expr : Expr) (state : State) : Bool := Id.run do
+  unless [Builtin.universalInteger, Builtin.universalReal].contains expr.type do return false
+  let .call (.declaration id) _ := expr.term | return false
+  let some (.callable fn) := state.library.bindings[id.index]?.join | return false
+  return fn.primitive.any isExtremum
+
 /-- Test the direct call and, when all parameters have defaults, indexing
 a parameterless call. Later selections and the expected type must agree
 before an interpretation is allowed to contribute to ambiguity. -/
@@ -2116,6 +2135,10 @@ private partial def applyCandidates (point : Names.Point) (tree : CST.Tree) (can
         successes := successes ++ [(← expectType point tree expected selected, ← get)]
       catch failure => errors := errors ++ failure
   set baseline
+  if expected.isNone && successes.length > 1 then
+    if let [(expr, state)] := successes.filter (fun (expr, state) => universalExtremum expr state) then
+      set state
+      return expr
   match successes with
   | [(expr, state)] => set state; return expr
   | [] =>

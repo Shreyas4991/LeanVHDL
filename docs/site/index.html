@@ -8,8 +8,8 @@ SPDX-License-Identifier: GPL-3.0-only
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>LeanVHDL · VHDL simulation in Lean</title>
-  <meta name="description" content="Explore LeanVHDL example code and interactive waveforms from VHDL testbenches simulated in Lean.">
+  <title>LeanVHDL · VHDL simulation and synthesis in Lean</title>
+  <meta name="description" content="LeanVHDL simulates VHDL designs in Lean. This page presents simulation traces, synthesis examples and comparisons with GHDL.">
   <link rel="icon" href="mark.svg">
   <link rel="stylesheet" href="site.css">
   <script defer src="react.js"></script>
@@ -22,8 +22,10 @@ SPDX-License-Identifier: GPL-3.0-only
     <nav class="wrap" aria-label="Main">
       <a class="brand" href="./"><img src="mark.svg" width="32" height="32" alt="">LeanVHDL</a>
       <a href="#examples">Examples</a>
+      <a href="#synthesis">Synthesis</a>
+      <a href="#results">Test results</a>
       <a href="#setup">Setup</a>
-      <a href="https://github.com/Shreyas4991/LeanVHDL/blob/main/ImplementationNotes.md">Docs ↗</a>
+      <a href="https://github.com/Shreyas4991/LeanVHDL/blob/main/ImplementationNotes.md">Documentation ↗</a>
       <a class="github" href="https://github.com/Shreyas4991/LeanVHDL">GitHub ↗</a>
     </nav>
   </header>
@@ -31,14 +33,18 @@ SPDX-License-Identifier: GPL-3.0-only
     <section class="intro" aria-labelledby="title">
       <div>
         <h1 id="title">LeanVHDL</h1>
-        <p>A VHDL simulator written in Lean, with partial VHDL-2008 support.</p>
+        <p>LeanVHDL is a VHDL simulator written in Lean. It accepts VHDL embedded in Lean
+          or read from a separate file. It also synthesizes a subset of VHDL-2008
+          into structural Verilog.</p>
       </div>
     </section>
     <section id="examples" aria-label="Circuit examples">
       <div class="examples-bar">
-        <h2>Examples</h2>
+        <h2>Simulation examples</h2>
         <div id="choices" role="group" aria-label="Choose a circuit"></div>
       </div>
+      <p class="method">LeanVHDL runs these testbenches when the site is built.
+        The interactive viewer displays the resulting waveforms.</p>
       <div class="workspace">
         <section class="source" aria-label="Lean source">
           <div class="panel-top">
@@ -57,17 +63,83 @@ SPDX-License-Identifier: GPL-3.0-only
         </section>
       </div>
     </section>
-    <section id="setup">
-      <h2>Run locally</h2>
+    <section class="report" id="systems">
+      <h2>System simulations</h2>
       <div>
-        <p>Install <a href="https://lean-lang.org/install/">Lean</a> and the Lean 4 extension for VS Code.</p>
+        <p>The <a href="https://github.com/Shreyas4991/LeanVHDL/blob/main/LeanVHDLTest/Examples/LeanFiles/Pipeline/Hazards.lean">processor example</a>
+          shows how a branch depends on a preceding load. At 55 ns the pipeline stalls
+          for one cycle. At 75 ns the branch takes effect and skips a store and a register write.</p>
+        <p>In the <a href="https://github.com/Shreyas4991/LeanVHDL/blob/main/LeanVHDLTest/Examples/LeanFiles/AsyncFIFO/Pause.lean">asynchronous FIFO example</a>,
+          two queues share a link whose clock stops while the first queue fills.
+          After the clock restarts, the first byte enters the bridge at 63 ns and reaches the receiver at 95 ns.</p>
+        <p>Other testbenches cover
+          <a href="https://github.com/Shreyas4991/LeanVHDL/blob/main/LeanVHDLTest/Examples/LeanFiles/SharedMemory/Contention.lean">partial writes to shared memory</a>
+          and <a href="https://github.com/Shreyas4991/LeanVHDL/blob/main/LeanVHDLTest/Examples/LeanFiles/UART/Loopback.lean">consecutive UART frames</a>.</p>
+      </div>
+    </section>
+    <section class="report" id="synthesis">
+      <h2>Synthesis and netlists</h2>
+      <div>
+        <p>LeanVHDL extracts a logical netlist from the design. The <code>#synth_vhdl</code> command
+          displays the Verilog in Lean’s Infoview. The <code>#netlist_vhdl</code> command
+          displays the circuit as an interactive schematic.</p>
+        <p>The <a href="https://github.com/Shreyas4991/LeanVHDL/blob/main/LeanVHDLTest/Examples/LeanFiles/FullAdder.lean">full adder</a>
+          instantiates two half adders. In the netlist viewer, hovering over a port shows its connection.
+          Double-clicking either instance opens its schematic. The <strong>↑ Parent</strong> button
+          returns to the full adder.</p>
+        <p>The <a href="https://github.com/Shreyas4991/LeanVHDL/blob/main/LeanVHDLTest/Examples/LeanFiles/SharedBus/Pair.lean">shared bus example</a>
+          shows how two transceivers drive and sample the same four lines.
+          The <a href="https://github.com/Shreyas4991/LeanVHDL/blob/main/LeanVHDLTest/Examples/LeanFiles/DelayLine.lean">delay line example</a>
+          shows how synthesis attributes preserve selected gates during optimization.</p>
+      </div>
+    </section>
+    <section class="report" id="results">
+      <h2>Comparison with GHDL</h2>
+      <div>
+        <p>We compared LeanVHDL with GHDL {{ghdl-version}} in VHDL-2008 mode.
+          The table summarizes selected test sets. Two outcomes match when both tools
+          report the same result, including when both reject a design.</p>
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Comparison results">
+          <table>
+            <caption>Recorded outcomes for LeanVHDL and GHDL</caption>
+            <thead>
+              <tr><th scope="col">Test set</th><th scope="col">Comparisons</th><th scope="col">Same</th><th scope="col">Different</th><th scope="col">GHDL crashes</th></tr>
+            </thead>
+            <tbody>
+              <tr><th scope="row">Local regression tests</th><!-- counts:local --></tr>
+              <tr><th scope="row">Scheduling and system simulations</th><!-- counts:scheduling --></tr>
+              <tr><th scope="row">Generic types and RTL simulations</th><!-- counts:rtl --></tr>
+              <tr><th scope="row">GHDL testsuite syntax checks</th><!-- counts:syntax --></tr>
+              <tr><th scope="row">Billowitch VESTs</th><!-- counts:vests --></tr>
+              <tr><th scope="row">IEEE NUMERIC_STD</th><!-- counts:ieee --></tr>
+              <tr><th scope="row">IEEE NUMERIC_BIT</th><!-- counts:ieee-bit --></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>GHDL crashes count as differences. The syntax checks stop before elaboration.
+          The VESTs were written for VHDL-93, so we
+          <a href="https://github.com/Shreyas4991/LeanVHDL/blob/main/VHDL2008StandardVsGHDL.md#historical-negatives-accepted-under-vhdl-2008">review changes to the language rules</a>
+          when interpreting those results.</p>
+        <p>The <a href="https://github.com/Shreyas4991/LeanVHDL/blob/main/tests/README.md">test reports</a>
+          list individual outcomes and explain how to reproduce them.
+          A <a href="https://github.com/Shreyas4991/LeanVHDL/blob/main/tests/NVC/README.md">separate comparison with NVC</a>
+          records how all three simulators handle the same designs.</p>
+      </div>
+    </section>
+    <section class="report" id="setup">
+      <h2>Local setup</h2>
+      <div>
+        <p>Install <a href="https://lean-lang.org/install/">Lean</a> and the Lean 4 extension for VS Code.
+          Run the following commands in a terminal to build LeanVHDL.</p>
         <div class="shell">
           <pre tabindex="0"><code id="commands">git clone https://github.com/Shreyas4991/LeanVHDL.git
 cd LeanVHDL
 lake build</code></pre>
           <button type="button" class="copy" data-copy="commands">Copy</button>
         </div>
-        <p>Open the project in VS Code. In <a id="local-file"></a>, place the cursor on <code>#trace_vhdl</code> to see the waveform.</p>
+        <p>Open the project in VS Code. In <a id="local-file" href="https://github.com/Shreyas4991/LeanVHDL/blob/main/LeanVHDLTest/Examples/LeanFiles/Clock.lean">Clock.lean</a>,
+          place the cursor on <code>#trace_vhdl</code> to display the waveform in the Infoview.
+          The simulator runs independently of GHDL and NVC.</p>
       </div>
     </section>
   </main>

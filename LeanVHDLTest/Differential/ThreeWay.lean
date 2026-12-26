@@ -17,6 +17,7 @@ import LeanVHDLTest.Simulation.GenericTypes
 import LeanVHDLTest.Simulation.Pipeline.Programs
 import LeanVHDLTest.Simulation.SharedMemory.Bench
 import LeanVHDLTest.Simulation.UART.Frames
+import LeanVHDLTest.Standard.Extrema
 
 /-!
 # Comparing LeanVHDL, GHDL and NVC
@@ -101,6 +102,7 @@ def run : IO Unit := do
   let rows ← IO.mkRef #[]
   analysis rows "Declarations" Declarations.cases Semantic.analyzeFiles
   analysis rows "Behavior" Behavior.cases Semantic.Behavior.analyzeFiles
+  designs rows version "Extrema" Extrema.cases
   IO.println "Comparing language fixtures"
   Language.compareAll version (record rows "Language")
   designs rows version "GenericTypes" GenericTypes.cases

@@ -313,6 +313,16 @@ private def indexFileOperations (scope : ScopeId) (owner : DeclId) : Build Unit 
     modify fun state => {state with index := {state.index with
       implicitOperators := state.index.implicitOperators.push {declaration := id, owner, operator, arity, layout}}}
 
+/-- Named predefined functions share the visibility of their owning type. -/
+private def indexFunctions (scope : ScopeId) (owner : DeclId)
+    (profiles : List (String × Nat × Units.ImplicitLayout)) : Build Unit := do
+  let decl ← (← names).getDeclaration owner
+  for (operator, arity, layout) in profiles do
+    let id ← declare scope (.identifier (.basic operator)) .function_ decl.origin
+    modify fun state => {state with index := {state.index with
+      implicitOperators := state.index.implicitOperators.push {
+        declaration := id, owner, operator, arity, layout}}}
+
 /-- Register conversion candidates in the type's own region. Resolve
 array eligibility after binding its element subtype. Only STANDARD owns
 the two-argument overloads and the BIT_VECTOR aliases. -/
@@ -336,11 +346,17 @@ private def indexTextConversions (scope : ScopeId) (owner : DeclId) (scalar arra
         "to_hex_string", "to_octal_string"]
       profiles := profiles ++ aliases.map (fun op => (op, 1, .toString))
     | _ => pure ()
-  for (operator, arity, layout) in profiles do
-    let id ← declare scope (.identifier (.basic operator)) .function_ decl.origin
-    modify fun state => {state with index := {state.index with
-      implicitOperators := state.index.implicitOperators.push {
-        declaration := id, owner, operator, arity, layout}}}
+  indexFunctions scope owner profiles
+
+/-- Scalar types and discrete arrays have a binary extremum. Numeric IEEE
+packages provide their own binary overloads. Their element reductions are
+still predefined. The analyzer checks the rank and element type. -/
+private def indexExtrema (scope : ScopeId) (owner : DeclId)
+    (scalar array numericArray : Bool) : Build Unit := do
+  let arities := if scalar then [2] else if !array then []
+    else if numericArray then [1] else [1, 2]
+  indexFunctions scope owner (arities.flatMap fun arity =>
+    ["minimum", "maximum"].map fun name => (name, arity, .extremum))
 
 private def addImplicitOperators (scope : ScopeId) (owner : DeclId) (tree : CST.Tree) : Build Unit := do
   if (View.child? .accessType tree).isSome then
@@ -393,14 +409,9 @@ private def addImplicitOperators (scope : ScopeId) (owner : DeclId) (tree : CST.
       scalarLogic := (← env.getDeclaration standard).memberScope == some scope
       if scalarLogic && decl.name.key == "id:bit" then
         specs := specs ++ [("??", 1, .condition)]
-  if logic || standardBit then
-    for operator in ["minimum", "maximum"] do
-      let id ← declare scope (.identifier (.basic operator)) .function_ ownerDecl.origin
-      modify fun state => {state with index := {state.index with
-        implicitOperators := state.index.implicitOperators.push {
-          declaration := id, owner, operator, arity := 2, layout := .same}}}
-    if enumeration then
-      specs := specs ++ ["?=", "?/=", "?<", "?<=", "?>", "?>="].map (·, 2, .matching)
+  indexExtrema scope owner scalar array numericArray
+  if (logic || standardBit) && enumeration then
+    specs := specs ++ ["?=", "?/=", "?<", "?<=", "?>", "?>="].map (·, 2, .matching)
   if array && !numericArray then
     specs := specs ++ ["?=", "?/="].map (·, 2, .matching)
     if !logic then

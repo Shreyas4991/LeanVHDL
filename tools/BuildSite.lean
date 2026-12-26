@@ -10,11 +10,11 @@ import LeanVHDLTest.Examples.LeanFiles.Register
 import LeanVHDLTest.Examples.LeanFiles.Sequential.Counter
 
 /-!
-# Static examples for the LeanVHDL project page
+# Simulation examples and test results for the LeanVHDL project page
 
 The page displays the same quotations and waveform component as the editor.
-Run each example in Lean during the build. Its displayed samples and download
-files come from one trace, so the browser needs no running language server.
+Each example runs once during the build. Its displayed samples and downloads
+come from one trace. The GHDL table uses the same statistics as the test reports.
 -/
 
 open LeanVHDL LeanVHDLTest.Examples
@@ -48,6 +48,34 @@ private def Demo.build (demo : Demo) (output : System.FilePath) : IO Lean.Json :
   return Lean.Json.mkObj [
     ("name", demo.name), ("file", demo.file), ("code", code), ("wave", Lean.toJson wave)]
 
+/-- Render only numeric fields from the report. Crashes are already included
+in the number of differences and must not be added to the total again. -/
+private def comparisonCells (report : Lean.Json) : Except String String := do
+  let fields := ["rows", "same", "different", "ghdl_crash"]
+  let values ← fields.mapM (report.getObjValAs? Nat)
+  return String.join (values.map fun n => s!"<td>{n}</td>")
+
+/-- Fill the selected rows of the HTML template and verify that the version
+in the introduction applies to every displayed comparison. -/
+private def comparisonPage (html : String) (stats : Lean.Json) : Except String String := do
+  let mut page := html
+  let mut version := ""
+  for (key, report) in ← stats.getObj? do
+    let marker := "<!-- counts:" ++ key ++ " -->"
+    unless page.contains marker do continue
+    let compiler ← report.getObjValAs? String "compiler"
+    let "GHDL" :: rev :: _ := compiler.splitOn " "
+      | throw s!"Missing GHDL version for {key}"
+    unless !rev.isEmpty && rev.toList.all (fun c => c.isDigit || c == '.') do
+      throw s!"Invalid GHDL version for {key}"
+    unless version.isEmpty || version == rev do
+      throw "The selected snapshots use different GHDL versions"
+    version := rev
+    page := page.replace marker (← comparisonCells report)
+  if version.isEmpty || page.contains "<!-- counts:" then
+    throw "Missing GHDL statistics for the project page"
+  return page.replace "{{ghdl-version}}" version
+
 /-- Emit a browser module with the shared viewer and precomputed examples. -/
 def main (args : List String) : IO Unit := do
   let [path] := args | throw (IO.userError "expected the site output directory")
@@ -57,6 +85,9 @@ def main (args : List String) : IO Unit := do
     ⟨"counter", "Sequential/Counter.lean", Sequential.Counter.source, some 50⟩,
     ⟨"delay", "Delay/Inertial.lean", Delay.Inertial.source, none⟩]
   let output := System.FilePath.mk path
+  let stats ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile "tests/data/statistics.json"))
+  let html ← IO.FS.readFile "docs/site/index.html"
+  IO.FS.writeFile (output / "index.html") (← IO.ofExcept (comparisonPage html stats))
   let examples ← demos.mapM (·.build output)
   let script := "/* LeanVHDL Contributors · GPL-3.0-only */\n" ++
     "window.LeanVHDL = (() => {\n" ++ Widgets.viewerCore ++

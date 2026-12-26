@@ -1839,6 +1839,11 @@ the build. The browser receives the code, waveform samples and downloadable
 VCD and JSON. To change the circuit and simulate it again, copy the example
 into Lean.
 
+The GHDL comparison table uses the [same statistics](tests/data/statistics.json)
+as the [test reports](tests/Statistics.md). Each `counts` marker in the
+[page template](docs/site/index.html) selects a snapshot by name. The build
+checks that the selected reports use the same GHDL version.
+
 After `lake test`, build a preview in a fresh directory. The script downloads
 React and React DOM and checks their SHA-256 digests before packaging them.
 The browser test needs Chrome on the path or its executable in `CHROME`.

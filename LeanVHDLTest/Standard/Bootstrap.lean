@@ -5,6 +5,7 @@ Authors: LeanVHDL Contributors
 -/
 
 import LeanVHDLTest.Examples.LeanFiles.Clock
+import LeanVHDLTest.Standard.Extrema
 
 /-!
 # Semantic analysis of the embedded STANDARD package
@@ -210,6 +211,7 @@ def run : IO Unit := do
   rejectMismatch
   services
   resolutionProfile
+  for test in Extrema.cases do Composite.check test
   IO.println "Quoted STANDARD passed type, scope, physical unit and clock checks."
 
 end LeanVHDLTest.StandardBootstrap
