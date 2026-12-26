@@ -244,5 +244,46 @@ class TestReports(unittest.TestCase):
         self.assertEqual(row, ("gna", "gna/example.vhd", "LeanVHDL bad token", ""))
 
 
+class ThreeWayReports(unittest.TestCase):
+    """Check that the two external observations are compared independently."""
+
+    @staticmethod
+    def sampled(lean, ghdl, nvc):
+        """Create a small sampled fixture with a single input bit."""
+        row = dict(suite="Resolved", test="pad", inputs=["0", "1"])
+        for tool, values in zip(reports.nvc_reports.TOOLS, [lean, ghdl, nvc]):
+            row[tool] = dict(status="Samples", values=values, detail="")
+        return row
+
+    def test_external_agreement_is_independent_of_lean(self):
+        row = self.sampled(["Z", "0"], ["U", "0"], ["U", "0"])
+        row["nvc"]["detail"] = "warning"
+        self.assertFalse(reports.nvc_reports.differs(row))
+        self.assertTrue(reports.nvc_reports.differs(row, "lean", "nvc"))
+
+    def test_equal_counts_can_hide_a_difference(self):
+        row = self.sampled(["Z", "0"], ["U", "0"], ["Z", "0"])
+        self.assertTrue(reports.nvc_reports.differs(row))
+        labels, note = reports.nvc_reports.observations(row)
+        self.assertEqual(labels, ["2 samples · Z", "2 samples · U", "2 samples · Z"])
+        self.assertIn("#1, input 0", note)
+
+    def test_partial_and_extra_samples(self):
+        row = self.sampled(["Z", "0"], ["Z"], ["Z", "0", "1"])
+        labels, note = reports.nvc_reports.observations(row)
+        self.assertIn("missing", labels[1])
+        self.assertIn("2 differing positions", note)
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            reports.nvc_reports.grouped([row, row])
+
+    def test_crash_is_distinct_from_rejection(self):
+        row = self.sampled([], [], [])
+        row["ghdl"]["status"] = "Compiler crash"
+        row["nvc"]["status"] = "Rejected"
+        self.assertTrue(reports.nvc_reports.differs(row))
+        with self.assertRaisesRegex(ValueError, "Missing native samples"):
+            reports.nvc_reports.grouped([row])
+
+
 if __name__ == "__main__":
     unittest.main()

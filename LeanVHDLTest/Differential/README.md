@@ -4,11 +4,14 @@ Authors: LeanVHDL Contributors
 SPDX-License-Identifier: GPL-3.0-only
 -->
 
-# Optional GHDL comparisons
+# Optional simulator comparisons
 
-The Lean comparison runner checks LeanVHDL against a separate VHDL-2008
-implementation. It requires `ghdl` on PATH. The default build and `lake test`
-are independent of GHDL.
+The standard comparisons require `ghdl` on PATH. The
+[three-way runner](ThreeWay.lean) adds [NVC](Nvc.lean) to shared local
+fixtures. Run `LEAN_NUM_THREADS=2 python3 tools/test_reports.py nvc --verify`
+to check the [three-way tables](../../tests/NVC/README.md) and
+[external simulator differences](../../tests/NVC/Differences.md).
+The default build and `lake test` require neither external simulator.
 
 See [Running the optional comparisons](../../ImplementationNotes.md#optional-ghdl-comparisons)
 for commands, fixture filters and the GitHub workflow. Lake builds the

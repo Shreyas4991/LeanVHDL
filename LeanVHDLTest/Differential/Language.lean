@@ -188,27 +188,30 @@ private def compareInvalidConversion (dir : System.FilePath) (label version : St
     throw (IO.userError (describe result))
   return "Rejected"
 
-/-- Record outcomes only after every native assertion and diagnostic passes. -/
-def run (version : String) : IO Unit := do
+/-- Share the native checks, stage-specific GHDL diagnostics and exact source text
+with other comparison drivers. An absent top denotes analysis alone. -/
+def compareAll (version : String)
+    (emit : String → String → Option String → String → String → IO Unit) : IO Unit := do
   LanguageTests.run
   for (label, source) in LanguageTests.designs do
     let stage ← withDesign label source fun dir => compareBench dir label version
-    Results.record "Language" label "Completed" stage
-    IO.println s!"Language {label}  LeanVHDL completed  GHDL {stage}"
+    emit label source (some (LanguageTests.top label)) "Completed" stage
   for (label, source, _) in LanguageTests.invalidConversionDesigns do
     let stage ← withDesign label source fun dir => compareInvalidConversion dir label version
-    Results.record "Language" label "Rejected" stage
-    IO.println s!"Language {label}  LeanVHDL rejected  GHDL {stage}"
+    emit label source none "Rejected" stage
   let indexStage ← withDesign "nonstaticPortIndex" LanguageTests.nonstaticPortIndex fun dir =>
     compareNonstaticPort dir version
-  Results.record "Language" "nonstaticPortIndex" "Rejected" indexStage
-  IO.println s!"Language nonstaticPortIndex  LeanVHDL rejected  GHDL {indexStage}"
+  emit "nonstaticPortIndex" LanguageTests.nonstaticPortIndex none "Rejected" indexStage
   for (label, source) in LanguageTests.invalidScalarRanges ++ LanguageTests.invalidCallRanges do
     let stage ← withDesign label source fun dir => compareRange dir label version
-    Results.record "Language" label "Bound check failure" stage
-    IO.println s!"Language {label}  LeanVHDL bound check failure  GHDL {stage}"
+    emit label source (some "bench") "Bound check failure" stage
   let stage ← withDesign "changedResult" LanguageTests.changedResult fun dir => compareResultMark dir version
-  Results.record "Language" "changedResult" "Rejected" stage
-  IO.println s!"Language changedResult  LeanVHDL rejected  GHDL {stage}"
+  emit "changedResult" LanguageTests.changedResult none "Rejected" stage
+
+/-- Record outcomes only after every native assertion and diagnostic passes. -/
+def run (version : String) : IO Unit :=
+  compareAll version fun label _ _ lean stage => do
+    Results.record "Language" label lean stage
+    IO.println s!"Language {label}  LeanVHDL {lean}  GHDL {stage}"
 
 end LeanVHDLTest.Differential.Language

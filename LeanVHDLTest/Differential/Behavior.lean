@@ -30,7 +30,7 @@ private def processCase (label : String) (expected : Expectation)
     s!"process {sensitivity} {decls} begin {statements} end process; end;"}
 
 /-- Positive and negative fixtures in stable reporting order. -/
-private def cases : List Fixture := [
+def cases : List Fixture := [
   processCase "process wait" .accept "" "" "wait;",
   processCase "sensitive process" .accept "(i)" "" "q <= i;",
   processCase "wait in sensitive process" .reject "(i)" "" "wait;",

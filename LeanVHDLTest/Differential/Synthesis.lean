@@ -20,14 +20,6 @@ namespace LeanVHDLTest.Differential.Synthesis
 
 open System LeanVHDLTest.Synthesis
 
-/-- Only marked samples belong to the comparison. Report counts are checked
-independently so a failed run cannot pass with an empty transcript. -/
-private def samples (log : String) : List String :=
-  (log.splitOn "\n").filterMap fun line =>
-    match line.splitOn "sample " with
-    | [_, bits] => some bits.trimAscii.toString
-    | _ => none
-
 /-- Check the flat leaf order positionally and the packed interface by name. -/
 private def testbench (f : LeanVHDLTest.Synthesis.Fixture) (hierarchical : Bool) : String :=
   let pins := fun (name : String) (width : Nat) =>
@@ -109,22 +101,27 @@ private def compareVerilog (f : LeanVHDLTest.Synthesis.Fixture) (dir exe : FileP
 
 /-- Recognize only the internal failure observed when GHDL 6 analyzes
 the attribute on a concurrent assignment label in the sharing fixture. -/
-private def assignmentCrash (f : LeanVHDLTest.Synthesis.Fixture) (out : IO.Process.Output) : Bool :=
+private def assignmentCrash (name : String) (out : IO.Process.Output) : Bool :=
   let log := out.stdout ++ out.stderr
-  f.name == sharing.name && out.exitCode == 1 && log.contains "GHDL Bug occurred" &&
+  name == sharing.name && out.exitCode == 1 && log.contains "GHDL Bug occurred" &&
     log.contains "get_entity_class_kind: cannot handle IIR_KIND_CONCURRENT_SIMPLE_SIGNAL_ASSIGNMENT" &&
     log.contains "TYPES.INTERNAL_ERROR"
 
 /-- Run the original design first. A known analysis crash has no samples.
 Unexpected compiler failures and all simulation errors still fail the test. -/
-private def simulate (f : LeanVHDLTest.Synthesis.Fixture) (dir : FilePath) :
+def simulateBench (name bench : String) (dir : FilePath) :
     IO (Option (List String)) := do
-  IO.FS.writeFile (dir / "bench.vhdl") f.bench
+  IO.FS.writeFile (dir / "bench.vhdl") bench
   let out ← ghdl dir #["-a", "--std=08", "fixture.vhdl", "bench.vhdl"] 60000
-  if assignmentCrash f out then return none
+  if assignmentCrash name out then return none
   unless out.exitCode == 0 do throw (IO.userError (describe out))
   let g ← checkedGhdl dir #["--elab-run", "--std=08", "bench", "--assert-level=error"]
   return some (samples (g.stdout ++ "\n" ++ g.stderr))
+
+/-- Run a binary fixture using its generated bench. -/
+private def simulate (f : LeanVHDLTest.Synthesis.Fixture) (dir : FilePath) :
+    IO (Option (List String)) :=
+  simulateBench f.name f.bench dir
 
 /-- The label attribute is never read by the testbench or the design.
 Remove just its specification for a separate behavioral control. -/

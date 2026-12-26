@@ -467,15 +467,26 @@ private def checkStructure (f : Fixture) (files : List SourceFile) (machine : Ma
     f.compare "one-hot" expected (← IO.ofExcept (hot.runBits f.vectors))
     f.compare "one-hot optimized" expected (← IO.ofExcept (hot.runOptimized f.vectors))
 
+/-- Execute the same reporting bench used by the external simulators.
+Require a settled observation for every stimulus before comparing values. -/
+def simulateSamples (name : String) (tree : CST.Tree) (source : String)
+    (count : Nat) : IO (List String) := do
+  let files : List SourceFile := [{name, tree}]
+  let bench ← IO.ofExcept (SourceFile.ofText "bench.vhdl" source)
+  let sources := files ++ [bench]
+  let trace ← IO.ofExcept ((Simulation.runFiles sources {entity := "bench"}).mapError
+    (SourceFile.formatDiagnostics sources name))
+  if trace.hasErrors then throw (IO.userError s!"simulation failed in {name}")
+  let values := trace.messages.toList.filterMap fun m =>
+    if m.text.startsWith "sample " then some (m.text.dropPrefix "sample ").toString else none
+  unless values.length == count && count > 0 do
+    throw (IO.userError s!"{name}: expected {count} observations, got {values.length}")
+  return values
+
 /-- Check the machine against the VHDL simulator and return its verified outputs. -/
 def Fixture.check (f : Fixture) : IO (List String) := do
   let files : List SourceFile := [{name := f.name, tree := f.source}]
-  let bench ← IO.ofExcept (SourceFile.ofText "bench.vhdl" f.bench)
-  let sources := files ++ [bench]
-  let trace ← IO.ofExcept ((Simulation.runFiles sources {entity := "bench"}).mapError
-    (SourceFile.formatDiagnostics sources f.name))
-  if trace.hasErrors then throw (IO.userError s!"simulation failed in {f.name}")
-  let expected := (trace.messages.toList.filter (·.text.startsWith "sample ")).map fun m => (m.text.dropPrefix "sample ").toString
+  let expected ← simulateSamples f.name f.source f.bench f.vectors.length
   if f.name == window.name then
     f.compare "bit reversal" (f.vectors.map fun x => String.ofList x.toList.reverse) expected
   let machine ← IO.ofExcept (Machine.compile files {entity := f.name})

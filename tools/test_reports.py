@@ -23,8 +23,10 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 if __package__:
+    from . import nvc_reports
     from .audit_inputs import Measurements, verify_inputs
 else:
+    import nvc_reports
     from audit_inputs import Measurements, verify_inputs
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -735,6 +737,8 @@ def render(snapshots, annotations):
     lines = [HEADER, "# Test results", "", "[Reproduce these results](#reproducing-the-results) · "
              "[Statistics](Statistics.md) · [VHDL-2008 conformance inventory](VHDL2008Conformance.md) · "
              "[Rules and test code](RuleCoverage.md) · [Audit findings](ConformanceAudit.md)", "",
+             "[LeanVHDL, GHDL and NVC](NVC/README.md) · [Where GHDL and NVC differ](NVC/Differences.md). "
+             "These shared fixtures are counted separately from the totals below.", "",
              f"[GHDL crashes by test](GHDL/Crashes.md) · {crash_count:,} affected rows. "
              "These rows also appear in their original suites.", "",
              "The tables show what each tool did. A negative test can pass by rejecting the design. "
@@ -788,25 +792,55 @@ def check_rule_coverage(root):
                 raise ValueError(f"Stale test reference for clause {number}: {path}#L{line}")
 
 
+def rendered_reports(updates):
+    """Use complete driver results for updated suites and snapshots for all others."""
+    snapshots = {name: updates[name] if name in updates else read(DATA / (name + ".json"))
+                 for name in ("native", *FIXTURE_GROUPS, *INVENTORIES, *WORKERS)}
+    annotations = read(OUT / "annotations.json")
+    outputs = render(snapshots, annotations)
+    three_way = updates["nvc"] if "nvc" in updates else read(DATA / "nvc.json")
+    outputs.update(nvc_reports.render(three_way, annotations, HEADER, TITLES, cell))
+    for name, data in updates.items():
+        outputs[f"data/{name}.json"] = encode(data)
+    return outputs
+
+
+def publish(outputs, *, verify=False, check=False):
+    """Check all generated files or publish them after rendering succeeds."""
+    for path in OUT.rglob("*.md"):
+        if path.relative_to(OUT).as_posix() not in outputs and path.read_text(encoding="utf-8").startswith(HEADER):
+            raise SystemExit(f"Obsolete report {path}. Review and remove it before publishing.")
+    for file, text in outputs.items():
+        path = OUT / file
+        if path.exists() and path.read_text(encoding="utf-8") == text:
+            continue
+        if verify:
+            raise SystemExit(f"Fresh results differ from {path}. See {RAW} for the run data.")
+        if check:
+            raise SystemExit(f"Outdated {path}. Run python3 tools/test_reports.py render")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
 def main():
     """Update one group, regenerate offline, or verify a checkout without writing."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("group", choices=(*RUN_GROUPS, "language", "render", "check", "stats", "inputs"))
+    parser.add_argument("group", choices=(*RUN_GROUPS, "nvc", "language", "render", "check", "stats", "inputs"))
     parser.add_argument("--ghdl-src", type=Path, default=ROOT / "notes/upstream/ghdl-6.0.0")
     parser.add_argument("--ieee-src", type=Path, default=ROOT / "notes/upstream/IEEE-1076-Packages-master")
     parser.add_argument("--reuse", action="store_true",
-                        help="read the latest complete native, language or local driver JSON without rerunning tests")
+                        help="read the latest complete native, language, NVC or local driver JSON without rerunning tests")
     parser.add_argument("--verify", action="store_true",
                         help="compare fresh results to the checkout without updating tracked files")
     args = parser.parse_args()
-    if args.verify and (args.reuse or args.group not in RUN_GROUPS):
-        parser.error("--verify requires a fresh native, local, scheduling, rtl, ghdl, ieee or all run")
+    if args.verify and (args.reuse or args.group not in (*RUN_GROUPS, 'nvc')):
+        parser.error("--verify requires a fresh native, nvc, local, scheduling, rtl, ghdl, ieee or all run")
+    if args.group in ("nvc", "language") and not args.reuse:
+        env = dict(os.environ)
+        env.setdefault("LEAN_NUM_THREADS", "2")
+        driver = ["nvc_tests"] if args.group == "nvc" else ["ghdl_tests", "language"]
+        subprocess.run(["lake", "--wfail", "exe", *driver], cwd=ROOT, env=env, check=True)
     if args.group == "language":
-        if not args.reuse:
-            env = dict(os.environ)
-            env.setdefault("LEAN_NUM_THREADS", "2")
-            subprocess.run(["lake", "--wfail", "exe", "ghdl_tests", "language"],
-                           cwd=ROOT, env=env, check=True)
         markdown = language_preview(read(RAW / "language.json"), read(OUT / "annotations.json"))
         path = RAW / "language.md"
         path.write_text(markdown, encoding="utf-8")
@@ -815,34 +849,20 @@ def main():
     if args.group == "inputs":
         verify_inputs(args, read(OUT / "inputs.json"))
         return
-    if args.reuse and args.group not in ("native", "local", "check"):
-        parser.error("--reuse applies only to native, local or check (native CI)")
-    updates = {} if args.group in ("render", "check", "stats") else run(args)
+    if args.reuse and args.group not in ("native", "local", "nvc", "check"):
+        parser.error("--reuse applies only to native, language, local, nvc or check (native CI)")
+    updates = {} if args.group in ("render", "check", "stats", "nvc") else run(args)
     if args.group == "check":
         check_rule_coverage(OUT)
     if args.group == "check" and args.reuse:
         updates["native"] = native_snapshot()
-    snapshots = {name: updates[name] if name in updates else read(DATA / (name + ".json"))
-                 for name in ("native", *FIXTURE_GROUPS, *INVENTORIES, *WORKERS)}
-    outputs = render(snapshots, read(OUT / "annotations.json"))
+    if args.group == "nvc":
+        updates["nvc"] = read(RAW / "nvc.json")
+    outputs = rendered_reports(updates)
     if args.group == "stats":
         print(outputs["data/statistics.json"], end="")
         return
-    for name, data in updates.items():
-        outputs[f"data/{name}.json"] = encode(data)
-    for path in OUT.rglob("*.md"):
-        if path.relative_to(OUT).as_posix() not in outputs and path.read_text(encoding="utf-8").startswith(HEADER):
-            raise SystemExit(f"Obsolete report {path}. Review and remove it before publishing.")
-    for file, text in outputs.items():
-        path = OUT / file
-        if path.exists() and path.read_text(encoding="utf-8") == text:
-            continue
-        if args.verify:
-            raise SystemExit(f"Fresh results differ from {path}. See {RAW} for the run data.")
-        if args.group == "check":
-            raise SystemExit(f"Outdated {path}. Run python3 tools/test_reports.py render")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+    publish(outputs, verify=args.verify, check=args.group == "check")
 
 
 if __name__ == "__main__":

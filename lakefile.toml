@@ -73,6 +73,10 @@ name = "netlist_tests"
 root = "TestDrivers.Netlist"
 
 [[lean_exe]]
+name = "nvc_tests"
+root = "TestDrivers.Nvc"
+
+[[lean_exe]]
 name = "ghdl_tests"
 root = "TestDrivers.Ghdl"
 needs = ["leanvhdl:exe"]

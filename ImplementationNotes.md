@@ -1556,6 +1556,7 @@ uses only the Python standard library.
 | `python3 tools/test_reports.py native` | `lake test` with one result per suite |
 | `python3 tools/test_reports.py language` | Run just the language comparisons and write a separate table to `.lake/test-results/language.md`. Append `--reuse` to render the latest focused JSON without running either simulator. |
 | `lake exe ghdl_tests language` | Run self-checking language designs and write the observed outcomes to `.lake/test-results/language.json`. The combined comparison snapshot stays intact. |
+| `python3 tools/test_reports.py nvc` | [Three-way comparisons](tests/NVC/README.md) on shared local fixtures. Requires GHDL and NVC. |
 | `python3 tools/test_reports.py local` | The combined local GHDL comparison driver |
 | `python3 tools/test_reports.py scheduling` | [Simultaneous updates and delays](tests/GHDL/Scheduling.md), [independent clocks](tests/GHDL/ClockDomains.md), [exponent types](tests/GHDL/Powers.md), [shared memory](tests/GHDL/SharedMemory.md), [processor hazards](tests/GHDL/Pipeline.md), [chained FIFOs](tests/GHDL/FIFOChain.md) and [UART](tests/GHDL/UART.md) |
 | `python3 tools/test_reports.py rtl` | [Generic type constraints](tests/GHDL/GenericTypes.md) and [upstream RTL simulations](tests/GHDL/RTL.md) |
@@ -1988,6 +1989,30 @@ Each directory must contain at least one `.vhd` or `.vhdl` file directly
 inside it. After the native suites finish, the driver parses the external
 files and checks that it can reconstruct their source text. The final count
 applies to the external files. Omitting the path runs only the default suite.
+
+### Optional NVC comparisons
+
+With GHDL and [NVC](https://www.nickg.me.uk/nvc/) on PATH, run the shared
+fixtures serially from the repository root.
+
+```sh
+LEAN_NUM_THREADS=2 python3 tools/test_reports.py nvc --verify
+```
+
+Omit `--verify` to update [the JSON snapshot](tests/data/nvc.json) and
+[the comparison tables](tests/NVC/README.md). The [Lean driver](TestDrivers/Nvc.lean)
+also runs on its own with `lake exe nvc_tests` and writes only
+`.lake/test-results/nvc.json`. Use `python3 tools/test_reports.py nvc --reuse`
+to publish that complete run after reviewing it. The two reference tools use fresh WORK
+libraries per test. GHDL uses `--std=08` and NVC uses `--std=2008`.
+The analysis tests stop before elaboration. The simulation tests stop at
+severity error and check the completion report or the ordered samples.
+A timeout or an unexpected GHDL failure stops publication.
+
+The [differences table](tests/NVC/Differences.md) compares GHDL and NVC
+directly. A shared error can still differ from the native observation.
+The same tests appear elsewhere, so the three-way results have their own
+counts and stay outside `all`. Only the `nvc` command requires NVC.
 
 ### Optional GHDL comparisons
 

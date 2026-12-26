@@ -93,10 +93,7 @@ end architecture;"
 /-- Require all samples and preserve diagnostics for mismatches. -/
 private def compare (name : String) (expected : List String) (log : String)
     (checkInitialDrive := false) : IO Unit := do
-  let actual := (log.splitOn "\n").filterMap fun line =>
-    match line.splitOn "sample " with
-    | [_,v] => some v.trimAscii.toString
-    | _ => none
+  let actual := samples log
   unless actual.length == expected.length do
     throw (IO.userError s!"{name}: expected {expected.length} samples, got {actual.length}")
   let mut matched := 0
@@ -223,23 +220,37 @@ private def verilog : IO Unit := do
     (hierarchical := true) (optimize := true))
   execute "converted_pad" rtl (benchSV true) ["01011010","11001010","11000011"]
 
-/-- Sweep the same competing drivers as the native regression, including
-weak and unknown levels through the inverter and the nested return path. -/
-private def nestedBus : IO Unit := do
+/-- One VHDL testbench and the corresponding input order for CircuitIR. -/
+structure Bench where
+  /-- Entity to extract from the design. -/
+  name : String
+  /-- Source shared by the simulators and the extractor. -/
+  tree : VHDLFrontEnd.CST.Tree
+  /-- VHDL observing the outputs after each stimulus. -/
+  source : String
+  /-- Input vectors in simulation order. -/
+  inputs : List String
+  /-- Only the uninitialized converted pad has a known startup discrepancy. -/
+  checkInitialDrive : Bool := false
+
+/-- Sweep the nine levels and compare the uninitialized pad with a released control. -/
+def benches : IO (List Bench) := do
   let levels := ResolvedCore.Logic.all
   let vectors := levels.flatMap fun a => levels.map fun b => String.ofList [a.toChar,b.toChar]
-  let fixture := { (← Synthesis.competingBus) with vectors }
-  reference fixture.name fixture.source fixture.bench vectors
+  let nested := { (← Synthesis.competingBus) with vectors }
+  let device ← converted
+  return [
+    ⟨"shared_pad", sharedPad, padBench, triples, false⟩,
+    ⟨"transceiver", Examples.SharedBus.transceiver, clockBench "transceiver", clockInputs, false⟩,
+    ⟨"converted_pad", device, clockBench "converted_pad", clockInputs, true⟩,
+    ⟨"converted_pad", device, clockBench "converted_pad" true, clockInputs, false⟩,
+    ⟨"pair", ← pair, pairBench, pairInputs, false⟩,
+    ⟨nested.name, nested.source, nested.bench, vectors, false⟩]
 
 /-- Check the full resolution domain and the binary hardware projection. -/
 def run : IO Unit := do
-  reference "shared_pad" sharedPad padBench triples
-  reference "transceiver" Examples.SharedBus.transceiver (clockBench "transceiver") clockInputs
-  let device ← converted
-  reference "converted_pad" device (clockBench "converted_pad") clockInputs true
-  reference "converted_pad" device (clockBench "converted_pad" true) clockInputs
-  reference "pair" (← pair) pairBench pairInputs
-  nestedBus
+  for b in ← benches do
+    reference b.name b.tree b.source b.inputs b.checkInitialDrive
   verilog
 
 end LeanVHDLTest.Differential.ResolvedRTL

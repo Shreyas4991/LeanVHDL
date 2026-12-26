@@ -160,6 +160,7 @@ lists the affected tests and what LeanVHDL did in each case.
 | Test suite | What we check |
 | --- | --- |
 | [LeanVHDL regression tests](tests/Native.md) | Run `lake test` to check the parser, simulator and waveform viewer without GHDL. |
+| [LeanVHDL, GHDL and NVC](tests/NVC/README.md) | Compare the same designs in three tools and see [where GHDL and NVC differ](tests/NVC/Differences.md). |
 | [Local comparisons with GHDL](tests/README.md#local-comparisons-with-ghdl) | We run the same designs in both tools and compare diagnostics, outputs and waveforms. |
 | [GHDL 6.0.0 testsuite](tests/README.md#ghdl-testsuite) | We compare file syntax and separately run [selected RTL simulations](tests/GHDL/RTL.md). |
 | [Billowitch VESTs](tests/README.md#billowitch-vests) | We check all 3,096 enabled VHDL-93 cases under VHDL-2008 rules. |

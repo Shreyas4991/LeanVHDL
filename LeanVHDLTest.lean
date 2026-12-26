@@ -26,9 +26,11 @@ import LeanVHDLTest.Differential.Math
 import LeanVHDLTest.Differential.Netlist
 import LeanVHDLTest.Differential.Numeric
 import LeanVHDLTest.Differential.NumericMessages
+import LeanVHDLTest.Differential.Nvc
 import LeanVHDLTest.Differential.Resolved
 import LeanVHDLTest.Differential.Scalar
 import LeanVHDLTest.Differential.Synthesis
+import LeanVHDLTest.Differential.ThreeWay
 import LeanVHDLTest.Differential.Timed
 import LeanVHDLTest.Differential.Upstream.Execution
 import LeanVHDLTest.Differential.Upstream.IEEE

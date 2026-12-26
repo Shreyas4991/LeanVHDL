@@ -100,15 +100,6 @@ private def selectSuite : List String → Except String (String → IO Unit)
     return fun _ => run
   | _ => .error usage
 
-/-- Probe GHDL once so a missing executable gives a single actionable error. -/
-private def version : IO String := do
-  let output ← try
-    ghdl (← IO.currentDir) #["--version"]
-  catch e =>
-    throw (IO.userError s!"Optional comparisons require ghdl on PATH. {e}")
-  unless output.exitCode == 0 do throw (IO.userError (describe output))
-  return String.intercalate "\n" ((output.stdout.splitOn "\n").take 3)
-
 /-- Return a failing status for missing tools, mismatches and invalid arguments. -/
 def main (args : List String) : IO UInt32 := do
   if args == ["--help"] then
@@ -120,7 +111,7 @@ def main (args : List String) : IO UInt32 := do
     return 2
   | .ok suite =>
     try
-      let compiler ← version
+      let compiler ← ghdlVersion
       IO.println compiler
       match args with
       | [] => LeanVHDLTest.Results.collect "local" compiler (suite compiler)

@@ -48,6 +48,14 @@ def command (cmd : String) (dir : FilePath) (args : Array String) (timeoutMs : N
     stdout := LeanVHDL.VHDLFrontEnd.decodeSourceText (← IO.ofExcept (← IO.wait stdout))
     stderr := LeanVHDL.VHDLFrontEnd.decodeSourceText (← IO.ofExcept (← IO.wait stderr)) }
 
+/-- Only marked samples belong to the comparison. Report counts are checked
+independently so a failed run cannot pass with an empty transcript. -/
+def samples (log : String) : List String :=
+  (log.splitOn "\n").filterMap fun line =>
+    match line.splitOn "sample " with
+    | [_, bits] => some bits.trimAscii.toString
+    | _ => none
+
 /-- Run GHDL with a wall-clock limit, retaining output for negative test cases. -/
 def ghdl (dir : FilePath) (args : Array String) (timeoutMs : Nat := 30000) :
     IO IO.Process.Output :=
@@ -56,6 +64,15 @@ def ghdl (dir : FilePath) (args : Array String) (timeoutMs : Nat := 30000) :
 /-- Include the exit status and both output streams in a comparison failure. -/
 def describe (output : IO.Process.Output) : String :=
   s!"GHDL exited with {output.exitCode}\n{output.stdout}{output.stderr}"
+
+/-- Probe GHDL once so a missing executable gives a single actionable error. -/
+def ghdlVersion : IO String := do
+  let output ← try
+    ghdl (← IO.currentDir) #["--version"]
+  catch e =>
+    throw (IO.userError s!"Optional comparisons require ghdl on PATH. {e}")
+  unless output.exitCode == 0 do throw (IO.userError (describe output))
+  return String.intercalate "\n" ((output.stdout.splitOn "\n").take 3)
 
 /-- Require success for a command that should produce a simulation or a compiled design. -/
 def checkedGhdl (dir : FilePath) (args : Array String) : IO IO.Process.Output := do

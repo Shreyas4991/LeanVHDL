@@ -46,6 +46,15 @@ def matched (suite test result : String) (notes : String := "") : IO Unit :=
 def acceptance (accepted : Bool) : String :=
   if accepted then "Accepted" else "Rejected"
 
+/-- Replace a completed report atomically. Each driver defines its own row schema. -/
+def save (name : String) (compiler rows : Lean.Json) : IO Unit := do
+  let data := Lean.Json.mkObj [("compiler", compiler), ("rows", rows)]
+  let dir : System.FilePath := ".lake/test-results"
+  IO.FS.createDirAll dir
+  let file := dir / (name ++ ".json")
+  IO.FS.writeFile (file.addExtension "tmp") (data.pretty ++ "\n")
+  IO.FS.rename (file.addExtension "tmp") file
+
 /-- Publish one complete JSON snapshot under the Lake build directory. -/
 def collect (name compiler : String) (run : IO Unit) : IO Unit := do
   pending.set (some #[])
@@ -53,12 +62,7 @@ def collect (name compiler : String) (run : IO Unit) : IO Unit := do
     run
     let rows := (← pending.get).getD #[]
     if rows.isEmpty then throw (IO.userError s!"no test results collected for {name}")
-    let data := Lean.Json.mkObj [("compiler", .str compiler), ("rows", Lean.toJson rows)]
-    let dir : System.FilePath := ".lake/test-results"
-    IO.FS.createDirAll dir
-    let file := dir / (name ++ ".json")
-    IO.FS.writeFile (file.addExtension "tmp") (data.pretty ++ "\n")
-    IO.FS.rename (file.addExtension "tmp") file
+    save name (.str compiler) (Lean.toJson rows)
   finally
     pending.set none
 

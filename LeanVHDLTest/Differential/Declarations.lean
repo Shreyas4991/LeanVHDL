@@ -28,7 +28,7 @@ private def declaration (label : String) (expected : Expectation) (decls : Strin
     "begin stimulus : process " ++ decls ++ " begin wait; end process; end;"}
 
 /-- Positive and negative fixtures in stable reporting order. -/
-private def cases : List Fixture := [
+def cases : List Fixture := [
   declaration "array alias base type" .reject
     "variable x : bit_vector(0 to 1); alias y : string(1 to 2) is x;",
   declaration "real literal" .accept "constant x : real := 0.1 + 0.2;",

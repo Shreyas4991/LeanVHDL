@@ -194,19 +194,25 @@ private def reference (version suite : String) (dir : FilePath) (test : Composit
   unless matchesOutcome test run do throw (IO.userError (describe run))
   return status
 
+/-- Check the native result before recording the independent GHDL observation.
+Return the two outcomes and the expected diagnostic for negative cases. -/
+def compareCase (version suite : String) (test : Composite.Case) : IO (String × String × String) :=
+  withDesign test.label test.source fun dir => do
+    Composite.check test
+    let (status, note) := match test.expected with
+      | .complete => ("Completed", "")
+      | .reject reason => ("Rejected", reason)
+      | .initialization reason => ("Initialization error", reason)
+      | .bounds reason => ("Bounds error", reason)
+      | .drivers reason _ => ("Driver conflict", reason)
+      | .runtimeDriver reason _ => ("Driver error", reason)
+    return (status, ← reference version suite dir test status, note)
+
 /-- Compare each case independently and record both outcomes in the report. -/
 def run (version suite : String) (cases : List Composite.Case) : IO Unit := do
   for test in cases do
-    withDesign test.label test.source fun dir => do
-      Composite.check test
-      let (status, note) := match test.expected with
-        | .complete => ("Completed", "")
-        | .reject reason => ("Rejected", reason)
-        | .initialization reason => ("Initialization error", reason)
-        | .bounds reason => ("Bounds error", reason)
-        | .drivers reason _ => ("Driver conflict", reason)
-        | .runtimeDriver reason _ => ("Driver error", reason)
-      Results.record suite test.label status (← reference version suite dir test status) note
+    let (status, observed, note) ← compareCase version suite test
+    Results.record suite test.label status observed note
   IO.println s!"Checked {cases.length} {suite} cases."
 
 end LeanVHDLTest.Differential.CompositeChecks

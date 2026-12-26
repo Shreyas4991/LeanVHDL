@@ -17,6 +17,8 @@ It does not establish a language restriction.
 The [test index](tests/README.md) lists both tools’ observations and
 links to the [reproduction commands](ImplementationNotes.md#test-reports).
 The tables below explain the language rules behind those results.
+The [three-way tests](tests/NVC/README.md) include a separate list of
+[disagreements between GHDL and NVC](tests/NVC/Differences.md).
 
 ## Port bounds and nested generic packages
 
@@ -44,6 +46,8 @@ reverses the four bits in each direction. The transceiver starts with
 its outputs released. The external source drives `ZZZZ` after the first
 delta. Both the event simulator and CircuitIR observe `ZZZZ` at 2 ns,
 before the first rising edge. The sample register still contains `UUUU`.
+[NVC 1.23.1](tests/NVC/Resolved.md) also reports `ZZZZUUUU` at that point.
+All three simulators agree on the six samples in the released control.
 
 To reproduce the diagnostic trace, give the two conversions separate
 names and log each argument before returning it. GHDL 6.0.0 called the outward
@@ -53,6 +57,14 @@ the external source at `ZZZZ` removed the second pair of calls. This
 isolates the discrepancy to initialization of the converted connection.
 The first inward value reappears as an outward argument. The exact
 implementation site in GHDL has not been identified.
+
+In the same report, the [nested bus](LeanVHDLTest/CircuitIR/Synthesis/PortConversions.lean)
+exposes a separate difference. All three tools agree on the resolved parent
+line in all 81 cases. The conversion `flip(line)` reverses the two bits on the
+return path. For input `U0`, the parent line is `UX`. LeanVHDL and GHDL read
+`XU` through the child, while NVC reads `U0`. The child readback differs in
+36 cases. The measurements isolate the differing signal, leaving the cause
+inside NVC open.
 
 Run `lake exe ghdl_tests resolved` to check both conditions. Only
 `ZZZZUUUU` in Lean and `UUUUUUUU` in GHDL at the first observation of
