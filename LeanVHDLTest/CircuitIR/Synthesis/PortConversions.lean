@@ -165,4 +165,12 @@ def mappedBuffer : Fixture := {
     end architecture;
   |] }
 
+/-- Add an independent copy of the input to the inverted child drive.
+Both the parent and the nested reader must see the resolved levels. -/
+def competingBus : IO Fixture := do
+  let text := mappedBus.source.source.replace "y(3 downto 2) <= line;"
+    "line <= x; y(3 downto 2) <= line;"
+  let file ← IO.ofExcept (ResolvedCore.SourceFile.ofText "shared.vhdl" text)
+  return {mappedBus with source := file.tree}
+
 end LeanVHDLTest.Synthesis

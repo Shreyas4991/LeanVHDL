@@ -4,7 +4,7 @@ Authors: LeanVHDL Contributors
 SPDX-License-Identifier: GPL-3.0-only
 -/
 
-import LeanVHDLTest.Examples.LeanFiles.SharedBus.Transceiver
+import LeanVHDLTest.Examples.LeanFiles.SharedBus.Pair
 
 /-!
 # Shared signals, external pins and registered drive state
@@ -63,41 +63,49 @@ def registered := [vhdl|
   end architecture;
 |]
 
-/-- A pair of independent clocked drivers exercises the distinction
-between a child's local contribution and the value read back by both. -/
-def pair : IO VHDLFrontEnd.CST.Tree := do
-  let source := Examples.SharedBus.transceiver.source ++ "\n\n" ++ r#"library ieee; use ieee.std_logic_1164.all;
-
-entity pair is
-  port (
-    clk, ea, eb : in std_logic;
-    bus_level, qa, qb : out std_logic_vector(3 downto 0)
-  );
-end entity;
-
-architecture rtl of pair is
-  signal line : std_logic_vector(3 downto 0);
-begin
-  left_side : entity work.transceiver
-    port map (
-      clk => clk,
-      enable => ea,
-      payload => "1010",
-      pins => line,
-      sampled => qa
-    );
-  right_side : entity work.transceiver
-    port map (
-      clk => clk,
-      enable => eb,
-      payload => "1100",
-      pins => line,
-      sampled => qb
-    );
-  bus_level <= line;
-end architecture;"#
-  let file ← IO.ofExcept (ResolvedCore.SourceFile.ofText "pair.vhdl" source)
+/-- Use the very same embedded units in the native and GHDL benches. -/
+private def withTransceiver (tree : CST.Tree) : IO CST.Tree := do
+  let source := Examples.SharedBus.transceiver.source ++ "\n\n" ++ tree.source
+  let file ← IO.ofExcept (ResolvedCore.SourceFile.ofText "bus.vhdl" source)
   return file.tree
+
+/-- Two devices resolve their contributions and sample the result. -/
+def pair : IO CST.Tree := withTransceiver Examples.SharedBus.pair
+
+/-- Both directions reverse the bit order. The return conversion must
+observe contention on the external pad before reversing the bits. -/
+private def convertedTop := [vhdl|
+  library ieee; use ieee.std_logic_1164.all;
+
+  entity converted_pad is
+    port (
+      clk, enable : in std_logic;
+      payload : in std_logic_vector(3 downto 0);
+      pins : inout std_logic_vector(3 downto 0);
+      sampled : out std_logic_vector(3 downto 0)
+    );
+  end entity;
+
+  architecture rtl of converted_pad is
+    subtype word is std_logic_vector(3 downto 0);
+    function reverse_word(v : word) return word is
+    begin
+      return v(0) & v(1) & v(2) & v(3);
+    end function;
+  begin
+    device : entity work.transceiver
+      port map (
+        clk => clk,
+        enable => enable,
+        payload => payload,
+        reverse_word(pins) => reverse_word(pins),
+        sampled => sampled
+      );
+  end architecture;
+|]
+
+/-- Include the child before elaborating the converted top. -/
+def converted : IO CST.Tree := withTransceiver convertedTop
 
 /-- Rising and falling edges with each combination of output enables. -/
 def pairInputs : List String :=
@@ -147,8 +155,9 @@ private def combinational : IO Unit := do
   let output ← IO.ofExcept (synthesize sharedPad)
   unless output.contains "inout wire pad" && (output.splitOn "assign pad =").length == 3 do
     throw (IO.userError "Verilog lost one of the pad drivers")
-  if let .ok _ := synthesize sharedPad (optimize := true) then
-    throw (IO.userError "applied Boolean optimizations to resolved wires")
+  let optimized ← IO.ofExcept (synthesize sharedPad (optimize := true))
+  unless (optimized.splitOn "assign pad =").length == 3 do
+    throw (IO.userError "optimization lost a resolved driver")
 
 /-- Both child instances sample the resolved bus. Repeat the sequence to
 exercise storage across long traces without rebuilding previous samples. -/
@@ -162,14 +171,59 @@ private def sharedHistory : IO Unit := do
   expect "two transceivers" (← IO.ofExcept (m.run inputs))
     (first ++ (List.replicate 63 later).flatten)
 
+/-- Compare two equal-arm selectors. An explicit KEEP must leave its
+selector intact even though the other selector can be simplified. -/
+private def marked := [vhdl|
+  library ieee; use ieee.std_logic_1164.all;
+
+  entity protected_mux is
+    port (c, a : in std_logic; pad : inout std_logic; q : out std_logic);
+  end entity;
+
+  architecture rtl of protected_mux is
+    signal tap : std_logic;
+    attribute keep : boolean;
+    attribute keep of tap : signal is true;
+  begin
+    tap <= a when c = '1' else a;
+    pad <= tap when c = '1' else 'Z';
+    q <= a when c = '1' else a;
+  end architecture;
+|]
+
+/-- Optimization may simplify local data paths, but it may neither
+erase a kept selector nor coalesce independent module outputs. -/
+private def structureChecks : IO Unit := do
+  let before ← IO.ofExcept (synthesize marked)
+  let after ← IO.ofExcept (synthesize marked (optimize := true))
+  unless (before.splitOn " ? ").length == 4 && (after.splitOn " ? ").length == 3 &&
+      after.contains "dont_touch" && after.contains "assign q = a;" do
+    throw (IO.userError s!"incorrect resolved optimization\n{after}")
+  let tree ← pair
+  let emit := fun flatten keep => synthesize tree (some "pair")
+    (hierarchical := true) (optimize := true) (flatten := flatten) (dontTouch := keep)
+  let text ← IO.ofExcept (emit [] [])
+  unless (text.splitOn "module transceiver ").length == 2 &&
+      text.contains "transceiver left_side" && text.contains "transceiver right_side" do
+    throw (IO.userError "module reuse lost an instance or emitted two definitions")
+  let partialText ← IO.ofExcept (emit ["left_side"] ["right_side"])
+  unless partialText.contains "keep_hierarchy" && !partialText.contains "transceiver left_side" do
+    throw (IO.userError "selective flattening ignored a retained boundary")
+  if let .ok _ := emit ["left_side"] ["left_side"] then
+    throw (IO.userError "flattened a protected transceiver")
+
 /-- Validate the execution model, its front end and the export boundary. -/
 def run : IO Unit := do
   laws
   combinational
   sharedHistory
+  structureChecks
   let m ← machine "transceiver" Examples.SharedBus.transceiver
   expect "transceiver" (← IO.ofExcept (m.run clockInputs))
     ["ZZZZUUUU","1010UUUU","1XX01XX0","11001XX0","11001100","ZZZZ1100"]
+  let c ← machine "converted_pad" (← converted)
+  expect "converted" (← IO.ofExcept (c.run clockInputs))
+    ["ZZZZUUUU","0101UUUU","X10XX01X","1100X01X","11000011","ZZZZ0011"]
   let r ← machine "registered_bus" registered
   expect "two registers" (← IO.ofExcept (r.run ["001","101","011","111","000","100"]))
     ["ZU","XZ","XZ","1X","1X","01"]

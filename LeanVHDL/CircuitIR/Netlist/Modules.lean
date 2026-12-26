@@ -40,12 +40,12 @@ private structure Child (n : Nat) where
   ports : List (Port n)
 
 /-- All drivers visible to the body, including outputs of promoted children. -/
-private def drivers (part : Part n) (children : List (Child n)) : List (Fin n) :=
+private def drivers (part : Block n α) (children : List (Child n)) : List (Fin n) :=
   part.targets ++
     children.flatMap fun c => (c.ports.filter (!·.input)).flatMap (·.pins)
 
 /-- A missing pin would otherwise become an implicit, undriven Verilog wire. -/
-private def validate (part : Part n) (children : List (Child n)) (targets : List (Fin n)) :
+private def validate (part : Block n α) (children : List (Child n)) (targets : List (Fin n)) :
     Result Unit := do
   let mut available : Std.HashSet Nat := {}
   for p in part.ports do
@@ -63,17 +63,25 @@ private def validate (part : Part n) (children : List (Child n)) (targets : List
 
 /-- Allocate local wires in driver order. Global net indices never enter
 the text used to compare definitions. -/
-private def layout (keep : Std.HashSet Nat) (part : Part n) (targets : List (Fin n)) :
-    Std.HashMap Nat String × Array String := Id.run do
+private def layout (keep : Std.HashSet Nat) (part : Block n α) (targets : List (Fin n)) :
+    Result (Std.HashMap Nat String × Array String) := do
   let mut names : Std.HashMap Nat String := {}
   let mut lines := #[]
   for port in part.ports do
     for (pin,name) in port.bits do names := names.insertIfNew pin.val name
   for pin in targets do
-    unless names.contains pin.val do
+    unless names.contains pin.val || part.joins.contains pin.val do
       let name := s!"_net{lines.size}"
       names := names.insert pin.val name
       lines := lines.push s!"  {wireConstraint (keep.contains pin.val)}wire {name};"
+  for (fromPin,toPin) in part.joins do
+    if names.contains fromPin then Lowering.fail "cannot redirect a public terminal" part.info.origin
+    let mut dst := toPin
+    for _ in [:part.joins.size] do
+      let some next := part.joins[dst.val]? | break
+      dst := next
+    let some name := names[dst.val]? | Lowering.fail "invalid shared wire connection" part.info.origin
+    names := names.insert fromPin name
   return (names,lines)
 
 /-- The first bit of a Verilog concatenation connects to the formal's
@@ -102,17 +110,20 @@ private def instances (names : Std.HashMap Nat String) (ports : List (Port n))
   return lines
 
 /-- The gate emitter receives a complete map of public and local names. -/
-abbrev EmitLogic (n : Nat) := Std.HashMap Nat String → Part n → Array String
+abbrev EmitBlock (n : Nat) (α : Type) := Std.HashMap Nat String → Block n α → Result (Array String)
 
 /-- Construct the entire definition except for its eventual module name. -/
-private def definitionBody (keep : Std.HashSet Nat) (emitLogic : EmitLogic n) (part : Part n)
+private def definitionBody (keep : Std.HashSet Nat) (emitLogic : EmitBlock n α) (part : Block n α)
     (children : List (Child n)) : Result String := do
   let targets := drivers part children
   validate part children targets
-  let (names,decls) := layout keep part targets
-  let ports := part.ports.map Port.declaration
+  let (names,decls) ← layout keep part targets
+  let ports := part.ports.map fun p =>
+    let protect := !p.input && p.pins.any fun i => keep.contains i.val
+    if protect then "  " ++ wireConstraint true ++ p.declaration.trimAsciiStart.toString
+    else p.declaration
   let header := if ports.isEmpty then " ();" else " (\n" ++ String.intercalate ",\n" ports ++ "\n);"
-  let lines := decls ++ emitLogic names part ++ instances names part.ports children
+  let lines := decls ++ (← emitLogic names part) ++ instances names part.ports children
   return String.intercalate "\n" (header :: lines.toList ++ ["endmodule", ""])
 
 /-- Architecture, evaluated generic values and exact definition text.
@@ -123,14 +134,14 @@ private def signature (info : ComponentInfo) (body : String) : String × String 
 
 /-- Compile bottom up. Keep the requested top name even in the presence
 of a recursive entity instantiated with decreasing generic values. -/
-def renderHierarchy (parts : List (Part n)) (top : String) (keep : Std.HashSet Nat)
-    (emitLogic : EmitLogic n) :
+def renderBlocks (parts : List (Block n α)) (top : String) (keep : Std.HashSet Nat)
+    (emitLogic : EmitBlock n α) :
     Result String := do
   let mut children : Std.HashMap Nat (List (Child n)) := {}
   let mut known : Std.HashMap (String × String × String × String) String := {}
   let mut counts : Std.HashMap String Nat := ({} : Std.HashMap String Nat).insert (identifier top) 1
   let mut modules := #[]
-  for part in route parts do
+  for part in routeBlocks parts do
     let body ← definitionBody keep emitLogic part (children.getD part.id.index [])
     let base := identifier part.info.entity
     let attr := boundaryConstraint part.dontTouch
@@ -146,5 +157,14 @@ def renderHierarchy (parts : List (Part n)) (top : String) (keep : Std.HashSet N
       let child : Child n := ⟨part.dontTouch,name,part.label,part.ports⟩
       children := children.insert parent.index (child :: children.getD parent.index [])
   return String.intercalate "\n" modules.toList
+
+/-- Binary gates have already passed the export checks before linking. -/
+abbrev EmitLogic (n : Nat) := Std.HashMap Nat String → Part n → Array String
+
+/-- Render Boolean parts through the same linker as resolved circuits. -/
+def renderHierarchy (parts : List (Part n)) (top : String) (keep : Std.HashSet Nat)
+    (emitLogic : EmitLogic n) : Result String :=
+  renderBlocks (parts.map Part.block) top keep fun names block =>
+    pure (emitLogic names {block.logic with ports := block.ports})
 
 end LeanVHDL.CircuitIR.Netlist.Verilog

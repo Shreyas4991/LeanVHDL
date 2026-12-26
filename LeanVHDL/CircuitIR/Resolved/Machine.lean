@@ -32,6 +32,8 @@ structure Signal where
   resolved : Bool
   /-- Default used to initialize each registered source separately. -/
   initial : Logic
+  /-- A private readback for a connected bidirectional formal. -/
+  readback : Bool := false
   deriving Inhabited
 
 /-- An extracted graph retains the source behind every finite reference. -/
@@ -80,13 +82,17 @@ structure Sample (n : Nat) where
   /-- Stored drives keyed by their target and source identities. -/
   storage : RegisterFile n
 
-/-- Evaluate each active register against the same pre-edge observation. -/
-def Register.sample (r : Register n) (old current : Values n Logic)
-    (held : Logic) (data : Term n) : Logic :=
+/-- Test the selected IEEE edge on a pair of settled clock levels. -/
+def Register.active (r : Register n) (old current : Values n Logic) : Bool :=
   let a := old r.clock
   let b := current r.clock
   let edge := if r.rising then Logic.risingEdge else Logic.fallingEdge
-  if edge (a != b) a b then data.eval ieee current else held
+  edge (a != b) a b
+
+/-- Evaluate each active register against the same pre-edge observation. -/
+def Register.sample (r : Register n) (old current : Values n Logic)
+    (held : Logic) (data : Term n) : Logic :=
+  if r.active old current then data.eval ieee current else held
 
 /-- Materialize register values at each step so a long trace need not
 retain the previous snapshots through a chain of deferred lookups. -/
@@ -99,14 +105,19 @@ private def registers (g : Graph n) (f : Fin n → Driver n → Register n → L
 def Machine.start (m : Machine) : Sample m.signals.size :=
   {storage := registers m.graph fun _ _ r => r.initial}
 
+/-- Sample all drivers simultaneously from the supplied pre-edge values. -/
+def Machine.clock (m : Machine) (prior : Sample m.signals.size)
+    (before : Values m.signals.size Logic) : RegisterFile m.signals.size :=
+  match prior.previous with
+  | none => prior.storage
+  | some old => registers m.graph fun i d r =>
+    r.sample old.get before (prior.storage.read i d.id) d.data
+
 /-- The first observation establishes clock levels without inventing an edge. -/
 def Machine.step (m : Machine) (prior : Sample m.signals.size)
     (env : Environment m.signals.size Logic) : Sample m.signals.size :=
   let before := m.schedule.snapshot ieee env prior.storage.read
-  let storage := match prior.previous with
-    | none => prior.storage
-    | some old => registers m.graph fun i d r =>
-      r.sample old.get before.get (prior.storage.read i d.id) d.data
+  let storage := m.clock prior before.get
   {storage, previous := some (m.schedule.snapshot ieee env storage.read)}
 
 /-- Read one external vector. A dot omits an external driver on a pad.

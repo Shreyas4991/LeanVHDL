@@ -5,14 +5,16 @@ SPDX-License-Identifier: GPL-3.0-only
 -/
 
 import LeanVHDLTest.CircuitIR.Resolved
+import LeanVHDLTest.CircuitIR.Synthesis
 import LeanVHDLTest.Differential.Ghdl
 
 /-!
 # Comparing resolved circuits with external simulators
 
-GHDL checks all nine levels on a shared wire and a register trace with
-contention and release. Verilator executes the exported transceiver with
-one active owner at a time. Only binary observations enter that comparison.
+GHDL checks all nine levels on a shared wire, converted pins and two
+transceivers with contention and release. Verilator executes the flat and
+hierarchical modules with one active owner at a time. Only binary observations
+enter the latter comparison.
 -/
 
 namespace LeanVHDLTest.Differential.ResolvedRTL
@@ -56,7 +58,8 @@ end architecture;"
 
 /-- Allow the external assignment to reach the bus before the clock edge.
 A sample in CircuitIR assumes the data and external drives are stable. -/
-private def clockBench : String :=
+private def clockBench (entity : String) (initialized := false) : String :=
+  let init := if initialized then " := \"ZZZZ\"" else ""
   let steps := clockInputs.map fun x =>
     s!"    stimulus <= \"{x}\"; wait for 1 ns; clk <= stimulus(9); wait for 1 ns;\n" ++
       "    report \"sample \" & to_string(pins) & to_string(q);"
@@ -68,10 +71,11 @@ end entity;
 architecture rtl of bench is
   signal stimulus : std_logic_vector(9 downto 0) := \"{clockInputs.head!}\";
   signal clk : std_logic := '0';
-  signal pins, q : std_logic_vector(3 downto 0);
+  signal pins : std_logic_vector(3 downto 0){init};
+  signal q : std_logic_vector(3 downto 0);
 begin
   pins <= stimulus(3 downto 0);
-  dut : entity work.transceiver
+  dut : entity work.{entity}
     port map (
       clk => clk,
       enable => stimulus(8),
@@ -87,27 +91,36 @@ begin
 end architecture;"
 
 /-- Require all samples and preserve diagnostics for mismatches. -/
-private def compare (name : String) (expected : List String) (log : String) : IO Unit := do
+private def compare (name : String) (expected : List String) (log : String)
+    (checkInitialDrive := false) : IO Unit := do
   let actual := (log.splitOn "\n").filterMap fun line =>
     match line.splitOn "sample " with
     | [_,v] => some v.trimAscii.toString
     | _ => none
   unless actual.length == expected.length do
     throw (IO.userError s!"{name}: expected {expected.length} samples, got {actual.length}")
+  let mut matched := 0
   for x in expected, y in actual, k in [:expected.length] do
+    -- GHDL 6.0.0 reuses the initial readback as the outward drive.
+    -- Accept only this pair at this index. A corrected GHDL passes normally.
+    if checkInitialDrive && k == 0 && x == "ZZZZUUUU" && y == "UUUUUUUU" then
+      IO.println s!"{name}: documented initialization difference at 0, Lean {x}, GHDL {y}"
+      continue
     unless x == y do throw (IO.userError s!"{name} sample {k}: expected {x}, got {y}")
-  IO.println s!"{name}: {actual.length} samples matched"
+    matched := matched + 1
+  IO.println s!"{name}: {matched}/{actual.length} samples matched"
 
 /-- Run the original design and compare against extracted equations. -/
 private def reference (name : String) (tree : VHDLFrontEnd.CST.Tree)
-    (bench : String) (inputs : List String) : IO Unit := do
+    (bench : String) (inputs : List String) (checkInitialDrive := false) : IO Unit := do
   let m ← machine name tree
   let expected ← IO.ofExcept (m.run inputs)
   withDesign name tree.source fun dir => do
     IO.FS.writeFile (dir / "bench.vhdl") bench
     discard (checkedGhdl dir #["-a","--std=08","fixture.vhdl","bench.vhdl"])
     let result ← checkedGhdl dir #["--elab-run","--std=08","bench","--assert-level=error"]
-    compare s!"GHDL {name}" expected (result.stdout ++ result.stderr)
+    let label := if checkInitialDrive then name ++ " (initial U)" else name
+    compare s!"GHDL {label}" expected (result.stdout ++ result.stderr) checkInitialDrive
 
 /-- Compare the shared line and both sampled outputs after each edge. -/
 private def pairBench := r#"library ieee; use ieee.std_logic_1164.all;
@@ -146,12 +159,15 @@ end architecture;"#
 
 /-- Keep setup and hold separate from clock edges. The internal driver
 releases before the external driver takes control. -/
-private def benchSV := "module bench;
+private def benchSV (convertedPort := false) : String :=
+  let dut := if convertedPort then "converted_pad dut(clk, enable, 4'b1010, pins, sampled);"
+    else "transceiver dut(clk, enable, 1'b1, 1'b0, 1'b1, 1'b0,\n" ++
+      "    pins[3], pins[2], pins[1], pins[0], sampled[3], sampled[2], sampled[1], sampled[0]);"
+  s!"module bench;
   reg clk = 0, enable = 1, ext = 0;
   wire [3:0] pins, sampled;
   assign pins = ext ? 4'b1100 : 4'bzzzz;
-  transceiver dut(clk, enable, 1'b1, 1'b0, 1'b1, 1'b0,
-    pins[3], pins[2], pins[1], pins[0], sampled[3], sampled[2], sampled[1], sampled[0]);
+  {dut}
   initial begin
     #1; clk = 1; #1; clk = 0; #1;
     $display(\"sample %b%b\",pins,sampled);
@@ -162,25 +178,68 @@ private def benchSV := "module bench;
   end
 endmodule"
 
-/-- Execute the actual exported registers and output enables. -/
-private def verilog : IO Unit := do
-  let tree := Examples.SharedBus.transceiver
-  let text ← IO.ofExcept (synthesize tree)
-  withDesign "resolved Verilog" tree.source fun dir => do
+/-- Transfer ownership of the bus without an undriven observation. -/
+private def handoff (hierarchical : Bool) : String :=
+  let pins := if hierarchical then "level, qa, qb" else
+    String.intercalate ", " (["level","qa","qb"].flatMap fun name =>
+      [3,2,1,0].map fun i => s!"{name}[{i}]")
+  s!"module bench;
+  reg clk = 0, ea = 1, eb = 0;
+  wire [3:0] level, qa, qb;
+  pair dut(clk, ea, eb, {pins});
+  initial begin
+    #1; clk = 1; #1; clk = 0; #1;
+    $display(\"sample %b%b%b\",level,qa,qb);
+    ea = 0; eb = 1; #1; clk = 1; #1;
+    $display(\"sample %b%b%b\",level,qa,qb);
+    clk = 0; #1; $display(\"sample %b%b%b\",level,qa,qb);
+    $finish;
+  end
+endmodule"
+
+/-- Execute a synthesized module and require every binary sample. -/
+private def execute (name text bench : String) (expected : List String) : IO Unit :=
+  IO.FS.withTempDir fun dir => do
     IO.FS.writeFile (dir / "dut.v") text
-    IO.FS.writeFile (dir / "bench.sv") benchSV
-    let built ← command "verilator" dir #["--binary","--timing","-j","2",
+    IO.FS.writeFile (dir / "bench.sv") bench
+    let built ← command "verilator" dir #["--binary","--timing","-j","1",
       "--top-module","bench","bench.sv","dut.v"] 120000
     unless built.exitCode == 0 do throw (IO.userError (built.stdout ++ built.stderr))
     let out ← command (dir / "obj_dir" / "Vbench").toString dir #[] 10000
     unless out.exitCode == 0 do throw (IO.userError (out.stdout ++ out.stderr))
-    compare "Verilator transceiver" ["10101010","11001010","11001100"] out.stdout
+    compare s!"Verilator {name}" expected out.stdout
+
+/-- Check the single device, the two owners, and converted pad directions. -/
+private def verilog : IO Unit := do
+  let text ← IO.ofExcept (synthesize Examples.SharedBus.transceiver)
+  execute "transceiver" text (benchSV false) ["10101010","11001010","11001100"]
+  let tree ← pair
+  for hierarchy in [false,true] do
+    let rtl ← IO.ofExcept (synthesize tree (some "pair") (hierarchical := hierarchy)
+      (optimize := hierarchy))
+    let label := if hierarchy then "hierarchical optimized" else "flat"
+    execute ("pair " ++ label) rtl (handoff hierarchy) ["101010101010","110010101010","110011001100"]
+  let rtl ← IO.ofExcept (synthesize (← converted) (some "converted_pad")
+    (hierarchical := true) (optimize := true))
+  execute "converted_pad" rtl (benchSV true) ["01011010","11001010","11000011"]
+
+/-- Sweep the same competing drivers as the native regression, including
+weak and unknown levels through the inverter and the nested return path. -/
+private def nestedBus : IO Unit := do
+  let levels := ResolvedCore.Logic.all
+  let vectors := levels.flatMap fun a => levels.map fun b => String.ofList [a.toChar,b.toChar]
+  let fixture := { (← Synthesis.competingBus) with vectors }
+  reference fixture.name fixture.source fixture.bench vectors
 
 /-- Check the full resolution domain and the binary hardware projection. -/
 def run : IO Unit := do
   reference "shared_pad" sharedPad padBench triples
-  reference "transceiver" Examples.SharedBus.transceiver clockBench clockInputs
+  reference "transceiver" Examples.SharedBus.transceiver (clockBench "transceiver") clockInputs
+  let device ← converted
+  reference "converted_pad" device (clockBench "converted_pad") clockInputs true
+  reference "converted_pad" device (clockBench "converted_pad" true) clockInputs
   reference "pair" (← pair) pairBench pairInputs
+  nestedBus
   verilog
 
 end LeanVHDLTest.Differential.ResolvedRTL

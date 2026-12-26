@@ -1,0 +1,130 @@
+{
+  "date": "2026-12-26",
+  "base": "6074e6c",
+  "scope": "Working tree. Full native suite. Netlist suite repeated after extracting the common nested bus test fixture for a further 81 differential cases. External upstream inventories not rerun.",
+  "system": "Darwin",
+  "machine": "arm64",
+  "lean": "Lean (version 4.37.1, arm64-apple-darwin24.6.0, commit 6be762c4573d467cf3159beda61a8e74cc269a36, Release)",
+  "ghdl": "GHDL 6.0.0 (6.0.0.r0.ge589c698c) [Dunoon edition]\n Compiled with GNAT Version: 14.2.0\n llvm 22.1.0 code generator\nWritten by Tristan Gingold.\n\nCopyright (C) 2003 - 2026 Tristan Gingold.\nGHDL is free software, covered by the GNU General Public License.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.",
+  "verilator": "Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905",
+  "commands": [
+    "LEAN_NUM_THREADS=2 lake exe mk_all --check",
+    "LEAN_NUM_THREADS=2 lake --wfail build leanvhdl leanvhdl_tests ghdl_tests netlist_tests",
+    "LEAN_NUM_THREADS=1 lake --wfail test",
+    "python3 tools/test_reports.py check --reuse",
+    "LEAN_NUM_THREADS=1 lake exe netlist_tests",
+    "LEAN_NUM_THREADS=1 lake exe ghdl_tests resolved",
+    "LEAN_NUM_THREADS=1 lake exe ghdl_tests synthesis --filter mapped_"
+  ],
+  "native": {
+    "passed_modules": 42,
+    "binary_designs": 32,
+    "binary_samples": 604,
+    "resolved_history_samples": 768,
+    "source": "LeanVHDLTest/CircuitIR/Resolved.lean",
+    "schematic_checks": "LeanVHDLTest/CircuitIR/Schematic.lean"
+  },
+  "resolved": {
+    "ghdl": {
+      "samples": 840,
+      "matched": 839,
+      "cases": [
+        {
+          "design": "shared_pad",
+          "matched": 729,
+          "samples": 729
+        },
+        {
+          "design": "transceiver",
+          "matched": 6,
+          "samples": 6
+        },
+        {
+          "design": "converted_pad (initial U)",
+          "matched": 5,
+          "samples": 6
+        },
+        {
+          "design": "converted_pad",
+          "matched": 6,
+          "samples": 6
+        },
+        {
+          "design": "pair",
+          "matched": 12,
+          "samples": 12
+        },
+        {
+          "design": "mapped_bus",
+          "matched": 81,
+          "samples": 81
+        }
+      ]
+    },
+    "verilator": {
+      "samples": 12,
+      "matched": 12,
+      "cases": [
+        {
+          "design": "transceiver",
+          "matched": 3,
+          "samples": 3
+        },
+        {
+          "design": "pair flat",
+          "matched": 3,
+          "samples": 3
+        },
+        {
+          "design": "pair hierarchical optimized",
+          "matched": 3,
+          "samples": 3
+        },
+        {
+          "design": "converted_pad",
+          "matched": 3,
+          "samples": 3
+        }
+      ]
+    },
+    "source": "LeanVHDLTest/Differential/Resolved.lean",
+    "differences": [
+      {
+        "design": "converted_pad (initial U)",
+        "sample": 0,
+        "time_ns": 2,
+        "lean": "ZZZZUUUU",
+        "ghdl": "UUUUUUUU",
+        "notes": "Only the initial outward drive differs. The initialized external driver control agrees on every observation.",
+        "decision": "VHDL2008StandardVsGHDL.md#port-bounds-and-nested-generic-packages"
+      }
+    ],
+    "notes": "GHDL compares IEEE levels, including contention. Verilator observations are binary with one active bus owner."
+  },
+  "binary_controls": [
+    {
+      "design": "mapped_input",
+      "samples": 2,
+      "verilog_modes": 2,
+      "matched_ghdl": 2
+    },
+    {
+      "design": "mapped_output",
+      "samples": 16,
+      "verilog_modes": 3,
+      "matched_ghdl": 16
+    },
+    {
+      "design": "mapped_bus",
+      "samples": 4,
+      "verilog_modes": 3,
+      "matched_ghdl": 4
+    },
+    {
+      "design": "mapped_buffer",
+      "samples": 7,
+      "verilog_modes": 3,
+      "matched_ghdl": 7
+    }
+  ]
+}

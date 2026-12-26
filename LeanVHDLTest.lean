@@ -82,6 +82,7 @@ import LeanVHDLTest.Examples.LeanFiles.Sequential.Controller
 import LeanVHDLTest.Examples.LeanFiles.Sequential.Counter
 import LeanVHDLTest.Examples.LeanFiles.SharedBus.Bench
 import LeanVHDLTest.Examples.LeanFiles.SharedBus.Export
+import LeanVHDLTest.Examples.LeanFiles.SharedBus.Pair
 import LeanVHDLTest.Examples.LeanFiles.SharedBus.Resolution
 import LeanVHDLTest.Examples.LeanFiles.SharedBus.Transceiver
 import LeanVHDLTest.Examples.LeanFiles.SharedMemory.Contention

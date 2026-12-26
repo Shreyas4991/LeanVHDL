@@ -10,10 +10,10 @@ import LeanVHDL.ResolvedCore.Semantic.Concurrent.API
 /-!
 # Signal identities at component boundaries
 
-Every elaborated IEEE scalar leaf gets a local driving slot. Direct input
-and bidirectional associations redirect reads to the enclosing effective
-value. Output contributions remain separate until the receiving signal
-resolves them. This preserves the local readback of an OUT port.
+Every elaborated IEEE scalar leaf gets a local driving slot. A child
+bidirectional port has a second slot for the value returned by its parent.
+A direct connection copies the effective value into that slot. A conversion
+can transform it. An OUT port continues to read its own local drive.
 -/
 
 namespace LeanVHDL.CircuitIR.Resolved
@@ -85,8 +85,8 @@ def indexOf (signals : Array Signal) (leaf : SignalLeaf) : Result (Fin signals.s
   let some i := signals.findFinIdx? (·.leaf == leaf) | reject "signal absent from layout"
   return i
 
-/-- Stop at the first port whose effective value is its own drive. -/
-private def readIndex (d : Design) (signals : Array Signal) (i : Fin signals.size) :
+/-- Follow direct associations to check that a clock comes from a top input. -/
+def readIndex (d : Design) (signals : Array Signal) (i : Fin signals.size) :
     Result (Fin signals.size) := do
   let mut current := i
   for _ in [:d.connections.size + 1] do
@@ -98,14 +98,26 @@ private def readIndex (d : Design) (signals : Array Signal) (i : Fin signals.siz
 
 /-- Construct and validate the signal layout before lowering any gate. -/
 def layout (d : Design) : Result Layout := do
-  if !d.converted.isEmpty then reject "mixed conversions and resolved buses"
   if d.instances.any (fun node => node.kind matches .unbound ..) then reject "unbound component"
   let mut signals := #[]
   for obj in d.objects, i in [:d.objects.size] do
     if obj.class_ == .signal then signals := signals ++ (← objectSignals d ⟨i⟩)
     else unless [.constant, .generic_, .loopParameter].contains obj.class_ do
       reject "only signals and static objects are supported"
-  let effective ← Vector.ofFnM (readIndex d signals)
+  let mut returns : Std.HashMap Nat Nat := {}
+  for s in signals, i in [:signals.size] do
+    if s.boundary || s.info.mode != .inout then continue
+    let decl := d.objects[s.leaf.object.index]!.declaration
+    unless d.program.behavior.library.names.declarations[decl.index]!.kind == .port do continue
+    if signals.size >= d.limits.maxLeaves then reject "return wires exceed design limit" s.info.origin
+    returns := returns.insert i signals.size
+    signals := signals.push {s with
+      readback := true, resolved := false
+      info := {s.info with path := s.info.path ++ "$readback"}}
+  let effective ← Vector.ofFnM fun i : Fin signals.size => do
+    let j := returns.getD i.val i.val
+    if h : j < signals.size then pure (⟨j,h⟩ : Fin signals.size)
+    else reject "missing readback wire"
   return ⟨d, signals, effective.get⟩
 
 /-- Bind a static VHDL name to its scalar lanes. A read follows the

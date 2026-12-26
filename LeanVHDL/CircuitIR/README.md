@@ -14,7 +14,12 @@ Use `#eval_vhdl` or `leanvhdl eval` for one combinational sample and
 | Representation | Signal model | Input histories | Export |
 | --- | --- | --- | --- |
 | [`Netlist.Machine`](Netlist/README.md) | Single-driver Boolean nets, latches and registers | `runBits` | Flat or hierarchical, optional optimization |
-| [`Resolved.Machine`](Resolved/README.md) | IEEE logic, shared drivers, bidirectional pins and edge registers | `run` | Flat, with explicit tri-state drivers |
+| [`Resolved.Machine`](Resolved/README.md) | IEEE logic, shared drivers, bidirectional pins and edge registers | `run` | Flat or hierarchical, driver-local optimization |
+
+Both use the same [module linker](Netlist/Modules.lean) and
+[schematic viewer](Netlist/Schematic/Build.lean). Open the
+[two-transceiver example](../../LeanVHDLTest/Examples/LeanFiles/SharedBus/Pair.lean)
+to inspect a hierarchy with a shared bus.
 
 The [binary evaluator](Netlist/Evaluate.lean) and [resolved equations](Resolved/Semantics.lean)
 have separate correctness results. The [pipeline](../../CompilationPipeline.md#resolved-signals-and-bidirectional-pins)

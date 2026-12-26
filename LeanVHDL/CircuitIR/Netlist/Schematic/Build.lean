@@ -4,7 +4,7 @@ Authors: LeanVHDL Contributors
 SPDX-License-Identifier: GPL-3.0-only
 -/
 
-import LeanVHDL.CircuitIR.Netlist.Schematic.Equations
+import LeanVHDL.CircuitIR.Netlist.Schematic.Resolved
 
 /-!
 # Constructing a schematic from a checked machine
@@ -43,18 +43,6 @@ private def differences (before after : List (Part n)) : Std.HashMap Nat Change 
       if !after.any (fun p => p.seeds.any (·.1 == i)) then result := result.insert i.val Change.removed
   return result
 
-/-- A child node connects its parent's nets by the original port order. -/
-private def instanceNode (child : Part n) : Node := Id.run do
-  let mut inputs := #[]
-  let mut outputs := #[]
-  for port in child.ports do
-    for (i,name) in port.bits do
-      let pin : Pin := ⟨i.val,name,none⟩
-      if port.input then inputs := inputs.push pin else outputs := outputs.push pin
-  return {symbol := .instance, path := child.info.path, title := child.label,
-          child := some child.id.index, kept := child.dontTouch, origin := child.info.origin,
-          detail := child.info.entity, inputs, outputs}
-
 /-- Choose the declaration belonging to this formal instead of an alias in
 the parent. Private links use the declaration of their underlying signal. -/
 private def addPorts (p : Program) (part : Part p.nets.size) (keep : Std.HashSet Nat) :
@@ -67,12 +55,7 @@ private def addPorts (p : Program) (part : Part p.nets.size) (keep : Std.HashSet
       let view := net.views.find? fun v =>
         pin.formal.any fun (obj,_) => v.info.source.any (·.index == obj)
       let info := (view.getD net.source).info
-      addNode {
-        symbol := if port.input then .input else .output
-        title := name, path := info.path, origin := info.origin
-        detail := info.name, kept := keep.contains i.val
-        inputs := if port.input then #[] else #[pin]
-        outputs := if port.input then #[pin] else #[] }
+      addTerminal pin port.input (keep.contains i.val) info
 
 /-- Match RAM inference to the backend and emit each state bit only once. -/
 private def addStorage (d : Semantic.Concurrent.Design) (part : Part n) (keep : Std.HashSet Nat)
@@ -118,39 +101,33 @@ private def signalNames (p : Program) (part : Part p.nets.size) (nodes : Array N
       names := names.insert pin.wire s!"{info.path} · {info.typeName}"
   return names
 
-/-- Child-first order supplies a complete interface for each parent. -/
+/-- Use the common sheet linker with the Boolean gate and storage glyphs. -/
 private def sheets (p : Program) (parts : List (Part p.nets.size)) (keep : Std.HashSet Nat)
-    (changes : Std.HashMap Nat Change) : Except String (Array Sheet) := do
-  let mut children : Std.HashMap Nat (Array Node) := {}
-  let mut result := #[]
-  for part in route parts do
-    let id := part.id.index
-    let build := buildNodes p part (children.getD id #[]) keep changes
-    let nodes := (build.run {next := p.nets.size}).2.nodes
-    let wires ← connect nodes
-    let parent := part.parent.map (·.index)
-    result := result.push {
-      id, parent, nodes, wires, entity := part.info.entity, names := signalNames p part nodes
-      path := part.info.path, kept := part.dontTouch }
-    if let some k := parent then
-      children := children.insert k ((children.getD k #[]).push (instanceNode part))
-  return result
+    (changes : Std.HashMap Nat Change) : Except String (Array Sheet) :=
+  buildSheets (parts.map Part.block)
+    (fun b kids => buildNodes p {b.logic with ports := b.ports} kids keep changes)
+    (fun b => signalNames p {b.logic with ports := b.ports})
 
 /-- Compile once and retain both versions for interactive comparison.
 Automatic delay-line protection is shown on both sides of the comparison. -/
 def build (files : List SourceFile) (top : Semantic.Concurrent.Top) (genericMap : Option String)
     (hierarchical : Bool) (encoding : StateEncoding) (flatten dontTouch : List String) :
     Except String Diagram := do
-  let m ← Machine.compile files top genericMap encoding
-  let p := m.logic.program
-  let (keep,before) ← (Verilog.plan m hierarchical true flatten dontTouch).mapError
-    (SourceFile.formatDiagnostics files top.entity)
-  let (after,stats) := Optimization.run m keep.pins before
-  let changes := differences before after
-  return {
-    root := p.source.design.root.index, stats
-    original := ← sheets p before keep.pins changes
-    optimized := ← sheets p after keep.pins changes }
+  let format := SourceFile.formatDiagnostics files top.entity
+  match ← Hardware.compile files top genericMap encoding with
+  | .resolved m =>
+    if encoding != .binary then throw "resolved circuits have no enumerated state encoding"
+    let plan ← (Resolved.Plan.build m hierarchical true flatten dontTouch).mapError format
+    resolvedDiagram m plan
+  | .binary m =>
+    let p := m.logic.program
+    let (keep,before) ← (Verilog.plan m hierarchical true flatten dontTouch).mapError format
+    let (after,stats) := Optimization.run m keep.pins before
+    let changes := differences before after
+    return {
+      root := p.source.design.root.index, stats
+      original := ← sheets p before keep.pins changes
+      optimized := ← sheets p after keep.pins changes }
 
 /-- Text alternative for terminals and batch builds. -/
 def Diagram.toText (diagram : Diagram) (optimized : Bool) : String := Id.run do

@@ -32,7 +32,7 @@ structure Pin where
 /-- The drawing distinguishes primitive operators from multi-pin blocks. -/
 inductive Symbol where
   | input | output | literal | buffer | inverter | binary (op : Binary)
-  | mux | arithmetic | rom | latch | register | memory | instance
+  | mux | resolve | selectLevel | arithmetic | rom | latch | register | memory | instance
   deriving Inhabited, BEq
 
 /-- Relationship of a driver to its counterpart after optimization. -/

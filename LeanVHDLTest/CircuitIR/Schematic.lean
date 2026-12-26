@@ -5,6 +5,7 @@ SPDX-License-Identifier: GPL-3.0-only
 -/
 
 import LeanVHDLTest.CircuitIR.Synthesis
+import LeanVHDLTest.CircuitIR.Resolved
 import LeanVHDLTest.Examples.LeanFiles.FullAdder
 import LeanVHDLTest.Examples.LeanFiles.Latch
 
@@ -147,12 +148,41 @@ private def exportDrawing : IO Unit := do
         | throw (IO.userError "overwritten or unsafe SVG path")
       pure ()
 
+/-- The hierarchy preserves both directions of each bidirectional pin.
+There are four resolution points regardless of how the sheets are grouped. -/
+private def sharedBus : IO Unit := do
+  let source ← ResolvedTests.pair
+  for hierarchy in [true,false] do
+    let d ← IO.ofExcept (netlist source (some "pair") (hierarchical := hierarchy))
+    for sheets in [d.original,d.optimized] do
+      for item in sheets do connections item
+      let top ← sheet sheets "pair"
+      let buses := top.nodes.filter (·.symbol == .resolve)
+      ensure (buses.size == 4 && buses.all (·.inputs.size == 2)) "lost a bus driver"
+      ensure ((renderSvg top).contains "RESOLVE") "missing resolution symbol"
+      if hierarchy then
+        ensure (sheets.size == 3) "missing child sheet"
+        for label in ["left_side","right_side"] do
+          let child ← sheet sheets ("pair." ++ label)
+          ensure (child.parent == some d.root && top.nodes.any (·.child == some child.id))
+            "missing hierarchy link"
+          let ports := renderSvg child
+          ensure (ports.contains "pins__drive[3]" && ports.contains "pins__read[0]")
+            "missing drive or readback tooltip"
+      else ensure (sheets.size == 1) "flat diagram retained an unprotected child"
+  let pad ← IO.ofExcept (netlist ResolvedTests.sharedPad)
+  let root ← sheet pad.original "shared_pad"
+  connections root
+  ensure (root.nodes.any fun n => n.symbol == .resolve && n.inputs.size == 3)
+    "external contribution missing from pad"
+
 /-- Run the graph, editor and filesystem checks inside the native netlist suite. -/
 def run : IO Unit := do
   preservation
   circuits
   imported
   wireCrossings
+  sharedBus
   exportDrawing
   IO.println "Schematic tests passed for both views, source navigation and SVG export."
 

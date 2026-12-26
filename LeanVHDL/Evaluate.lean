@@ -143,19 +143,19 @@ syntax "(" &"hierarchical" " := " term ")" : vhdlSynthOption
 syntax "(" &"encoding" " := " term ")" : vhdlSynthOption
 syntax "(" &"optimize" " := " term ")" : vhdlSynthOption
 
-/-- `#synth_vhdl dut` shows Verilog in Infoview. Resolved IEEE buses support
-flat export with default options. The hierarchy, optimization and encoding
-options below apply to binary circuits. Use `(output := "dut.v")` to create a file instead. Existing files
-with different contents are preserved.
+/-- `#synth_vhdl dut` shows Verilog in Infoview. Use `(output := "dut.v")`
+to create a file instead. Existing files with different contents are preserved.
 
 Select an entity with `(top := "adder")`, supply earlier designs with
 `(imports := [cells])`, and set top generics with `(genericMap := "n => 4")`.
 Use `(hierarchical := true)` to retain child modules and `(optimize := true)`
-to simplify logic and prune unused gates. `(flatten := ["first.u", "second"])` inlines just those
+to simplify logic. Binary circuits also support pruning and gate sharing.
+Resolved circuits preserve individual drivers and simplify their expressions
+using IEEE logic. `(flatten := ["first.u", "second"])` inlines just those
 boundaries and retains all other child modules.
 `(dontTouch := ["u_delay"])` preserves one subtree and `(dontTouch := ["*"])`
 protects the entire design. VHDL KEEP and DONT_TOUCH directives also apply.
-Use `(encoding := .oneHot)` for one bit per state literal.
+For binary circuits, use `(encoding := .oneHot)` for one bit per state literal.
 The default is `.binary`. `LeanVHDL.synthesize` returns the text directly. -/
 syntax (name := synthVhdl) "#synth_vhdl " term:max (ppSpace vhdlSynthOption)* : command
 

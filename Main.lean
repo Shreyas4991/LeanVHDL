@@ -32,11 +32,10 @@ Evaluation:
   Each INOUT takes an external drive (. for absent) and returns its resolved value.
 
 Synthesis options:
-  Resolved buses support flat export with default options.
   --hierarchical         Preserve entity boundaries and share matching modules
   --flatten PATH         Inline one instance in a hierarchy (repeatable)
   --dont-touch PATH      Preserve one subtree (repeatable), or '*' for all
-  --optimize             Simplify logic, share expressions and prune unused gates
+  --optimize             Simplify logic. Binary circuits also share and prune gates
   -o, --output PATH      Create a new Verilog file (default - for standard output)
   --generic-map LIST     VHDL associations for the top entity
   --                     Treat all remaining arguments as filenames

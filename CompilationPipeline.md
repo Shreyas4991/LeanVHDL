@@ -2703,13 +2703,38 @@ directly.
 3. [Extraction](LeanVHDL/CircuitIR/Resolved/Extract.lean) checks each
    process against the elaborator's driver inventory. A child output or
    bidirectional port contributes its local driving value once. A child
-   reading an `inout` follows the connection up to the effective value.
-   A child reading its own `out` sees its local value. Keeping these paths
-   separate prevents a resolved bus from feeding back into its own drivers.
+   reading an `inout` reads a separate return slot filled from the parent's
+   effective value. A child reading its own `out` sees its local value.
+   These paths prevent a resolved bus from feeding back into its own drivers.
 4. An unresolved internal wire has exactly one driver. An IEEE resolved wire
    combines a list of drivers. A top-level pad also takes an optional external
    contribution. The IEEE resolver preserves a singleton unchanged. Adding
    an artificial `Z` to every list would change the result for a lone `-`.
+
+### Converted connections and module boundaries
+
+The [conversion adapter](LeanVHDL/CircuitIR/Resolved/Conversions.lean)
+presents the driving and return slots as two directional views to the
+[existing converter](LeanVHDL/CircuitIR/Netlist/PortConversions.lean).
+The converter specializes a pure function in its caller's scope with the
+selected bounds of its argument. Its unsimplified wiring and logic
+operations become IEEE expressions. No Boolean optimization runs here.
+A selector or word formula outside that structural subset fails extraction.
+
+In the [converted pad example](LeanVHDLTest/CircuitIR/Resolved.lean) a
+child drives `1010`. The outward conversion produces `0101`, which
+resolves with the external `1100` to `X10X`. Only then does the inward
+conversion reverse that value. The child samples `X01X`. Using the
+outward value as the child's input would lose the contention.
+
+[Hierarchy](LeanVHDL/CircuitIR/Netlist/Hierarchy.lean) assigns each original
+scope its closest retained entity after resolving flattening and preservation
+requests. The [resolved plan](LeanVHDL/CircuitIR/Resolved/Plan.lean) places
+each input or readback equation in the caller and each local driving
+equation with its declaration. The [linker](LeanVHDL/CircuitIR/Netlist/Modules.lean)
+checks a single provider per computed value. For a shared bus, the
+provider is the complete resolution equation. All of its individual drives
+remain identifiable inside the equation.
 
 ### Evaluation and proof boundary
 
@@ -2732,12 +2757,28 @@ The first vector establishes clock levels. For comparisons, the
 drive settle before changing the clock. Changing both simultaneously could
 sample a previous drive because of the delta that propagates the assignment.
 
-[Flat export](LeanVHDL/CircuitIR/Resolved/Verilog.lean) emits independent
-continuous assignments to a wire. A registered release becomes a data
-register and an output enable register. The proofs above concern settled
-equations. Front-end extraction, edge transitions and export are tested
-separately. Verilator checks binary observations. GHDL checks all nine
-levels, including weak drives and contention. See the [API and limits](LeanVHDL/CircuitIR/Resolved/README.md).
+[Clock transitions](LeanVHDL/CircuitIR/Resolved/Transition.lean) relate
+the prior and successor snapshots through two simultaneous systems of
+equations and one register update. Lean proves equivalence to the
+executable step, uniqueness of the successor and preservation of storage
+at the first sample. The [expression proof](LeanVHDL/CircuitIR/Resolved/Optimize.lean)
+establishes that each local simplification preserves IEEE evaluation.
+Simplification never merges sources or deletes assignment stages.
+
+[Verilog export](LeanVHDL/CircuitIR/Resolved/Verilog.lean) represents a
+registered release with a data register and an output enable register.
+On retained child modules, a bidirectional port has a drive output and
+a readback input. An external pad keeps its `inout` direction. A drive
+used exclusively for a direct wire connection attaches to the receiving
+net itself. The exporter checks both ends before assigning them the same
+local wire name. This matters when a driver releases the bus. Verilator
+5.052 lost the second device's contribution through an intermediate
+assignment, showing `0000` in place of `1100` after the handoff.
+
+Extraction and Verilog emission still rely on tests. Verilator checks
+binary observations in flat and hierarchical RTL. GHDL checks all nine
+levels, including weak drives and contention. See the [API and limits](LeanVHDL/CircuitIR/Resolved/README.md)
+and [initialization comparison](VHDL2008StandardVsGHDL.md#port-bounds-and-nested-generic-packages).
 
 ## Inferring logic and storage
 
@@ -3084,13 +3125,15 @@ LeanVHDL simulation and the extracted machine on the same samples.
 ## From checked equations to an interactive netlist
 
 [`LeanVHDL.netlist`](LeanVHDL/Evaluate.lean) resolves the top and the
-source list once. [`Verilog.plan`](LeanVHDL/CircuitIR/Netlist/Verilog.lean)
+source list once. [Hardware.compile](LeanVHDL/CircuitIR/Hardware.lean)
+selects the same representation as Verilog export. For binary designs,
+[`Verilog.plan`](LeanVHDL/CircuitIR/Netlist/Verilog.lean)
 validates delays and constant sources before applying preservation
 constraints and the requested flattening policy. The viewer defaults to
 retained hierarchy. Both versions use the same boundaries and show the
 automatic stage protection that optimization would apply.
 
-The [graph builder](LeanVHDL/CircuitIR/Netlist/Schematic/Build.lean) runs
+The [binary graph builder](LeanVHDL/CircuitIR/Netlist/Schematic/Build.lean) runs
 the optimization pass once and compares drivers by checked target number.
 It compares data and enables for storage. It then routes package links
 separately because an unused connection may disappear after pruning.
@@ -3106,6 +3149,12 @@ same state bits as the backend and exposes their individual data and
 enable pins. Clocks and reset polarities come from the storage trigger.
 A word symbol represents a particular result bit. The emitter can share
 arithmetic and nested expressions further when generating Verilog.
+
+[Resolved schematics](LeanVHDL/CircuitIR/Netlist/Schematic/Resolved.lean)
+give each contribution a distinct terminal on a `RESOLVE` symbol. A pad
+also has an external input. The output drives every local reader, including
+the visible pad terminal. The shared sheet builder adds instance links
+and checks terminal identities for both versions of the circuit.
 
 [Connection checking](LeanVHDL/CircuitIR/Netlist/Schematic/Model.lean)
 indexes all drivers before resolving any consumer, so feedback to a

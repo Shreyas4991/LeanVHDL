@@ -55,6 +55,10 @@ def identifier (name : String) : String :=
     if reserved.contains name then "_vhdl_" ++ name else name
   else "_ext_" ++ String.intercalate "_" (name.toList.map (toString ·.toNat))
 
+/-- A composite port has one bit per leaf in VHDL left-to-right order. -/
+def portName (info : PortInfo) : String :=
+  info.selection.foldl (fun name i => name ++ s!"__{i}") (identifier info.name)
+
 /-- A scalar or packed Verilog port, in left-to-right connection order. -/
 structure Port (n : Nat) where
   /-- Legal Verilog name, including any enclosing record fields. -/
@@ -67,10 +71,12 @@ structure Port (n : Nat) where
   pins : List (Fin n)
   /-- Formal object and ordinal selection per bit. Private links have none. -/
   formals : List (Nat × List Nat) := []
+  /-- Root pad driven by both an internal equation and the environment. -/
+  bidirectional : Bool := false
 
 /-- Print an ANSI port with explicit net kind and direction. -/
 def Port.declaration (port : Port n) : String :=
-  let dir := if port.input then "input" else "output"
+  let dir := if port.bidirectional then "inout" else if port.input then "input" else "output"
   let range := match port.bounds with
     | none => ""
     | some (l,r) => s!" [{l}:{r}]"
@@ -152,7 +158,7 @@ private def group (d : Semantic.Concurrent.Design) (index : LaneIndex n) (info :
         ports := merged :: tail
         continue
     | [] => pure ()
-    ports := ⟨name,info.mode == .in_,bounds,bits.reverse,keys.reverse⟩ :: ports
+    ports := ⟨name,info.mode == .in_,bounds,bits.reverse,keys.reverse,false⟩ :: ports
   return ports.reverse.map fun port =>
     {port with pins := port.pins.reverse, formals := port.formals.reverse}
 

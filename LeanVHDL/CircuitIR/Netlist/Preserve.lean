@@ -95,12 +95,15 @@ private def scopesFor (d : Semantic.Concurrent.Design) (attrs : Constraints)
   return result
 
 /-- Resolve signal directives once per object, then cover every lane and alias. -/
-private def signalPins (p : Program) (attrs : Constraints) : Result (Std.HashSet Nat) := do
-  let d := p.source.design
+private def markedObjects (d : Semantic.Concurrent.Design) (attrs : Constraints) : Result (Std.HashSet Nat) := do
   let mut objects : Std.HashSet Nat := {}
   for obj in d.objects, i in [:d.objects.size] do
     if ← (attrs.getD obj.declaration.index []).anyM (enabled d obj.owner) then
       objects := objects.insert i
+  return objects
+
+/-- Project preserved object IDs onto all binary aliases. -/
+private def signalPins (p : Program) (objects : Std.HashSet Nat) : Std.HashSet Nat := Id.run do
   let mut pins : Std.HashSet Nat := {}
   if objects.isEmpty then return pins
   for net in p.nets, i in [:p.nets.size] do
@@ -118,6 +121,12 @@ private def markedStatements (d : Semantic.Concurrent.Design) (attrs : Constrain
     if ← (attrs.getD label.index []).anyM (enabled d process.owner) then
       result := result.insert i
   return result
+
+/-- Resolve preservation requests in the original instance and declaration spaces. -/
+def directives (d : Semantic.Concurrent.Design) (paths : List String) :
+    Result (Std.HashSet Nat × Std.HashSet Nat × Std.HashSet Nat) := do
+  let attrs := constraints d.program.behavior.library
+  return (← scopesFor d attrs paths, ← markedObjects d attrs, ← markedStatements d attrs)
 
 /-- Recognize a single explicitly wired buffer or inverter. -/
 private def stage? (g : Gate n) : Option Nat :=
@@ -154,10 +163,8 @@ Ordinary registers remain distinct even without explicit constraints. -/
 def resolve (m : Machine) (paths : List String) (optimize : Bool) : Result Preservation := do
   let p := m.logic.program
   let d := p.source.design
-  let attrs := constraints d.program.behavior.library
-  let scopes ← scopesFor d attrs paths
-  let marked ← markedStatements d attrs
-  let mut pins ← signalPins p attrs
+  let (scopes,objects,marked) ← directives d paths
+  let mut pins := signalPins p objects
   unless marked.isEmpty do
     for g in p.gates do
       if marked.contains g.process.index then pins := pins.insert g.target.val

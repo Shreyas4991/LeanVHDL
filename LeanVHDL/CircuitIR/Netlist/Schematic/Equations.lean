@@ -29,7 +29,7 @@ def addNode (node : Node) : StateM Builder Unit :=
   modify fun s => {s with nodes := s.nodes.push node}
 
 /-- Name the binary primitive as it appears on the schematic. -/
-private def binaryName : Binary → String
+def binaryName : Binary → String
   | .and => "AND"
   | .or => "OR"
   | .xor => "XOR"
@@ -59,7 +59,7 @@ private def wordNode (base : Node) (spec : WordSpec) (i : Nat) (args : Array Pin
   {base with symbol, title, detail, inputs := args}
 
 /-- Assign a local wire to an operand or reuse the checked output number. -/
-private def destination (node : Node) : StateM Builder Pin := do
+def destination (node : Node) : StateM Builder Pin := do
   if let some pin := node.outputs[0]? then return pin
   let i := (← get).next
   modify fun s => {s with next := i + 1}
@@ -159,5 +159,49 @@ def addMemory (mem : Memory n) (keep : Std.HashSet Nat) (changes : Std.HashMap N
     symbol := .memory, title := s!"RAM {mem.rows.length}×{mem.width}",
     path := first.gate.output.name, inputs, outputs, kept, change,
     origin := first.gate.output.origin, detail := "Pins use row and lane ordinals"}
+
+open Hierarchy
+
+/-- Show a port in its original direction, keeping alias information on the pin. -/
+def addTerminal (pin : Pin) (input kept : Bool) (info : PortInfo) : StateM Builder Unit :=
+  addNode {
+    symbol := if input then .input else .output
+    title := pin.label, path := info.path, origin := info.origin
+    detail := info.name, kept
+    inputs := if input then #[] else #[pin]
+    outputs := if input then #[pin] else #[] }
+
+/-- A child node connects its parent's nets by the original port order. -/
+private def instanceNode (child : Boundary n) : Node := Id.run do
+  let mut inputs := #[]
+  let mut outputs := #[]
+  for port in child.ports do
+    for (i,name) in port.bits do
+      let pin : Pin := ⟨i.val,name,none⟩
+      if port.input then inputs := inputs.push pin else outputs := outputs.push pin
+  return {symbol := .instance, path := child.info.path, title := child.label,
+          child := some child.id.index, kept := child.dontTouch, origin := child.info.origin,
+          detail := child.info.entity, inputs, outputs}
+
+/-- Every representation shares hierarchy traversal, crossing ports,
+terminal validation and the child links used by Infoview navigation. -/
+def buildSheets (parts : List (Block n α))
+    (draw : Block n α → Array Node → StateM Builder Unit)
+    (namesFor : Block n α → Array Node → Std.HashMap Nat String) :
+    Except String (Array Sheet) := do
+  let mut children : Std.HashMap Nat (Array Node) := {}
+  let mut result := #[]
+  for part in routeBlocks parts do
+    let id := part.id.index
+    let build := draw part (children.getD id #[])
+    let nodes := (build.run {next := n}).2.nodes
+    let wires ← connect nodes
+    let parent := part.parent.map (·.index)
+    result := result.push {
+      id, parent, nodes, wires, entity := part.info.entity, names := namesFor part nodes
+      path := part.info.path, kept := part.dontTouch }
+    if let some k := parent then
+      children := children.insert k ((children.getD k #[]).push (instanceNode part.toBoundary))
+  return result
 
 end LeanVHDL.CircuitIR.Netlist.Schematic

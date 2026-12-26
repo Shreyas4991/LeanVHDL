@@ -5,6 +5,7 @@ SPDX-License-Identifier: GPL-3.0-only
 -/
 
 import LeanVHDL.CircuitIR.Resolved.Processes
+import LeanVHDL.CircuitIR.Resolved.Conversions
 import LeanVHDL.ResolvedCore.Source
 
 /-!
@@ -35,13 +36,17 @@ private def links (l : Layout) : Result (List (Fin l.signals.size × Driver l.si
     let driver : Driver l.signals.size :=
       {id := .port fromPin, data := .read fromPin, origin := l.signals[child].info.origin}
     result := (toPin,driver) :: result
+    if l.effective child != child then
+      let back := l.effective parent
+      result := (l.effective child, {driver with id := .port back, data := .read back}) :: result
   return result.reverse
 
 /-- A missing process write must never silently become a constant or
 a disconnected bus. Compare with the semantic driver's target set. -/
-private def collect (l : Layout) : Result (Array (List (Driver l.signals.size))) := do
+private def collect (checked : Concurrent.CheckedDesign) (l : Layout) : Result (Array (List (Driver l.signals.size))) := do
   let mut result := Array.replicate l.signals.size []
   for (i,d) in ← links l do result := result.modify i.val (d :: ·)
+  for (i,d) in ← conversions checked l do result := result.modify i.val (d :: ·)
   for p in l.design.processes, k in [:l.design.processes.size] do
     let writes ← processDrivers l p k
     let expected := l.design.drivers.toList.filter (·.process.index == k)
@@ -76,7 +81,7 @@ end Lowering
 def extract (checked : Concurrent.CheckedDesign) : Result Machine := do
   let source ← Source.capture checked checked.design.root
   let l ← Lowering.layout checked.design
-  let drivers ← Lowering.collect l
+  let drivers ← Lowering.collect checked l
   let equations ← Vector.ofFnM fun i : Fin l.signals.size =>
     Lowering.equation l i (drivers[i.val]?.getD [])
   let graph : Graph l.signals.size := equations.get

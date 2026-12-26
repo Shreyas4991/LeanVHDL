@@ -34,9 +34,14 @@ The test compares settled values only.
 Run [`lake exe ghdl_tests resolved`](Resolved.lean) for
 [resolved circuits](../../LeanVHDL/CircuitIR/Resolved/README.md).
 GHDL checks three simultaneous IEEE drivers, a transceiver with an
-external driver and two child instances sharing a bus. Verilator checks
-binary output samples of the exported transceiver during a change of
-ownership. This last check requires Verilator and a C++ compiler.
+external driver, converted pads with two initial conditions and a pair
+of child instances. A [nested reader](../CircuitIR/Synthesis/PortConversions.lean)
+also sees the result of a direct and an inverted drive for every pair
+of IEEE levels. The comparison prints the [known first-sample
+difference](../../VHDL2008StandardVsGHDL.md#port-bounds-and-nested-generic-packages)
+separately. Any other difference fails the run. Verilator checks binary
+output samples during changes of ownership in flat and hierarchical RTL.
+Install Verilator and a C++ compiler for these checks.
 
 Run [`lake exe ghdl_tests synthesis`](Synthesis.lean) separately with GHDL,
 Verilator and a C++ compiler. It verifies byte-identical CLI and Lean exports

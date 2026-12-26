@@ -22,7 +22,7 @@ open ResolvedCore
 
 /-- A module in the entity tree. Processes, blocks and generate scopes
 belong to their enclosing entity. -/
-structure Part (n : Nat) where
+structure Boundary (n : Nat) where
   /-- Index of this entity in the source instance table. -/
   id : InstanceId
   /-- Closest enclosing design entity retained by the caller. -/
@@ -35,6 +35,22 @@ structure Part (n : Nat) where
   ports : List (Verilog.Port n)
   /-- A retained module with an explicit preservation constraint. -/
   dontTouch : Bool := false
+
+/-- A routed module has one provider per visible value. Its implementation
+may compute a value from a single gate or from several independent drives. -/
+structure Block (n : Nat) (α : Type) extends Boundary n where
+  /-- Locally computed values, once per net. -/
+  targets : List (Fin n)
+  /-- Data and control dependencies, including registered data. -/
+  operands : List (Fin n)
+  /-- Equations specific to the circuit representation. -/
+  logic : α
+  /-- Local output-to-net connections that require a shared Verilog wire.
+  The original indices remain distinct for validation and schematics. -/
+  joins : Std.HashMap Nat (Fin n) := {}
+
+/-- Boolean implementation of an entity boundary. -/
+structure Part (n : Nat) extends Boundary n where
   /-- Constant input associations evaluated in this scope. -/
   seeds : List (Fin n × Bool)
   /-- Combinational gates owned directly by this entity. -/
@@ -111,13 +127,9 @@ All local wires are declared before any assignments are emitted. -/
 private def sourceOrder (g : Gate n) : List Nat :=
   g.process.index :: (g.output.source.map (·.index)).getD 0 :: g.output.selection
 
-/-- Visit children before parents so the emitter can refer to an already
-specialized module at every retained instance. -/
-def parts (m : Machine) (flatten : List String := []) (preserve : Std.HashSet Nat := {})
-    (implicitOnly := false) :
-    Result (List (Part m.logic.program.nets.size)) := do
-  let p := m.logic.program
-  let d := p.source.design
+/-- Resolve selections before grouping either binary or resolved equations. -/
+def ownerTable (d : Semantic.Concurrent.Design) (flatten : List String)
+    (preserve : Std.HashSet Nat) (implicitOnly : Bool) : Result (Array InstanceId) := do
   let mut selected ← selections d flatten
   for i in selected do
     if preserve.contains i then
@@ -125,23 +137,42 @@ def parts (m : Machine) (flatten : List String := []) (preserve : Std.HashSet Na
   if implicitOnly then
     for i in [:d.instances.size] do
       if i != d.root.index && !preserve.contains i then selected := selected.insert i
-  let table := owners d selected
+  return owners d selected
+
+/-- Recover each retained boundary once in child-first order. Both circuit
+models use the same parent selection, component labels and port projection. -/
+def boundaries (checked : Semantic.Concurrent.CheckedDesign) (table : Array InstanceId)
+    (preserve : Std.HashSet Nat) (ports : Source.Snapshot → Result (List (Verilog.Port n))) :
+    Result (List (Boundary n)) := do
+  let mut result := []
+  for node in checked.design.instances, i in [:checked.design.instances.size] do
+    unless table[i]!.index == i do continue
+    let source ← Source.capture checked ⟨i⟩
+    let part : Boundary n := {
+      id := ⟨i⟩, parent := node.parent.map (fun parent => table[parent.index]!)
+      info := source.info, label := ← label source, ports := ← ports source
+      dontTouch := preserve.contains i }
+    result := part :: result
+  return result
+
+/-- Visit children before parents so the emitter can refer to an already
+specialized module at every retained instance. -/
+def parts (m : Machine) (flatten : List String := []) (preserve : Std.HashSet Nat := {})
+    (implicitOnly := false) :
+    Result (List (Part m.logic.program.nets.size)) := do
+  let p := m.logic.program
+  let d := p.source.design
+  let table ← ownerTable d flatten preserve implicitOnly
   let index := Verilog.laneIndex p
   let gates := buckets table scope p.gates
   let cells := buckets table (fun c => scope c.gate) m.cells
   let seeds := buckets table (fun (pin,_) =>
     let obj := d.objects[p.nets[pin].source.leaf.object.index]!
     (obj.actual.map (·.owner)).getD obj.owner) p.seeds
-  let mut result := []
-  for node in d.instances, i in [:d.instances.size] do
-    unless table[i]!.index == i do continue
-    let source ← Source.capture p.source ⟨i⟩
-    let part : Part p.nets.size := {
-      id := ⟨i⟩, parent := node.parent.map (fun parent => table[parent.index]!)
-      info := source.info, label := ← label source, ports := ← Verilog.interfacePorts index source
-      dontTouch := preserve.contains i, seeds := seeds.getD i [], cells := cells.getD i []
-      gates := (gates.getD i []).mergeSort (fun a b => sourceOrder a ≤ sourceOrder b) }
-    result := part :: result
-  return result
+  let modules ← boundaries p.source table preserve (Verilog.interfacePorts index)
+  return modules.map fun boundary =>
+    let i := boundary.id.index
+    {toBoundary := boundary, seeds := seeds.getD i [], cells := cells.getD i []
+     gates := (gates.getD i []).mergeSort (fun a b => sourceOrder a ≤ sourceOrder b)}
 
 end LeanVHDL.CircuitIR.Netlist.Hierarchy

@@ -39,6 +39,12 @@ private def shared (d : Semantic.Concurrent.Design) : Bool := Id.run do
     let key := (driver.target.object.index,driver.target.path)
     if seen.contains key then return true
     seen := seen.insert key
+  for port in d.converted do
+    if port.conversion.outward.isNone then continue
+    for leaf in port.selection.leaves do
+      let key := (leaf.object.index,leaf.path)
+      if seen.contains key then return true
+      seen := seen.insert key
   for link in d.connections do
     let obj := d.objects[link.formal.object.index]!
     let some (.object port) := lib.bindings[obj.declaration.index]?.join | continue

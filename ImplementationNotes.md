@@ -383,14 +383,27 @@ readback both report contention. With `"0000Z"` all three drivers release
 the line and the result is `ZZ`.
 
 Use `CircuitIR.Resolved.compile` and `Machine.run` for clocked histories.
-Use `#synth_vhdl` with default options for flat Verilog. The netlist widget,
-hierarchy and optimization options currently require the binary model.
+Open [Pair.lean](LeanVHDLTest/Examples/LeanFiles/SharedBus/Pair.lean) for
+both schematic views and hierarchical Verilog. Each child has separate
+drive and readback pins. The parent resolves the bus. At the top level
+an external bidirectional pin remains a single Verilog `inout`.
+
+Use `(optimize := true)` to simplify expressions within each drive.
+This preserves assignment stages and driver identities. The [clock
+transition proofs](LeanVHDL/CircuitIR/Resolved/Transition.lean) cover
+a stable sample before and after all registers update together.
 
 Run `lake exe netlist_tests` for the native checks. Run
 `lake exe ghdl_tests resolved` with GHDL, Verilator and a C++ compiler for
 the [external comparisons](LeanVHDLTest/Differential/Resolved.lean).
-The [run record](tests/runs/resolved-circuits.json) separates nine-level
-GHDL checks from binary output samples of the exported Verilog.
+The [hierarchy run record](tests/runs/resolved-hierarchy.json) separates
+nine-level GHDL checks from binary output samples of the exported Verilog.
+The resolved comparison includes every triple of IEEE levels on a pad and
+every pair of levels on a two-bit bus with opposing drives and a nested
+reader. These exhaustive sweeps apply to those particular circuits.
+It supersedes the [initial flat export run](tests/runs/resolved-circuits.json).
+The [converted pad comparison](VHDL2008StandardVsGHDL.md#port-bounds-and-nested-generic-packages)
+keeps the initial disagreement visible in the command output.
 
 ## Inspecting a netlist in Infoview
 
@@ -791,9 +804,11 @@ In synthesis, a [converted input](LeanVHDLTest/CircuitIR/Synthesis/Hierarchy.lea
 and [converted outputs, buffers and internal bidirectional ports](LeanVHDLTest/CircuitIR/Synthesis/PortConversions.lean)
 use gates in the parent. The converter must be a supported type conversion
 or a synthesizable pure function. The binary netlist checks that
-each wire has a single driver. Use direct port maps with the
-[resolved model](#resolved-circuits) for external pins and shared buses.
-Combining port conversions with shared drivers still requires simulation.
+each wire has a single driver. The [resolved model](#resolved-circuits)
+uses the same converter for supported bitwise operations and wiring on
+shared buses. The [converted pad](LeanVHDLTest/CircuitIR/Resolved.lean)
+reverses a four-bit word on the way out and reverses the resolved value
+again on the way back in.
 
 Run `lake exe netlist_tests` for the truth tables and rejection cases.
 Run `lake exe ghdl_tests synthesis --filter mapped_` for the GHDL and

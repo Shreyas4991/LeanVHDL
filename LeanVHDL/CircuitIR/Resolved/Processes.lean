@@ -119,7 +119,8 @@ private def edge (l : Layout) (owner : InstanceId) (condition : Semantic.Expr) :
   let name ← operation l f
   unless ["rising_edge","falling_edge"].contains name do return none
   let [i] ← l.select owner x true | reject "expected scalar clock" condition.origin
-  unless l.signals[i].boundary && l.signals[i].info.mode == .in_ do
+  let root ← readIndex l.design l.signals i
+  unless l.signals[root].boundary && l.signals[root].info.mode == .in_ do
     reject "clock must be an external input" condition.origin
   return some (i,name == "rising_edge")
 

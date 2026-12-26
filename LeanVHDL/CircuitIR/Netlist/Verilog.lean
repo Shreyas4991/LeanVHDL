@@ -61,10 +61,6 @@ private def check (p : Program) : Result Unit := do
     for a in gate.assignments do checkAssignment a
   for (net, _) in p.seeds do checkSeed p.source.design p.nets[net].source
 
-/-- A composite port has one bit per leaf in VHDL left-to-right order. -/
-private def portName (info : PortInfo) : String :=
-  info.selection.foldl (fun name i => name ++ s!"__{i}") (identifier info.name)
-
 /-- Merge the input and output lists back into declaration order. Stable
 sorting keeps nested ordinal paths in their original traversal order. -/
 private def header (p : Program) (count : Nat) : String :=
@@ -357,7 +353,7 @@ private def scalarPorts (p : Program) (count : Nat) : List (Port p.nets.size) :=
   let order := fun (b : Binding p.nets.size) => (b.info.source.map (·.index)).getD 0
   (ports.mergeSort (fun a b => order a ≤ order b)).map fun b =>
     let keys := b.info.source.toList.map (·.index,b.info.selection)
-    ⟨portName b.info,b.info.mode == .in_,none,[b.net],keys⟩
+    ⟨portName b.info,b.info.mode == .in_,none,[b.net],keys,false⟩
 
 /-- Select a flat or hierarchical layout before pruning. Even an implicit
 hierarchy must retain explicitly protected instances. -/
@@ -441,8 +437,8 @@ def synthesizeFiles (files : List SourceFile) (top : Semantic.Concurrent.Top)
     (machine.toVerilog hierarchical optimize flatten dontTouch).mapError
       (SourceFile.formatDiagnostics files top.entity)
   | .resolved machine =>
-    if hierarchical || optimize || !flatten.isEmpty || !dontTouch.isEmpty || encoding != .binary then
-      throw "resolved RTL supports flat unoptimized export without encoding or preservation overrides"
-    machine.toVerilog
+    if encoding != .binary then throw "resolved circuits have no enumerated state encoding"
+    (Resolved.Export.render machine hierarchical optimize flatten dontTouch).mapError
+      (SourceFile.formatDiagnostics files top.entity)
 
 end LeanVHDL.CircuitIR.Netlist

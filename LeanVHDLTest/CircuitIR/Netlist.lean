@@ -182,8 +182,16 @@ private def returnPaths : IO Unit := do
     let actual ← bus.vectors.mapM fun x => IO.ofExcept (circuit.program.evalBits x)
     bus.compare mapping expected actual
     discard (must (Machine.toVerilog ⟨circuit, []⟩ true))
-  let shared := source.replace "y(3 downto 2) <= line;" "line <= x; y(3 downto 2) <= line;"
-  reject (shared.replace "mapped_bus" "t") "multiple drivers"
+  let shared ← LeanVHDLTest.Synthesis.competingBus
+  -- The binary API still rejects overlapping contributors. Automatic
+  -- selection must use IEEE resolution, including the returning child view.
+  reject (shared.source.source.replace "mapped_bus" "t") "multiple drivers"
+  let file := {name := "shared.vhdl", tree := shared.source : SourceFile}
+  let circuit ← IO.ofExcept (Hardware.compile [file] {entity := bus.name})
+  let .resolved machine := circuit | throw (IO.userError "missing resolved converter")
+  bus.compare "opposing drives" (List.replicate bus.vectors.length "XXXX")
+    (← IO.ofExcept (machine.run bus.vectors))
+  discard (IO.ofExcept (machine.toVerilog (hierarchical := true)))
 
 /-- Check that extraction diagnoses unsupported state and resolution requirements. -/
 private def unsupported : IO Unit := do

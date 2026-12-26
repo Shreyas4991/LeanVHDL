@@ -32,11 +32,33 @@ instead of the two child outputs `00` and `11`. Both pairs produce
 | [Output type mark](LeanVHDLTest/Simulation/PortBounds.lean#L62) | [§5.3.2.2](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=62) takes an open output's range from the conversion mark. | The [translator](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap5.adb#L738-L752) converts the actual bounds, giving `1 to 3`. | ✓ Use `7 downto 5` inside the child and associate by position. |
 | [Input](LeanVHDLTest/Simulation/PortBounds.lean#L233), [inout](LeanVHDLTest/Simulation/PortBounds.lean#L95) and [linkage](LeanVHDLTest/Simulation/PortBounds.lean#L188) | [§5.3.2.2](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=62) uses the inward result and outward parameter subtypes. Both directions must determine identical open ranges. | [LLVM translation](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap4.adb#L3693-L3700) assumes an unbounded output needs an unbounded input. The scalar operand violates that assumption. [Conflicting ranges](LeanVHDLTest/Simulation/PortBounds.lean#L374) trigger the same crash. | ✓ Use the constrained profile. Reject `5 to 7` paired with `7 downto 5` even though both lengths are three. |
 | [Missing parameter bounds](LeanVHDLTest/Simulation/PortBounds.lean#L369) | [§5.3.2.2](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=62) requires a range for each open dimension. | [The bounds lookup](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/translate/trans-chap5.adb#L728-L737) asserts `Can_Convert` after finding an unconstrained function parameter. | ✓ Diagnose the missing range during elaboration. |
+| [Converted pad at startup](LeanVHDLTest/CircuitIR/Resolved.lean) | [§6.4.2.3](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=83) initializes the child's driver from its default. [§14.7.3.2](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=231) applies the outward conversion to that drive. | With the external source changing from `U` to `Z` at time zero, the bus still reads `UUUU` at 2 ns. Initializing the source to `Z` gives `ZZZZ`. | ✓ Keep the initial `ZZZZ` drive until the first rising edge. Resolve it with the external contribution as that contribution changes. |
 | [One converted direction](LeanVHDLTest/Simulation/PortBounds.lean#L139) | [§6.5.7.1](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=96) checks type compatibility in each direction. | [The analyzer](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-sem_assocs.adb#L2396-L2406) requires both conversions even for a same-type return path. | ✓ Allow a direct path when types agree. Check the caller and child values separately. |
 | [Constrained linkage](LeanVHDLTest/Simulation/PortBounds.lean#L188) | [§6.5.2](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=89) limits access to linkage associations. Our reading of [§14.7.3](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=231) gives this port no value transfer. | A converter reports `linkage transfer` at initialization. | ✓ Check association and bounds without calling either function. |
 | [Explicit inertial input](LeanVHDLTest/Simulation/PortBounds.lean#L273) | [§6.5.6.3][ports] introduces a signal assignment for `inertial bits(flag)`. | Parser rejects `inertial`. The constrained ordinary call passes. | ✓ Apply the extra delta only to the implicit assignment. |
 | [Generic outer and inner](LeanVHDLTest/Simulation/Declarations.lean#L310) | [§§4.8–4.9](https://faculty-web.msoe.edu/johnsontimoj/Common/FILES/VHDL_2008.pdf#page=45) give each instance its own declarations and body. | [Origin registration](https://github.com/ghdl/ghdl/blob/v6.0.0/src/vhdl/vhdl-sem_inst.adb#L88-L97) hits an assertion in `Set_Origin`. | ✓ Both specialized bodies see their own widths and private masks. |
 | [Nongeneric outer](LeanVHDLTest/Simulation/Declarations.lean#L349) | The inner template retains the visibility of the body at its declaration site. | The analyzer reports an unhandled memory access error without a GHDL source location. The precise cause is undetermined. | ✓ Run both specializations. Reject a reference to a later private declaration in the companion test. |
+
+The [converted pad bench](LeanVHDLTest/Differential/Resolved.lean)
+reverses the four bits in each direction. The transceiver starts with
+its outputs released. The external source drives `ZZZZ` after the first
+delta. Both the event simulator and CircuitIR observe `ZZZZ` at 2 ns,
+before the first rising edge. The sample register still contains `UUUU`.
+
+To reproduce the diagnostic trace, give the two conversions separate
+names and log each argument before returning it. GHDL 6.0.0 called the outward
+function first with `ZZZZ`, then with `UUUU` after the inward function
+received `UUUU`. No clock edge had changed the child's driver. Starting
+the external source at `ZZZZ` removed the second pair of calls. This
+isolates the discrepancy to initialization of the converted connection.
+The first inward value reappears as an outward argument. The exact
+implementation site in GHDL has not been identified.
+
+Run `lake exe ghdl_tests resolved` to check both conditions. Only
+`ZZZZUUUU` in Lean and `UUUUUUUU` in GHDL at the first observation of
+the initially unknown external source count as this known difference.
+The remaining five samples and all six samples of the initialized
+control agree. A matching first sample also passes.
 
 The [synthesis tests](LeanVHDLTest/CircuitIR/Netlist.lean#L172) also exercise
 both one-sided associations on a two-bit signal. GHDL 6.0.0 rejects

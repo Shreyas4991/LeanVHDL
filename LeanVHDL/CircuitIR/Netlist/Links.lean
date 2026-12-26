@@ -30,17 +30,24 @@ def cellInputs (cell : Cell n) : List (Fin n) :=
 def Part.targets (part : Part n) : List (Fin n) :=
   part.seeds.map Prod.fst ++ part.gates.map (·.target) ++ part.cells.map (·.gate.target)
 
-/-- Nets observed by local logic or exported through a public output. -/
-def Part.reads (part : Part n) : List (Fin n) :=
-  part.gates.flatMap (·.expression.dependencies) ++ part.cells.flatMap cellInputs ++
-    (part.ports.filter (!·.input)).flatMap (·.pins)
+/-- Include public outputs when determining the signals to route. -/
+def Block.reads (part : Block n α) : List (Fin n) :=
+  part.operands ++ (part.ports.filter (!·.input)).flatMap (·.pins)
+
+/-- Pass the binary equations to the common module linker. -/
+def Part.block (part : Part n) : Block n (Part n) :=
+  {toBoundary := part.toBoundary, targets := part.targets, logic := part
+   operands := part.gates.flatMap (·.expression.dependencies) ++ part.cells.flatMap cellInputs}
+
+/-- The linker treats public outputs as observations of the Boolean body. -/
+def Part.reads (part : Part n) : List (Fin n) := part.block.reads
 
 /-- Paths list the innermost retained entity first. -/
 private abbrev Paths := Std.HashMap Nat (List Nat)
 
 /-- Index the paths to each entity and each net's driver. An external
 input has the root as its source. -/
-private def paths (parts : List (Part n)) : Paths × Paths := Id.run do
+private def paths (parts : List (Block n α)) : Paths × Paths := Id.run do
   let mut scopes : Paths := {}
   let mut drivers : Paths := {}
   for part in parts.reverse do
@@ -62,7 +69,7 @@ private def crossings (source sink : List Nat) : List (Nat × Bool) :=
 
 /-- Add a crossing at most once per entity and net. Include otherwise
 unused inputs so their actuals still have drivers in the caller. -/
-def route (parts : List (Part n)) : List (Part n) := Id.run do
+def routeBlocks (parts : List (Block n α)) : List (Block n α) := Id.run do
   let (scopes,drivers) := paths parts
   let mut seen : Std.HashSet (Nat × Nat) := {}
   let mut links : Std.HashMap Nat (List (Verilog.Port n)) := {}
@@ -79,8 +86,12 @@ def route (parts : List (Part n)) : List (Part n) := Id.run do
         if seen.contains (id,pin.val) then continue
         seen := seen.insert (id,pin.val)
         let ports := links.getD id []
-        let port : Verilog.Port n := ⟨s!"_link{ports.length}",input,none,[pin],[]⟩
+        let port : Verilog.Port n := ⟨s!"_link{ports.length}",input,none,[pin],[],false⟩
         links := links.insert id (port :: ports)
   return parts.map fun p => {p with ports := p.ports ++ (links.getD p.id.index []).reverse}
+
+/-- Carry the added crossing ports back to the Boolean implementation. -/
+def route (parts : List (Part n)) : List (Part n) :=
+  (routeBlocks (parts.map Part.block)).map fun b => {b.logic with ports := b.ports}
 
 end LeanVHDL.CircuitIR.Netlist.Hierarchy

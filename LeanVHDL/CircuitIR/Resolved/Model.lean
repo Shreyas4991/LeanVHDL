@@ -24,7 +24,7 @@ open ResolvedCore
 /-- Logical operations on a single IEEE lane. -/
 inductive Op where
   | and | or | xor
-  deriving Repr, BEq
+  deriving Repr, BEq, DecidableEq
 
 /-- A combinational data path. A selection tests exact VHDL equality
 with its literal. Releasing a line is an ordinary literal Z. -/
@@ -34,7 +34,7 @@ inductive Term (n : Nat) where
   | inv (arg : Term n)
   | binary (op : Op) (left right : Term n)
   | select (test : Term n) (level : Logic) (yes no : Term n)
-  deriving Repr
+  deriving Repr, DecidableEq
 
 /-- Net operands, retaining repeated occurrences and their order. -/
 def Term.reads : Term n → List (Fin n)

@@ -27,6 +27,7 @@ import LeanVHDL.CircuitIR.Netlist.Routing
 import LeanVHDL.CircuitIR.Netlist.Schematic.Build
 import LeanVHDL.CircuitIR.Netlist.Schematic.Equations
 import LeanVHDL.CircuitIR.Netlist.Schematic.Model
+import LeanVHDL.CircuitIR.Netlist.Schematic.Resolved
 import LeanVHDL.CircuitIR.Netlist.Sharing
 import LeanVHDL.CircuitIR.Netlist.Specialize
 import LeanVHDL.CircuitIR.Netlist.Storage
@@ -34,14 +35,18 @@ import LeanVHDL.CircuitIR.Netlist.Temporaries
 import LeanVHDL.CircuitIR.Netlist.Unroll
 import LeanVHDL.CircuitIR.Netlist.Verilog
 import LeanVHDL.CircuitIR.Netlist.Word
+import LeanVHDL.CircuitIR.Resolved.Conversions
 import LeanVHDL.CircuitIR.Resolved.Denotation
 import LeanVHDL.CircuitIR.Resolved.Extract
 import LeanVHDL.CircuitIR.Resolved.Layout
 import LeanVHDL.CircuitIR.Resolved.Machine
 import LeanVHDL.CircuitIR.Resolved.Model
+import LeanVHDL.CircuitIR.Resolved.Optimize
+import LeanVHDL.CircuitIR.Resolved.Plan
 import LeanVHDL.CircuitIR.Resolved.Processes
 import LeanVHDL.CircuitIR.Resolved.Schedule
 import LeanVHDL.CircuitIR.Resolved.Semantics
+import LeanVHDL.CircuitIR.Resolved.Transition
 import LeanVHDL.CircuitIR.Resolved.Verilog
 import LeanVHDL.CircuitIR.Source
 import LeanVHDL.Editor.Catalog
